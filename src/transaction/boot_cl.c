@@ -1014,7 +1014,7 @@ boot_initialize_client (BOOT_CLIENT_CREDENTIAL * client_credential, BOOT_DB_PATH
 {
   OID rootclass_oid;		/* Oid of root class */
   HFID rootclass_hfid;		/* Heap for classes */
-  int tran_index = NULL_TRAN_INDEX;	/* Assigned transaction index */
+  int tran_index;		/* Assigned transaction index */
   TRAN_ISOLATION tran_isolation;	/* Desired client Isolation level */
   int tran_lock_wait_msecs;	/* Default lock waiting */
   int error_code = NO_ERROR;
@@ -1174,7 +1174,7 @@ error_exit:
 static int
 boot_register_and_init_client (BOOT_CLIENT_CREDENTIAL * client_credential, bool is_sub_client)
 {
-  int tran_index;
+  int tran_index = NULL_TRAN_INDEX;
   TRAN_ISOLATION tran_isolation;
   int tran_lock_wait_msecs;
   TRAN_STATE transtate;
@@ -1362,6 +1362,15 @@ error:
       er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, error_code, 0);
     }
 
+#if defined (SERVER_MODE)
+  /* the transaction is registered but tm_Tran_index is not set yet: an in-process client has no connection whose
+   * close would release it, so unregister it here or it stays active until the server shuts down */
+  if (tran_index != NULL_TRAN_INDEX && !BOOT_IS_CLIENT_RESTARTED ())
+    {
+      (void) boot_unregister_client (tran_index);
+    }
+#endif
+
   return error_code;
 }
 
@@ -1469,18 +1478,6 @@ error:
       error_code = ER_GENERIC_ERROR;
       er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, error_code, 0);
     }
-
-#if defined (SERVER_MODE)
-  /* wf119: a failure between boot_register_client and boot_client leaves the
-   * transaction registered server-side while tm_Tran_index is still unset —
-   * unregister it here by the local index, or it stays ACTIVE and shutdown's
-   * log_abort_all_active_transaction corrupts Main_entry_p (the SIGABRT
-   * mechanism documented on PR #181). */
-  if (tran_index != NULL_TRAN_INDEX && !BOOT_IS_CLIENT_RESTARTED ())
-    {
-      (void) boot_unregister_client (tran_index);
-    }
-#endif
 
 #if !defined(WINDOWS)
   boot_restart_failure_cleanup (db, dl_initialized, false);
