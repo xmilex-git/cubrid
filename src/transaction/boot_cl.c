@@ -285,10 +285,14 @@ boot_client_common (BOOT_CLIENT_CREDENTIAL * client_credential, const char *lang
       (void) boot_shutdown_client (true);
     }
 
+#if !defined (SERVER_MODE)
+  /* wf119: same contract as boot_shutdown_client — an in-process (re)boot
+   * must never finalize the client modules shared with the running server */
   if (!boot_Is_client_all_final)
     {
       boot_client_all_finalize (ALL_FINALIZATION);
     }
+#endif
 
 #if defined(WINDOWS)
 /* set up the WINDOWS stream emulations */
@@ -1720,10 +1724,16 @@ boot_shutdown_client_internal (bool is_er_final, bool finalize_modules)
 #endif /* !CS_MODE */
 	}
 
+#if defined (SERVER_MODE)
+      /* the in-process client's modules (parser, workspace, sysprm, perfmon, ...) are shared with and owned by the
+       * running server: its shutdown reclaims only the transaction and the registration done above */
+      tm_Tran_index = NULL_TRAN_INDEX;
+#else
       if (finalize_modules)
 	{
 	  boot_client_all_finalize (is_er_final ? ALL_FINALIZATION : EXCEPT_ER_FINALIZATION);
 	}
+#endif
     }
 
   return NO_ERROR;
