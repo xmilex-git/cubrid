@@ -694,7 +694,8 @@ boot_restart_failure_cleanup (DB_INFO * db,
     }
   else
     {
-#if !defined(SA_MODE)
+#if defined (CS_MODE)
+      /* SA and the in-process client alias these to the server's static boot_Db_full_name and boot_Host_name */
       if (boot_Server_credential.db_full_name)
 	{
 	  db_private_free_and_init (NULL, boot_Server_credential.db_full_name);
