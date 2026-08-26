@@ -28,6 +28,7 @@
 #include "object_print.h"
 #include "object_printer.hpp"
 #include "object_print_util.hpp"
+#include "parser.h"
 #include "printer.hpp"
 #include "schema_manager.h"
 #include "trigger_manager.h"
