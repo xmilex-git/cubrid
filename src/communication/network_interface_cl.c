@@ -4742,6 +4742,35 @@ csession_find_or_create_session (SESSION_ID * session_id, int *row_count, char *
   db_Session_id = id;
   *session_id = db_Session_id;
 
+#if defined (SERVER_MODE)
+  /* wf119: a real CS client hands its session-parameter array to the server
+   * in this request and the server stores it on the session state
+   * (network_interface_sr -> sysprm_session_init_session_parameters).  The
+   * in-process client must do the same, or session_parameters stays NULL and
+   * the first prm_get_*_value on the compile path reads through it
+   * (round-19 core: session_get_session_parameter, session.c:2828). */
+  if (result != ER_FAILED)
+    {
+      SESSION_PARAM *session_params = sysprm_alloc_session_parameters_from_defaults ();
+
+      if (session_params == NULL)
+	{
+	  result = ER_FAILED;
+	}
+      else
+	{
+	  int found_session_params = 0;
+
+	  /* ownership: stored on the session state, or replaced by the
+	   * session's existing array (which frees ours) — never freed here */
+	  if (sysprm_session_init_session_parameters (&session_params, &found_session_params) != NO_ERROR)
+	    {
+	      result = ER_FAILED;
+	    }
+	}
+    }
+#endif /* SERVER_MODE */
+
   /* get row count */
   if (result == NO_ERROR)
     {
@@ -7592,6 +7621,44 @@ qmgr_server_db_values (THREAD_ENTRY * thread_p, int dbval_cnt, const DB_VALUE * 
     }
   return server_db_values;
 }
+
+#if defined (SERVER_MODE)
+/*
+ * qmgr_pack_server_db_values () - the values packed as the CS client sends them: the SERVER_MODE build of
+ *   xqmgr_execute_query and xqmgr_prepare_and_execute_query unpacks its value argument off the wire
+ *   return: the malloc'ed buffer, NULL without values or on error (when *error is set)
+ */
+static char *
+qmgr_pack_server_db_values (int dbval_cnt, DB_VALUE * server_db_values, bool * error)
+{
+  char *packed_values, *ptr;
+  int i, size = 0;
+
+  *error = false;
+  for (i = 0; i < dbval_cnt; i++)
+    {
+      size += OR_VALUE_ALIGNED_SIZE (&server_db_values[i]);
+    }
+  if (size <= 0)
+    {
+      return NULL;
+    }
+
+  packed_values = (char *) malloc (size);
+  if (packed_values == NULL)
+    {
+      er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, ER_OUT_OF_VIRTUAL_MEMORY, 1, (size_t) size);
+      *error = true;
+      return NULL;
+    }
+  ptr = packed_values;
+  for (i = 0; i < dbval_cnt; i++)
+    {
+      ptr = or_pack_db_value (ptr, &server_db_values[i]);
+    }
+  return packed_values;
+}
+#endif /* SERVER_MODE */
 #endif /* !CS_MODE */
 
 /*
@@ -7809,10 +7876,21 @@ qmgr_execute_query (const XASL_ID * xasl_id, QUERY_ID * query_idp, int dbval_cnt
   DB_VALUE *server_db_values = qmgr_server_db_values (thread_p, dbval_cnt, dbvals, &error);
   if (!error)
     {
+#if defined (SERVER_MODE)
+      char *packed_values = qmgr_pack_server_db_values (dbval_cnt, server_db_values, &error);
+      if (!error)
+	{
+	  list_id =
+	    xqmgr_execute_query (thread_p, xasl_id, query_idp, dbval_cnt, packed_values, &flag, clt_cache_time,
+				 srv_cache_time, query_timeout, NULL);
+	}
+      free_and_init (packed_values);
+#else /* !SERVER_MODE */
       /* call the server routine of query execute */
       list_id =
 	xqmgr_execute_query (thread_p, xasl_id, query_idp, dbval_cnt, server_db_values, &flag, clt_cache_time,
 			     srv_cache_time, query_timeout, NULL);
+#endif /* !SERVER_MODE */
     }
   qmgr_free_server_db_values (thread_p, dbval_cnt, server_db_values);
 
@@ -7931,9 +8009,20 @@ qmgr_prepare_and_execute_query (char *xasl_stream, int xasl_stream_size, QUERY_I
   DB_VALUE *server_db_values = qmgr_server_db_values (thread_p, dbval_cnt, dbval_ptr, &error);
   if (!error)
     {
+#if defined (SERVER_MODE)
+      char *packed_values = qmgr_pack_server_db_values (dbval_cnt, server_db_values, &error);
+      if (!error)
+	{
+	  regu_result =
+	    xqmgr_prepare_and_execute_query (thread_p, xasl_stream, xasl_stream_size, query_idp, dbval_cnt,
+					     packed_values, &flag, query_timeout);
+	}
+      free_and_init (packed_values);
+#else /* !SERVER_MODE */
       regu_result =
 	xqmgr_prepare_and_execute_query (thread_p, xasl_stream, xasl_stream_size, query_idp, dbval_cnt,
 					 server_db_values, &flag, query_timeout);
+#endif /* !SERVER_MODE */
     }
   qmgr_free_server_db_values (thread_p, dbval_cnt, server_db_values);
 
