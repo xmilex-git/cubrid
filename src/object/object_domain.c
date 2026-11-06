@@ -1586,15 +1586,13 @@ tp_domain_match_internal (const TP_DOMAIN * dom1, const TP_DOMAIN * dom2, TP_MAT
     case DB_TYPE_OBJECT:
     case DB_TYPE_SUB:
 
-#if defined (SERVER_MODE)
-      match = OID_EQ (&dom1->class_oid, &dom2->class_oid);
-#else /* !defined (SERVER_MODE) */
       /*
        * if "exact" is zero, we should be checking the subclass hierarchy of
        * dom1 to see id dom2 is in it !
        */
 
-      /* Always prefer comparison of MOPs */
+      /* Always prefer comparison of MOPs (the server compares them too: a client-half domain may carry only its
+       * class_mop, and two NULL class_oids would match any two such domains) */
       if (dom1->class_mop != NULL && dom2->class_mop != NULL)
 	{
 	  match = (dom1->class_mop == dom2->class_mop);
@@ -1619,7 +1617,6 @@ tp_domain_match_internal (const TP_DOMAIN * dom1, const TP_DOMAIN * dom2, TP_MAT
 	      match = OID_EQ (WS_OID (dom1->class_mop), &dom2->class_oid);
 	    }
 	}
-#endif /* defined (SERVER_MODE) */
 
       if (match == 0 && exact == TP_SET_MATCH && dom1->class_mop == NULL && OID_ISNULL (&dom1->class_oid))
 	{
@@ -3961,16 +3958,14 @@ static int
 tp_domain_check_class (TP_DOMAIN * domain, int *change)
 {
   int error = NO_ERROR;
-#if !defined (SERVER_MODE)
   int status;
-#endif /* !SERVER_MODE */
 
   if (change != NULL)
     {
       *change = 0;
     }
 
-#if !defined (SERVER_MODE)
+  /* a server thread has no workspace: only the client half downgrades a deleted class to the "object" domain */
   if (!db_on_server)
     {
       if (domain != NULL && domain->type == tp_Type_object && domain->class_mop != NULL)
@@ -3994,7 +3989,6 @@ tp_domain_check_class (TP_DOMAIN * domain, int *change)
 	    }
 	}
     }
-#endif /* !SERVER_MODE */
 
   return error;
 }
