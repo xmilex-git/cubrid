@@ -4283,7 +4283,6 @@ tp_domain_select (const TP_DOMAIN * domain_list, const DB_VALUE * value, int all
 		}
 	    }
 	}
-#if !defined (SERVER_MODE)
       else
 	{
 	  /*
@@ -4314,7 +4313,6 @@ tp_domain_select (const TP_DOMAIN * domain_list, const DB_VALUE * value, int all
 		}
 	    }
 	}
-#endif /* !SERVER_MODE */
     }
 
   /*
@@ -4342,7 +4340,6 @@ tp_domain_select (const TP_DOMAIN * domain_list, const DB_VALUE * value, int all
 	    }
 	  return best;
 	}
-#if !defined (SERVER_MODE)
       else
 	{
 	  /*
@@ -4360,12 +4357,14 @@ tp_domain_select (const TP_DOMAIN * domain_list, const DB_VALUE * value, int all
 		}
 	    }
 	}
-#endif /* !SERVER_MODE */
     }
 
-#if !defined (SERVER_MODE)
   else if (vtype == DB_TYPE_POINTER)
     {
+#if defined (SERVER_MODE)
+      /* an object template exists only on the client half */
+      assert (!db_on_server);
+#endif
       /*
        * This is necessary in order to correctly choose an object domain from
        * the domain list when doing an insert nested inside a heterogeneous
@@ -4388,7 +4387,6 @@ tp_domain_select (const TP_DOMAIN * domain_list, const DB_VALUE * value, int all
 	    }
 	}
     }
-#endif /* !SERVER_MODE */
 
   else if (TP_IS_SET_TYPE (vtype))
     {
