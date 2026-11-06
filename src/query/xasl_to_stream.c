@@ -9240,10 +9240,8 @@ xts_debug_check (const T &t, char *pack_start, const char *pack_end)
   //     check original data is same as resulted data after pack/unpack
   //
 
-  /* pre-fold this ran against the client's process-global unpack slot (NULL
-   * thread); in the merged server the slot lives on the executing thread, so
-   * use that thread and RESTORE its slot — the server half of this very
-   * thread may own an unpack of its own (dispatched inner statements). */
+  /* in the server the unpack slot lives on the executing thread: use it and restore it after, since the server half
+   * of this very thread may own an unpack of its own (dispatched inner statements) */
   THREAD_ENTRY *thread_p = NULL;
 #if defined (SERVER_MODE)
   thread_p = thread_get_thread_entry_info ();

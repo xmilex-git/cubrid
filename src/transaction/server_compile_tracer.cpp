@@ -16,19 +16,18 @@
  */
 
 /*
- * server_compile_tracer.cpp - wf119 milestone-0 tracer
+ * server_compile_tracer.cpp - in-process compile tracer
  *
- * Proves plan B's minimal skeleton: one cub_server worker thread calls the
- * client half (parser/compiler) in the same address space, compiles one SQL
- * statement, hands the XASL to this process's executor and fetches a result —
- * network 0-hop.
+ * One cub_server thread calls the client half (parser/compiler) in the same
+ * address space, compiles one SQL statement, hands the XASL to this process's
+ * executor and fetches a result, with no network hop. A smoke driver until the
+ * wire path drives the same client half.
  *
  * Gate: env CUBRID_M0_TRACER_SQL is set when cub_server boots.  Output goes to
  * the file named by CUBRID_M0_TRACER_OUT (default: m0_tracer.out in cwd).
  *
- * Known milestone-0 limits (deliberate, see workspace issue #119):
- * - single tracer thread, single in-process client context (multiplexing is
- *   later work: #123/#124)
+ * Known limits (deliberate):
+ * - single tracer thread, single in-process client context
  * - the client context is never shut down (boot_shutdown_client would finalize
  *   modules shared with the server half)
  */
@@ -169,7 +168,7 @@ tracer_main (char *server_name, char *sql, char *out_path)
     }
   /* the session layer's debug invariant (session_state_verify_ref_count)
    * counts references by walking css_Active_conn_anchor, so this conn must be
-   * discoverable there like any real client's (round-16 core) */
+   * discoverable there like any real client's */
   css_insert_into_active_conn_list (conn);
   entry_p->conn_entry = conn;
 
@@ -256,13 +255,13 @@ tracer_main (char *server_name, char *sql, char *out_path)
   }
 
 retire:
-  // milestone-0: the client context stays alive (see file header), but the
-  // conn and the entry must not outlive this thread dirty:
+  // the client context stays alive (see file header), but the conn and the
+  // entry must not outlive this thread dirty:
   // - the socketless conn left in css_Active_conn_anchor makes the shutdown
   //   path "close" an orphan client on the main thread, stamping Main_entry_p
   //   with the tracer's tran_index and TS_FREE — the next suspend on the main
   //   entry (shutdown checkpoint's DWB wait) then assert-aborts
-  //   (thread_entry.cpp:564; see PR #181 shutdown-SIGABRT diagnosis)
+  //   (thread_entry.cpp)
   // - retire_entry() returns the entry to the pool as-is, so scrub the fields
   //   this tracer stamped before another thread reuses it
   if (registered)
@@ -272,12 +271,11 @@ retire:
        * to ACTIVE for the next transaction, and a tran left ACTIVE at
        * shutdown makes log_abort_all_active_transaction push its abort task
        * inline onto the main thread, whose execute() stamps Main_entry_p
-       * with TS_FREE — the shutdown checkpoint's DWB wait then asserts
-       * (caught by instrumentation, see PR #181). */
+       * with TS_FREE — the shutdown checkpoint's DWB wait then asserts. */
       (void) boot_unregister_client (tm_Tran_index);
       /* leave the client globals describing a logged-out context, so any
        * exit-path BOOT_IS_CLIENT_RESTARTED() check stays a no-op; the rest
-       * of the context is never reused (milestone-0 file-header limitation) */
+       * of the context is never reused (see file header) */
       tm_Tran_index = NULL_TRAN_INDEX;
     }
   if (conn != NULL)
@@ -293,8 +291,7 @@ retire:
   // SUCCESS is the harness's cue to stop the server, so it must be the very
   // last act — logging it before css_free_conn re-opens the shutdown race
   // this teardown exists to close (the orphan conn corrupting Main_entry_p).
-  // A stop racing a still-running tracer remains a documented milestone-0
-  // limitation; the harness never does that (it only stops after SUCCESS).
+  // A stop racing a still-running tracer remains a known limitation; the harness never does that (it only stops after SUCCESS).
   if (succeeded)
     {
       tracer_log (fp, "M0_TRACER: SUCCESS");

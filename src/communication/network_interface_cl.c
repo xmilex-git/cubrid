@@ -110,7 +110,7 @@ static CUB_THREAD_LOCAL int net_Deferred_end_queries_count = 0;
  * It really only comes into play in standalone.
  */
 #if defined (SERVER_MODE)
-/* wf119: defined thread_local in network_interface_sr.cpp */
+/* defined thread_local in network_interface_sr.cpp */
 extern thread_local unsigned int db_on_server;
 #else
 unsigned int db_on_server = 0;
@@ -134,7 +134,7 @@ static int is_top_level_class (MOBJ mobj);
 //
 // enter_server_no_thread_entry () - enter server mode without getting a thread entry (e.g. when "starting" server).
 //
-/* SERVER_MODE (wf119 tracer): the calling thread is already a server worker
+/* SERVER_MODE (tracer): the calling thread is already a server worker
  * with its own private heap; only the boundary flag and error stack change.
  */
 static void
@@ -4044,7 +4044,7 @@ boot_register_client (BOOT_CLIENT_CREDENTIAL * client_credential, int client_loc
   int tran_index = NULL_TRAN_INDEX;
 
 #if defined (SERVER_MODE)
-  /* wf119: in-process client — the server half needs the real thread entry
+  /* in-process client — the server half needs the real thread entry
    * (conn_entry carries connection state); NULL was an SA-only assumption */
   THREAD_ENTRY *thread_p = enter_server ();
 
@@ -4743,12 +4743,12 @@ csession_find_or_create_session (SESSION_ID * session_id, int *row_count, char *
   *session_id = db_Session_id;
 
 #if defined (SERVER_MODE)
-  /* wf119: a real CS client hands its session-parameter array to the server
+  /* a real CS client hands its session-parameter array to the server
    * in this request and the server stores it on the session state
    * (network_interface_sr -> sysprm_session_init_session_parameters).  The
    * in-process client must do the same, or session_parameters stays NULL and
    * the first prm_get_*_value on the compile path reads through it
-   * (round-19 core: session_get_session_parameter, session.c:2828). */
+   * (session_get_session_parameter, session.c:2828). */
   if (result != ER_FAILED)
     {
       SESSION_PARAM *session_params = sysprm_alloc_session_parameters_from_defaults ();

@@ -41,7 +41,7 @@
 #include "memory_alloc.h"
 #include "server_interface.h"
 #else
-/* wf119: client stats path (perfmon_server_* stubs) now compiled in server */
+/* client stats path (perfmon_server_* stubs) now compiled in server */
 #include "network_interface_cl.h"
 #endif /* !SERVER_MODE */
 #if defined (SERVER_MODE)
@@ -968,7 +968,6 @@ exit:
   return err;
 }
 
-/* wf119: end of former CS/SA region */
 
 #if defined(SERVER_MODE) || defined(SA_MODE)
 

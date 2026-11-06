@@ -451,7 +451,7 @@ static PT_MISC_TYPE parser_attr_type;
 
 static bool allow_attribute_ordering;
 
-/* wf119: db.h declares this extern "C"; keep C linkage when this generated
+/* db.h declares this extern "C"; keep C linkage when this generated
  * file is compiled as C++ (SERVER_MODE build) */
 #ifdef __cplusplus
 extern "C" int parse_one_statement (int state);

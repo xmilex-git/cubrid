@@ -55,7 +55,7 @@
 
 
 #if defined (SERVER_MODE)
-extern thread_local unsigned int db_on_server;	/* wf119 */
+extern thread_local unsigned int db_on_server;
 #else
 extern unsigned int db_on_server;
 #endif
