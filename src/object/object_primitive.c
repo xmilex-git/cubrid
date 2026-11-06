@@ -6903,7 +6903,7 @@ mr_data_lengthval_set (DB_VALUE * value, int disk)
   SETREF *ref;
   SETOBJ *set;
   int size;
-  int pin;	/* ws_pin is a no-op when db_on_server */
+  int pin;			/* ws_pin is a no-op when db_on_server */
 
   size = 0;
 
@@ -6954,7 +6954,7 @@ mr_data_writeval_set (OR_BUF * buf, DB_VALUE * value)
   SETREF *ref;
   SETOBJ *set;
   int size;
-  int pin;	/* ws_pin is a no-op when db_on_server */
+  int pin;			/* ws_pin is a no-op when db_on_server */
   int rc = NO_ERROR;
 
   ref = db_get_set (value);

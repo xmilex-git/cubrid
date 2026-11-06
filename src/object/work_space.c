@@ -52,6 +52,8 @@
 #include "view_transform.h"
 #include "dbtype.h"
 #include "execute_statement.h"
+// XXX: SHOULD BE THE LAST INCLUDE HEADER
+#include "memory_wrapper.hpp"
 
 
 #if defined (SERVER_MODE)

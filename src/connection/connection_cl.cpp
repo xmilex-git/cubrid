@@ -74,6 +74,8 @@
 #include "connection_cl.h"
 #include "network_callback_cl.hpp"
 #include "master_util.h"
+// XXX: SHOULD BE THE LAST INCLUDE HEADER
+#include "memory_wrapper.hpp"
 
 
 #if defined(HPUX)

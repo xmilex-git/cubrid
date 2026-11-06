@@ -58,6 +58,8 @@
 #include "error_manager.h"
 #include "thread_entry.hpp"
 #include "thread_manager.hpp"
+// XXX: SHOULD BE THE LAST INCLUDE HEADER
+#include "memory_wrapper.hpp"
 
 static void tracer_main (char *server_name, char *sql, char *out_path);
 
@@ -107,7 +109,7 @@ boot_tracer_start_if_requested (const char *server_name)
 }
 
 static void
-tracer_log (FILE * fp, const char *fmt, ...)
+tracer_log (FILE *fp, const char *fmt, ...)
 {
   va_list ap;
   va_start (ap, fmt);

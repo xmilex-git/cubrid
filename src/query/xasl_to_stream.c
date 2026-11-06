@@ -49,6 +49,8 @@
 #if defined (SERVER_MODE)
 #include "thread_manager.hpp"	/* thread_get_thread_entry_info () — xts_debug_check */
 #endif
+// XXX: SHOULD BE THE LAST INCLUDE HEADER
+#include "memory_wrapper.hpp"
 
 #define    BYTE_SIZE        OR_INT_SIZE
 #define    LONG_SIZE        OR_INT_SIZE

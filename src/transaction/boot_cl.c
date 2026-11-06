@@ -115,6 +115,8 @@
 #if defined(SA_MODE)
 #include "domain_rules.h"
 #endif /* SA_MODE */
+// XXX: SHOULD BE THE LAST INCLUDE HEADER
+#include "memory_wrapper.hpp"
 
 #define BOOT_FORMAT_MAX_LENGTH 500
 
