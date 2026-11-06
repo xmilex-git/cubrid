@@ -570,7 +570,6 @@ namespace cubmethod
 
     return num_markers;
   }
-#endif /* !SERVER_MODE */
 
   int
   consume_tokens (const std::string &sql, int index, STATEMENT_STATUS stmt_status)
@@ -680,7 +679,6 @@ namespace cubmethod
     return index;
   }
 
-#if !defined(SERVER_MODE)
   std::string
   get_column_default_as_string (DB_ATTRIBUTE *attr)
   {

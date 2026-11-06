@@ -45,7 +45,6 @@ namespace cubmethod
   int consume_tokens (const std::string &sql, int index, STATEMENT_STATUS stmt_status);
   std::size_t skip_leading_whitespace_and_comment (const std::string &sql, std::size_t index);
 
-#if !defined(SERVER_MODE)
   int get_stmt_type (std::string sql);
   int calculate_num_markers (const std::string &sql);
 
