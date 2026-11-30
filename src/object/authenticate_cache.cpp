@@ -209,7 +209,7 @@ authenticate_cache::update (DB_OBJECT_TYPE obj_type, MOP mop, void *ptr)
    * transaction that began before a REVOKE committed would otherwise compile a plan the REVOKE took away, and the
    * plan would serve prepared statements of later transactions. The snapshot version is bumped so the workspace
    * fetches them again; they stay cached at that version. */
-  db_set_read_fetch_instance_version (LC_FETCH_COMMITTED_VERSION);
+  db_set_read_fetch_instance_version (LC_FETCH_CATALOG_VERSION);
   ws_increment_mvcc_snapshot_version ();
 #endif
 

@@ -1775,8 +1775,9 @@ boot_finalize_client_sub (void)
  *   password(in) : the user's password
  *
  * Note: The calling thread holds the bracket of the client context the session's previous connection left:
- *       its workspace, authorization, schema and settings stay, only the transaction registration is new.
- *       The user must be the session's and log in again. A failure unregisters and changes nothing else.
+ *       its workspace and settings stay, only the transaction registration is new.
+ *       The user must be the one the session's connection logged in as, and logs in again: the current user and
+ *       schema are that user's, as after a new connection. A failure unregisters and changes nothing else.
  */
 int
 boot_resume_client (BOOT_CLIENT_CREDENTIAL * client_credential, const char *password)
@@ -1785,13 +1786,14 @@ boot_resume_client (BOOT_CLIENT_CREDENTIAL * client_credential, const char *pass
   const TRAN_ISOLATION tran_isolation = TM_TRAN_ISOLATION ();
   const int tran_lock_wait_msecs = TM_TRAN_WAIT_MSECS ();
   const int row_count = db_get_row_count_cache ();
-  MOP schema_owner = sc_current_schema_owner ();
   int tran_index, error_code;
 
   assert (tm_Tran_index == NULL_TRAN_INDEX);
 
+  /* by the user its connection logged in as: a user the client switched to with login () is given back after
+   * this login, by the CAS speaker (ux_restore_session_state) */
   if (!au_has_user_name ()
-      || intl_identifier_casecmp (client_credential->get_db_user (), au_get_current_user_name ()) != 0)
+      || intl_identifier_casecmp (client_credential->get_db_user (), csc_current ()->connect_user) != 0)
     {
       er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, ER_AU_INVALID_USER, 1, client_credential->get_db_user ());
       return ER_AU_INVALID_USER;
@@ -1819,10 +1821,6 @@ boot_resume_client (BOOT_CLIENT_CREDENTIAL * client_credential, const char *pass
       /* attaches the transaction to the session the connection claimed */
       error_code =
 	db_find_or_create_session (client_credential->get_db_user (), client_credential->get_program_name ());
-    }
-  if (error_code == NO_ERROR && schema_owner != NULL)
-    {
-      error_code = sc_set_current_schema (schema_owner);
     }
   if (error_code == NO_ERROR)
     {

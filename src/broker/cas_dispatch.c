@@ -726,10 +726,20 @@ cas_process_request (SOCKET sock_fd, T_NET_BUF * net_buf, T_REQ_INFO * req_info,
 
   as_info->fn_status = FN_STATUS_BUSY;
 
+  if (cas_shard_flag == OFF && func_code != CAS_FC_SET_DB_PARAMETER)
+    {
+      ux_end_resend_window ();
+    }
+
   net_buf->client_version = req_info->client_version;
   set_hang_check_time ();
   fn_ret = (*server_fn) (sock_fd, argc, argv, net_buf, req_info);
   set_hang_check_time ();
+
+  if (cas_shard_flag == OFF && ux_is_database_connected ())
+    {
+      ux_record_session_restore ();
+    }
 
   /* set back original utype for enum, date-time, JSON */
   if (DOES_CLIENT_MATCH_THE_PROTOCOL (req_info->client_version, PROTOCOL_V2))

@@ -90,9 +90,11 @@
 #include "thread_manager.hpp"
 #include "pl_compile_handler.hpp"
 #include "pl_executor.hpp"
+#include "sp_context_rules.hpp"
 #endif /* !CS_MODE */
 
 #include "xasl.h"
+#include "xasl_stream.hpp"
 #include "lob_locator.hpp"
 #include "crypt_opfunc.h"
 #include "method_error.hpp"
@@ -142,7 +144,7 @@ static int length_string_with_null_padding (int len);
 static void enter_server_no_thread_entry (void);
 static THREAD_ENTRY *enter_server (void);
 static void exit_server_no_thread_entry (void);
-static void exit_server (const THREAD_ENTRY & thread_ref);
+static void exit_server (const THREAD_ENTRY & thread_ref, bool aborted = false);
 static DB_VALUE *qmgr_server_db_values (THREAD_ENTRY * thread_p, int dbval_cnt, const DB_VALUE * dbvals, bool * error);
 static void qmgr_free_server_db_values (THREAD_ENTRY * thread_p, int dbval_cnt, DB_VALUE * server_db_values);
 #endif /* !CS_MODE */
@@ -175,12 +177,32 @@ enter_server_no_thread_entry (void)
 //
 // return : pointer to thread entry
 //
+#if defined (SERVER_MODE)
+/* how deep this thread's in-process requests nest under the one that took the transaction's execution token: a
+ * callback's requests run inside the request that raised it, and the outermost one holds the token, as a request
+ * off the wire does (net_server_request) */
+static thread_local int fold_exec_token_depth = 0;
+#endif
+
 static THREAD_ENTRY *
 enter_server ()
 {
   enter_server_no_thread_entry ();
 #if defined (SERVER_MODE)
   THREAD_ENTRY *thread_p = thread_get_thread_entry_info ();
+
+  if (fold_exec_token_depth > 0)
+    {
+      fold_exec_token_depth++;
+    }
+  else if (thread_p->exec_token == NULL)
+    {
+      logtb_exec_begin (thread_p);
+      if (thread_p->exec_token != NULL)
+	{
+	  fold_exec_token_depth = 1;
+	}
+    }
 
   /* a CS client asks this of its next request with NET_HEADER_FLAG_INVALIDATE_SNAPSHOT (see net_server_request) */
   if (tm_Tran_invalidate_snapshot)
@@ -216,16 +238,16 @@ exit_server_no_thread_entry (void)
 // thread_ref (in) : reference to thread entry used to enter server mode
 //
 static void
-exit_server (const THREAD_ENTRY & thread_ref)
+exit_server (const THREAD_ENTRY & thread_ref, bool aborted)
 {
 #if defined (SERVER_MODE)
   /* a CS client gets a failed request's error through return_error_to_client, which first rolls back a transaction
-   * the request left to be aborted */
+   * the request left to be aborted; not once more when the request ended it as an abort itself (aborted) */
   if (er_errid () != NO_ERROR)
     {
       int errid;
 
-      (void) abort_tran_on_error (const_cast < THREAD_ENTRY * >(&thread_ref), TRAN_UNACTIVE_UNKNOWN, &errid);
+      (void) abort_tran_on_error (const_cast < THREAD_ENTRY * >(&thread_ref), TRAN_UNACTIVE_UNKNOWN, &errid, aborted);
       if (errid == ER_DB_NO_MODIFICATIONS && thread_ref.conn_entry != NULL)
 	{
 	  /* as return_error_to_client: the reset table closes a normal client on a standby at its next boundary */
@@ -234,9 +256,17 @@ exit_server (const THREAD_ENTRY & thread_ref)
     }
 #else
   (void) thread_ref;		// not really used; just to force caller declare obtain thread entry
+  (void) aborted;
 #endif
 
   exit_server_no_thread_entry ();
+
+#if defined (SERVER_MODE)
+  if (fold_exec_token_depth > 0 && --fold_exec_token_depth == 0)
+    {
+      logtb_exec_end (const_cast < THREAD_ENTRY * >(&thread_ref));
+    }
+#endif
 }
 
 #if defined (SERVER_MODE)
@@ -3153,7 +3183,8 @@ tran_server_commit (bool retain_lock)
   tran_state = xtran_server_commit (thread_p, retain_lock);
 #endif /* SERVER_MODE */
 
-  exit_server (*thread_p);
+  exit_server (*thread_p, tran_state == TRAN_UNACTIVE_ABORTED
+	       || tran_state == TRAN_UNACTIVE_ABORTED_INFORMING_PARTICIPANTS);
 
   return tran_state;
 #endif /* !CS_MODE */
@@ -3617,7 +3648,7 @@ tran_server_2pc_prepare (void)
 
   state = xtran_server_2pc_prepare (thread_p);
 
-  exit_server (*thread_p);
+  exit_server (*thread_p, state == TRAN_UNACTIVE_ABORTED || state == TRAN_UNACTIVE_ABORTED_INFORMING_PARTICIPANTS);
 
   return (state);
 #endif /* !CS_MODE */
@@ -3771,7 +3802,8 @@ tran_server_2pc_prepare_global_tran (int gtrid)
 
   tran_state = xtran_server_2pc_prepare_global_tran (thread_p, gtrid);
 
-  exit_server (*thread_p);
+  exit_server (*thread_p, tran_state == TRAN_UNACTIVE_ABORTED
+	       || tran_state == TRAN_UNACTIVE_ABORTED_INFORMING_PARTICIPANTS);
 
   return tran_state;
 #endif /* !CS_MODE */
@@ -4829,6 +4861,11 @@ csession_find_or_create_session (SESSION_ID * session_id, int *row_count, char *
       if (error != NO_ERROR)
 	{
 	  free_and_init (request);
+	  if (area != NULL)
+	    {
+	      /* the reply may still carry data; it is not read on an error */
+	      free_and_init (area);
+	    }
 	  return error;
 	}
 
@@ -5813,6 +5850,12 @@ cleanup:
   if (data_request != NULL)
     {
       free_and_init (data_request);
+    }
+
+  /* measuring the size above attached a compressed buffer to each long string */
+  for (i = 0; i < count; i++)
+    {
+      pr_clear_compressed_string (&variables[i]);
     }
 
   return err;
@@ -7825,6 +7868,7 @@ qmgr_prepare_query (COMPILE_CONTEXT * context, xasl_stream * stream)
   char *request = NULL, *reply = NULL, *ptr = NULL, *reply_buffer = NULL;
   OR_ALIGNED_BUF (OR_INT_SIZE + OR_INT_SIZE + OR_XASL_ID_SIZE) a_reply;
   int get_xasl_header = stream->xasl_header != NULL;
+  int get_stmt_info = stream->stmt_info != NULL;
 
   INIT_XASL_NODE_HEADER (stream->xasl_header);
 
@@ -7841,6 +7885,7 @@ qmgr_prepare_query (COMPILE_CONTEXT * context, xasl_stream * stream)
 
   request_size += OR_INT_SIZE;	/* size */
   request_size += OR_INT_SIZE;	/* get_xasl_header */
+  request_size += OR_INT_SIZE;	/* get_stmt_info */
   request_size += OR_INT_SIZE;	/* whether to pin xasl cache entry */
   request_size += OR_INT_SIZE;	/* whether to recompile the pinned xasl cache entry */
   request_size += OR_INT_SIZE;	/* context->recompile_xasl */
@@ -7864,6 +7909,7 @@ qmgr_prepare_query (COMPILE_CONTEXT * context, xasl_stream * stream)
   ptr = or_pack_int (ptr, stream->buffer_size);
   /* Pack get_xasl_header. */
   ptr = or_pack_int (ptr, get_xasl_header);
+  ptr = or_pack_int (ptr, get_stmt_info);
   /* Pack context. */
   ptr = or_pack_int (ptr, (int) context->is_xasl_pinned_reference);
   ptr = or_pack_int (ptr, (int) context->recompile_xasl_pinned);
@@ -7891,6 +7937,10 @@ qmgr_prepare_query (COMPILE_CONTEXT * context, xasl_stream * stream)
 	      if (get_xasl_header)
 		{
 		  OR_UNPACK_XASL_NODE_HEADER (ptr, stream->xasl_header);
+		}
+	      if (get_stmt_info)
+		{
+		  ptr = xasl_stmt_info_unpack (ptr, *stream->stmt_info);
 		}
 	      if (ptr < reply_buffer + reply_buffer_size)
 		{
@@ -7934,6 +7984,7 @@ qmgr_prepare_query (COMPILE_CONTEXT * context, xasl_stream * stream)
    */
   server_stream.xasl_id = stream->xasl_id;
   server_stream.xasl_header = stream->xasl_header;
+  server_stream.stmt_info = stream->stmt_info;
   server_stream.buffer_size = stream->buffer_size;
   if (stream->buffer_size > 0)
     {
@@ -8305,6 +8356,7 @@ qmgr_execute_query (const XASL_ID * xasl_id, QUERY_ID * query_idp, int dbval_cnt
 #else /* CS_MODE */
   QFILE_LIST_ID *list_id = NULL;
   bool error;
+  bool save_query_request;
 
 #if defined (SERVER_MODE)
   char *query_info = NULL;
@@ -8324,6 +8376,8 @@ qmgr_execute_query (const XASL_ID * xasl_id, QUERY_ID * query_idp, int dbval_cnt
   if (!error)
     {
       /* call the server routine of query execute */
+      save_query_request = sp_Sa_query_request;
+      sp_Sa_query_request = true;
 #if defined (SERVER_MODE)
       list_id =
 	sqmgr_execute_query_inprocess (thread_p, xasl_id, query_idp, dbval_cnt, server_db_values, &flag, clt_cache_time,
@@ -8334,6 +8388,7 @@ qmgr_execute_query (const XASL_ID * xasl_id, QUERY_ID * query_idp, int dbval_cnt
 	xqmgr_execute_query (thread_p, xasl_id, query_idp, dbval_cnt, server_db_values, &flag, clt_cache_time,
 			     srv_cache_time, query_timeout, NULL);
 #endif
+      sp_Sa_query_request = save_query_request;
     }
   qmgr_free_server_db_values (thread_p, dbval_cnt, server_db_values);
 
@@ -8462,14 +8517,17 @@ qmgr_prepare_and_execute_query (char *xasl_stream, int xasl_stream_size, QUERY_I
   bool error;
 
   THREAD_ENTRY *thread_p = enter_server ();
+  bool save_query_request = sp_Sa_query_request;
 
   /* CBRD-27583: an object as its OID, as qmgr_execute_query sends it */
   DB_VALUE *server_db_values = qmgr_server_db_values (thread_p, dbval_cnt, dbval_ptr, &error);
   if (!error)
     {
+      sp_Sa_query_request = true;
       regu_result =
 	xqmgr_prepare_and_execute_query (thread_p, xasl_stream, xasl_stream_size, query_idp, dbval_cnt,
 					 server_db_values, &flag, query_timeout);
+      sp_Sa_query_request = save_query_request;
 #if defined (SERVER_MODE)
       qmgr_attach_first_page_copy (thread_p, regu_result);
 #endif
@@ -8757,6 +8815,69 @@ qmgr_drop_query_plans_by_sha1 (const char *sha1)
   exit_server (*thread_p);
 
   return status;
+#endif /* !CS_MODE */
+}
+
+/*
+ * qmgr_get_xasl_stmt_info - Send a NET_SERVER_QM_QUERY_GET_STMT_INFO request to the server
+ *
+ * return: NO_ERROR or error code
+ *
+ *   xasl_id(in): the XASL
+ *   stmt_info(out): its stmt_flags and the classes it writes
+ *   found(out): whether the XASL cache still has the XASL
+ *
+ * NOTE: This function is a counter part to sqmgr_get_xasl_stmt_info().
+ */
+int
+qmgr_get_xasl_stmt_info (const XASL_ID * xasl_id, XASL_STMT_INFO * stmt_info, bool * found)
+{
+#if defined(CS_MODE)
+  int error = NO_ERROR, req_error, reply_buffer_size = 0, found_int = 0;
+  OR_ALIGNED_BUF (OR_XASL_ID_SIZE) a_request;
+  OR_ALIGNED_BUF (OR_INT_SIZE + OR_INT_SIZE + OR_INT_SIZE) a_reply;
+  char *request, *reply, *ptr, *reply_buffer = NULL;
+
+  *found = false;
+  request = OR_ALIGNED_BUF_START (a_request);
+  reply = OR_ALIGNED_BUF_START (a_reply);
+
+  ptr = request;
+  OR_PACK_XASL_ID (ptr, xasl_id);
+
+  req_error =
+    net_client_request2 (NET_SERVER_QM_QUERY_GET_STMT_INFO, request, OR_ALIGNED_BUF_SIZE (a_request), reply,
+			 OR_ALIGNED_BUF_SIZE (a_reply), NULL, 0, &reply_buffer, &reply_buffer_size);
+  if (req_error)
+    {
+      return req_error;
+    }
+
+  ptr = or_unpack_int (reply, &reply_buffer_size);
+  ptr = or_unpack_int (ptr, &error);
+  ptr = or_unpack_int (ptr, &found_int);
+  if (error == NO_ERROR && found_int && reply_buffer != NULL)
+    {
+      (void) xasl_stmt_info_unpack (reply_buffer, *stmt_info);
+      *found = true;
+    }
+
+  if (reply_buffer != NULL)
+    {
+      free_and_init (reply_buffer);
+    }
+
+  return error;
+#else /* CS_MODE */
+  int error;
+
+  THREAD_ENTRY *thread_p = enter_server ();
+
+  error = xqmgr_get_xasl_stmt_info (thread_p, xasl_id, stmt_info, found);
+
+  exit_server (*thread_p);
+
+  return error;
 #endif /* !CS_MODE */
 }
 
@@ -11312,15 +11433,16 @@ log_get_mvcc_snapshot (void)
  * return : NO_ERROR if all OK, error status otherwise
  * class_oid(in) : class whose instances must be upgraded
  * attribute_id(in) : id attribute which must be upgraded
+ * check_only(in) : only check that every instance fits the latest representation
  *
  * Note: Used on ALTER CHANGE (with type change syntax) context
  */
 int
-locator_upgrade_instances_domain (OID * class_oid, int attribute_id)
+locator_upgrade_instances_domain (OID * class_oid, int attribute_id, bool check_only)
 {
 #if defined(CS_MODE)
   int success = ER_FAILED, req_error;
-  OR_ALIGNED_BUF (OR_OID_SIZE + OR_INT_SIZE) a_request;
+  OR_ALIGNED_BUF (OR_OID_SIZE + OR_INT_SIZE * 2) a_request;
   char *request, *reply, *ptr;
   OR_ALIGNED_BUF (OR_INT_SIZE) a_reply;
 
@@ -11335,6 +11457,7 @@ locator_upgrade_instances_domain (OID * class_oid, int attribute_id)
   ptr = request;
   ptr = or_pack_oid (ptr, class_oid);
   ptr = or_pack_int (ptr, attribute_id);
+  ptr = or_pack_int (ptr, check_only ? 1 : 0);
 
   req_error =
     net_client_request (NET_SERVER_LC_UPGRADE_INSTANCES_DOMAIN, request,
@@ -11351,7 +11474,7 @@ locator_upgrade_instances_domain (OID * class_oid, int attribute_id)
   THREAD_ENTRY *thread_p = enter_server ();
   RETURN_IF_MODIFICATION_REFUSED (thread_p, ER_DB_NO_MODIFICATIONS);
 
-  error = xlocator_upgrade_instances_domain (thread_p, class_oid, attribute_id);
+  error = xlocator_upgrade_instances_domain (thread_p, class_oid, attribute_id, check_only);
 
   exit_server (*thread_p);
   return error;
@@ -12245,7 +12368,9 @@ error:
   packing_packer packer;
   cubmem::extensible_block eb;
   THREAD_ENTRY *thread_p = enter_server ();
+  bool save_query_request = sp_Sa_query_request;
 
+  sp_Sa_query_request = false;
   {
     DB_VALUE ret_value;
 
@@ -12288,6 +12413,7 @@ error:
 
     db_value_clear (&ret_value);
   }
+  sp_Sa_query_request = save_query_request;
 
   exit_server (*thread_p);
 
@@ -12303,6 +12429,14 @@ error:
       int error_code;
       std::string error_msg;
       unpacker.unpack_all (error_code, error_msg);
+#if defined (SERVER_MODE)
+      /* spl_call () packs the error after the abort is decided: a transaction exit_server () rolled back is
+       * reported as that, not as the routine's error, so the caller ends its transaction too */
+      if (er_errid () == ER_LK_UNILATERALLY_ABORTED)
+	{
+	  return ER_LK_UNILATERALLY_ABORTED;
+	}
+#endif
       cubmethod::handle_method_error (error_code, error_msg);
     }
 

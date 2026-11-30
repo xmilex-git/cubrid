@@ -40,7 +40,7 @@
 // forward definitions
 struct qfile_list_id;
 
-extern TRAN_STATE abort_tran_on_error (THREAD_ENTRY * thread_p, TRAN_STATE tran_state, int *errid);
+extern TRAN_STATE abort_tran_on_error (THREAD_ENTRY * thread_p, TRAN_STATE tran_state, int *errid, bool aborted);
 extern TRAN_STATE return_error_to_client (THREAD_ENTRY * thread_p, unsigned int rid);
 extern int server_ping_with_handshake (THREAD_ENTRY * thread_p, unsigned int rid, char *request, int reqlen);
 extern void server_ping (THREAD_ENTRY * thread_p, unsigned int rid, char *request, int reqlen);
@@ -149,6 +149,7 @@ extern void sqmgr_drop_all_query_plans (THREAD_ENTRY * thread_p, unsigned int ri
 extern void sqmgr_bind_variant (THREAD_ENTRY * thread_p, unsigned int rid, char *request, int reqlen);
 extern void sqmgr_drop_query_plans_by_sha1 (THREAD_ENTRY * thread_p, unsigned int rid, char *request, int reqlen);
 extern void sqmgr_drop_query_clones (THREAD_ENTRY * thread_p, unsigned int rid, char *request, int reqlen);
+extern void sqmgr_get_xasl_stmt_info (THREAD_ENTRY * thread_p, unsigned int rid, char *request, int reqlen);
 extern void sqmgr_dump_query_plans (THREAD_ENTRY * thread_p, unsigned int rid, char *request, int reqlen);
 extern void sqmgr_dump_query_cache (THREAD_ENTRY * thread_p, unsigned int rid, char *request, int reqlen);
 extern void sqp_get_sys_timestamp (THREAD_ENTRY * thread_p, unsigned int rid, char *request, int reqlen);

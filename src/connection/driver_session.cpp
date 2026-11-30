@@ -371,6 +371,35 @@ namespace cubconn
       db_set_session_id (DB_EMPTY_SESSION);
     }
 
+    /* cas.c's cas_check_session_renewed: whether the client got the session it asked for; the SQL log and a
+     * notification say why when it did not */
+    static bool
+    session_was_reused (const char *asked_session)
+    {
+      SESSION_ID asked;
+
+      std::memcpy (&asked, asked_session + SERVER_SESSION_KEY_SIZE, sizeof (asked));
+      asked = ntohl (asked);
+      if (asked == DB_EMPTY_SESSION)
+	{
+	  return false;
+	}
+
+      const bool same_key = std::memcmp (asked_session, db_get_server_session_key (), SERVER_SESSION_KEY_SIZE) == 0;
+      if (same_key && asked == db_get_session_id ())
+	{
+	  return true;
+	}
+
+      /* the key changes when the server restarts; the driver may also have connected to another server (HA) */
+      const char *const reason = same_key ? "expired or rejected" : "server restarted or changed";
+
+      cas_log_write_and_end (0, false, "session renewed: %u -> %u (%s)", asked, db_get_session_id (), reason);
+      er_set (ER_NOTIFICATION_SEVERITY, ARG_FILE_LINE, ER_SES_SESSION_RENEWED, 3, asked, db_get_session_id (), reason);
+      er_clear ();
+      return false;
+    }
+
     /* cas_make_session_for_driver translation.  Only an AUTO session is given its secret: it is what lets
      * the client take the session up again after a yield; any other connection is its session. */
     static void
@@ -509,6 +538,7 @@ namespace cubconn
       bool adopted = false;
       bool resumed = false;
       bool yielded = false;
+      bool login_refused = false;
       int wake_fd = -1;
       CSS_CONN_ENTRY *conn = NULL;
       client_session_context *ctx = NULL;
@@ -827,6 +857,23 @@ namespace cubconn
       ux_get_default_setting ();
       (void) tr_set_execution_state (CAS_SHM_CFG (trigger_action_flag) != 0);
 
+      if (!resumed)
+	{
+	  char *const user_name = db_get_user_name ();
+
+	  snprintf (ctx->connect_user, sizeof (ctx->connect_user), "%s", user_name != NULL ? user_name : "");
+	  db_string_free (user_name);
+	}
+      /* cas_db_connect: the client gets back what it changed in the session it reconnected to; a login () user
+       * that cannot be given back refuses the connection, and the session stays kept for the client */
+      if (ux_restore_session_state (session_was_reused (info.session_id)) < 0)
+	{
+	  send_error_reply (params.client_fd, CAS_INFO_STATUS_INACTIVE, DBMS_ERROR_INDICATOR, err_info.err_number,
+			    err_info.err_string);
+	  login_refused = resumed;
+	  goto retire;
+	}
+
       /* the broker's query replace rules: the segment is the broker's, the lookup state the session's */
       (void) qr_init_key (CAS_SHM_CFG (query_replace_shm_key));
       qr_load_dbuser_has_rules (as_info->database_name, info.db_user);
@@ -884,9 +931,9 @@ retire:
 	    {
 	      (void) ux_end_tran (CCI_TRAN_ROLLBACK, false, true);
 	    }
-	  db_set_keep_session (yielded);
+	  db_set_keep_session (yielded || login_refused);
 	  (void) ux_end_session ();
-	  if (!yielded)
+	  if (!yielded && !login_refused)
 	    {
 	      /* the server session, and with it any stream session it held, is gone */
 	      ux_stream_reset ();

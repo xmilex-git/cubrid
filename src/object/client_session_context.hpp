@@ -78,6 +78,10 @@ class client_session_context
      * (server_session_key must not be shared between sessions) */
     BOOT_SERVER_CREDENTIAL boot_server_credential;
 
+    /* the user the session's connection logged in as; login () switches the current user and leaves this. A
+     * kept session is taken up again by this user (boot_resume_client) */
+    char connect_user[DB_MAX_USER_LENGTH + 1] = "";
+
     /* object_accessor.c: method invocation nesting and the last method error */
     int obj_method_call_level = 0;
     char *obj_method_error_msg = nullptr;
