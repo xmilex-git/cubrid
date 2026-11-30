@@ -160,6 +160,7 @@ struct session_state
   int stream_session_tran_index;	/* the transaction it was opened in */
   TRANID stream_session_trid;	/* and that transaction's id, which the next one of the same index does not have */
   THREAD_ENTRY *stream_user;	/* the worker running a request of the owner on the slot, or NULL */
+  bool stream_abort_pending;	/* deferred same-thread teardown until stream_user leaves the slot */
   pthread_cond_t stream_cond;	/* signalled when that request lets the slot go */
   stream_handle_table *stream_handles_p;	/* made at the first download, kept while the entry lives */
   PL_SESSION *pl_session_p;
@@ -376,6 +377,7 @@ session_state_init (void *st)
   session_p->stream_session_tran_index = NULL_TRAN_INDEX;
   session_p->stream_session_trid = NULL_TRANID;
   session_p->stream_user = NULL;
+  session_p->stream_abort_pending = false;
   /* the entry's table, if an earlier session made one, was closed when that session ended */
   if (session_p->stream_handles_p != NULL)
     {
@@ -3588,14 +3590,25 @@ session_take_stream_session (SESSION_STATE * state_p, int client_id, int tran_in
     }
   if (session_stream_slot_matches (state_p, client_id, tran_index))
     {
-      taken = state_p->stream_session_p;
-      state_p->stream_session_p = NULL;
-      state_p->stream_session_kind = -1;
-      state_p->stream_session_tran_index = NULL_TRAN_INDEX;
-      state_p->stream_session_trid = NULL_TRANID;
-      if (state_p->stream_user == NULL)
+      if (state_p->stream_user == taker)
 	{
-	  state_p->stream_session_client_id = 0;
+	  /* The outer request on this thread still holds the stream_session pointer (for example, a
+	   * unilateral abort running inside receive_chunk () or finish ()). Defer abort and delete
+	   * until that outer request leaves the slot in session_unuse_stream_session (). */
+	  state_p->stream_abort_pending = true;
+	}
+      else
+	{
+	  taken = state_p->stream_session_p;
+	  state_p->stream_session_p = NULL;
+	  state_p->stream_session_kind = -1;
+	  state_p->stream_session_tran_index = NULL_TRAN_INDEX;
+	  state_p->stream_session_trid = NULL_TRANID;
+	  state_p->stream_abort_pending = false;
+	  if (state_p->stream_user == NULL)
+	    {
+	      state_p->stream_session_client_id = 0;
+	    }
 	}
     }
   pthread_mutex_unlock (&state_p->stream_mutex);
@@ -3661,6 +3674,7 @@ session_reserve_stream_slot (THREAD_ENTRY * thread_p, struct session_state **hel
       state_p->stream_session_trid = logtb_find_current_tranid (thread_p);
       /* the open is a request on the session too: it lets the slot go before its reply */
       state_p->stream_user = thread_p;
+      state_p->stream_abort_pending = false;
       *held = state_p;
     }
   pthread_mutex_unlock (&state_p->stream_mutex);
@@ -3684,7 +3698,7 @@ session_set_stream_session (THREAD_ENTRY * thread_p, struct session_state *held,
   pthread_mutex_lock (&held->stream_mutex);
   /* no other worker takes a slot while it is held (session_take_stream_session) */
   assert (held->stream_user == thread_p && held->stream_session_p == NULL);
-  if (held->stream_session_tran_index == LOG_FIND_THREAD_TRAN_INDEX (thread_p)
+  if (!held->stream_abort_pending && held->stream_session_tran_index == LOG_FIND_THREAD_TRAN_INDEX (thread_p)
       && held->stream_session_trid == logtb_find_current_tranid (thread_p))
     {
       held->stream_session_p = stream_session_p;
@@ -3722,6 +3736,7 @@ session_clear_stream_session (THREAD_ENTRY * thread_p, struct session_state *hel
       held->stream_session_kind = -1;
       held->stream_session_tran_index = NULL_TRAN_INDEX;
       held->stream_session_trid = NULL_TRANID;
+      held->stream_abort_pending = false;
     }
   pthread_mutex_unlock (&held->stream_mutex);
 }
@@ -3792,6 +3807,8 @@ session_use_stream_session (THREAD_ENTRY * thread_p, REFPTR (stream_session, str
 void
 session_unuse_stream_session (THREAD_ENTRY * thread_p, struct session_state *held)
 {
+  stream_session *pending = NULL;
+
   if (held == NULL)
     {
       return;
@@ -3800,6 +3817,15 @@ session_unuse_stream_session (THREAD_ENTRY * thread_p, struct session_state *hel
   pthread_mutex_lock (&held->stream_mutex);
   if (held->stream_user == thread_p)
     {
+      if (held->stream_abort_pending)
+	{
+	  pending = held->stream_session_p;
+	  held->stream_session_p = NULL;
+	  held->stream_session_kind = -1;
+	  held->stream_session_tran_index = NULL_TRAN_INDEX;
+	  held->stream_session_trid = NULL_TRANID;
+	  held->stream_abort_pending = false;
+	}
       held->stream_user = NULL;
       if (held->stream_session_p == NULL)
 	{
@@ -3810,6 +3836,17 @@ session_unuse_stream_session (THREAD_ENTRY * thread_p, struct session_state *hel
       pthread_cond_broadcast (&held->stream_cond);
     }
   pthread_mutex_unlock (&held->stream_mutex);
+
+  if (pending != NULL)
+    {
+      bool continue_checking = true;
+
+      (void) logtb_is_interrupted (thread_p, true, &continue_checking);
+      er_stack_push ();
+      pending->abort (thread_p);
+      er_stack_pop ();
+      delete pending;
+    }
 }
 
 /* another connection's stream is not seen; a request running on the slot counts as an open stream */

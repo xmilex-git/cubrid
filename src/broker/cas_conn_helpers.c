@@ -48,6 +48,8 @@
 #include "broker_process_size.h"
 #include "ddl_log.h"		/* logddl_set_start_time */
 #include "cas_db_inc.h"		/* db_set/get_connect_status */
+#include "cas_handle.h"		/* hm_has_result_tied_to_tran */
+#include "network_interface_cl.h"	/* stream_from_is_open, stream_from_holds_download */
 #if defined (SERVER_MODE)
 #include "adoption.hpp"
 #endif
@@ -55,10 +57,11 @@
 int
 restart_is_needed (void)
 {
-  if (as_info->num_holdable_results > 0 || as_info->cas_change_mode == CAS_CHANGE_MODE_KEEP)
+  if (as_info->num_holdable_results > 0 || as_info->cas_change_mode == CAS_CHANGE_MODE_KEEP
+      || stream_from_is_open () || stream_from_holds_download () || hm_has_result_tied_to_tran ())
     {
-      /* we do not want to restart the CAS when there are open holdable results or cas_change_mode is
-       * CAS_CHANGE_MODE_KEEP */
+      /* we do not want to restart the CAS when there are open holdable results, cas_change_mode is
+       * CAS_CHANGE_MODE_KEEP, or a stream or non-holdable result still ties the transaction */
       return 0;
     }
 #if defined(WINDOWS)

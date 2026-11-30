@@ -266,6 +266,16 @@ extern void sstream_abort (THREAD_ENTRY * thread_p, unsigned int rid, char *requ
 extern void sstream_read_open (THREAD_ENTRY * thread_p, unsigned int rid, char *request, int reqlen);
 extern void sstream_read (THREAD_ENTRY * thread_p, unsigned int rid, char *request, int reqlen);
 extern void sstream_release (THREAD_ENTRY * thread_p, unsigned int rid, char *request, int reqlen);
+extern int xstream_from_init (THREAD_ENTRY * thread_p, int stream_kind, int flags, const char *config, int config_len,
+			      const char *data, int data_len, INT64 * count, bool * ends_unit_of_work);
+extern int xstream_send_data (THREAD_ENTRY * thread_p, const char *data, int data_len);
+extern int xstream_end (THREAD_ENTRY * thread_p, const char *data, int data_len, INT64 * count);
+extern int xstream_abort (THREAD_ENTRY * thread_p);
+extern int xstream_read_open (THREAD_ENTRY * thread_p, int stream_kind, const char *config, int config_len,
+			      int first_max, int flags, char *buf, int *nread, int *reply_flags, INT64 * handle);
+extern int xstream_read (THREAD_ENTRY * thread_p, INT64 handle, int max, int flags, char *buf, int *nread,
+			 int *reply_flags);
+extern int xstream_release (THREAD_ENTRY * thread_p, INT64 handle);
 
 extern void slob_create_dir (THREAD_ENTRY * thread_p, unsigned int rid, char *request, int reqlen);
 extern void slob_remove_dir (THREAD_ENTRY * thread_p, unsigned int rid, char *request, int reqlen);

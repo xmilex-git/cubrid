@@ -205,7 +205,6 @@ namespace
 
 #endif /* !CS_MODE */
 
-#if !defined (SERVER_MODE)
   /* a negative version stands for a privilege the user lacks */
   int
   echo_authorize (const char *config, int config_len)
@@ -216,8 +215,6 @@ namespace
       }
     return NO_ERROR;
   }
-
-#endif /* !SERVER_MODE */
 }
 
 /* the server half needs the registry (stream_session.cpp), the client half stream_client.c */
@@ -234,7 +231,6 @@ stream_debug_echo_register_server (void)
 
 #endif /* !CS_MODE */
 
-#if !defined (SERVER_MODE)
 int
 stream_debug_echo_register_client (void)
 {
@@ -243,7 +239,6 @@ stream_debug_echo_register_client (void)
 
   return error_code != NO_ERROR ? error_code : stream_kind_client_register (STREAM_KIND_DEBUG_ECHO_DOWNLOAD, desc);
 }
-#endif /* !SERVER_MODE */
 
 /* each half registers at load time in the binary it belongs to */
 namespace
@@ -261,7 +256,7 @@ namespace
   } echo_registrar_instance;
 #endif /* SERVER_MODE */
 
-#if defined (CS_MODE)
+#if defined (CS_MODE) || defined (SERVER_MODE)
   struct echo_client_registrar
   {
     echo_client_registrar ()
@@ -272,7 +267,7 @@ namespace
 	}
     }
   } echo_client_registrar_instance;
-#endif /* CS_MODE */
+#endif /* CS_MODE || SERVER_MODE */
 }
 
 #endif /* !NDEBUG */

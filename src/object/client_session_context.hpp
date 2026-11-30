@@ -119,6 +119,13 @@ class client_session_context
     TP_DOMAIN *tp_domains[DB_TYPE_LAST + 1] = {};
     TP_DOMAIN *tp_midxkey_domains[TP_NUM_MIDXKEY_DOMAIN_LIST] = {};
 
+    /* network_interface_cl.c: client-half byte-stream state of this session */
+    bool stream_is_open = false;
+    const char *stream_savepoint = nullptr;
+    INT64 *stream_downloads = nullptr;
+    int stream_download_count = 0;
+    int stream_download_capacity = 0;
+
     /* set when the session ended from inside this very context (its last
      * reference was dropped by the bracket's own thread): the bracket exit
      * tears it down and deletes it */

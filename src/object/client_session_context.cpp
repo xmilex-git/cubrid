@@ -27,6 +27,7 @@
 #include "authenticate.h"	// au_final
 #include "db_query.h"		// db_final_client_query_result
 #include "method_callback.hpp"	// cubmethod::callback_handler
+#include "network_interface_cl.h"	// stream_from_final
 
 #include <cassert>
 #include <cstddef>
@@ -198,6 +199,7 @@ csc_teardown (client_session_context *ctx)
   free_and_init (ctx->plan_dump_filename);
   free_and_init (ctx->obj_method_error_msg);
   free_and_init (ctx->db.execution_plan);
+  stream_from_final ();
 
   if (ctx->ws.mop_table != NULL)
     {

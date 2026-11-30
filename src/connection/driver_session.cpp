@@ -479,7 +479,8 @@ namespace cubconn
 	   * as a tran interrupt via the control channel (#117 D4) */
 	  if (wake_fd >= 0 && as_info->con_status == CON_STATUS_OUT_TRAN && as_info->num_holdable_results == 0
 	      && as_info->cas_change_mode == CAS_CHANGE_MODE_AUTO && !is_xa_prepared ()
-	      && !csc_has_method_callback_state ())
+	      && !csc_has_method_callback_state () && !stream_from_is_open () && !stream_from_holds_download ()
+	      && !hm_has_result_tied_to_tran ())
 	    {
 	      /* nothing of this connection outlives a detach here: the session may be yielded while it waits */
 	      registry_auto_ready ();
@@ -916,8 +917,14 @@ retire:
 	  cas_slow_log_close ();
 	}
       cas_server_session_slot_end ();
-      /* teardown order: unregister the tran,
-       * scrub the conn entry, close the bracket, then retire the thread */
+      /* teardown order: drop any stream session or download handle still tied to this connection
+       * before unregistering its tran, scrub the conn entry, close the bracket, then retire the thread */
+      if (conn != NULL && conn->session_p != NULL)
+	{
+	  db_on_server++;
+	  session_destroy_attached_sessions (entry_p, conn->session_p, conn->client_id);
+	  db_on_server--;
+	}
       if (registered)
 	{
 	  (void) boot_unregister_client (tm_Tran_index);

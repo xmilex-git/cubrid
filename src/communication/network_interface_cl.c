@@ -51,11 +51,13 @@
 #include "vacuum.h"
 #include "serial.h"
 #if defined (SERVER_MODE)
+#include "client_session_context.hpp"
 #include "network_interface_sr.h"
 #include "connection_sr.h"
 #include "log_impl.h"
 #include "schema_manager.h"
 #include "list_file.h"
+#include "session.h"
 #endif /* SERVER_MODE */
 #endif /* defined (SA_MODE) */
 #include "oid.h"
@@ -3129,18 +3131,26 @@ tran_server_commit (bool retain_lock)
       RETURN_IF_MODIFICATION_REFUSED (thread_p, TRAN_UNACTIVE_UNKNOWN);
     }
 
-  /* the row count rides the commit request on the wire path (see stran_server_commit) */
-  (void) xsession_set_row_count (thread_p, db_get_row_count_cache ());
-#endif /* SERVER_MODE */
+  /* an open stream is one statement still running, and nothing commits inside it (stran_server_commit_internal) */
+  if (session_has_stream_session (thread_p))
+    {
+      er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, ER_STREAM_INVALID_USE, 1, "commit inside an open stream session");
+      tran_state = TRAN_ACTIVE;
+    }
+  else
+    {
+      /* the row count rides the commit request on the wire path (see stran_server_commit) */
+      (void) xsession_set_row_count (thread_p, db_get_row_count_cache ());
+      tran_state = xtran_server_commit (thread_p, retain_lock);
+    }
 
-  tran_state = xtran_server_commit (thread_p, retain_lock);
-
-#if defined (SERVER_MODE)
   /* the reply of a CS commit carries this; its client is reset, and a session is that client */
   if (xtran_should_connection_reset (thread_p, has_updated))
     {
       db_Connect_status = DB_CONNECTION_STATUS_RESET;
     }
+#else /* !SERVER_MODE */
+  tran_state = xtran_server_commit (thread_p, retain_lock);
 #endif /* SERVER_MODE */
 
   exit_server (*thread_p);
@@ -3199,6 +3209,9 @@ tran_server_abort (void)
 
 #if defined (SERVER_MODE)
   const bool has_updated = logtb_has_updated (thread_p);
+
+  /* the transaction ends here, and with it any stream session opened in it (stran_server_abort_internal) */
+  session_end_stream_session (thread_p);
 #endif /* SERVER_MODE */
 
   tran_state = xtran_server_abort (thread_p);
@@ -3970,7 +3983,20 @@ tran_server_partial_abort (const char *savept_name, LOG_LSA * savept_lsa)
 
   THREAD_ENTRY *thread_p = enter_server ();
 
-  tran_state = xtran_server_partial_abort (thread_p, savept_name, savept_lsa);
+#if defined (SERVER_MODE)
+  /* for the reasons stran_server_partial_abort () gives: the savepoint may predate the stream */
+  if (session_has_stream_session (thread_p))
+    {
+      er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, ER_STREAM_INVALID_USE, 1,
+	      "rollback to a savepoint inside an open stream session");
+      tran_state = TRAN_ACTIVE;
+      LSA_SET_NULL (savept_lsa);
+    }
+  else
+#endif /* SERVER_MODE */
+    {
+      tran_state = xtran_server_partial_abort (thread_p, savept_name, savept_lsa);
+    }
 
   exit_server (*thread_p);
 
@@ -8283,6 +8309,12 @@ qmgr_execute_query (const XASL_ID * xasl_id, QUERY_ID * query_idp, int dbval_cnt
 #if defined (SERVER_MODE)
   char *query_info = NULL;
   int query_info_length = 0;
+
+  /* nothing commits inside a stream (tran_commit), the server's own auto-commit included */
+  if (stream_from_is_open ())
+    {
+      flag &= ~(TRAN_AUTO_COMMIT | EXECUTE_QUERY_WITH_COMMIT);
+    }
 #endif
 
   THREAD_ENTRY *thread_p = enter_server ();
@@ -12937,6 +12969,7 @@ file_dump_file_list (FILE * outfp, bool invalid_only)
 #endif /* !CS_MODE */
 }
 
+#if defined(CS_MODE) || defined(SERVER_MODE)
 #if defined(CS_MODE)
 /* Whether this client holds an open stream session. The caller of a statement
  * that opened one needs to know that bytes are still to come, without knowing
@@ -12951,6 +12984,15 @@ static CUB_THREAD_LOCAL const char *stream_Savepoint = NULL;
 static CUB_THREAD_LOCAL INT64 *stream_Downloads = NULL;
 static CUB_THREAD_LOCAL int stream_Download_count = 0;
 static CUB_THREAD_LOCAL int stream_Download_capacity = 0;
+#else /* SERVER_MODE */
+/* In a folded session, client-half stream state lives in client_session_context so concurrent
+ * sessions stay isolated and a yielded/expired session retires its own download list. */
+#define stream_Is_open (csc_current ()->stream_is_open)
+#define stream_Savepoint (csc_current ()->stream_savepoint)
+#define stream_Downloads (csc_current ()->stream_downloads)
+#define stream_Download_count (csc_current ()->stream_download_count)
+#define stream_Download_capacity (csc_current ()->stream_download_capacity)
+#endif /* SERVER_MODE */
 
 static int
 stream_download_add (INT64 handle)
@@ -13017,7 +13059,7 @@ stream_download_remove (INT64 handle)
       stream_Downloads[i] = stream_Downloads[--stream_Download_count];
     }
 }
-#endif /* CS_MODE */
+#endif /* CS_MODE || SERVER_MODE */
 
 /*
  * stream_from_is_open () - Is a stream session open for this client?
@@ -13026,11 +13068,17 @@ stream_download_remove (INT64 handle)
 bool
 stream_from_is_open (void)
 {
-#if defined(CS_MODE)
+#if defined(CS_MODE) || defined(SERVER_MODE)
+#if defined(SERVER_MODE)
+  if (!csc_bracket_is_active ())
+    {
+      return false;
+    }
+#endif /* SERVER_MODE */
   return stream_Is_open;
-#else /* CS_MODE */
+#else /* SA_MODE */
   return false;
-#endif /* !CS_MODE */
+#endif /* SA_MODE */
 }
 
 /*
@@ -13046,26 +13094,39 @@ stream_from_is_open (void)
 void
 stream_from_reset (void)
 {
-#if defined(CS_MODE)
+#if defined(CS_MODE) || defined(SERVER_MODE)
+#if defined(SERVER_MODE)
+  if (!csc_bracket_is_active ())
+    {
+      return;
+    }
+#endif /* SERVER_MODE */
   stream_Is_open = false;
   stream_Savepoint = NULL;
   stream_Download_count = 0;
-#endif /* CS_MODE */
+#endif /* CS_MODE || SERVER_MODE */
 }
 
 /*
- * stream_from_final () - Free this thread's download list, as a MULTI_CONN_TO_A_SERVER sub-client finishes
+ * stream_from_final () - Free this thread's download list, as a MULTI_CONN_TO_A_SERVER sub-client
+ *                        or a folded client_session_context finishes
  */
 void
 stream_from_final (void)
 {
-#if defined(CS_MODE)
+#if defined(CS_MODE) || defined(SERVER_MODE)
+#if defined(SERVER_MODE)
+  if (!csc_bracket_is_active ())
+    {
+      return;
+    }
+#endif /* SERVER_MODE */
   free_and_init (stream_Downloads);
   stream_Download_count = 0;
   stream_Download_capacity = 0;
   stream_Is_open = false;
   stream_Savepoint = NULL;
-#endif /* CS_MODE */
+#endif /* CS_MODE || SERVER_MODE */
 }
 
 /*
@@ -13074,11 +13135,17 @@ stream_from_final (void)
 bool
 stream_from_holds_download (void)
 {
-#if defined(CS_MODE)
+#if defined(CS_MODE) || defined(SERVER_MODE)
+#if defined(SERVER_MODE)
+  if (!csc_bracket_is_active ())
+    {
+      return false;
+    }
+#endif /* SERVER_MODE */
   return stream_Download_count > 0;
-#else /* CS_MODE */
+#else /* SA_MODE */
   return false;
-#endif /* !CS_MODE */
+#endif /* SA_MODE */
 }
 
 /*
@@ -13087,11 +13154,17 @@ stream_from_holds_download (void)
 bool
 stream_from_holds_handle (INT64 handle)
 {
-#if defined(CS_MODE)
+#if defined(CS_MODE) || defined(SERVER_MODE)
+#if defined(SERVER_MODE)
+  if (!csc_bracket_is_active ())
+    {
+      return false;
+    }
+#endif /* SERVER_MODE */
   return stream_download_find (handle) >= 0;
-#else /* CS_MODE */
+#else /* SA_MODE */
   return false;
-#endif /* !CS_MODE */
+#endif /* SA_MODE */
 }
 
 #if defined(CS_MODE)
@@ -13123,7 +13196,33 @@ stream_request_error (int req_error, int reply_code)
 
   return error_code;
 }
-#endif /* CS_MODE */
+#elif defined(SERVER_MODE)
+/*
+ * stream_fold_error () - Align the folded client half with an error returned from the server half
+ *   return: rc, or ER_LK_UNILATERALLY_ABORTED when exit_server () unilaterally rolled the transaction back
+ *
+ * exit_server () already ran abort_tran_on_error () on the server side, ending every upload and download of the
+ * transaction on ER_LK_UNILATERALLY_ABORTED or ER_DB_NO_MODIFICATIONS. Bring the client half in line too while
+ * preserving the error that caused it.
+ */
+static int
+stream_fold_error (int rc)
+{
+  if (rc != NO_ERROR && er_errid () == ER_LK_UNILATERALLY_ABORTED)
+    {
+      rc = ER_LK_UNILATERALLY_ABORTED;
+    }
+
+  if (rc == ER_LK_UNILATERALLY_ABORTED || rc == ER_DB_NO_MODIFICATIONS)
+    {
+      er_stack_push ();
+      (void) tran_abort_only_client (false);
+      er_stack_pop ();
+    }
+
+  return rc;
+}
+#endif /* CS_MODE / SERVER_MODE */
 
 /*
  * stream_from_init () - Open a client->server byte-stream session on the server
@@ -13205,12 +13304,48 @@ stream_from_init (int stream_kind, const char *config, int config_len, int flags
   free_and_init (request);
 
   return rc;
-#else /* CS_MODE */
+#elif defined(SERVER_MODE)
+  int rc = NO_ERROR;
+  bool ends = false;
+  INT64 final_count = 0;
+
+  THREAD_ENTRY *thread_p = enter_server ();
+
+  if (modification_is_refused (thread_p))
+    {
+      rc = ER_DB_NO_MODIFICATIONS;
+    }
+  else
+    {
+      rc = xstream_from_init (thread_p, stream_kind, flags, config, config_len, data, data_len, &final_count, &ends);
+    }
+
+  exit_server (*thread_p);
+
+  rc = stream_fold_error (rc);
+
+  /* a refused open leaves whatever was open before it, and a FINAL one leaves nothing open */
+  if (rc == NO_ERROR && !(flags & STREAM_FLAG_FINAL))
+    {
+      stream_Is_open = true;
+      stream_Savepoint = NULL;
+    }
+  if (count != NULL)
+    {
+      *count = (rc == NO_ERROR) ? final_count : 0;
+    }
+  if (ends_unit_of_work != NULL)
+    {
+      *ends_unit_of_work = ends;
+    }
+
+  return rc;
+#else /* SA_MODE */
   /* there is no client->server hop in standalone mode, and reporting success
    * would let a consumer stream into nothing and call it a zero-row load */
   er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, ER_NOT_IN_STANDALONE, 1, "stream session");
   return ER_NOT_IN_STANDALONE;
-#endif /* !CS_MODE */
+#endif /* SA_MODE */
 }
 
 /*
@@ -13342,10 +13477,35 @@ stream_from_send_data (const char *data, int data_len)
     }
 
   return rc;
-#else /* CS_MODE */
+#elif defined(SERVER_MODE)
+  int rc = NO_ERROR;
+
+  THREAD_ENTRY *thread_p = enter_server ();
+
+  if (modification_is_refused (thread_p))
+    {
+      rc = ER_DB_NO_MODIFICATIONS;
+    }
+  else
+    {
+      rc = xstream_send_data (thread_p, data, data_len);
+    }
+
+  exit_server (*thread_p);
+
+  rc = stream_fold_error (rc);
+  if (rc != NO_ERROR)
+    {
+      /* the server drops the session on a failed chunk, so nothing is open here either */
+      stream_Is_open = false;
+      stream_roll_back_given_up (rc != ER_LK_UNILATERALLY_ABORTED && rc != ER_DB_NO_MODIFICATIONS);
+    }
+
+  return rc;
+#else /* SA_MODE */
   er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, ER_NOT_IN_STANDALONE, 1, "stream session");
   return ER_NOT_IN_STANDALONE;
-#endif /* !CS_MODE */
+#endif /* SA_MODE */
 }
 
 /*
@@ -13385,11 +13545,40 @@ stream_from_end (INT64 * count, const char *data, int data_len)
   stream_Savepoint = NULL;
 
   return rc;
-#else /* CS_MODE */
+#elif defined(SERVER_MODE)
+  int rc = NO_ERROR;
+
+  *count = 0;
+
+  THREAD_ENTRY *thread_p = enter_server ();
+
+  if (modification_is_refused (thread_p))
+    {
+      rc = ER_DB_NO_MODIFICATIONS;
+    }
+  else
+    {
+      rc = xstream_end (thread_p, data, data_len, count);
+    }
+
+  exit_server (*thread_p);
+
+  /* the server drops the session on END whether or not it reported an error */
+  stream_Is_open = false;
+
+  rc = stream_fold_error (rc);
+  if (rc != NO_ERROR)
+    {
+      stream_roll_back_given_up (rc != ER_LK_UNILATERALLY_ABORTED && rc != ER_DB_NO_MODIFICATIONS);
+    }
+  stream_Savepoint = NULL;
+
+  return rc;
+#else /* SA_MODE */
   *count = 0;
   er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, ER_NOT_IN_STANDALONE, 1, "stream session");
   return ER_NOT_IN_STANDALONE;
-#endif /* !CS_MODE */
+#endif /* SA_MODE */
 }
 
 /*
@@ -13426,10 +13615,26 @@ stream_from_abort (void)
   stream_roll_back_given_up (!req_error && rc != ER_LK_UNILATERALLY_ABORTED);
 
   return rc;
-#else /* CS_MODE */
+#elif defined(SERVER_MODE)
+  int rc = NO_ERROR;
+
+  THREAD_ENTRY *thread_p = enter_server ();
+
+  rc = xstream_abort (thread_p);
+
+  exit_server (*thread_p);
+
+  /* the session is gone either way: the server dropped it, or it was never there */
+  stream_Is_open = false;
+
+  rc = stream_fold_error (rc);
+  stream_roll_back_given_up (rc != ER_LK_UNILATERALLY_ABORTED && rc != ER_DB_NO_MODIFICATIONS);
+
+  return rc;
+#else /* SA_MODE */
   er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, ER_NOT_IN_STANDALONE, 1, "stream session");
   return ER_NOT_IN_STANDALONE;
-#endif /* !CS_MODE */
+#endif /* SA_MODE */
 }
 
 /*
@@ -13439,9 +13644,15 @@ stream_from_abort (void)
 void
 stream_from_set_savepoint (const char *savepoint_name)
 {
-#if defined(CS_MODE)
+#if defined(CS_MODE) || defined(SERVER_MODE)
+#if defined(SERVER_MODE)
+  if (!csc_bracket_is_active ())
+    {
+      return;
+    }
+#endif /* SERVER_MODE */
   stream_Savepoint = stream_Is_open ? savepoint_name : NULL;
-#endif /* CS_MODE */
+#endif /* CS_MODE || SERVER_MODE */
 }
 
 #if defined(CS_MODE)
@@ -13560,10 +13771,58 @@ stream_from_read_open (int stream_kind, const char *config, int config_len, int 
   free_and_init (request);
 
   return rc;
-#else /* CS_MODE */
+#elif defined(SERVER_MODE)
+  int rc = NO_ERROR;
+  int reply_nread = 0;
+
+  *handle = 0;
+  *nread = 0;
+  *reply_flags = 0;
+
+  rc = stream_kind_client_authorize (stream_kind, config, config_len);
+  if (rc != NO_ERROR)
+    {
+      return rc;
+    }
+
+  if (first_max > 0 && buf == NULL)
+    {
+      er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, ER_STREAM_INVALID_USE, 1, "null stream read buffer");
+      return ER_STREAM_INVALID_USE;
+    }
+
+  THREAD_ENTRY *thread_p = enter_server ();
+
+  rc = xstream_read_open (thread_p, stream_kind, config, config_len, first_max, flags, buf, &reply_nread, reply_flags,
+			  handle);
+
+  exit_server (*thread_p);
+
+  rc = stream_fold_error (rc);
+  if (rc == NO_ERROR)
+    {
+      *nread = reply_nread;
+    }
+  if (*handle != 0)
+    {
+      if (rc == NO_ERROR)
+	{
+	  rc = stream_download_add (*handle);
+	}
+      /* a handle the caller is not told about would tie the transaction with nothing to release it */
+      if (rc != NO_ERROR)
+	{
+	  (void) stream_from_release (*handle);
+	  *handle = 0;
+	  *nread = 0;
+	}
+    }
+
+  return rc;
+#else /* SA_MODE */
   er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, ER_NOT_IN_STANDALONE, 1, "stream session");
   return ER_NOT_IN_STANDALONE;
-#endif /* !CS_MODE */
+#endif /* SA_MODE */
 }
 
 /*
@@ -13618,10 +13877,40 @@ stream_from_read (INT64 handle, char *buf, int max, int flags, int *nread, int *
     }
 
   return rc;
-#else /* CS_MODE */
+#elif defined(SERVER_MODE)
+  int rc = NO_ERROR;
+  int reply_nread = 0;
+
+  *nread = 0;
+  *reply_flags = 0;
+
+  if (max > 0 && buf == NULL)
+    {
+      er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, ER_STREAM_INVALID_USE, 1, "null stream read buffer");
+      return ER_STREAM_INVALID_USE;
+    }
+
+  THREAD_ENTRY *thread_p = enter_server ();
+
+  rc = xstream_read (thread_p, handle, max, flags, buf, &reply_nread, reply_flags);
+
+  exit_server (*thread_p);
+
+  rc = stream_fold_error (rc);
+  if (*reply_flags & STREAM_FLAG_RELEASED)
+    {
+      stream_download_remove (handle);
+    }
+  if (rc == NO_ERROR)
+    {
+      *nread = reply_nread;
+    }
+
+  return rc;
+#else /* SA_MODE */
   er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, ER_NOT_IN_STANDALONE, 1, "stream session");
   return ER_NOT_IN_STANDALONE;
-#endif /* !CS_MODE */
+#endif /* SA_MODE */
 }
 
 /*
@@ -13651,8 +13940,28 @@ stream_from_release (INT64 handle)
     }
 
   return stream_request_error (req_error, rc);
-#else /* CS_MODE */
+#elif defined(SERVER_MODE)
+  int rc = NO_ERROR;
+
+  stream_download_remove (handle);
+
+  THREAD_ENTRY *thread_p = enter_server ();
+
+  rc = xstream_release (thread_p, handle);
+
+  exit_server (*thread_p);
+
+  return stream_fold_error (rc);
+#else /* SA_MODE */
   er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, ER_NOT_IN_STANDALONE, 1, "stream session");
   return ER_NOT_IN_STANDALONE;
-#endif /* !CS_MODE */
+#endif /* SA_MODE */
 }
+
+#if defined(SERVER_MODE)
+#undef stream_Is_open
+#undef stream_Savepoint
+#undef stream_Downloads
+#undef stream_Download_count
+#undef stream_Download_capacity
+#endif /* SERVER_MODE */

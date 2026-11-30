@@ -14120,6 +14120,98 @@ stream_finish (THREAD_ENTRY *thread_p, session_state *held, stream_session *sess
 }
 
 /*
+ * xstream_from_init () - Open a client->server byte-stream session (shared by wire and in-process paths)
+ */
+int
+xstream_from_init (THREAD_ENTRY *thread_p, int stream_kind, int flags, const char *config, int config_len,
+		   const char *data, int data_len, INT64 *count, bool *ends_unit_of_work)
+{
+  int error_code = NO_ERROR;
+  INT64 final_count = 0;
+  const stream_kind_desc *opened = NULL;
+  stream_session *session = NULL;
+  session_state *held = NULL;
+
+  if (count != NULL)
+    {
+      *count = 0;
+    }
+  if (ends_unit_of_work != NULL)
+    {
+      *ends_unit_of_work = false;
+    }
+
+  if (config_len < 0 || data_len < 0 || (config_len > 0 && config == NULL) || (data_len > 0 && data == NULL))
+    {
+      er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, ER_STREAM_INVALID_USE, 1, "truncated stream session request");
+      return ER_STREAM_INVALID_USE;
+    }
+  if ((flags & ~STREAM_FLAG_FINAL) != 0)
+    {
+      er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, ER_STREAM_INVALID_USE, 1, "unknown stream request flags");
+      return ER_STREAM_INVALID_USE;
+    }
+
+  /* before the factory runs: what it acquires for the transaction, deleting the session does not give back, and a
+   * commit or rollback sent behind this request must find the open in progress */
+  error_code = session_reserve_stream_slot (thread_p, &held);
+  if (error_code != NO_ERROR)
+    {
+      goto end;
+    }
+
+  /* from here on the kind's factory may put work into the transaction */
+  opened = stream_kind_find (stream_kind);
+  session = stream_session_create (thread_p, stream_kind, config, config_len, &error_code);
+  if (session == NULL)
+    {
+      if (error_code == NO_ERROR)
+	{
+	  /* a factory lives outside the transport and cannot be checked at compile
+	   * time; without this the client would read "opened" and start sending */
+	  assert (false);
+	  er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, ER_STREAM_SESSION_ERROR, 1, "stream session was not opened");
+	  error_code = ER_STREAM_SESSION_ERROR;
+	}
+      goto end;
+    }
+
+  error_code = session_set_stream_session (thread_p, held, session, stream_kind);
+  if (error_code != NO_ERROR)
+    {
+      stream_drop_session (thread_p, held, session, true);
+      goto end;
+    }
+
+  if (data_len > 0)
+    {
+      error_code = stream_receive (thread_p, held, session, data, data_len);
+    }
+  if (error_code == NO_ERROR && (flags & STREAM_FLAG_FINAL))
+    {
+      error_code = stream_finish (thread_p, held, session, &final_count);
+    }
+
+end:
+  /* before returning or replying: the next request or error rollback must find the slot free */
+  session_unuse_stream_session (thread_p, held);
+
+  if (count != NULL)
+    {
+      *count = (error_code == NO_ERROR) ? final_count : 0;
+    }
+  /* The kind's answer rides back so the CAS knows, without naming the consumer,
+   * whether this stream's END finishes a statement -- on a failure too, once the
+   * factory has run, since it or a first chunk may have put work into the transaction. */
+  if (ends_unit_of_work != NULL)
+    {
+      *ends_unit_of_work = (opened != NULL && opened->ends_unit_of_work);
+    }
+
+  return error_code;
+}
+
+/*
  * sstream_from_init () - Open a client->server byte-stream session
  *   request format: stream_kind (int), flags (int), config_len (int), config blob, first chunk (rest, may be empty)
  *   reply format: error_code (int), ends_unit_of_work (int), count (int64) -- with STREAM_FLAG_FINAL, END's count
@@ -14134,9 +14226,7 @@ sstream_from_init (THREAD_ENTRY *thread_p, unsigned int rid, char *request, int 
   int config_len = 0;
   int error_code = NO_ERROR;
   INT64 count = 0;
-  const stream_kind_desc *opened = NULL;
-  stream_session *session = NULL;
-  session_state *held = NULL;
+  bool ends_unit_of_work = false;
 
   if (reqlen >= header_size)
     {
@@ -14148,58 +14238,13 @@ sstream_from_init (THREAD_ENTRY *thread_p, unsigned int rid, char *request, int 
     {
       er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, ER_STREAM_INVALID_USE, 1, "truncated stream session request");
       error_code = ER_STREAM_INVALID_USE;
-      goto send_reply;
     }
-  if ((flags & ~STREAM_FLAG_FINAL) != 0)
+  else
     {
-      er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, ER_STREAM_INVALID_USE, 1, "unknown stream request flags");
-      error_code = ER_STREAM_INVALID_USE;
-      goto send_reply;
+      error_code =
+	xstream_from_init (thread_p, stream_kind, flags, ptr, config_len, ptr + config_len,
+			   reqlen - header_size - config_len, &count, &ends_unit_of_work);
     }
-
-  /* before the factory runs: what it acquires for the transaction, deleting the session does not give back, and a
-   * commit or rollback sent behind this request must find the open in progress */
-  error_code = session_reserve_stream_slot (thread_p, &held);
-  if (error_code != NO_ERROR)
-    {
-      goto send_reply;
-    }
-
-  /* from here on the kind's factory may put work into the transaction */
-  opened = stream_kind_find (stream_kind);
-  session = stream_session_create (thread_p, stream_kind, ptr, config_len, &error_code);
-  if (session == NULL)
-    {
-      if (error_code == NO_ERROR)
-	{
-	  /* a factory lives outside the transport and cannot be checked at compile
-	   * time; without this the client would read "opened" and start sending */
-	  assert (false);
-	  er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, ER_STREAM_SESSION_ERROR, 1, "stream session was not opened");
-	  error_code = ER_STREAM_SESSION_ERROR;
-	}
-      goto send_reply;
-    }
-
-  error_code = session_set_stream_session (thread_p, held, session, stream_kind);
-  if (error_code != NO_ERROR)
-    {
-      stream_drop_session (thread_p, held, session, true);
-      goto send_reply;
-    }
-
-  if (reqlen - header_size - config_len > 0)
-    {
-      error_code = stream_receive (thread_p, held, session, ptr + config_len, reqlen - header_size - config_len);
-    }
-  if (error_code == NO_ERROR && (flags & STREAM_FLAG_FINAL))
-    {
-      error_code = stream_finish (thread_p, held, session, &count);
-    }
-
-send_reply:
-  /* before the reply: the client's next request must find the slot free */
-  session_unuse_stream_session (thread_p, held);
 
   /* On error, stage the error (code + message) so it travels with the reply;
    * the reply itself is always sent (the request/reply protocol requires it). */
@@ -14209,15 +14254,12 @@ send_reply:
     }
 
   {
-    /* The kind's answer rides back so the CAS knows, without naming the consumer,
-     * whether this stream's END finishes a statement -- on a failure too, once the
-     * factory has run, since it or a first chunk may have put work into the transaction. */
     OR_ALIGNED_BUF (2 * OR_INT_SIZE + OR_BIGINT_SIZE) a_reply;
     char *reply = OR_ALIGNED_BUF_START (a_reply);
     char *ptr_reply;
 
     ptr_reply = or_pack_int (reply, error_code);
-    ptr_reply = or_pack_int (ptr_reply, (opened != NULL && opened->ends_unit_of_work) ? 1 : 0);
+    ptr_reply = or_pack_int (ptr_reply, ends_unit_of_work ? 1 : 0);
     ptr_reply = or_pack_int64 (ptr_reply, count);
     css_send_data_to_client (thread_p->conn_entry, rid, reply, OR_ALIGNED_BUF_SIZE (a_reply));
   }
@@ -14244,12 +14286,10 @@ stream_use_session (THREAD_ENTRY *thread_p, int *kind, session_state **held, int
 }
 
 /*
- * sstream_send_data () - Hand one chunk of the byte stream to the open session
- *   request format: raw binary data
- *   reply format: error_code (int)
+ * xstream_send_data () - Hand one chunk of the byte stream to the open session (shared by wire and in-process paths)
  */
-void
-sstream_send_data (THREAD_ENTRY *thread_p, unsigned int rid, char *request, int reqlen)
+int
+xstream_send_data (THREAD_ENTRY *thread_p, const char *data, int data_len)
 {
   int error_code = NO_ERROR;
   session_state *held = NULL;
@@ -14257,11 +14297,23 @@ sstream_send_data (THREAD_ENTRY *thread_p, unsigned int rid, char *request, int 
 
   if (session != NULL)
     {
-      error_code = stream_receive (thread_p, held, session, request, reqlen);
+      error_code = stream_receive (thread_p, held, session, data, data_len);
     }
 
-  /* before the reply: the client's next request must find the slot free */
+  /* before returning or replying: the next request or error rollback must find the slot free */
   session_unuse_stream_session (thread_p, held);
+  return error_code;
+}
+
+/*
+ * sstream_send_data () - Hand one chunk of the byte stream to the open session
+ *   request format: raw binary data
+ *   reply format: error_code (int)
+ */
+void
+sstream_send_data (THREAD_ENTRY *thread_p, unsigned int rid, char *request, int reqlen)
+{
+  int error_code = xstream_send_data (thread_p, request, reqlen);
 
   /* On error, stage the error (code + message) so it travels with the reply;
    * the reply itself is always sent (the request/reply protocol requires it). */
@@ -14277,6 +14329,36 @@ sstream_send_data (THREAD_ENTRY *thread_p, unsigned int rid, char *request, int 
 }
 
 /*
+ * xstream_end () - End the stream and report the session's result (shared by wire and in-process paths)
+ */
+int
+xstream_end (THREAD_ENTRY *thread_p, const char *data, int data_len, INT64 *count)
+{
+  int error_code = NO_ERROR;
+  int kind = -1;
+  session_state *held = NULL;
+  stream_session *session = stream_use_session (thread_p, &kind, &held, &error_code);
+
+  *count = 0;
+
+  if (session != NULL)
+    {
+      if (data_len > 0)
+	{
+	  error_code = stream_receive (thread_p, held, session, data, data_len);
+	}
+      if (error_code == NO_ERROR)
+	{
+	  error_code = stream_finish (thread_p, held, session, count);
+	}
+    }
+
+  /* before returning or replying: the next request or error rollback must find the slot free */
+  session_unuse_stream_session (thread_p, held);
+  return error_code;
+}
+
+/*
  * sstream_end () - End the stream and report the session's result
  *   request format: the last chunk (raw, may be empty) -- what a FINAL SEND_DATA carries on the driver wire
  *   reply format: error_code (int), padding (int), count (int64) -- rows for COPY and LOB DML; the binding
@@ -14288,26 +14370,8 @@ sstream_send_data (THREAD_ENTRY *thread_p, unsigned int rid, char *request, int 
 void
 sstream_end (THREAD_ENTRY *thread_p, unsigned int rid, char *request, int reqlen)
 {
-  int error_code = NO_ERROR;
-  int kind = -1;
   INT64 count = 0;
-  session_state *held = NULL;
-  stream_session *session = stream_use_session (thread_p, &kind, &held, &error_code);
-
-  if (session != NULL)
-    {
-      if (reqlen > 0)
-	{
-	  error_code = stream_receive (thread_p, held, session, request, reqlen);
-	}
-      if (error_code == NO_ERROR)
-	{
-	  error_code = stream_finish (thread_p, held, session, &count);
-	}
-    }
-
-  /* before the reply: the client's next request must find the slot free */
-  session_unuse_stream_session (thread_p, held);
+  int error_code = xstream_end (thread_p, request, reqlen, &count);
 
   if (error_code != NO_ERROR)
     {
@@ -14328,18 +14392,10 @@ sstream_end (THREAD_ENTRY *thread_p, unsigned int rid, char *request, int reqlen
 }
 
 /*
- * sstream_abort () - Drop the open stream session at the client's request
- *   request format: (empty)
- *   reply format: error_code (int)
- *
- * The server already drops the session on a chunk it cannot consume. This is the
- * other direction: the consumer's client half failed -- its encoder threw, the
- * user cancelled -- and there is nothing left to send. Without it the session
- * would sit in the connection until the transaction ended, refusing the next
- * statement's open with "a stream session is already active".
+ * xstream_abort () - Drop the open stream session at the client's request (shared by wire and in-process paths)
  */
-void
-sstream_abort (THREAD_ENTRY *thread_p, unsigned int rid, char *request, int reqlen)
+int
+xstream_abort (THREAD_ENTRY *thread_p)
 {
   int error_code = NO_ERROR;
   bool continue_checking = true;
@@ -14353,8 +14409,26 @@ sstream_abort (THREAD_ENTRY *thread_p, unsigned int rid, char *request, int reql
       stream_drop_session (thread_p, held, session, true);
     }
 
-  /* before the reply: the client's next request must find the slot free */
+  /* before returning or replying: the next request or error rollback must find the slot free */
   session_unuse_stream_session (thread_p, held);
+  return error_code;
+}
+
+/*
+ * sstream_abort () - Drop the open stream session at the client's request
+ *   request format: (empty)
+ *   reply format: error_code (int)
+ *
+ * The server already drops the session on a chunk it cannot consume. This is the
+ * other direction: the consumer's client half failed -- its encoder threw, the
+ * user cancelled -- and there is nothing left to send. Without it the session
+ * would sit in the connection until the transaction ended, refusing the next
+ * statement's open with "a stream session is already active".
+ */
+void
+sstream_abort (THREAD_ENTRY *thread_p, unsigned int rid, char *request, int reqlen)
+{
+  int error_code = xstream_abort (thread_p);
 
   if (error_code != NO_ERROR)
     {
@@ -14432,6 +14506,47 @@ stream_read_buffer (int max, int *error_code)
 }
 
 /*
+ * xstream_read_open () - Open a server->client byte stream, with its first piece (shared by wire and in-process paths)
+ */
+int
+xstream_read_open (THREAD_ENTRY *thread_p, int stream_kind, const char *config, int config_len, int first_max,
+		   int flags, char *buf, int *nread, int *reply_flags, INT64 *handle)
+{
+  int error_code = NO_ERROR;
+  stream_handle_table *handles = NULL;
+
+  *nread = 0;
+  *reply_flags = 0;
+  *handle = 0;
+
+  if (config_len < 0 || (config_len > 0 && config == NULL))
+    {
+      er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, ER_STREAM_INVALID_USE, 1, "truncated stream session request");
+      return ER_STREAM_INVALID_USE;
+    }
+  if ((flags & ~STREAM_FLAG_RELEASE_AT_EOF) != 0)
+    {
+      er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, ER_STREAM_INVALID_USE, 1, "unknown stream request flags");
+      return ER_STREAM_INVALID_USE;
+    }
+
+  error_code = session_get_stream_handles (thread_p, true, &handles);
+  if (error_code == NO_ERROR)
+    {
+      /* Before the factory runs: a transaction's first snapshot holds vacuum back until the transaction ends, so
+       * what the source can see now stays for as long as its handle can live. */
+      (void) logtb_get_mvcc_snapshot (thread_p);
+
+      error_code = stream_download_open (thread_p, *handles, stream_kind, config, config_len,
+					 LOG_FIND_THREAD_TRAN_INDEX (thread_p), logtb_find_current_tranid (thread_p),
+					 session_stream_client_id (thread_p), first_max, flags, buf, nread, reply_flags,
+					 handle);
+    }
+
+  return error_code;
+}
+
+/*
  * sstream_read_open () - Open a server->client byte stream, with its first piece in the same call
  *   request format: stream_kind (int), first_max (int), flags (int), config blob (rest)
  *   reply format: nread (int), error_code (int), flags (int), padding (int), handle (int64); data: the bytes
@@ -14449,7 +14564,6 @@ sstream_read_open (THREAD_ENTRY *thread_p, unsigned int rid, char *request, int 
   int reply_flags = 0;
   INT64 handle = 0;
   char *buf = NULL;
-  stream_handle_table *handles;
 
   if (reqlen < header_size)
     {
@@ -14468,24 +14582,48 @@ sstream_read_open (THREAD_ENTRY *thread_p, unsigned int rid, char *request, int 
       return;
     }
 
-  error_code = session_get_stream_handles (thread_p, true, &handles);
+  buf = stream_read_buffer (first_max, &error_code);
   if (error_code == NO_ERROR)
     {
-      /* Before the factory runs: a transaction's first snapshot holds vacuum back until the transaction ends, so
-       * what the source can see now stays for as long as its handle can live. */
-      (void) logtb_get_mvcc_snapshot (thread_p);
-
-      buf = stream_read_buffer (first_max, &error_code);
-      if (error_code == NO_ERROR)
-	{
-	  error_code = stream_download_open (thread_p, *handles, stream_kind, ptr, reqlen - header_size,
-					     LOG_FIND_THREAD_TRAN_INDEX (thread_p), logtb_find_current_tranid (thread_p),
-					     session_stream_client_id (thread_p), first_max, flags, buf, &nread, &reply_flags,
-					     &handle);
-	}
+      error_code = xstream_read_open (thread_p, stream_kind, ptr, reqlen - header_size, first_max, flags, buf, &nread,
+				      &reply_flags, &handle);
     }
 
   stream_send_read_reply (thread_p, rid, error_code, buf, nread, reply_flags, &handle);
+}
+
+/*
+ * xstream_read () - Read the next piece of an open download (shared by wire and in-process paths)
+ */
+int
+xstream_read (THREAD_ENTRY *thread_p, INT64 handle, int max, int flags, char *buf, int *nread, int *reply_flags)
+{
+  int error_code = NO_ERROR;
+  stream_handle_table *handles = NULL;
+
+  *nread = 0;
+  *reply_flags = 0;
+
+  if ((flags & ~STREAM_FLAG_RELEASE_AT_EOF) != 0)
+    {
+      er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, ER_STREAM_INVALID_USE, 1, "unknown stream request flags");
+      return ER_STREAM_INVALID_USE;
+    }
+
+  error_code = session_get_stream_handles (thread_p, false, &handles);
+  if (error_code == NO_ERROR && handles == NULL)
+    {
+      /* the session never opened a download */
+      er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, ER_STREAM_NOT_OPEN, 1, "unknown stream handle");
+      return ER_STREAM_NOT_OPEN;
+    }
+  if (error_code == NO_ERROR)
+    {
+      error_code = stream_download_read (thread_p, *handles, handle, LOG_FIND_THREAD_TRAN_INDEX (thread_p),
+					 logtb_find_current_tranid (thread_p), max, flags, buf, nread, reply_flags);
+    }
+
+  return error_code;
 }
 
 /*
@@ -14504,7 +14642,6 @@ sstream_read (THREAD_ENTRY *thread_p, unsigned int rid, char *request, int reqle
   int nread = 0;
   int reply_flags = 0;
   char *buf = NULL;
-  stream_handle_table *handles;
 
   if (reqlen < OR_BIGINT_SIZE + 2 * OR_INT_SIZE)
     {
@@ -14523,24 +14660,32 @@ sstream_read (THREAD_ENTRY *thread_p, unsigned int rid, char *request, int reqle
       return;
     }
 
-  error_code = session_get_stream_handles (thread_p, false, &handles);
-  if (error_code == NO_ERROR && handles == NULL)
+  buf = stream_read_buffer (max, &error_code);
+  if (error_code == NO_ERROR)
     {
-      /* the session never opened a download */
-      er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, ER_STREAM_NOT_OPEN, 1, "unknown stream handle");
-      error_code = ER_STREAM_NOT_OPEN;
-    }
-  else if (error_code == NO_ERROR)
-    {
-      buf = stream_read_buffer (max, &error_code);
-      if (error_code == NO_ERROR)
-	{
-	  error_code = stream_download_read (thread_p, *handles, handle, LOG_FIND_THREAD_TRAN_INDEX (thread_p),
-					     logtb_find_current_tranid (thread_p), max, flags, buf, &nread, &reply_flags);
-	}
+      error_code = xstream_read (thread_p, handle, max, flags, buf, &nread, &reply_flags);
     }
 
   stream_send_read_reply (thread_p, rid, error_code, buf, nread, reply_flags, NULL);
+}
+
+/*
+ * xstream_release () - Release a download handle the client held (shared by wire and in-process paths)
+ */
+int
+xstream_release (THREAD_ENTRY *thread_p, INT64 handle)
+{
+  stream_handle_table *handles = NULL;
+  int error_code;
+
+  /* no table: the session never downloaded, and a handle that does not resolve is no error */
+  error_code = session_get_stream_handles (thread_p, false, &handles);
+  if (handles != NULL)
+    {
+      handles->release (thread_p, handle, LOG_FIND_THREAD_TRAN_INDEX (thread_p));
+    }
+
+  return error_code;
 }
 
 /*
@@ -14556,7 +14701,6 @@ sstream_release (THREAD_ENTRY *thread_p, unsigned int rid, char *request, int re
 {
   INT64 handle = 0;
   int error_code = NO_ERROR;
-  stream_handle_table *handles;
 
   if (reqlen < OR_BIGINT_SIZE)
     {
@@ -14566,13 +14710,7 @@ sstream_release (THREAD_ENTRY *thread_p, unsigned int rid, char *request, int re
   else
     {
       (void) or_unpack_int64 (request, &handle);
-
-      /* no table: the session never downloaded, and a handle that does not resolve is no error */
-      error_code = session_get_stream_handles (thread_p, false, &handles);
-      if (handles != NULL)
-	{
-	  handles->release (thread_p, handle, LOG_FIND_THREAD_TRAN_INDEX (thread_p));
-	}
+      error_code = xstream_release (thread_p, handle);
     }
 
   if (error_code != NO_ERROR)
