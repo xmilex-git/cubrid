@@ -887,6 +887,10 @@ extern "C"
   extern int sysprm_init_intl_param (void);
 
   extern int sysprm_print_assign_values (SYSPRM_ASSIGN_VALUE * prm_values, char *buffer, int length);
+  extern int sysprm_print_client_compile_parameters (char *buffer, size_t length);
+#if defined (SERVER_MODE)
+  extern SYSPRM_ERR sysprm_init_client_compile_parameters (const char *data, bool test_mode);
+#endif
   extern int sysprm_set_error (SYSPRM_ERR rc, const char *data);
   extern int sysprm_get_session_parameters_count (void);
   /* in the client library only (CS_MODE); for a broker */

@@ -51,7 +51,6 @@
 #include "vacuum.h"
 #include "serial.h"
 #if defined (SERVER_MODE)
-#include "client_session_context.hpp"
 #include "network_interface_sr.h"
 #include "connection_sr.h"
 #include "log_impl.h"
@@ -60,6 +59,7 @@
 #include "session.h"
 #endif /* SERVER_MODE */
 #endif /* defined (SA_MODE) */
+#include "client_session_context.hpp"
 #include "oid.h"
 #include "error_manager.h"
 #include "object_primitive.h"
@@ -6780,9 +6780,9 @@ stats_update_all_statistics (int with_fullscan, int print_summary, INT64 run_sta
   if (error == NO_ERROR && print_summary && n_tables > 0)
     {
       /* WITH NO HISTOGRAM skips the histogram pass that normally prints this summary */
-      fprintf (stdout, "Statistics updated successfully: %d table%s, %d column%s.\n", n_tables,
+      fprintf (CSC_CLIENT_STDOUT, "Statistics updated successfully: %d table%s, %d column%s.\n", n_tables,
 	       (n_tables == 1) ? "" : "s", n_cols, (n_cols == 1) ? "" : "s");
-      fflush (stdout);
+      fflush (CSC_CLIENT_STDOUT);
     }
 
   return error;
@@ -6920,19 +6920,19 @@ update_histogram_for_all_classes (int with_fullscan, int random_seed, MOP * skip
 
   if (error == NO_ERROR && (n_tables > 0 || n_excluded > 0))
     {
-      fprintf (stdout, "Statistics updated successfully: %d table%s, %d column%s", n_tables,
+      fprintf (CSC_CLIENT_STDOUT, "Statistics updated successfully: %d table%s, %d column%s", n_tables,
 	       (n_tables == 1) ? "" : "s", n_cols, (n_cols == 1) ? "" : "s");
       if (n_hist_skipped > 0)
 	{
-	  fprintf (stdout, " (%d skipped: histogram type not supported)", n_hist_skipped);
+	  fprintf (CSC_CLIENT_STDOUT, " (%d skipped: histogram type not supported)", n_hist_skipped);
 	}
       if (n_excluded > 0)
 	{
 	  /* classes named by --no-histogram-classes: counted neither in the tables above nor as skipped */
-	  fprintf (stdout, " (%d excluded)", n_excluded);
+	  fprintf (CSC_CLIENT_STDOUT, " (%d excluded)", n_excluded);
 	}
-      fprintf (stdout, ".\n");
-      fflush (stdout);
+      fprintf (CSC_CLIENT_STDOUT, ".\n");
+      fflush (CSC_CLIENT_STDOUT);
     }
 
   return error;
@@ -9600,6 +9600,10 @@ thread_kill_or_interrupt_tran (int *tran_index_list, int num_tran_index, bool is
   /* the loop of sthread_kill_or_interrupt_tran; the victims' errors land on this thread, not on a request worker */
   int success = NO_ERROR;
   int i;
+  bool killed_self = false;
+  /* only a csql session reports killing its own transaction as server-down abort */
+  bool is_csql = BOOT_CSQL_CLIENT_TYPE (db_get_client_type ())
+    || (csc_bracket_is_active () && *csc_render_stdout_slot () != NULL);
 
   THREAD_ENTRY *thread_p = enter_server ();
 
@@ -9616,8 +9620,15 @@ thread_kill_or_interrupt_tran (int *tran_index_list, int num_tran_index, bool is
       if (error == NO_ERROR)
 	{
 	  (*num_killed)++;
+	  killed_self = killed_self || (is_csql && !interrupt_only && tran_index_list[i] == thread_p->tran_index);
 	}
       er_clear ();
+    }
+
+  if (killed_self && success == NO_ERROR)
+    {
+      success = ER_TM_SERVER_DOWN_UNILATERALLY_ABORTED;
+      er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, success, 0);
     }
 
   exit_server (*thread_p);

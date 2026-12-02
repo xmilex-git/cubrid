@@ -23,6 +23,7 @@ set(EXECUTABLE_SOURCES
   ${EXECUTABLES_DIR}/csql_result_format.c
   ${EXECUTABLES_DIR}/csql_session.c
   ${EXECUTABLES_DIR}/csql_support.c
+  ${EXECUTABLES_DIR}/csql_wire.c
   ${EXECUTABLES_DIR}/extract_schema.cpp
   ${EXECUTABLES_DIR}/file_hash.c
   ${EXECUTABLES_DIR}/unload_object.c
@@ -512,6 +513,7 @@ SET_SOURCE_FILES_PROPERTIES(
   ${EXECUTABLES_DIR}/csql_result_format.c
   ${EXECUTABLES_DIR}/csql_session.c
   ${EXECUTABLES_DIR}/csql_support.c
+  ${EXECUTABLES_DIR}/csql_wire.c
   ${EXECUTABLES_DIR}/file_hash.c
   ${EXECUTABLES_DIR}/unload_object.c
   ${EXECUTABLES_DIR}/unload_object_file.c
@@ -560,6 +562,16 @@ SET_SOURCE_FILES_PROPERTIES(
   ${PARALLEL_QUERY_EXECUTE_SOURCES}
   ${HISTOGRAM_SOURCES}
   PROPERTIES LANGUAGE CXX
+  )
+
+# The CS flavor of the csql body is the thin csql: DB work rides the CAS wire
+# (csql_wire.c), while the SA flavor remains local.
+SET_SOURCE_FILES_PROPERTIES(
+  ${EXECUTABLES_DIR}/csql.c
+  ${EXECUTABLES_DIR}/csql_session.c
+  ${EXECUTABLES_DIR}/csql_support.c
+  ${EXECUTABLES_DIR}/csql_wire.c
+  PROPERTIES COMPILE_DEFINITIONS "CSQL_THIN"
   )
 SET_SOURCE_FILES_PROPERTIES(
   ${CSQL_GRAMMAR_OUTPUT}

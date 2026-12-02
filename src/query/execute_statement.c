@@ -97,9 +97,7 @@
 #include "method_callback.hpp"
 #include "sp_context_rules.hpp"
 #include "network.h"
-#if defined (SERVER_MODE)
 #include "client_session_context.hpp"
-#endif
 
 #if defined (SUPPRESS_STRLEN_WARNING)
 #define strlen(s1)  ((int) strlen(s1))
@@ -5201,10 +5199,10 @@ do_update_stats (PARSER_CONTEXT * parser, PT_NODE * statement)
 	  if (trace_on)
 	    {
 	      gettimeofday (&trace_end, NULL);
-	      fprintf (stdout, "TRACE update statistics: %s done in %.1f ms\n", sm_get_ch_name (class_mop),
+	      fprintf (CSC_CLIENT_STDOUT, "TRACE update statistics: %s done in %.1f ms\n", sm_get_ch_name (class_mop),
 		       (trace_end.tv_sec - trace_start.tv_sec) * 1000.0
 		       + (trace_end.tv_usec - trace_start.tv_usec) / 1000.0);
-	      fflush (stdout);
+	      fflush (CSC_CLIENT_STDOUT);
 	    }
 	}
 
@@ -5212,16 +5210,16 @@ do_update_stats (PARSER_CONTEXT * parser, PT_NODE * statement)
 	{
 	  if (n_hist_skipped > 0)
 	    {
-	      fprintf (stdout, "Statistics updated successfully: %d table%s, %d column%s"
+	      fprintf (CSC_CLIENT_STDOUT, "Statistics updated successfully: %d table%s, %d column%s"
 		       " (%d skipped: histogram type not supported).\n", n_tables,
 		       (n_tables == 1) ? "" : "s", n_cols, (n_cols == 1) ? "" : "s", n_hist_skipped);
 	    }
 	  else
 	    {
-	      fprintf (stdout, "Statistics updated successfully: %d table%s, %d column%s.\n", n_tables,
+	      fprintf (CSC_CLIENT_STDOUT, "Statistics updated successfully: %d table%s, %d column%s.\n", n_tables,
 		       (n_tables == 1) ? "" : "s", n_cols, (n_cols == 1) ? "" : "s");
 	    }
-	  fflush (stdout);
+	  fflush (CSC_CLIENT_STDOUT);
 	}
 
       return error;
@@ -6196,26 +6194,26 @@ set_iso_level (PARSER_CONTEXT * parser, DB_TRAN_ISOLATION * tran_isolation, bool
     {
     case TRAN_READ_COMMITTED:
       *tran_isolation = TRAN_READ_COMMITTED;
-      fprintf (stdout,
+      fprintf (CSC_CLIENT_STDOUT,
 	       "%s", msgcat_message (MSGCAT_CATALOG_CUBRID, MSGCAT_SET_PARSER_RUNTIME,
 				     MSGCAT_RUNTIME_ISO_LVL_SET_TO_MSG));
-      fprintf (stdout, "%s",
+      fprintf (CSC_CLIENT_STDOUT, "%s",
 	       msgcat_message (MSGCAT_CATALOG_CUBRID, MSGCAT_SET_PARSER_RUNTIME, MSGCAT_RUNTIME_REPREAD_S_READCOM_I));
       break;
     case TRAN_REPEATABLE_READ:
       *tran_isolation = TRAN_REPEATABLE_READ;
-      fprintf (stdout,
+      fprintf (CSC_CLIENT_STDOUT,
 	       "%s", msgcat_message (MSGCAT_CATALOG_CUBRID, MSGCAT_SET_PARSER_RUNTIME,
 				     MSGCAT_RUNTIME_ISO_LVL_SET_TO_MSG));
-      fprintf (stdout, "%s",
+      fprintf (CSC_CLIENT_STDOUT, "%s",
 	       msgcat_message (MSGCAT_CATALOG_CUBRID, MSGCAT_SET_PARSER_RUNTIME, MSGCAT_RUNTIME_REPREAD_S_REPREAD_I));
       break;
     case TRAN_SERIALIZABLE:
       *tran_isolation = TRAN_SERIALIZABLE;
-      fprintf (stdout,
+      fprintf (CSC_CLIENT_STDOUT,
 	       "%s", msgcat_message (MSGCAT_CATALOG_CUBRID, MSGCAT_SET_PARSER_RUNTIME,
 				     MSGCAT_RUNTIME_ISO_LVL_SET_TO_MSG));
-      fprintf (stdout, "%s",
+      fprintf (CSC_CLIENT_STDOUT, "%s",
 	       msgcat_message (MSGCAT_CATALOG_CUBRID, MSGCAT_SET_PARSER_RUNTIME, MSGCAT_RUNTIME_SERIAL_S_SERIAL_I));
       break;
     case 0:
@@ -22745,8 +22743,14 @@ do_set_trace_to_query_flag (QUERY_FLAG * query_flag)
    * expression programs in its trace as well: the server cannot see the client's optimization level otherwise.
    * Only csql: a CAS raises the level itself to log a query plan (cas_optimization.c, CCI_EXEC_QUERY_INFO), which
    * must not switch the section on under a JDBC/CCI client (CTP's traced test answers, 2026-10-13). */
-  if (BOOT_CSQL_CLIENT_TYPE (db_get_client_type ())
-      && DETAILED_DUMP (prm_get_integer_value (PRM_ID_OPTIMIZATION_LEVEL)))
+  int level;
+  bool is_csql = BOOT_CSQL_CLIENT_TYPE (db_get_client_type ());
+#if defined (SERVER_MODE)
+  /* Broker-routed thin csql keeps its broker client type during rendering. */
+  is_csql = is_csql || (csc_bracket_is_active () && *csc_render_stdout_slot () != NULL);
+#endif
+  qo_get_optimization_param (&level, QO_PARAM_LEVEL);
+  if (is_csql && DETAILED_DUMP (level))
     {
       *query_flag |= XASL_TRACE_PLAN_DETAIL;
     }

@@ -94,6 +94,7 @@ namespace cubconn
       char driver_header[DRIVER_HEADER_SIZE];
       char db_info[DRIVER_DB_INFO_SIZE];
       bool keep_con_auto;	/* the broker's KEEP_CONNECTION is AUTO */
+      bool direct = false;	/* DIRECT_CONNECT session: no broker slot, no CAS logs, no broker ACL */
       int client_type;		/* the DB_CLIENT_TYPE of the broker's ACCESS_MODE and REPLICA_ONLY */
       session_config config;	/* the broker's conf for the session */
       std::string broker_name;	/* the broker that hands the connection over */

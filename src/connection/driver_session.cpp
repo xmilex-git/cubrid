@@ -239,7 +239,11 @@ namespace cubconn
       switch (ha_state)
 	{
 	case HA_SERVER_STATE_MAINTENANCE:
-	  return "the server is in maintenance mode";
+	  if (!BOOT_CSQL_CLIENT_TYPE (client_type))
+	    {
+	      return "the server is in maintenance mode";
+	    }
+	  break;
 	case HA_SERVER_STATE_TO_BE_STANDBY:
 	  if (BOOT_NORMAL_CLIENT_TYPE (client_type))
 	    {
@@ -251,7 +255,7 @@ namespace cubconn
 	    {
 	      return "a read-write broker on a standby server";
 	    }
-	  if (repl_delayed)
+	  if (repl_delayed && !BOOT_CSQL_CLIENT_TYPE (client_type))
 	    {
 	      return "replication is delayed on this standby server";
 	    }
@@ -326,7 +330,7 @@ namespace cubconn
      * cas_info | indicator | code | message.  No pre-V2 code conversion —
      * every V12 driver understands renewed error codes. */
     static void
-    send_error_reply (int fd, char status, int indicator, int code, const char *msg)
+    send_error_reply (int fd, char status, int indicator, int code, const char *msg, bool prompt_password = false)
     {
       assert (code != NO_ERROR);
 
@@ -334,6 +338,11 @@ namespace cubconn
       int len = htonl ((int) (2 * sizeof (int) + msg_len));
       char cas_info[CAS_INFO_SIZE] =
       { status, CAS_INFO_RESERVED_DEFAULT, CAS_INFO_RESERVED_DEFAULT, CAS_INFO_RESERVED_DEFAULT };
+
+      if (prompt_password)
+	{
+	  cas_info[CAS_INFO_RESERVED_1] = CSQL_CONNECT_PROMPT_PASSWORD;
+	}
 
       if (write_full (fd, &len, sizeof (int)) != NO_ERROR || write_full (fd, cas_info, CAS_INFO_SIZE) != NO_ERROR)
 	{
@@ -614,18 +623,26 @@ namespace cubconn
 				     params.broker_name.c_str (), &params.config);
       std::memcpy (as_info->cas_clt_ip, client_ip, sizeof (as_info->cas_clt_ip));
       as_info->cas_clt_port = params.client_port;
-      if (cas_server_session_log_begin () != 0)
+      if (params.direct)
 	{
-	  if (!is_ssl)
-	    {
-	      send_error_reply (params.client_fd, CAS_INFO_STATUS_INACTIVE, CAS_ERROR_INDICATOR, CAS_ER_INTERNAL,
-				"Cannot take a session log index");
-	    }
-	  goto retire;
+	  /* DIRECT_CONNECT (local thin csql) writes no CAS SQL/slow/access logs and holds no log slot lease. */
+	  shm_as_index = -1;
 	}
-      cas_log_open (broker_name);
-      cas_slow_log_open (broker_name);
-      cas_log_write_client_ip (client_ip);
+      else
+	{
+	  if (cas_server_session_log_begin () != 0)
+	    {
+	      if (!is_ssl)
+		{
+		  send_error_reply (params.client_fd, CAS_INFO_STATUS_INACTIVE, CAS_ERROR_INDICATOR, CAS_ER_INTERNAL,
+				    "Cannot take a session log index");
+		}
+	      goto retire;
+	    }
+	  cas_log_open (broker_name);
+	  cas_slow_log_open (broker_name);
+	  cas_log_write_client_ip (client_ip);
+	}
 
       if (is_ssl)
 	{
@@ -704,8 +721,9 @@ namespace cubconn
 	cas_log_write_and_end (0, false, "session id for connection %u", ntohl (asked));
       }
 
-      /* the db:dbuser:ip check a CAS made before it connected to the database */
-      if (cas_server_acl_check (broker_name, info.db_name, info.db_user, client_ip) < 0)
+      /* the db:dbuser:ip check a CAS made before it connected to the database;
+       * DIRECT_CONNECT replaces it with the same-uid SO_PEERCRED gate. */
+      if (!params.direct && cas_server_acl_check (broker_name, info.db_name, info.db_user, client_ip) < 0)
 	{
 	  as_info->num_connect_rejected++;
 	  send_error_reply (params.client_fd, CAS_INFO_STATUS_INACTIVE, DBMS_ERROR_INDICATOR,
@@ -819,7 +837,12 @@ namespace cubconn
 	    }
 	  else
 	    {
-	      send_error_reply (params.client_fd, CAS_INFO_STATUS_INACTIVE, DBMS_ERROR_INDICATOR, err, message);
+	      const bool prompt_pw =
+		      (err == ER_AU_REJECT_LOGIN && ctx->au_context.prompt_password && info.db_passwd[0] == '\0'
+		       && std::strcmp (info.url, "thin_csql") == 0
+		       && params.driver_header[SRV_CON_MSG_IDX_RESERVED2] == CSQL_CONNECT_PROMPT_PASSWORD);
+	      send_error_reply (params.client_fd, CAS_INFO_STATUS_INACTIVE, DBMS_ERROR_INDICATOR, err, message,
+				prompt_pw);
 	    }
 	  snprintf (msg_buf, sizeof (msg_buf), "connect db %s user %s url %s, error:%d%s%s", info.db_name,
 		    info.db_user, info.url, err, message[0] != '\0' ? ", " : ".", message);
@@ -980,6 +1003,7 @@ retire:
       if (conn != NULL)
 	{
 	  entry_p->conn_entry = NULL;
+	  css_prepare_shutdown_conn (conn);
 	  css_free_conn (conn);	/* decrements the conn-rule counter by client_type */
 	}
       else

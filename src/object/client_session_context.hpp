@@ -103,6 +103,12 @@ class client_session_context
     /* the plan dump file the session's requests name (db_query_plan_dump_file) */
     char *plan_dump_filename = nullptr;
 
+    /* csql server-rendered request stdout stream; NULL outside a rendered request */
+    FILE *render_stdout = nullptr;
+
+    /* client_compile TEST_CHANGE policy forwarded by a thin csql (-1 = inherit server) */
+    int client_compile_test_mode = -1;
+
     /* query_planner.c: SET OPTIMIZATION COST, two bits per plan kind (0 = every plan at its default cost) */
     unsigned int qo_cost_overrides = 0;
 
@@ -166,6 +172,9 @@ extern bool csc_in_method_dispatch (void);
 /* does the session keep callback resources (query handles, deferred handles, replies) past a query's end? */
 extern bool csc_has_method_callback_state (void);
 
+/* the rendered-stdout slot a csql server request installs (csql.c) */
+extern FILE **csc_render_stdout_slot (void);
+
 #else /* SERVER_MODE */
 
 /* a client process has one workspace and no bracket */
@@ -174,5 +183,17 @@ extern bool csc_has_method_callback_state (void);
 #define csc_in_method_dispatch() false
 
 #endif /* SERVER_MODE */
+
+/* client-half message stream: the bracketed session's rendered stdout when a
+ * csql server request is running, the process stdout otherwise */
+#include <stdio.h>
+#if defined (SERVER_MODE)
+extern FILE *csc_render_stdout (void);
+#define CSC_CLIENT_STDOUT (csc_render_stdout ())
+extern void csc_render_fflush (FILE *fp);
+#else
+#define CSC_CLIENT_STDOUT stdout
+#define csc_render_fflush(fp) fflush (fp)
+#endif
 
 #endif /* _CLIENT_SESSION_CONTEXT_HPP_ */

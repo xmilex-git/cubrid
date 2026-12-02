@@ -38,7 +38,9 @@
 #include "locator_cl.h" /* locator_create_heap_if_needed () */
 #include "trigger_manager.h" /* tr_invalidate_user_cache () */
 
+#if !defined (SERVER_MODE)
 bool use_console_password = false; // If true, allows password input from the console
+#endif
 
 static constexpr struct
 {

@@ -44,6 +44,7 @@
 #include "string_opfunc.h"
 #include "sp_context_rules.hpp"
 #include "jsp_cl.h"
+#include "client_session_context.hpp"
 
 #if defined (SUPPRESS_STRLEN_WARNING)
 #define strlen(s1)  ((int) strlen(s1))
@@ -4757,7 +4758,7 @@ eval_condition (TR_TRIGGER * trigger, DB_OBJECT * current, DB_OBJECT * temp, boo
 
   if (tr_Trace)
     {
-      fprintf (stdout, "TRACE: Evaluating condition for trigger \"%s\".\n", trigger->name);
+      fprintf (CSC_CLIENT_STDOUT, "TRACE: Evaluating condition for trigger \"%s\".\n", trigger->name);
     }
 
   if (act->type != TR_ACT_EXPRESSION)
@@ -4960,7 +4961,7 @@ eval_action (TR_TRIGGER * trigger, DB_OBJECT * current, DB_OBJECT * temp, bool *
     {
       if (tr_Trace)
 	{
-	  fprintf (stdout, "TRACE: Executing action for trigger \"%s\".\n", trigger->name);
+	  fprintf (CSC_CLIENT_STDOUT, "TRACE: Executing action for trigger \"%s\".\n", trigger->name);
 	}
 
       switch (act->type)
@@ -4978,7 +4979,7 @@ eval_action (TR_TRIGGER * trigger, DB_OBJECT * current, DB_OBJECT * temp, bool *
 	case TR_ACT_PRINT:
 	  if (trigger->action->source != NULL)
 	    {
-	      fprintf (stdout, "%s\n", trigger->action->source);
+	      fprintf (CSC_CLIENT_STDOUT, "%s\n", trigger->action->source);
 	    }
 	  break;
 

@@ -5127,7 +5127,7 @@ SYSPRM_PARAM prm_Def[] = {
    (DUP_PRM_FUNC) NULL},
   {PRM_ID_STORED_PROCEDURE_DUMP_ICODE,
    PRM_NAME_STORED_PROCEDURE_DUMP_ICODE,
-   (PRM_FOR_CLIENT | PRM_FOR_SESSION | PRM_FOR_SERVER | PRM_USER_CHANGE | PRM_FOR_PL_CONTEXT),
+   (PRM_FOR_CLIENT | PRM_FOR_SESSION | PRM_FOR_SERVER | PRM_USER_CHANGE | PRM_FOR_PL_CONTEXT | PRM_CLIENT_COMPILE),
    PRM_BOOLEAN,
    PRM_CLEAR_DYNAMIC_FLAG,
    {false, {.b = false}},
@@ -6860,10 +6860,10 @@ sysprm_load_and_init_internal (const char *db_name, const char *conf_file, bool 
 	  assert (0);
 	}
       if (PRM_IS_CLIENT_COMPILE (prm)
-	  && (!PRM_IS_FOR_SESSION (prm) || !PRM_IS_FOR_CLIENT (prm) || PRM_IS_FOR_SERVER (prm)
+	  && (!PRM_IS_FOR_SESSION (prm) || !PRM_IS_FOR_CLIENT (prm)
 	      || (!PRM_USER_CAN_CHANGE (prm) && !PRM_TEST_CHANGE_ONLY (prm))))
 	{
-	  /* a client-compile parameter is a client-only session parameter changeable on-line (or in test mode) */
+	  /* a client-compile parameter is a client session parameter changeable on-line (or in test mode) */
 	  assert (0);
 	}
       if (PRM_CLIENT_SESSION_ONLY (prm) && (!PRM_IS_FOR_SERVER (prm) || !PRM_IS_FOR_SESSION (prm)))
@@ -7847,7 +7847,15 @@ sysprm_validate_change_parameters (const char *data, bool check, SYSPRM_ASSIGN_V
 	  break;
 	}
 
-      if (!check || PRM_USER_CAN_CHANGE (prm) || (PRM_TEST_CHANGE_ONLY (prm) && prm_get_bool_value (PRM_ID_TEST_MODE)))
+      bool test_mode = prm_get_bool_value (PRM_ID_TEST_MODE);
+#if defined (SERVER_MODE)
+      /* Only compiler TEST_CHANGE policy follows the thin client's config. */
+      if (PRM_IS_CLIENT_COMPILE (prm) && csc_bracket_is_active () && csc_current ()->client_compile_test_mode >= 0)
+	{
+	  test_mode = csc_current ()->client_compile_test_mode != 0;
+	}
+#endif
+      if (!check || PRM_USER_CAN_CHANGE (prm) || (PRM_TEST_CHANGE_ONLY (prm) && test_mode))
 	{
 	  /* We allow changing the parameter value. */
 	}
@@ -7997,6 +8005,108 @@ sysprm_make_default_values (const char *data, char *default_val_buf, const int b
 
   return err;
 }
+
+/* Serialize only the scalar client compiler settings. Send defaults too: a
+ * thin client with no override must not inherit the server's client settings. */
+int
+sysprm_print_client_compile_parameters (char *buffer, size_t length)
+{
+  size_t used = 0;
+
+  if (length == 0)
+    {
+      return ER_FAILED;
+    }
+  buffer[0] = '\0';
+  for (int i = 0; i < MAX_SYSTEM_PARAMS; i++)
+    {
+      SYSPRM_PARAM *prm = GET_PRM (i);
+      if (!PRM_IS_CLIENT_COMPILE (prm))
+	{
+	  continue;
+	}
+      int n;
+      const char *separator = used == 0 ? "" : ";";
+      if (PRM_IS_BOOLEAN (prm))
+	{
+	  n = snprintf (buffer + used, length - used, "%s%s=%s", separator, prm->name,
+			PRM_GET_BOOL (prm->value) ? "yes" : "no");
+	}
+      else if (PRM_IS_INTEGER (prm))
+	{
+	  n = snprintf (buffer + used, length - used, "%s%s=%d", separator, prm->name, PRM_GET_INT (prm->value));
+	}
+      else if (PRM_IS_FLOAT (prm))
+	{
+	  n = snprintf (buffer + used, length - used, "%s%s=%.9g", separator, prm->name,
+			(double) PRM_GET_FLOAT (prm->value));
+	}
+      else
+	{
+	  return ER_FAILED;
+	}
+      if (n < 0 || (size_t) n >= length - used)
+	{
+	  return ER_FAILED;
+	}
+      used += (size_t) n;
+    }
+  return NO_ERROR;
+}
+
+#if defined (SERVER_MODE)
+/* Called only for the first request of a new thin connection. Validate the
+ * complete allowlisted batch before touching any value. */
+SYSPRM_ERR
+sysprm_init_client_compile_parameters (const char *data, bool test_mode)
+{
+  char buffer[LINE_MAX], *cursor = buffer;
+  SYSPRM_ASSIGN_VALUE *assignments = NULL;
+  SYSPRM_ERR error;
+
+  if (data == NULL || data[0] == '\0' || (size_t) strlen (data) >= sizeof (buffer))
+    {
+      return PRM_ERR_BAD_VALUE;
+    }
+  strcpy (buffer, data);
+  do
+    {
+      char *name = NULL, *value = NULL;
+      error = (SYSPRM_ERR) prm_get_next_param_value (&cursor, &name, &value);
+      if (error != PRM_ERR_NO_ERROR || name == NULL || value == NULL)
+	{
+	  return error == PRM_ERR_NO_ERROR ? (SYSPRM_ERR) PRM_ERR_BAD_VALUE : error;
+	}
+      SYSPRM_PARAM *prm = prm_find (name, NULL);
+      if (prm == NULL || !PRM_IS_CLIENT_COMPILE (prm)
+	  || session_get_session_parameter (thread_get_thread_entry_info (), prm->id) == NULL)
+	{
+	  return PRM_ERR_CANNOT_CHANGE;
+	}
+    }
+  while (cursor != NULL && *cursor != '\0');
+
+  error = sysprm_validate_change_parameters (data, false, &assignments);
+  if (error != PRM_ERR_NO_ERROR)
+    {
+      return error;
+    }
+  for (SYSPRM_ASSIGN_VALUE * a = assignments; a != NULL; a = a->next)
+    {
+      error = (SYSPRM_ERR) sysprm_set_value_internal (GET_PRM (a->prm_id), a->value, true, true);
+      if (error != PRM_ERR_NO_ERROR)
+	{
+	  break;
+	}
+    }
+  if (error == PRM_ERR_NO_ERROR)
+    {
+      csc_current ()->client_compile_test_mode = test_mode ? 1 : 0;
+    }
+  sysprm_free_assign_values (&assignments);
+  return error;
+}
+#endif /* SERVER_MODE */
 
 /*
  * sysprm_change_parameter_values () - update system parameter values
@@ -8654,7 +8764,22 @@ sysprm_obtain_parameters (char *data, SYSPRM_ASSIGN_VALUE ** prm_values_ptr)
 	  error = PRM_ERR_UNKNOWN_PARAM;
 	  break;
 	}
-      else if (prm->value.is_null == true)
+#if defined (SERVER_MODE)
+      /* The folded client reads the same session value that SET updates, for
+       * PRM_CLIENT_SESSION parameters too. Keep this view local to GET. */
+      SYSPRM_PARAM session_prm = *prm;
+      if (csc_bracket_is_active () && PRM_IS_FOR_SESSION (prm) && BO_IS_SERVER_RESTARTED ())
+	{
+	  SESSION_PARAM *value = session_get_session_parameter (thread_get_thread_entry_info (), prm->id);
+	  if (value != NULL)
+	    {
+	      session_prm.value.v = value->value;
+	      session_prm.value.is_null = false;
+	      prm = &session_prm;
+	    }
+	}
+#endif
+      if (prm->value.is_null == true)
 	{
 	  error = PRM_ERR_NO_VALUE;
 	  break;

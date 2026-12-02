@@ -1640,7 +1640,16 @@ brd_cancel (unsigned int token, const unsigned char *clt_ip, unsigned short clt_
       return -1;
     }
   adopt::session_ref_body body = { token, session_id, clt_port, (std::uint8_t) (has_session_id ? 1 : 0), 0 };
-  return channel_send (*ch, adopt::msg_op::CANCEL, &body, sizeof (body)) == 0 ? 0 : -1;
+  adopt::msg_header reply_header;
+  adopt::cancel_reply_body reply;
+  if (channel_request (*ch, adopt::msg_op::CANCEL, &body, sizeof (body), NULL, 0, -1,
+		       &reply_header, &reply, sizeof (reply)) != 0
+      || (adopt::msg_op) reply_header.op != adopt::msg_op::CANCEL_REPLY
+      || reply_header.length != sizeof (adopt::cancel_reply_body))
+    {
+      return -1;
+    }
+  return reply.cancelled != 0 ? 0 : -1;
 }
 
 int

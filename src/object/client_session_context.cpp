@@ -181,6 +181,35 @@ csc_next_tempid (void)
   return &csc_current ()->ws.next_tempid;
 }
 
+FILE **
+csc_render_stdout_slot (void)
+{
+  return &csc_current ()->render_stdout;
+}
+
+extern void csql_capture_mark_flush (void);	/* cas_csql.cpp */
+
+void
+csc_render_fflush (FILE *fp)
+{
+  fflush (fp);
+  if (fp != NULL && fp == csc_render_stdout ())
+    {
+      csql_capture_mark_flush ();
+    }
+}
+
+/* no assert: message sites run on pure server threads too */
+FILE *
+csc_render_stdout (void)
+{
+  if (tl_Csc_active != NULL && tl_Csc_active->render_stdout != NULL)
+    {
+      return tl_Csc_active->render_stdout;
+    }
+  return stdout;
+}
+
 /* per-session teardown; the calling thread's bracket holds ctx */
 static void
 csc_teardown (client_session_context *ctx)

@@ -39,6 +39,9 @@
 #include "authenticate.h"
 #if !defined (SERVER_MODE)
 #include "client_support.h"
+#else
+#include "server_support.h"	/* css_ha_server_state */
+#include "boot_sr.h"		/* boot_db_name */
 #endif
 #include "porting.h"
 #include "system_parameter.h"
@@ -630,6 +633,12 @@ db_get_database_name (void)
     {
       name = ws_copy_string ((const char *) db_Database_name);
     }
+#if defined (SERVER_MODE)
+  else if (boot_db_name () != NULL)
+    {
+      name = ws_copy_string (boot_db_name ());
+    }
+#endif
 
   return ((char *) name);
 }
@@ -3440,7 +3449,7 @@ db_set_system_parameters (const char *data)
 
   for (SYSPRM_ASSIGN_VALUE * ptr = assignments; ptr != NULL; ptr = ptr->next)
     {
-      if (ptr->prm_id == PRM_ID_LK_TIMEOUT)
+      if (ptr->prm_id == PRM_ID_LK_TIMEOUT || ptr->prm_id == PRM_ID_LK_TIMEOUT_SECS)
 	{
 	  int val = PRM_GET_INT_P (prm_get_value (PRM_ID_LK_TIMEOUT));
 	  (void) tran_reset_wait_times (((val > 0) ? (val * 1000) : val));
@@ -3601,7 +3610,7 @@ db_get_ha_server_state (char *buffer, int maxlen)
 
   CHECK_CONNECT_ERROR ();
 
-#if defined(CS_MODE)
+#if defined(CS_MODE) || defined(SERVER_MODE)
   ha_state = css_ha_server_state ();
 #else
   ha_state = HA_SERVER_STATE_NA;

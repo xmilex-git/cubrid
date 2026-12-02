@@ -61,6 +61,10 @@
 #include "cas_handle.h"
 #include "network_interface_cl.h"
 #include "query_replace.h"
+#if defined (SERVER_MODE)
+#include "adoption.hpp"
+#include "transaction_cl.h"
+#endif
 
 /* protocol violation bound for a single request body: above the largest value a driver binds
  * (DB_MAX_STRING_LENGTH), which a CAS took without a bound */
@@ -119,7 +123,12 @@ static T_SERVER_FUNC server_fn_table[] = {
   fn_stream_abort,		/* CAS_FC_STREAM_ABORT */
   fn_stream_read_open,		/* CAS_FC_STREAM_READ_OPEN */
   fn_stream_read,		/* CAS_FC_STREAM_READ */
-  fn_stream_release		/* CAS_FC_STREAM_RELEASE */
+  fn_stream_release,		/* CAS_FC_STREAM_RELEASE */
+#if defined(SERVER_MODE)
+  fn_csql_request		/* CAS_FC_CSQL_REQUEST */
+#else
+  fn_not_supported		/* CAS_FC_CSQL_REQUEST */
+#endif
 };
 
 static const char *server_func_name[] = {
@@ -173,7 +182,8 @@ static const char *server_func_name[] = {
   "fn_stream_abort",
   "fn_stream_read_open",
   "fn_stream_read",
-  "fn_stream_release"
+  "fn_stream_release",
+  "fn_csql_request"
 };
 
 static_assert (sizeof (server_fn_table) / sizeof (server_fn_table[0]) == CAS_FC_MAX - 1,
@@ -693,6 +703,10 @@ cas_process_request (SOCKET sock_fd, T_NET_BUF * net_buf, T_REQ_INFO * req_info,
     {
       strcpy (as_info->log_msg, server_func_name[func_code - 1]);
       server_fn = server_fn_table[func_code - 1];
+#if defined (SERVER_MODE)
+      cubconn::adoption::registry_histogram_begin (func_code, server_func_name[func_code - 1],
+						   *client_msg_header.msg_body_size_ptr + MSG_HEADER_SIZE);
+#endif
     }
   if (!func_code_unknown && !ux_stream_admits_request (func_code))
     {
@@ -733,6 +747,9 @@ cas_process_request (SOCKET sock_fd, T_NET_BUF * net_buf, T_REQ_INFO * req_info,
 
   net_buf->client_version = req_info->client_version;
   set_hang_check_time ();
+#if defined (SERVER_MODE)
+  cubconn::adoption::registry_request_begin ();
+#endif
   fn_ret = (*server_fn) (sock_fd, argc, argv, net_buf, req_info);
   set_hang_check_time ();
 
@@ -861,6 +878,11 @@ cas_process_request (SOCKET sock_fd, T_NET_BUF * net_buf, T_REQ_INFO * req_info,
       logddl_write_end ();
     }
 
+#if defined (SERVER_MODE)
+  cubconn::adoption::registry_request_end (tm_Tran_index);
+  cubconn::adoption::registry_histogram_processed ();
+#endif
+
   if (net_buf->err_code)
     {
       net_write_error (sock_fd, req_info->client_version, req_info->driver_info, cas_msg_header.info_ptr, cas_info_size,
@@ -928,6 +950,10 @@ cas_process_request (SOCKET sock_fd, T_NET_BUF * net_buf, T_REQ_INFO * req_info,
 
 
 exit_on_end:
+#if defined (SERVER_MODE)
+  cubconn::adoption::registry_request_end (tm_Tran_index);
+  cubconn::adoption::registry_histogram_end ();
+#endif
 
   if (cas_shard_flag == ON && as_info->con_status != CON_STATUS_IN_TRAN && as_info->uts_status == UTS_STATUS_BUSY)
     {

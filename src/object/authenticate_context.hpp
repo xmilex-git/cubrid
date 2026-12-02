@@ -98,6 +98,7 @@ class EXPORT_IMPORT authenticate_context
     * legacy name: Au_ignore_passwords
     */
     bool ignore_passwords;
+    bool prompt_password = false;
 
     /*
     * Au_dba_user, Au_public_user
@@ -212,6 +213,13 @@ class EXPORT_IMPORT authenticate_context
     int set_system_users_as_created (void);
 };
 
+extern EXPORT_IMPORT authenticate_context *au_ctx (void);
+
+#if defined (SERVER_MODE)
+/* Session-owned password prompt flag in SERVER_MODE to avoid cross-session races. */
+#define use_console_password (au_ctx ()->prompt_password)
+#else
 extern bool use_console_password;
+#endif
 
 #endif // _AUTHENTICATE_CONTEXT_HPP_

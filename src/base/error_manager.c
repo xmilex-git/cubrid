@@ -302,6 +302,7 @@ static int er_Errid_not_initialized = 0;
 #if defined (SERVER_MODE)
 /* a driver session's thread registers its own, to write the error ids of a request to its SQL log */
 static thread_local er_log_handler_t er_Handler = NULL;
+static thread_local er_error_observer_t er_Error_observer = NULL;
 #else
 static er_log_handler_t er_Handler = NULL;
 #endif /* !SERVER_MODE */
@@ -1537,6 +1538,13 @@ er_set_internal (int severity, const char *file_name, const int line_no, int err
       snprintf (crt_error.msg_area + len, crt_error.msg_area_size - len, "... %s", os_error);
     }
 
+#if defined (SERVER_MODE)
+  if (er_Error_observer != NULL)
+    {
+      (*er_Error_observer) ();
+    }
+#endif
+
   /* Call the logging function if any */
   if (severity <= prm_get_integer_value (PRM_ID_ER_LOG_LEVEL)
       && !(prm_get_bool_value (PRM_ID_ER_LOG_WARNING) == false && severity == ER_WARNING_SEVERITY)
@@ -1851,6 +1859,16 @@ er_register_log_handler (er_log_handler_t handler)
   er_Handler = handler;
   return prev;
 }
+
+#if defined (SERVER_MODE)
+er_error_observer_t
+er_register_error_observer (er_error_observer_t observer)
+{
+  er_error_observer_t previous = er_Error_observer;
+  er_Error_observer = observer;
+  return previous;
+}
+#endif
 
 /*
  * er_errid - Retrieve last error identifier set before
@@ -2225,6 +2243,13 @@ er_set_area_error (char *server_area)
 
   crt_error.reserve_message_area (length);
   memcpy (crt_error.msg_area, ptr, length);
+
+#if defined (SERVER_MODE)
+  if (er_Error_observer != NULL)
+    {
+      (*er_Error_observer) ();
+    }
+#endif
 
   /* Call the logging function if any */
   if (severity <= prm_get_integer_value (PRM_ID_ER_LOG_LEVEL)

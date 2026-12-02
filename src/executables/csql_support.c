@@ -36,11 +36,16 @@
 #endif /* !WINDOWS */
 #include "porting.h"
 #include "csql.h"
+#if defined(CSQL_THIN)
+#include "csql_wire.h"
+#endif
 #include "filesys.hpp"
 #include "filesys_temp.hpp"
 #include "memory_alloc.h"
 #include "system_parameter.h"
 #include "ddl_log.h"
+// XXX: SHOULD BE THE LAST INCLUDE HEADER
+#include "memory_wrapper.hpp"
 
 #if defined (SUPPRESS_STRLEN_WARNING)
 #define strlen(s1)  ((int) strlen(s1))
@@ -53,9 +58,9 @@
 #define	MORE_LINE_EXPANSION_UNIT	40
 
 /* to build the current help message lines */
-static char **iq_More_lines;	/* more message lines */
-static int iq_Num_more_lines = 0;	/* number of more lines */
-static jmp_buf iq_Jmp_buf;
+static CSQL_BODY_TLS char **iq_More_lines;	/* more message lines */
+static CSQL_BODY_TLS int iq_Num_more_lines = 0;	/* number of more lines */
+static CSQL_BODY_TLS jmp_buf iq_Jmp_buf;
 
 #define DEFAULT_DB_ERROR_MSG_LEVEL      3	/* current max */
 
@@ -110,7 +115,7 @@ typedef struct
   bool is_line_open;		/* true if the last line has not ended yet */
 } CSQL_EDIT_CONTENTS;
 
-static CSQL_EDIT_CONTENTS csql_Edit_contents =
+static CSQL_BODY_TLS CSQL_EDIT_CONTENTS csql_Edit_contents =
   { NULL, 0, 0, CSQL_STATE_GENERAL, CSQL_SUBSTATE_INITIAL, 0, 0, 0, 0, NULL, 0, 0, 0, false };
 
 
@@ -819,11 +824,13 @@ csql_display_more_lines (const char *title)
 {
   int i;
   FILE *pf;			/* pipe stream to pager */
-#if !defined(WINDOWS)
+#if !defined(WINDOWS) && !defined(SERVER_MODE)
   void (*iq_pipe_save) (int sig);
 
+  /* never touch process signal disposition inside cub_server; the pager
+   * cannot engage there because the capture stream is not a tty */
   iq_pipe_save = signal (SIGPIPE, &iq_pipe_handler);
-#endif /* ! WINDOWS */
+#endif /* ! WINDOWS && ! SERVER_MODE */
   if (setjmp (iq_Jmp_buf) == 0)
     {
       pf = csql_popen (csql_Pager_cmd, csql_Output_fp);
@@ -844,9 +851,9 @@ csql_display_more_lines (const char *title)
 
       csql_pclose (pf, csql_Output_fp);
     }
-#if !defined(WINDOWS)
+#if !defined(WINDOWS) && !defined(SERVER_MODE)
   signal (SIGPIPE, iq_pipe_save);
-#endif /* ! WINDOWS */
+#endif /* ! WINDOWS && ! SERVER_MODE */
 }
 
 /*
@@ -895,6 +902,16 @@ iq_pipe_handler (int sig_no)
 void
 csql_check_server_down (void)
 {
+#if defined(CSQL_THIN)
+  /* Only the server-down abort exits, so a lost connection can ;restart. */
+  if (!csql_wire_is_connected () && csql_wire_last_error (NULL) == ER_TM_SERVER_DOWN_UNILATERALLY_ABORTED)
+    {
+      csql_Error_code = CSQL_ERR_SQL_ERROR;
+      nonscr_display_error (csql_Scratch_text, SCRATCH_TEXT_LEN);
+      fprintf (csql_Error_fp, "Exiting ...\n");
+      csql_exit (EXIT_FAILURE);
+    }
+#else
   if (db_error_code () == ER_TM_SERVER_DOWN_UNILATERALLY_ABORTED)
     {
       nonscr_display_error (csql_Scratch_text, SCRATCH_TEXT_LEN);
@@ -902,6 +919,7 @@ csql_check_server_down (void)
       fprintf (csql_Error_fp, "Exiting ...\n");
       csql_exit (EXIT_FAILURE);
     }
+#endif
 }
 
 /*
@@ -912,8 +930,8 @@ csql_check_server_down (void)
 char *
 csql_get_tmp_buf (size_t size)
 {
-  static char *bufp = NULL;
-  static size_t bufsize = 0;
+  static CSQL_BODY_TLS char *bufp = NULL;
+  static CSQL_BODY_TLS size_t bufsize = 0;
 
   bufsize = size + 1;
   bufp = (char *) malloc (bufsize);
@@ -1187,6 +1205,80 @@ csql_edit_contents_get_input_line (int line_no)
     }
 
   return input_line_no;
+}
+
+void
+csql_edit_contents_serialize_line_map (char *buf, size_t bufsize)
+{
+  if (bufsize == 0)
+    {
+      return;
+    }
+  buf[0] = '\0';
+  if (csql_Edit_contents.start_line_no <= 0)
+    {
+      return;
+    }
+  int n = snprintf (buf, bufsize, "%d", csql_Edit_contents.start_line_no);
+  if (n < 0 || (size_t) n >= bufsize)
+    {
+      buf[0] = '\0';
+      return;
+    }
+  size_t used = (size_t) n;
+  for (int i = 0; i < csql_Edit_contents.skipped_count; i++)
+    {
+      n = snprintf (buf + used, bufsize - used, ",%d", csql_Edit_contents.skipped_lines[i]);
+      if (n < 0 || (size_t) n >= bufsize - used)
+	{
+	  buf[used] = '\0';
+	  break;
+	}
+      used += (size_t) n;
+    }
+}
+
+void
+csql_edit_contents_load_line_map (const char *map)
+{
+  if (map == NULL || map[0] == '\0')
+    {
+      csql_Edit_contents.start_line_no = 0;
+      csql_Edit_contents.skipped_count = 0;
+      return;
+    }
+  char *endp = NULL;
+  long start = strtol (map, &endp, 10);
+  if (endp == map || start <= 0)
+    {
+      csql_Edit_contents.start_line_no = 0;
+      csql_Edit_contents.skipped_count = 0;
+      return;
+    }
+  csql_edit_contents_set_start_line ((int) start);
+  while (endp != NULL && *endp == ',')
+    {
+      const char *p = endp + 1;
+      long skipped = strtol (p, &endp, 10);
+      if (endp == p || skipped < 0)
+	{
+	  break;
+	}
+      if (csql_Edit_contents.skipped_count >= csql_Edit_contents.skipped_alloc)
+	{
+	  int new_alloc = (csql_Edit_contents.skipped_alloc <= 0) ? 16 : csql_Edit_contents.skipped_alloc * 2;
+	  int *new_lines = (int *) realloc (csql_Edit_contents.skipped_lines, new_alloc * sizeof (int));
+	  if (new_lines == NULL)
+	    {
+	      csql_Edit_contents.start_line_no = 0;
+	      csql_Edit_contents.skipped_count = 0;
+	      return;
+	    }
+	  csql_Edit_contents.skipped_lines = new_lines;
+	  csql_Edit_contents.skipped_alloc = new_alloc;
+	}
+      csql_Edit_contents.skipped_lines[csql_Edit_contents.skipped_count++] = (int) skipped;
+    }
 }
 
 /*
@@ -1878,6 +1970,13 @@ csql_errmsg (int code)
     }
   else if (code == CSQL_ERR_SQL_ERROR)
     {
+#if defined(CSQL_THIN)
+      char *wire_msg = NULL;
+      if (csql_wire_last_error (&wire_msg) != NO_ERROR && wire_msg != NULL && wire_msg[0] != '\0')
+	{
+	  return wire_msg;
+	}
+#endif
       msg = db_error_string (DEFAULT_DB_ERROR_MSG_LEVEL);
       return ((msg == NULL) ? "" : msg);
     }

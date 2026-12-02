@@ -61,6 +61,7 @@
 #include "network_interface_cl.h"
 #include "dbtype.h"
 #include "xasl.h"
+#include "client_session_context.hpp"
 
 /* figure out how many bytes a QO_USING_INDEX struct with n entries requires */
 #define SIZEOF_USING_INDEX(n) \
@@ -10570,7 +10571,7 @@ qo_env_dump (QO_ENV * env, FILE * f)
 	}
     }
 
-  fflush (f);
+  csc_render_fflush (f);
 }
 
 /*

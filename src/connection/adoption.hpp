@@ -36,6 +36,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <cstdio>
 
 namespace cubconn
 {
@@ -60,6 +61,7 @@ namespace cubconn
       IDLE_WATCH = 7,		/* ask for (1) or withdraw (0) one IDLE_HINT; body: token_body */
       RESET = 8,		/* cubrid broker reset: every AUTO session of this broker yields; no body */
       SESSION_CONFIG = 17,	/* the broker's conf changed: every session of the broker takes it; body: session_config */
+      DIRECT_CONNECT = 19,	/* local same-uid thin csql adopts its own control socket; body: direct_connect_body */
 
       /* server -> broker */
       HELLO_ACK = 9,		/* body: hello_ack_body */
@@ -71,7 +73,8 @@ namespace cubconn
       SESSION_END = 14,		/* async; body: token_body (frees a broker slot, #117 D3) */
       YIELD_TRY_REPLY = 15,	/* body: token_body (1: a session yields and will end, 0: none was idle) */
       IDLE_HINT = 16,		/* async; no body: a session of this broker is idle, YIELD_TRY may find it */
-      SESSION_CONFIG_REPLY = 18	/* body: session_change_reply */
+      SESSION_CONFIG_REPLY = 18,	/* body: session_change_reply */
+      CANCEL_REPLY = 20		/* body: cancel_reply_body */
     };
 
     struct msg_header
@@ -173,6 +176,19 @@ namespace cubconn
       std::uint8_t reserved;
     };
 
+    struct direct_connect_body
+    {
+      std::uint8_t client_type;	/* DB_CLIENT_TYPE (BOOT_CSQL_CLIENT_TYPE only) */
+      std::uint8_t pad[3];
+      char driver_header[DRIVER_HEADER_SIZE];
+      char db_info[DRIVER_DB_INFO_SIZE];
+    };
+
+    struct cancel_reply_body
+    {
+      std::int32_t cancelled;	/* 1: executing session matched and interrupted; 0: rejected or idle */
+    };
+
     enum class reject_reason : std::int32_t
     {
       CLIENTS_EXCEEDED = 1,	/* css_Conn_rules refused; broker requeues (#117 D3) */
@@ -180,7 +196,8 @@ namespace cubconn
       SHUTDOWN = 3,		/* server is going down */
       MALFORMED = 4,		/* bad handoff payload */
       UNSUPPORTED_DRIVER = 5,	/* protocol below V12 (#116 D3) */
-      NO_RESOURCES = 6		/* out of memory for the session */
+      NO_RESOURCES = 6,		/* out of memory for the session */
+      NOT_AUTHORIZED = 7	/* SO_PEERCRED uid mismatch or disallowed client type */
     };
 
     struct reject_body
@@ -288,6 +305,21 @@ namespace cubconn
     bool registry_auto_is_reset (void);
     /* the connection ends; true when a yield ended it */
     bool registry_auto_finish (void);
+
+    /* Request execution bracket for safe CANCEL gating: handle_cancel interrupts only while
+     * executing is true, and registry_request_end clears both executing and any pending
+     * transaction interrupt atomically under the binding mutex before sending the reply. */
+    void registry_request_begin (void);
+    void registry_request_end (int tran_index);
+
+    /* Optional accounting of completed driver requests (csql ;.hist / ;.dump_hist). */
+    void registry_histogram_begin (int function, const char *name, int received);
+    void registry_histogram_csql_request (int subcommand);
+    void registry_histogram_processed (void);
+    void registry_histogram_end (void);
+    void registry_histogram_io (int received, int sent);
+    enum class histogram_command { control, clear, dump, dump_clear };
+    int registry_histogram_command (histogram_command command, const char *argument, FILE *out);
 #endif
   }				/* namespace adoption */
 }				/* namespace cubconn */

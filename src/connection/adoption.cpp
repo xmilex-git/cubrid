@@ -30,6 +30,7 @@
 #include "adoption.hpp"
 #include "driver_session.hpp"
 
+#include <netinet/in.h>
 #include <sys/socket.h>
 #include <sys/syscall.h>
 #include <sys/stat.h>
@@ -38,7 +39,10 @@
 
 #include <atomic>
 #include <cassert>
+#include <cctype>
+#include <cerrno>
 #include <chrono>
+#include <climits>
 #include <condition_variable>
 #include <cstring>
 #include <memory>
@@ -49,16 +53,23 @@
 #include <vector>
 
 #include "cas_dispatch.h"	// cas_server_speaker_boot_init
+#include "cas_net_buf.h"	// NET_BUF_ALLOC_SIZE
+#include "cas_protocol.h"	// broker_info byte values for DIRECT_CONNECT
+#undef FREE
+#include "authenticate.h"
+#include "boot.h"		// BOOT_CSQL_CLIENT_TYPE
 #include "connection_defs.h"
 #include "connection_sr.h"	// css_increment_num_conn
 #include "db_client_type.hpp"
 #include "environment_variable.h"
 #include "error_manager.h"
 #include "log_impl.h"		// logtb_set_tran_index_interrupt
+#include "perf_monitor.h"
 #include "porting.h"
 #include "system_parameter.h"
 #include "thread_entry.hpp"
 #include "thread_manager.hpp"
+#include "xserver_interface.h"
 
 namespace cubconn
 {
@@ -99,12 +110,37 @@ namespace cubconn
       std::shared_ptr<channel> watch_channel;	/* std::atomic_load/store */
     };
 
+    struct histogram_row
+    {
+      const char *name = NULL;
+      std::uint64_t count = 0, received = 0, sent = 0, nanoseconds = 0;
+    };
+
+    struct session_histogram
+    {
+      std::mutex mutex;
+      std::atomic<bool> enabled { false };
+      std::uint64_t generation = 0;
+      bool needs_baseline = true;
+      /* Allocated only on explicit DBA opt-in. All shared data except enabled
+       * is protected by mutex; only the owning driver touches perfmon. */
+      std::vector<histogram_row> rows;
+      UINT64 *base = NULL;
+      UINT64 *snapshot = NULL;
+      ~session_histogram ()
+      {
+	free_and_init (base);
+	free_and_init (snapshot);
+      }
+    };
+
     struct session_binding
     {
       std::mutex mutex;
       std::condition_variable drained;
       int users = 0;
       bool closing = false;
+      bool executing = false;	/* true only while a request is executing; guarded by mutex */
       int tran_index = NULL_TRAN_INDEX;
       std::uint16_t client_port = 0;	/* the driver's port, as the handoff carried it */
       unsigned int session_id = 0;	/* with tran_index: what a cancel or status probe must name */
@@ -121,6 +157,7 @@ namespace cubconn
       std::atomic<bool> config_changed { false };
       session_stat_row stats;	/* the session's row as its thread last published it */
       bool stats_published = false;
+      std::shared_ptr<session_histogram> histogram;
     };
 
     class binding_pin
@@ -176,6 +213,7 @@ namespace cubconn
       std::uint32_t client_ip;
       std::uint16_t client_port;
       std::int32_t fn_status;
+      bool direct = false;	/* DIRECT_CONNECT session: no broker slot, no SESSION_END */
     };
 
     struct manager
@@ -215,6 +253,14 @@ namespace cubconn
     static thread_local std::shared_ptr<auto_group> current_group;
     /* the session of this thread, AUTO or not */
     static thread_local std::shared_ptr<session_binding> current_session;
+    static thread_local std::uint32_t current_session_token = 0;
+    static thread_local std::shared_ptr<session_histogram> current_histogram;
+    static thread_local bool histogram_owns_watch = false;
+    static thread_local bool histogram_active = false;
+    static thread_local int histogram_function = 0;
+    static thread_local std::uint64_t histogram_generation = 0;
+    static thread_local histogram_row histogram_request;
+    static thread_local std::chrono::steady_clock::time_point histogram_started;
 
     /* ------------------------------------------------------------------ */
     /* wire helpers                                                       */
@@ -439,7 +485,322 @@ namespace cubconn
 	  return false;
 	}
       current_session = it->second.binding;
+      current_session_token = token;
+      it->second.binding->histogram = std::make_shared<session_histogram> ();
+      current_histogram = it->second.binding->histogram;
+      histogram_owns_watch = false;
+      histogram_active = false;
       return true;
+    }
+
+    void
+    registry_request_begin (void)
+    {
+      if (current_session != nullptr)
+	{
+	  std::lock_guard<std::mutex> guard (current_session->mutex);
+	  current_session->executing = true;
+	}
+    }
+
+    void
+    registry_request_end (int tran_index)
+    {
+      if (current_session != nullptr)
+	{
+	  std::lock_guard<std::mutex> guard (current_session->mutex);
+	  if (current_session->executing)
+	    {
+	      current_session->executing = false;
+	      if (tran_index != NULL_TRAN_INDEX)
+		{
+		  (void) logtb_set_tran_index_interrupt (NULL, tran_index, false);
+		}
+	    }
+	}
+    }
+
+    /* Called by the owning session only, with its histogram locked. */
+    static void
+    histogram_snapshot (session_histogram &hist)
+    {
+      if (!perfmon_server_is_stats_on (NULL))
+	{
+	  perfmon_start_watch (NULL);
+	  histogram_owns_watch = true;
+	  hist.needs_baseline = true;
+	}
+      xperfmon_server_copy_stats (NULL, hist.snapshot, true);
+      if (hist.needs_baseline)
+	{
+	  perfmon_copy_values (hist.base, hist.snapshot);
+	  hist.needs_baseline = false;
+	}
+    }
+
+    void
+    registry_histogram_begin (int function, const char *name, int received)
+    {
+      histogram_active = false;
+      if (current_histogram == nullptr)
+	{
+	  return;
+	}
+      session_histogram &hist = *current_histogram;
+      if (!hist.enabled.load (std::memory_order_acquire))
+	{
+	  if (histogram_owns_watch)
+	    {
+	      perfmon_stop_watch (NULL);
+	      histogram_owns_watch = false;
+	    }
+	  return;
+	}
+      std::lock_guard<std::mutex> guard (hist.mutex);
+      if (!hist.enabled.load (std::memory_order_relaxed))
+	{
+	  return;
+	}
+      histogram_snapshot (hist);
+      histogram_generation = hist.generation;
+      histogram_function = function;
+      histogram_request = {};
+      histogram_request.name = name;
+      histogram_request.received = received;
+      histogram_started = std::chrono::steady_clock::now ();
+      histogram_active = true;
+    }
+
+    void
+    registry_histogram_csql_request (int subcommand)
+    {
+      if (histogram_active && (subcommand == CAS_CSQL_SUB_EXECUTE || subcommand == CAS_CSQL_SUB_SESSION_CMD))
+	{
+	  histogram_function = CAS_FC_MAX + (subcommand == CAS_CSQL_SUB_SESSION_CMD ? 1 : 0);
+	  histogram_request.name = subcommand == CAS_CSQL_SUB_EXECUTE ? "csql_execute" : "csql_session_command";
+	}
+    }
+
+    void
+    registry_histogram_io (int received, int sent)
+    {
+      if (histogram_active)
+	{
+	  histogram_request.received += received;
+	  histogram_request.sent += sent;
+	}
+    }
+
+    void
+    registry_histogram_processed (void)
+    {
+      if (histogram_active)
+	{
+	  histogram_request.nanoseconds = std::chrono::duration_cast<std::chrono::nanoseconds>
+					  (std::chrono::steady_clock::now () - histogram_started).count ();
+	}
+    }
+
+    void
+    registry_histogram_end (void)
+    {
+      if (current_histogram != nullptr && current_histogram->enabled.load (std::memory_order_acquire))
+	{
+	  session_histogram &hist = *current_histogram;
+	  std::lock_guard<std::mutex> guard (hist.mutex);
+	  if (hist.enabled.load (std::memory_order_relaxed))
+	    {
+	      histogram_snapshot (hist);
+	      if (histogram_active && histogram_generation == hist.generation)
+		{
+		  histogram_row &row = hist.rows[histogram_function];
+		  row.name = histogram_request.name;
+		  row.count++;
+		  row.received += histogram_request.received;
+		  row.sent += histogram_request.sent;
+		  row.nanoseconds += histogram_request.nanoseconds;
+		}
+	      else if (histogram_active)
+		{
+		  perfmon_copy_values (hist.base, hist.snapshot);
+		}
+	    }
+	}
+      histogram_active = false;
+    }
+
+    int
+    registry_histogram_command (histogram_command command, const char *argument, FILE *out)
+    {
+      if (!au_is_dba_group_member (Au_user))
+	{
+	  fprintf (out, "Histogram is allowed only for DBA\n");
+	  return NO_ERROR;
+	}
+      histogram_active = false;
+      int toggle = -1;
+      const char *rest = argument;
+      if (command == histogram_command::control)
+	{
+	  if (!strncasecmp (rest, "on", 2) && (rest[2] == '\0' || isspace ((unsigned char) rest[2])))
+	    {
+	      toggle = 1;
+	      rest += 2;
+	    }
+	  else if (!strncasecmp (rest, "off", 3) && (rest[3] == '\0' || isspace ((unsigned char) rest[3])))
+	    {
+	      toggle = 0;
+	      rest += 3;
+	    }
+	}
+      while (isspace ((unsigned char) *rest))
+	{
+	  rest++;
+	}
+      unsigned long target = 0;
+      if (!strncasecmp (rest, "session", 7) && isspace ((unsigned char) rest[7]))
+	{
+	  rest += 7;
+	  while (isspace ((unsigned char) *rest))
+	    {
+	      rest++;
+	    }
+	  char *end;
+	  errno = 0;
+	  target = strtoul (rest, &end, 10);
+	  if (!isdigit ((unsigned char) *rest) || errno != 0 || target == 0 || target > UINT_MAX || *end != '\0')
+	    {
+	      fprintf (out, "Invalid histogram session id\n");
+	      return ER_FAILED;
+	    }
+	}
+      else if (*rest != '\0' && (command == histogram_command::control || !isdigit ((unsigned char) *rest)))
+	{
+	  fprintf (out, "Usage: .hist [on|off] [session ID]; .dump_hist/.clear_hist/.x_hist [session ID]\n");
+	  return ER_FAILED;
+	}
+
+      std::shared_ptr<session_histogram> selected;
+      manager *m = adoption_Manager;
+      if (m != NULL)
+	{
+	  std::lock_guard<std::mutex> guard (m->registry_mutex);
+	  for (const auto &item : m->registry)
+	    {
+	      if (target == 0)
+		{
+		  if (item.first == current_session_token)
+		    {
+		      selected = item.second.binding->histogram;
+		      break;
+		    }
+		}
+	      else
+		{
+		  std::lock_guard<std::mutex> binding_guard (item.second.binding->mutex);
+		  if (!item.second.binding->closing && item.second.binding->session_id == target)
+		    {
+		      selected = item.second.binding->histogram;
+		      break;
+		    }
+		}
+	    }
+	}
+      if (selected == nullptr)
+	{
+	  fprintf (out, "Histogram target session is not connected\n");
+	  return ER_FAILED;
+	}
+      session_histogram &hist = *selected;
+      std::lock_guard<std::mutex> guard (hist.mutex);
+      if (command == histogram_command::control)
+	{
+	  if (toggle == 1 && !hist.enabled.load (std::memory_order_relaxed))
+	    {
+	      if (hist.base == NULL)
+		{
+		  hist.base = perfmon_allocate_values ();
+		}
+	      if (hist.snapshot == NULL)
+		{
+		  hist.snapshot = perfmon_allocate_values ();
+		}
+	      if (hist.base == NULL || hist.snapshot == NULL)
+		{
+		  return ER_OUT_OF_VIRTUAL_MEMORY;
+		}
+	      hist.rows.assign (CAS_FC_MAX + 2, {});
+	      memset (hist.base, 0, perfmon_get_number_of_statistic_values () * sizeof (UINT64));
+	      memset (hist.snapshot, 0, perfmon_get_number_of_statistic_values () * sizeof (UINT64));
+	      hist.needs_baseline = true;
+	      hist.generation++;
+	      hist.enabled.store (true, std::memory_order_release);
+	      if (selected == current_histogram)
+		{
+		  histogram_snapshot (hist);
+		}
+	    }
+	  else if (toggle == 0)
+	    {
+	      hist.enabled.store (false, std::memory_order_release);
+	      hist.generation++;
+	      if (selected == current_histogram && histogram_owns_watch)
+		{
+		  perfmon_stop_watch (NULL);
+		  histogram_owns_watch = false;
+		}
+	    }
+	  else if (toggle == -1)
+	    {
+	      fprintf (out, ".hist IS %s\n", hist.enabled.load () ? "ON" : "OFF");
+	    }
+	  return NO_ERROR;
+	}
+      if (!hist.enabled.load (std::memory_order_relaxed))
+	{
+	  fprintf (out, ".hist IS currently OFF\n");
+	  return NO_ERROR;
+	}
+      if (selected == current_histogram)
+	{
+	  histogram_snapshot (hist);
+	}
+      if (command == histogram_command::dump || command == histogram_command::dump_clear)
+	{
+	  UINT64 *diff = perfmon_allocate_values ();
+	  if (diff == NULL)
+	    {
+	      return ER_OUT_OF_VIRTUAL_MEMORY;
+	    }
+	  int error = perfmon_calc_diff_stats (diff, hist.snapshot, hist.base, true);
+	  if (error != NO_ERROR)
+	    {
+	      free_and_init (diff);
+	      return error;
+	    }
+	  fprintf (out, "\nHistogram of client requests:\n");
+	  fprintf (out, "Completed requests; bytes include protocol framing (client perspective).\n");
+	  fprintf (out, "Server processing time excludes initial read/final reply write; includes callback waits.\n");
+	  fprintf (out, "%-31s %12s %14s %14s %18s\n", "Name", "Rcount", "Sent size", "Recv size", "Server time (s)");
+	  for (const auto &row : hist.rows)
+	    {
+	      if (row.count != 0)
+		{
+		  fprintf (out, "%-31s %12llu %14llu %14llu %18.9f\n", row.name,
+			   (unsigned long long) row.count, (unsigned long long) row.received,
+			   (unsigned long long) row.sent, (double) row.nanoseconds / 1e9);
+		}
+	    }
+	  perfmon_server_dump_stats (diff, out, NULL);
+	  free_and_init (diff);
+	}
+      if (command == histogram_command::clear || command == histogram_command::dump_clear)
+	{
+	  hist.rows.assign (CAS_FC_MAX + 2, {});
+	  perfmon_copy_values (hist.base, hist.snapshot);
+	  hist.generation++;
+	}
+      return NO_ERROR;
     }
 
     bool
@@ -643,6 +1004,13 @@ namespace cubconn
     void
     registry_session_finished (std::uint32_t token)
     {
+      if (token == current_session_token)
+	{
+	  current_histogram.reset ();
+	  histogram_active = false;
+	  histogram_owns_watch = false;
+	  current_session_token = 0;
+	}
       manager *m = adoption_Manager;
       if (m == NULL)
 	{
@@ -653,18 +1021,20 @@ namespace cubconn
 
       char owner_broker[BROKER_NAME_MAX];
       bool found = false;
+      bool direct = false;
       {
 	std::lock_guard<std::mutex> guard (m->registry_mutex);
 	auto it = m->registry.find (token);
 	if (it != m->registry.end ())
 	  {
 	    std::memcpy (owner_broker, it->second.broker_name, sizeof (owner_broker));
+	    direct = it->second.direct;
 	    m->registry.erase (it);
 	    found = true;
 	  }
       }
       m->registry_cv.notify_all ();
-      if (!found)
+      if (!found || direct)
 	{
 	  m->active_finishers.fetch_sub (1);
 	  return;
@@ -910,8 +1280,175 @@ namespace cubconn
       close (client_fd);
     }
 
+    static_assert (sizeof (direct_connect_body) == 4 + DRIVER_HEADER_SIZE + DRIVER_DB_INFO_SIZE,
+		   "direct_connect_body layout drifted");
+
+    /* Default session configuration for a local DIRECT_CONNECT (thin csql) session:
+     * no CAS SQL/slow/access logs, no session timeout. */
+    static session_config
+    default_direct_config (void)
+    {
+      session_config cfg = {};
+      cfg.statement_pooling = 1;
+      cfg.max_prepared_stmt_count = 1024;
+      cfg.session_timeout = -1;
+      cfg.max_string_length = -1;
+      cfg.trigger_action_flag = 1;
+      cfg.net_buf_size = NET_BUF_ALLOC_SIZE;
+      return cfg;
+    }
+
+    /* DIRECT_CONNECT: a same-uid local csql turns its control connection into the
+     * driver connection. Returns true when fd ownership moved to the session thread
+     * (ch.fd == -1 under ch.send_mutex -> m.registry_mutex); false leaves ch.fd
+     * owned by the channel with a HANDOFF_REJECT frame sent on refusal. */
+    static bool
+    handle_direct_connect (manager &m, channel &ch, const direct_connect_body &body)
+    {
+      reject_body reject;
+
+      struct ucred cred;
+      socklen_t cred_len = sizeof (cred);
+      if (getsockopt (ch.fd, SOL_SOCKET, SO_PEERCRED, &cred, &cred_len) != 0 || cred.uid != geteuid ())
+	{
+	  reject.reason = (std::int32_t) reject_reason::NOT_AUTHORIZED;
+	  (void) send_message (ch, msg_op::HANDOFF_REJECT, &reject, sizeof (reject));
+	  return false;
+	}
+
+      const int client_type = (int) body.client_type;
+      if (!BOOT_CSQL_CLIENT_TYPE (client_type))
+	{
+	  reject.reason = (std::int32_t) reject_reason::NOT_AUTHORIZED;
+	  (void) send_message (ch, msg_op::HANDOFF_REJECT, &reject, sizeof (reject));
+	  return false;
+	}
+
+      if (m.stopping.load ())
+	{
+	  reject.reason = (std::int32_t) reject_reason::SHUTDOWN;
+	  (void) send_message (ch, msg_op::HANDOFF_REJECT, &reject, sizeof (reject));
+	  return false;
+	}
+
+      char db_name[33];
+      std::size_t name_len = strnlen (body.db_info, 32);
+      std::memcpy (db_name, body.db_info, name_len);
+      db_name[name_len] = '\0';
+      if (m.db_name != db_name)
+	{
+	  reject.reason = (std::int32_t) reject_reason::DBNAME_MISMATCH;
+	  (void) send_message (ch, msg_op::HANDOFF_REJECT, &reject, sizeof (reject));
+	  return false;
+	}
+
+      std::shared_ptr<session_binding> binding;
+      try
+	{
+	  binding = std::make_shared<session_binding> ();
+	}
+      catch (const std::bad_alloc &)
+	{
+	  reject.reason = (std::int32_t) reject_reason::NO_RESOURCES;
+	  (void) send_message (ch, msg_op::HANDOFF_REJECT, &reject, sizeof (reject));
+	  return false;
+	}
+
+      if (css_increment_num_conn ((BOOT_CLIENT_TYPE) client_type) != NO_ERROR)
+	{
+	  er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, ER_CSS_CLIENTS_EXCEEDED, 1, NUM_NORMAL_TRANS);
+	  reject.reason = (std::int32_t) reject_reason::CLIENTS_EXCEEDED;
+	  (void) send_message (ch, msg_op::HANDOFF_REJECT, &reject, sizeof (reject));
+	  return false;
+	}
+
+      std::shared_ptr<session_start> start;
+      try
+	{
+	  start = std::make_shared<session_start> ();
+	  std::thread (session_thread_run, start).detach ();
+	}
+      catch (const std::exception &)
+	{
+	  css_decrement_num_conn ((BOOT_CLIENT_TYPE) client_type);
+	  reject.reason = (std::int32_t) reject_reason::NO_RESOURCES;
+	  (void) send_message (ch, msg_op::HANDOFF_REJECT, &reject, sizeof (reject));
+	  return false;
+	}
+      std::uint32_t token;
+      {
+	std::unique_lock<std::mutex> start_guard (start->mutex);
+	start->cv.wait (start_guard, [&start] { return start->tid != 0; });
+	token = (std::uint32_t) start->tid;
+      }
+
+      session_params params;
+      params.client_fd = -1;
+      params.token = token;
+      params.slot_idx = -1;
+      params.client_ip = htonl (INADDR_LOOPBACK);
+      params.client_port = 0;
+      params.keep_con_auto = false;
+      params.direct = true;
+      params.client_type = client_type;
+      params.config = default_direct_config ();
+      params.broker_info[BROKER_INFO_DBMS_TYPE] = CAS_DBMS_CUBRID;
+      params.broker_info[BROKER_INFO_KEEP_CONNECTION] = CAS_KEEP_CONNECTION_ON;
+      params.broker_info[BROKER_INFO_STATEMENT_POOLING] = CAS_STATEMENT_POOLING_ON;
+      params.broker_info[BROKER_INFO_CCI_PCONNECT] = CCI_PCONNECT_OFF;
+      std::memset (params.broker_info + BROKER_INFO_PROTO_VERSION, 0,
+		   sizeof (params.broker_info) - BROKER_INFO_PROTO_VERSION);
+      std::memcpy (params.driver_header, body.driver_header, sizeof (params.driver_header));
+      std::memcpy (params.db_info, body.db_info, sizeof (params.db_info));
+      params.broker_name = "__direct__";
+      params.server_name = m.db_name;
+      binding->config = params.config;
+
+      /* Lock order ch.send_mutex -> m.registry_mutex (same as handle_resync):
+       * re-check m.stopping and transfer fd ownership atomically so stop()
+       * sees the fd in either channels or registry, never neither or both. */
+      bool refused = false;
+      {
+	std::lock_guard<std::mutex> send_guard (ch.send_mutex);
+	std::lock_guard<std::mutex> reg_guard (m.registry_mutex);
+	if (m.stopping.load () || ch.fd < 0)
+	  {
+	    refused = true;
+	  }
+	else
+	  {
+	    assert (m.registry.count (token) == 0);
+	    const int client_fd = ch.fd;
+	    ch.fd = -1;
+	    params.client_fd = client_fd;
+	    binding->client_fd = client_fd;
+
+	    session_entry entry;
+	    entry.token = token;
+	    std::memcpy (entry.broker_name, params.broker_name.c_str (), params.broker_name.size () + 1);
+	    entry.binding = binding;
+	    entry.client_ip = params.client_ip;
+	    entry.client_port = params.client_port;
+	    entry.fn_status = FN_STATUS_PROBE_BUSY;
+	    entry.direct = true;
+	    m.registry.emplace (token, entry);
+	  }
+      }
+      if (refused)
+	{
+	  session_start_release (start, NULL);
+	  css_decrement_num_conn ((BOOT_CLIENT_TYPE) client_type);
+	  reject.reason = (std::int32_t) reject_reason::SHUTDOWN;
+	  (void) send_message (ch, msg_op::HANDOFF_REJECT, &reject, sizeof (reject));
+	  return false;
+	}
+
+      session_start_release (start, &params);
+      return true;
+    }
+
     static void
-    handle_cancel (manager &m, const session_ref_body &body)
+    handle_cancel (manager &m, channel &ch, const session_ref_body &body)
     {
       std::shared_ptr<session_binding> binding;
       {
@@ -922,15 +1459,20 @@ namespace cubconn
 	    binding = it->second.binding;
 	  }
       }
-      /* the pin keeps the session from releasing this transaction index (and
-       * another session from taking it) until the interrupt is set */
-      binding_pin pin (binding);
-      if (pin.tran_index != NULL_TRAN_INDEX && binding_is_named_by (binding, body))
+      cancel_reply_body reply = { 0 };
+      if (binding != nullptr)
 	{
-	  /* the query_cancel(SIGUSR1) successor (#117 D4): interrupt the
-	   * session's transaction directly */
-	  (void) logtb_set_tran_index_interrupt (NULL, pin.tran_index, true);
+	  std::lock_guard<std::mutex> guard (binding->mutex);
+	  const bool port_ok = (body.client_port == 0 || body.client_port == binding->client_port);
+	  const bool sid_ok = body.has_session_id ? (body.session_id == binding->session_id)
+						  : !binding->session_id_required;
+	  if (!binding->closing && binding->tran_index != NULL_TRAN_INDEX && binding->executing && port_ok && sid_ok)
+	    {
+	      (void) logtb_set_tran_index_interrupt (NULL, binding->tran_index, true);
+	      reply.cancelled = 1;
+	    }
 	}
+      (void) send_message (ch, msg_op::CANCEL_REPLY, &reply, sizeof (reply));
     }
 
     static void
@@ -1198,7 +1740,22 @@ namespace cubconn
 		{
 		  session_ref_body body;
 		  std::memcpy (&body, payload, sizeof (body));
-		  handle_cancel (*m, body);
+		  handle_cancel (*m, *ch, body);
+		}
+	      break;
+	    case msg_op::DIRECT_CONNECT:
+	      if (header.length == sizeof (direct_connect_body))
+		{
+		  direct_connect_body body;
+		  std::memcpy (&body, payload, sizeof (body));
+		  if (handle_direct_connect (*m, *ch, body))
+		    {
+		      if (handoff_fd >= 0)
+			{
+			  close (handoff_fd);
+			}
+		      goto channel_done;
+		    }
 		}
 	      break;
 	    case msg_op::STATUS:
@@ -1244,14 +1801,17 @@ namespace cubconn
 	    }
 	}
 
+channel_done:
       /* invalidate under send_mutex so no concurrent SESSION_END/reply can
-       * write a closed (possibly reused) descriptor (codex review F4); the
-       * map entry stays — the accept loop reaps dead channels, stop() joins
-       * them (F3: the thread is joinable, never detached) */
+       * write a closed (possibly reused) descriptor; fd is already -1 when a
+       * DIRECT_CONNECT transferred ownership to the session thread */
       {
 	std::lock_guard<std::mutex> guard (ch->send_mutex);
-	close (ch->fd);
-	ch->fd = -1;
+	if (ch->fd >= 0)
+	  {
+	    close (ch->fd);
+	    ch->fd = -1;
+	  }
       }
       ch->dead.store (true);
 
@@ -1259,6 +1819,8 @@ namespace cubconn
 	{
 	  entry_p->tran_index = NULL_TRAN_INDEX;
 	  entry_p->m_status = cubthread::entry::status::TS_DEAD;
+	  entry_p->private_lru_index = -1;
+	  entry_p->m_is_private_lru_enabled = false;
 	  entry_p->get_error_context ().deregister_thread_local ();
 	  entry_p->unregister_id ();
 	  cubthread::get_manager ()->retire_entry (*entry_p);
@@ -1400,8 +1962,11 @@ namespace cubconn
       std::memset (&addr, 0, sizeof (addr));
       addr.sun_family = AF_UNIX;
       std::strcpy (addr.sun_path, m->socket_path.c_str ());
-      if (bind (m->listen_fd, (struct sockaddr *) &addr, sizeof (addr)) < 0
-	  || listen (m->listen_fd, 8) < 0)
+      /* restrict the adoption socket to owner-only so cross-UID peers cannot connect */
+      mode_t old_umask = umask (0077);
+      int bind_rc = bind (m->listen_fd, (struct sockaddr *) &addr, sizeof (addr));
+      umask (old_umask);
+      if (bind_rc < 0 || listen (m->listen_fd, 8) < 0)
 	{
 	  close (m->listen_fd);
 	  delete m;
