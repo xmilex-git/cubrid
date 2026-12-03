@@ -54,7 +54,7 @@ extern "C"
   { DB_NO_OIDS, DB_ROW_OIDS, DB_COLUMN_OIDS };
 
   enum OPEN_BUFFER_FLAGS
-  { PARSER_FOR_PLCSQL_STATIC_SQL = 0x1 };
+  { PARSER_FOR_PLCSQL_STATIC_SQL = 0x1, PARSER_FOR_IN_ONLY_BIND = 0x2 };
 
 #if defined (SERVER_MODE)
   /* per-thread: set and cleared around one db_open_buffer call (PL/SQL

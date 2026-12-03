@@ -80,6 +80,8 @@ extern int csc_er_stack_floor (void);
 #define tm_Query_timeout_info (csc_tm ()->query_timeout_info)
 #define tm_libcas_depth (csc_tm ()->libcas_depth)
 #define user_savepoint_list (csc_tm ()->user_savepoint_list)
+#define tm_Tran_has_schema_change (csc_tm ()->tran_has_schema_change)
+#define tm_Tran_schema_undo_epoch (csc_tm ()->tran_schema_undo_epoch)
 #else /* SERVER_MODE */
 CUB_THREAD_LOCAL int tm_Tran_index = NULL_TRAN_INDEX;
 CUB_THREAD_LOCAL TRAN_ISOLATION tm_Tran_isolation = TRAN_UNKNOWN_ISOLATION;
@@ -95,6 +97,8 @@ CUB_THREAD_LOCAL LOCK tm_Tran_rep_read_lock = NULL_LOCK;	/* used in RR transacti
  */
 CUB_THREAD_LOCAL LC_FETCH_VERSION_TYPE tm_Tran_read_fetch_instance_version = LC_FETCH_MVCC_VERSION;
 static CUB_THREAD_LOCAL int tm_Tran_latest_query_status;
+static CUB_THREAD_LOCAL bool tm_Tran_has_schema_change = false;
+static CUB_THREAD_LOCAL int tm_Tran_schema_undo_epoch = 0;
 #endif /* !SERVER_MODE */
 
 /* Timeout(milli seconds) for queries.
@@ -139,6 +143,7 @@ static CUB_THREAD_LOCAL DB_NAMELIST *user_savepoint_list = NULL;
 
 static int tran_add_savepoint (const char *savept_name);
 static void tran_free_list_upto_savepoint (const char *savept_name);
+static void tran_count_schema_undo (void);
 
 /*
  * tran_cache_tran_settings - Cache transaction settings
@@ -417,6 +422,20 @@ tran_commit (bool retain_lock)
       er_log_debug (ARG_FILE_LINE, "tran_commit: DB_CONNECTION_STATUS_RESET\n");
     }
 
+  if (error_code == NO_ERROR)
+    {
+      /* a retained SCH_M_LOCK lets the next transaction change the class without taking the lock again */
+      if (!retain_lock)
+	{
+	  tm_Tran_has_schema_change = false;
+	}
+    }
+  else
+    {
+      /* the server may have rolled the transaction back instead */
+      tran_count_schema_undo ();
+    }
+
   /* the transaction is over on the server, and every download handle with it */
   stream_from_reset ();
 
@@ -473,6 +492,8 @@ tran_abort (void)
 
   /* a rollback, requested here or already done by the server, ends any open stream with it */
   stream_from_reset ();
+
+  tran_count_schema_undo ();
 
   /*
    * inform the trigger manager of the event, triggers can't prevent a
@@ -554,6 +575,11 @@ tran_abort (void)
 
   er_stack_clear_above (csc_er_stack_floor ());
 
+  if (error_code == NO_ERROR)
+    {
+      tm_Tran_has_schema_change = false;
+    }
+
   /* can these do anything useful ? */
   tr_check_rollback_triggers (TR_TIME_AFTER);
 
@@ -626,6 +652,9 @@ tran_unilaterally_abort (void)
 int
 tran_abort_only_client (bool is_server_down)
 {
+  tran_count_schema_undo ();
+  tm_Tran_has_schema_change = false;
+
   if (!BOOT_IS_CLIENT_RESTARTED ())
     {
       if (is_server_down)
@@ -1290,6 +1319,9 @@ tran_internal_abort_upto_savepoint (const char *savepoint_name, SAVEPOINT_TYPE s
   /* tell the schema manager to flush any transaction caches */
   sm_transaction_boundary ();
 
+  /* the mark stays: the schema change may be older than the savepoint */
+  tran_count_schema_undo ();
+
   tr_check_partial_rollback_triggers ();
 
   /*
@@ -1420,6 +1452,42 @@ void
 tran_reset_libcas_function (void)
 {
   tm_libcas_depth = 0;
+}
+
+/*
+ * tran_set_schema_changed () - mark the transaction as one that has changed a class
+ *   return: void
+ */
+void
+tran_set_schema_changed (void)
+{
+  tm_Tran_has_schema_change = true;
+}
+
+/*
+ * tran_count_schema_undo () - count a rollback of the transaction if it may have undone a change of a class
+ *   return: void
+ */
+static void
+tran_count_schema_undo (void)
+{
+  if (tm_Tran_has_schema_change)
+    {
+      tm_Tran_schema_undo_epoch++;
+    }
+}
+
+/*
+ * tran_get_schema_undo_epoch () - number of rollbacks, partial ones included, that may have undone a change of a
+ *                                 class in this client
+ *   return: int
+ *
+ * Note: a rollback restores the CHN of a class, so a CHN recorded before it can be reached again by another change.
+ */
+int
+tran_get_schema_undo_epoch (void)
+{
+  return tm_Tran_schema_undo_epoch;
 }
 
 /*

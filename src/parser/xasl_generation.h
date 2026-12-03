@@ -100,6 +100,8 @@ struct symbol_info
   UNBOX listfile_unbox;
   int listfile_attr_offset;
   PT_NODE *query_node;		/* the query node that is being translated */
+  int correlation_level;	/* the closest enclosing scope a name of this query was found in, 0 if none */
+  bool passed;			/* the walk is in the next list of query_node, whose queries this scope does not enclose */
   DB_VALUE **reserved_values;	/* db_values array used for reserved attributes */
   PT_FUNC_INDEX_COVER *func_idx_cover_list;	/* function index expressions to route to their result attribute */
   PT_FUNC_INDEX_COVER *func_idx_routed_list;	/* covered scans of the query whose output is routed */
@@ -180,10 +182,12 @@ extern void pt_set_list_position_domains (REGU_VARIABLE_LIST positions, VAL_LIST
 					  const XASL_NODE * producer, const OUTPTR_LIST * output);
 extern void pt_set_sort_list_domains (SORT_LIST * keys, const XASL_NODE * producer, const OUTPTR_LIST * output);
 extern PRED_EXPR *pt_to_pred_expr (PARSER_CONTEXT * parser, PT_NODE * node);
-extern bool pt_is_result_reuse_safe (PARSER_CONTEXT * parser, PT_NODE * tree);
 extern SQ_KEY *pt_make_memoize_key (PARSER_CONTEXT * parser, PT_NODE ** names, int n_names);
 extern PRED_EXPR *pt_to_pred_expr_with_arg (PARSER_CONTEXT * parser, PT_NODE * node_list, int *argp);
 extern XASL_NODE *parser_generate_xasl (PARSER_CONTEXT * p, PT_NODE * node);
+extern void pt_share_collect_groups (PARSER_CONTEXT * parser, PT_NODE * statement, PT_SHARE_COLLECT_MODE mode,
+				     PT_SHARE_COLLECTION * collection);
+extern void pt_share_release_groups (PT_SHARE_COLLECTION * collection);
 extern REGU_VARIABLE *pt_make_regu_arith (const REGU_VARIABLE * arg1, const REGU_VARIABLE * arg2,
 					  const REGU_VARIABLE * arg3, const OPERATOR_TYPE op, const TP_DOMAIN * domain);
 extern REGU_VARIABLE *pt_make_key_limit_arith (const REGU_VARIABLE * arg1, const REGU_VARIABLE * arg2,

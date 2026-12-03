@@ -91,6 +91,8 @@
 #include "thread_manager.hpp"
 #include "pl_compile_handler.hpp"
 #include "pl_executor.hpp"
+#include "session.h"
+#include "stream_handle.hpp"
 #include "sp_context_rules.hpp"
 #endif /* !CS_MODE */
 
@@ -4261,10 +4263,12 @@ boot_register_client (BOOT_CLIENT_CREDENTIAL * client_credential, int client_loc
 
   /* the server registers a user only on a connection that proved its password. This client half is the
    * server's own code: its login checks the password in this process right after the registration
-   * (perform_login ()) and a failed login unregisters, so the connection vouches for itself. */
+   * (perform_login ()) and a failed login unregisters, so the connection vouches for itself. It vouches
+   * as a DBA group member too: an admin client type reaches a session only through a local csql of the
+   * server's own OS user, which the server lets in from this host whatever the group. */
   if (thread_p->conn_entry != NULL)
     {
-      css_set_auth_proof (thread_p->conn_entry, client_credential->get_db_user ());
+      css_set_auth_proof (thread_p->conn_entry, client_credential->get_db_user (), true);
     }
 
   tran_index =
@@ -6853,6 +6857,20 @@ update_histogram_for_all_classes (int with_fullscan, int random_seed, MOP * skip
 	  error = er_errid ();
 	  stats_log_update_progress (class_mop, STATS_PROGRESS_STATISTICS, STATS_PROGRESS_FINISHED, i + 1,
 				     lmops->num, class_start_msec, run_start_msec, error);
+	  if (WS_IS_DELETED (class_mop))
+	    {
+	      /* another transaction dropped the class after the list was taken and before its turn: it has no
+	       * statistics left to update, so it is skipped as a NO HISTOGRAM class is, instead of failing the run
+	       * with the error of the lookup of its name (CBRD-28234). Any other failure stops the run as before. A
+	       * class of the skip list counts as excluded, or the warning below would call it not a top-level class. */
+	      er_clear ();
+	      error = NO_ERROR;
+	      if (excluded)
+		{
+		  n_excluded++;
+		}
+	      continue;
+	    }
 	  AU_RESTORE (save);
 	  locator_free_list_mops (lmops);
 	  return error;
@@ -14044,8 +14062,33 @@ stream_from_read_open (int stream_kind, const char *config, int config_len, int 
 
   return rc;
 #else /* SA_MODE */
-  er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, ER_NOT_IN_STANDALONE, 1, "stream session");
-  return ER_NOT_IN_STANDALONE;
+  THREAD_ENTRY *thread_p;
+  int rc;
+
+  *handle = 0;
+  *nread = 0;
+  *reply_flags = 0;
+
+  rc = stream_kind_client_authorize (stream_kind, config, config_len);
+  if (rc != NO_ERROR)
+    {
+      return rc;
+    }
+  if ((flags & ~STREAM_FLAG_RELEASE_AT_EOF) != 0)
+    {
+      er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, ER_STREAM_INVALID_USE, 1, "unknown stream request flags");
+      return ER_STREAM_INVALID_USE;
+    }
+
+  /* SA runs the core here, as sstream_read_open () does, on the table session_end_tran_streams () purges */
+  thread_p = enter_server ();
+  (void) xlogtb_get_mvcc_snapshot (thread_p);
+  rc = stream_download_open (thread_p, *session_sa_stream_handles (), stream_kind, config, config_len,
+			     LOG_FIND_THREAD_TRAN_INDEX (thread_p), logtb_find_current_tranid (thread_p),
+			     session_stream_client_id (thread_p), first_max, flags, buf, nread, reply_flags, handle);
+  exit_server (*thread_p);
+
+  return rc;
 #endif /* SA_MODE */
 }
 
@@ -14132,8 +14175,24 @@ stream_from_read (INT64 handle, char *buf, int max, int flags, int *nread, int *
 
   return rc;
 #else /* SA_MODE */
-  er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, ER_NOT_IN_STANDALONE, 1, "stream session");
-  return ER_NOT_IN_STANDALONE;
+  THREAD_ENTRY *thread_p;
+  int rc;
+
+  *nread = 0;
+  *reply_flags = 0;
+
+  if ((flags & ~STREAM_FLAG_RELEASE_AT_EOF) != 0)
+    {
+      er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, ER_STREAM_INVALID_USE, 1, "unknown stream request flags");
+      return ER_STREAM_INVALID_USE;
+    }
+
+  thread_p = enter_server ();
+  rc = stream_download_read (thread_p, *session_sa_stream_handles (), handle, LOG_FIND_THREAD_TRAN_INDEX (thread_p),
+			     logtb_find_current_tranid (thread_p), max, flags, buf, nread, reply_flags);
+  exit_server (*thread_p);
+
+  return rc;
 #endif /* SA_MODE */
 }
 
@@ -14177,8 +14236,13 @@ stream_from_release (INT64 handle)
 
   return stream_fold_error (rc);
 #else /* SA_MODE */
-  er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, ER_NOT_IN_STANDALONE, 1, "stream session");
-  return ER_NOT_IN_STANDALONE;
+  THREAD_ENTRY *thread_p = enter_server ();
+
+  /* as sstream_release (): a handle that does not resolve is released already */
+  session_sa_stream_handles ()->release (thread_p, handle, LOG_FIND_THREAD_TRAN_INDEX (thread_p));
+  exit_server (*thread_p);
+
+  return NO_ERROR;
 #endif /* SA_MODE */
 }
 
