@@ -187,7 +187,7 @@ namespace cubconn
 
     struct cancel_reply_body
     {
-      std::int32_t cancelled;	/* 1: executing session matched and interrupted; 0: rejected or idle */
+      std::int32_t cancelled;	/* 1: the session matched (interrupted when it had work to stop); 0: rejected */
     };
 
     /* The broker types whose sessions the server refuses in its HA state (admission_check).  A broker turns a
@@ -324,10 +324,11 @@ namespace cubconn
     bool registry_auto_finish (void);
 
     /* Request execution bracket for safe CANCEL gating: handle_cancel interrupts only while
-     * executing is true, and registry_request_end clears both executing and any pending
-     * transaction interrupt atomically under the binding mutex before sending the reply. */
+     * executing is true or the last request left an upload open, and registry_request_end clears
+     * executing and, unless an upload stays open, any pending transaction interrupt atomically under
+     * the binding mutex before sending the reply. */
     void registry_request_begin (void);
-    void registry_request_end (int tran_index);
+    void registry_request_end (int tran_index, bool upload_open);
 
     /* Optional accounting of completed driver requests (csql ;.hist / ;.dump_hist). */
     void registry_histogram_begin (int function, const char *name, int received);

@@ -143,6 +143,7 @@ namespace cubconn
       int users = 0;
       bool closing = false;
       bool executing = false;	/* true only while a request is executing; guarded by mutex */
+      bool upload_open = false;	/* the last request left an upload open; guarded by mutex */
       int tran_index = NULL_TRAN_INDEX;
       std::uint16_t client_port = 0;	/* the driver's port, as the handoff carried it */
       unsigned int session_id = 0;	/* with tran_index: what a cancel or status probe must name */
@@ -570,7 +571,7 @@ namespace cubconn
     }
 
     void
-    registry_request_end (int tran_index)
+    registry_request_end (int tran_index, bool upload_open)
     {
       if (current_session != nullptr)
 	{
@@ -578,7 +579,9 @@ namespace cubconn
 	  if (current_session->executing)
 	    {
 	      current_session->executing = false;
-	      if (tran_index != NULL_TRAN_INDEX)
+	      current_session->upload_open = upload_open;
+	      /* an open upload is a statement still running: its next request takes the interrupt */
+	      if (!upload_open && tran_index != NULL_TRAN_INDEX)
 		{
 		  (void) logtb_set_tran_index_interrupt (NULL, tran_index, false);
 		}
@@ -1532,9 +1535,13 @@ namespace cubconn
 	  const bool port_ok = (body.client_port == 0 || body.client_port == binding->client_port);
 	  const bool sid_ok = body.has_session_id ? (body.session_id == binding->session_id)
 						  : !binding->session_id_required;
-	  if (!binding->closing && binding->tran_index != NULL_TRAN_INDEX && binding->executing && port_ok && sid_ok)
+	  if (!binding->closing && port_ok && sid_ok)
 	    {
-	      (void) logtb_set_tran_index_interrupt (NULL, binding->tran_index, true);
+	      /* an idle session accepts the cancel and has nothing to interrupt */
+	      if (binding->tran_index != NULL_TRAN_INDEX && (binding->executing || binding->upload_open))
+		{
+		  (void) logtb_set_tran_index_interrupt (NULL, binding->tran_index, true);
+		}
 	      reply.cancelled = 1;
 	    }
 	}

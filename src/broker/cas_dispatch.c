@@ -879,7 +879,7 @@ cas_process_request (SOCKET sock_fd, T_NET_BUF * net_buf, T_REQ_INFO * req_info,
     }
 
 #if defined (SERVER_MODE)
-  cubconn::adoption::registry_request_end (tm_Tran_index);
+  cubconn::adoption::registry_request_end (tm_Tran_index, ux_stream_is_open ());
   cubconn::adoption::registry_histogram_processed ();
 #endif
 
@@ -951,7 +951,7 @@ cas_process_request (SOCKET sock_fd, T_NET_BUF * net_buf, T_REQ_INFO * req_info,
 
 exit_on_end:
 #if defined (SERVER_MODE)
-  cubconn::adoption::registry_request_end (tm_Tran_index);
+  cubconn::adoption::registry_request_end (tm_Tran_index, ux_stream_is_open ());
   cubconn::adoption::registry_histogram_end ();
 #endif
 
