@@ -81,6 +81,7 @@
 #include "system_parameter.h"
 #include "replication.h"
 #include "es.h"
+#include "es_posix.h"
 #include "db.h"
 #include "db_query.h"
 #include "dbtype.h"
@@ -11049,6 +11050,19 @@ es_posix_create_file (char *new_path)
     }
 
   return error;
+#elif defined (SERVER_MODE)
+  /* a refused request returns what a CS client's does, with the server's error set */
+  int ret = ER_NET_CLIENT_DATA_RECEIVE;
+  THREAD_ENTRY *thread_p = enter_server ();
+
+  if (!modification_is_refused (thread_p))
+    {
+      ret = xes_posix_create_file (new_path);
+    }
+
+  exit_server (*thread_p);
+
+  return ret;
 #else /* CS_MODE */
   return ER_FAILED;
 #endif /* !CS_MODE */
@@ -11094,6 +11108,19 @@ es_posix_write_file (const char *path, const void *buf, size_t count, off_t offs
       ptr = or_unpack_int64 (reply, &ret);
     }
   free_and_init (request);
+
+  return ret;
+#elif defined (SERVER_MODE)
+  /* a refused request returns what a CS client's does, with the server's error set */
+  ssize_t ret = ER_NET_CLIENT_DATA_RECEIVE;
+  THREAD_ENTRY *thread_p = enter_server ();
+
+  if (!modification_is_refused (thread_p))
+    {
+      ret = xes_posix_write_file (path, buf, count, offset);
+    }
+
+  exit_server (*thread_p);
 
   return ret;
 #else /* CS_MODE */
@@ -11145,6 +11172,19 @@ es_posix_read_file (const char *path, void *buf, size_t count, off_t offset)
   free_and_init (request);
 
   return ret;
+#elif defined (SERVER_MODE)
+  /* a refused request returns what a CS client's does, with the server's error set */
+  ssize_t ret = ER_NET_CLIENT_DATA_RECEIVE;
+  THREAD_ENTRY *thread_p = enter_server ();
+
+  if (!modification_is_refused (thread_p))
+    {
+      ret = xes_posix_read_file (path, buf, count, offset);
+    }
+
+  exit_server (*thread_p);
+
+  return ret;
 #else /* CS_MODE */
   return ER_FAILED;
 #endif
@@ -11188,6 +11228,19 @@ es_posix_delete_file (const char *path)
   free_and_init (request);
 
   return error;
+#elif defined (SERVER_MODE)
+  /* a refused request returns what a CS client's does, with the server's error set */
+  int ret = ER_NET_CLIENT_DATA_RECEIVE;
+  THREAD_ENTRY *thread_p = enter_server ();
+
+  if (!modification_is_refused (thread_p))
+    {
+      ret = xes_posix_delete_file (path);
+    }
+
+  exit_server (*thread_p);
+
+  return ret;
 #else /* CS_MODE */
   return ER_FAILED;
 #endif
@@ -11237,6 +11290,19 @@ es_posix_copy_file (const char *src_path, const char *metaname, char *new_path)
   free_and_init (request);
 
   return error;
+#elif defined (SERVER_MODE)
+  /* a refused request returns what a CS client's does, with the server's error set */
+  int ret = ER_NET_CLIENT_DATA_RECEIVE;
+  THREAD_ENTRY *thread_p = enter_server ();
+
+  if (!modification_is_refused (thread_p))
+    {
+      ret = xes_posix_copy_file (src_path, (char *) metaname, new_path);
+    }
+
+  exit_server (*thread_p);
+
+  return ret;
 #else /* CS_MODE */
   return ER_FAILED;
 #endif
@@ -11285,6 +11351,19 @@ es_posix_rename_file (const char *src_path, const char *metaname, char *new_path
   free_and_init (request);
 
   return error;
+#elif defined (SERVER_MODE)
+  /* a refused request returns what a CS client's does, with the server's error set */
+  int ret = ER_NET_CLIENT_DATA_RECEIVE;
+  THREAD_ENTRY *thread_p = enter_server ();
+
+  if (!modification_is_refused (thread_p))
+    {
+      ret = xes_posix_rename_file (src_path, metaname, new_path);
+    }
+
+  exit_server (*thread_p);
+
+  return ret;
 #else /* CS_MODE */
   return ER_FAILED;
 #endif
