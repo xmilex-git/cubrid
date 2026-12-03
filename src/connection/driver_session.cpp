@@ -231,7 +231,8 @@ namespace cubconn
     {
       /* A CAS ran its host list again after every reset and its first pass refused these, so it ended on a host
        * of the right state; the driver's altHosts do that now.  A server without HA is active: it refuses a
-       * slave-only broker, as that broker's CAS failed to connect to it. */
+       * slave-only broker, as that broker's CAS failed to connect to it.  The brokers get the same verdicts for
+       * every broker type (ADMISSION) and turn a driver away before the ack of its header. */
       if (BOOT_REPLICA_ONLY_BROKER_CLIENT_TYPE (client_type) && !is_replica_server)
 	{
 	  return "a replica-only broker needs a replica server";
@@ -743,7 +744,8 @@ namespace cubconn
 				 HA_GET_MODE () == HA_MODE_REPLICA, css_is_ha_repl_delayed ());
 	if (deny != NULL)
 	  {
-	    /* CAS_ER_FREE_SERVER is one of the errors a driver goes to its next altHost on */
+	    /* The broker acked the header on an ADMISSION older than this state, or another server of its host
+	     * takes its type.  After the ack only a CCI driver goes to its next altHost, on CAS_ER_FREE_SERVER. */
 	    send_error_reply (params.client_fd, CAS_INFO_STATUS_INACTIVE, CAS_ERROR_INDICATOR, CAS_ER_FREE_SERVER,
 			      deny);
 	    cas_log_write_and_end (0, false, "connect db %s user %s url %s - refused: %s", info.db_name,
@@ -830,7 +832,7 @@ namespace cubconn
 	  if (err == ERR_CSS_ERROR_FROM_SERVER)
 	    {
 	      /* the server went to to-be-standby after the admission check and refused the registration
-	       * (css_check_ha_server_state_for_client): the driver goes to its next altHost on this, on a DBMS
+	       * (css_check_ha_server_state_for_client): a CCI driver goes to its next altHost on this, on a DBMS
 	       * error it would not */
 	      send_error_reply (params.client_fd, CAS_INFO_STATUS_INACTIVE, CAS_ERROR_INDICATOR, CAS_ER_FREE_SERVER,
 				message);

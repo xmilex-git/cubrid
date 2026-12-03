@@ -47,7 +47,7 @@ namespace cubconn
     /* ------------------------------------------------------------------ */
 
     static const std::uint32_t PROTO_MAGIC = 0x41444F50;	/* "ADOP" */
-    static const std::uint32_t PROTO_VERSION = 2;
+    static const std::uint32_t PROTO_VERSION = 3;
 
     enum class msg_op : std::uint32_t
     {
@@ -74,7 +74,8 @@ namespace cubconn
       YIELD_TRY_REPLY = 15,	/* body: token_body (1: a session yields and will end, 0: none was idle) */
       IDLE_HINT = 16,		/* async; no body: a session of this broker is idle, YIELD_TRY may find it */
       SESSION_CONFIG_REPLY = 18,	/* body: session_change_reply */
-      CANCEL_REPLY = 20		/* body: cancel_reply_body */
+      CANCEL_REPLY = 20,	/* body: cancel_reply_body */
+      ADMISSION = 21		/* async; body: admission_body (after HELLO_ACK, and when the HA state changes) */
     };
 
     struct msg_header
@@ -189,6 +190,20 @@ namespace cubconn
       std::int32_t cancelled;	/* 1: executing session matched and interrupted; 0: rejected or idle */
     };
 
+    /* The broker types whose sessions the server refuses in its HA state (admission_check).  A broker turns a
+     * driver away where it waits for the ack of its header when no server it has a channel to takes its type:
+     * that is the only refusal on which every driver goes to its next altHost. */
+    struct admission_body
+    {
+      std::uint32_t refused_types;	/* bits of admission_type_bit */
+    };
+
+    inline std::uint32_t
+    admission_type_bit (int access_mode, int replica_only)
+    {
+      return 1u << (access_mode + (replica_only ? 3 : 0));
+    }
+
     enum class reject_reason : std::int32_t
     {
       CLIENTS_EXCEEDED = 1,	/* css_Conn_rules refused; broker requeues (#117 D3) */
@@ -237,6 +252,8 @@ namespace cubconn
     void stop (void);
     /* read cas_access_control_file again (cas_server_acl_reload) */
     void acl_reload (void);
+    /* the HA state or the replication delay changed: every broker gets the types refused now */
+    void admission_changed (void);
 
     /* adopted-session registry hooks (driver_session.cpp) */
     /* session_id_required: the session's driver sends its session id with a cancel (PROTOCOL_V13) */

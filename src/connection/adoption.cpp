@@ -66,6 +66,7 @@
 #include "log_impl.h"		// logtb_set_tran_index_interrupt
 #include "perf_monitor.h"
 #include "porting.h"
+#include "server_support.h"	// css_ha_server_state
 #include "system_parameter.h"
 #include "thread_entry.hpp"
 #include "thread_manager.hpp"
@@ -88,6 +89,7 @@ namespace cubconn
       std::mutex send_mutex;	/* replies and async SESSION_ENDs interleave; also guards fd close */
       std::thread thread;	/* joinable: stop()/the accept reaper joins it */
       std::atomic<bool> dead { false };
+      std::atomic<bool> hello_done { false };	/* a broker's channel: it gets ADMISSIONs */
 
       channel () : id (0), fd (-1)
       {
@@ -233,6 +235,9 @@ namespace cubconn
        * still holds for this server was admitted on this channel or is
        * dropped with an older one */
       std::unordered_map<std::string, std::uint64_t> latest_channel;
+      /* held from the read of the HA state to the send of its ADMISSION, so the last one a channel gets is
+       * of the last state */
+      std::mutex admission_mutex;
 
       std::mutex registry_mutex;
       std::condition_variable registry_cv;	/* signaled when a session signs off */
@@ -317,6 +322,67 @@ namespace cubconn
     {
       std::lock_guard<std::mutex> guard (ch.send_mutex);
       return send_message_locked (ch, op, body, body_len);
+    }
+
+    /* the broker types this server refuses now (admission_type_bit) */
+    static std::uint32_t
+    admission_refused_types (void)
+    {
+      const int ha_state = (int) css_ha_server_state ();
+      const bool is_replica = HA_GET_MODE () == HA_MODE_REPLICA;
+      const bool repl_delayed = css_is_ha_repl_delayed ();
+      std::uint32_t refused_types = 0;
+
+      for (int access_mode = 0; access_mode < 3; access_mode++)
+	{
+	  for (int replica_only = 0; replica_only < 2; replica_only++)
+	    {
+	      if (admission_check (synthesize_client_type (access_mode, replica_only), ha_state, is_replica,
+				   repl_delayed) != NULL)
+		{
+		  refused_types |= admission_type_bit (access_mode, replica_only);
+		}
+	    }
+	}
+      return refused_types;
+    }
+
+    void
+    admission_changed (void)
+    {
+      manager *m = adoption_Manager;
+      if (m == NULL)
+	{
+	  return;
+	}
+      m->active_finishers.fetch_add (1);	/* stop() does not free the manager under this */
+      if (m->stopping.load ())
+	{
+	  m->active_finishers.fetch_sub (1);
+	  return;
+	}
+
+      {
+	std::lock_guard<std::mutex> guard (m->admission_mutex);
+	std::vector<std::shared_ptr<channel>> brokers;
+	{
+	  std::lock_guard<std::mutex> channels_guard (m->channels_mutex);
+	  for (const auto &pair : m->channels)
+	    {
+	      if (pair.second->hello_done.load ())
+		{
+		  brokers.push_back (pair.second);
+		}
+	    }
+	}
+	admission_body body;
+	body.refused_types = admission_refused_types ();
+	for (const auto &ch : brokers)
+	  {
+	    (void) send_message (*ch, msg_op::ADMISSION, &body, sizeof (body));
+	  }
+      }
+      m->active_finishers.fetch_sub (1);
     }
 
     /* receive len bytes; SCM_RIGHTS fds may ride on any segment (the broker
@@ -1719,6 +1785,12 @@ namespace cubconn
 		  hello_ack_body ack;
 		  ack.proto_version = PROTO_VERSION;
 		  (void) send_message (*ch, msg_op::HELLO_ACK, &ack, sizeof (ack));
+		  /* before the broker's next request is read: it has the refused types when its dial returns */
+		  ch->hello_done.store (true);
+		  std::lock_guard<std::mutex> guard (m->admission_mutex);
+		  admission_body admission;
+		  admission.refused_types = admission_refused_types ();
+		  (void) send_message (*ch, msg_op::ADMISSION, &admission, sizeof (admission));
 		}
 	      break;
 	    case msg_op::HANDOFF:

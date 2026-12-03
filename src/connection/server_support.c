@@ -1551,13 +1551,21 @@ css_is_ha_repl_delayed (void)
 void
 css_set_ha_repl_delayed (void)
 {
-  ha_Repl_delay_detected = true;
+  if (!ha_Repl_delay_detected)
+    {
+      ha_Repl_delay_detected = true;
+      cubconn::adoption::admission_changed ();
+    }
 }
 
 void
 css_unset_ha_repl_delayed (void)
 {
-  ha_Repl_delay_detected = false;
+  if (ha_Repl_delay_detected)
+    {
+      ha_Repl_delay_detected = false;
+      cubconn::adoption::admission_changed ();
+    }
 }
 
 /*
@@ -1700,6 +1708,7 @@ css_check_ha_server_state_for_client (THREAD_ENTRY * thread_p, int whence)
 		  er_log_debug (ARG_FILE_LINE, "css_check_ha_server_state_for_client: " "logtb_disable_update() \n");
 		  logtb_disable_update (thread_p);
 		}
+	      cubconn::adoption::admission_changed ();
 	    }
 	}
       break;
@@ -1937,6 +1946,8 @@ css_change_ha_server_state (THREAD_ENTRY * thread_p, HA_SERVER_STATE state, bool
     }
 
   csect_exit (thread_p, CSECT_HA_SERVER_STATE);
+  /* outside the critical section: a broker that does not read its channel must not hold the state change */
+  cubconn::adoption::admission_changed ();
 
   return (state != HA_SERVER_STATE_NA) ? NO_ERROR : ER_FAILED;
 }
@@ -2012,6 +2023,7 @@ css_notify_ha_log_applier_state (THREAD_ENTRY * thread_p, HA_LOG_APPLIER_STATE s
     }
 
   csect_exit (thread_p, CSECT_HA_SERVER_STATE);
+  cubconn::adoption::admission_changed ();
   return NO_ERROR;
 }
 

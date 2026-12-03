@@ -346,6 +346,8 @@ namespace brd
     std::vector<char> reply_body;
 
     std::atomic<bool> dead { false };
+    /* the broker types the server refuses in its HA state, as its last ADMISSION said (admission_type_bit) */
+    std::atomic<std::uint32_t> refused_types { 0 };
   };
 
   /* a client the dispatcher turns away after the header's ack.  An SSL client has no ack yet (the TLS
@@ -512,6 +514,16 @@ namespace brd
 	      m->idle_hint_generation++;
 	    }
 	    m->slots_cv.notify_all ();
+	    continue;
+	  }
+	if ((adopt::msg_op) header.op == adopt::msg_op::ADMISSION)
+	  {
+	    if (header.length == sizeof (adopt::admission_body))
+	      {
+		adopt::admission_body ab;
+		std::memcpy (&ab, body.data (), sizeof (ab));
+		ch->refused_types.store (ab.refused_types);
+	      }
 	    continue;
 	  }
 	if ((adopt::msg_op) header.op == adopt::msg_op::SESSION_END)
@@ -1132,6 +1144,45 @@ namespace brd
       }
   }
 
+  /* True when no server on this host would take a session of this broker: every server it has a channel to
+   * refuses its type, or none listens.  With no channel the listening servers are dialed first: one may have
+   * started since the last client.  A server that takes the type makes it false whatever database the client
+   * will name: that is known only after the ack. */
+  static bool
+  no_server_admits (manager &m)
+  {
+    const std::uint32_t mine = adopt::admission_type_bit (m.shm->access_mode, m.shm->replica_only_flag);
+
+    for (int pass = 0; pass < 2; pass++)
+      {
+	bool any = false;
+	{
+	  std::lock_guard<std::mutex> guard (m.channels_mutex);
+	  for (const auto &pair : m.channels)
+	    {
+	      if (pair.second->dead.load ())
+		{
+		  continue;
+		}
+	      if ((pair.second->refused_types.load () & mine) == 0)
+		{
+		  return false;
+		}
+	      any = true;
+	    }
+	}
+	if (any)
+	  {
+	    return true;
+	  }
+	if (pass == 0)
+	  {
+	    dial_listening_servers (m);
+	  }
+      }
+    return true;
+  }
+
   /* A change or a reset goes to every server that may hold a session of this broker: the channels it has,
    * and the servers whose sessions outlived this broker's restart and to which no client was routed since.
    * Returns the sessions reached, or -1 when a server did not answer. */
@@ -1348,6 +1399,16 @@ brd_park_client (SOCKET clt_sock_fd, const T_MAX_HEAP_NODE *job)
     }
 
   m->shm->brd_num_accepted++;	/* the receiver thread only */
+
+  /* Where the driver waits for the ack of its header is the only place a refusal sends every driver to its
+   * next altHost: after the ack a JDBC driver ends its connect on any error. */
+  if (no_server_admits (*m))
+    {
+      __atomic_add_fetch (&m->shm->brd_num_rejected, 1, __ATOMIC_RELAXED);
+      send_error_code_to_driver (clt_sock_fd, CAS_ER_FREE_SERVER, job->driver_info);
+      close (clt_sock_fd);
+      return;
+    }
 
   if (IS_SSL_CLIENT (job->driver_info))
     {
