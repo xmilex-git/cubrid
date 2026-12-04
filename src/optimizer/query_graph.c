@@ -62,6 +62,8 @@
 #include "dbtype.h"
 #include "xasl.h"
 #include "client_session_context.hpp"
+// XXX: SHOULD BE THE LAST INCLUDE HEADER
+#include "memory_wrapper.hpp"
 
 /* figure out how many bytes a QO_USING_INDEX struct with n entries requires */
 #define SIZEOF_USING_INDEX(n) \

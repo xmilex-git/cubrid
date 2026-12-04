@@ -110,6 +110,8 @@ typedef struct argstate
 #else
 char *obj_Method_error_msg;
 #endif
+// XXX: SHOULD BE THE LAST INCLUDE HEADER
+#include "memory_wrapper.hpp"
 
 static int forge_flag_pat = 0;
 #if !defined (SERVER_MODE)

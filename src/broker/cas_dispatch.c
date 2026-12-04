@@ -65,6 +65,8 @@
 #include "adoption.hpp"
 #include "transaction_cl.h"
 #endif
+// XXX: SHOULD BE THE LAST INCLUDE HEADER
+#include "memory_wrapper.hpp"
 
 /* protocol violation bound for a single request body: above the largest value a driver binds
  * (DB_MAX_STRING_LENGTH), which a CAS took without a bound */

@@ -46,6 +46,8 @@
 #if defined (SERVER_MODE)
 #include "client_session_context.hpp"
 #endif
+// XXX: SHOULD BE THE LAST INCLUDE HEADER
+#include "memory_wrapper.hpp"
 
 using namespace cubpl;
 
@@ -453,7 +455,12 @@ namespace cubmethod
   {
     if (m_oid_handler == nullptr)
       {
+#if defined (SERVER_MODE) && !defined (CUB_ADDRESS_SANITIZER)
+	/* memory_wrapper.hpp makes new the noexcept file/line form, which returns NULL */
+	m_oid_handler = new oid_handler (m_error_ctx);
+#else
 	m_oid_handler = new (std::nothrow) oid_handler (m_error_ctx);
+#endif
 	if (m_oid_handler == nullptr)
 	  {
 	    assert (false);
@@ -1228,7 +1235,11 @@ exit:
 	  }
       }
 
+#if defined (SERVER_MODE) && !defined (CUB_ADDRESS_SANITIZER)
+    query_handler *handler = new query_handler (m_error_ctx, idx);
+#else
     query_handler *handler = new (std::nothrow) query_handler (m_error_ctx, idx);
+#endif
     if (handler == nullptr)
       {
 	assert (false);

@@ -67,6 +67,8 @@
 #include "cas_network.h"
 #include "cas_common_main.h"
 #include "cas_ssl.h"
+// XXX: SHOULD BE THE LAST INCLUDE HEADER
+#include "memory_wrapper.hpp"
 
 #define CERT_FILENAME_LEN	512
 #define ER_SSL_GENERAL		-1

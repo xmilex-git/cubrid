@@ -38,6 +38,8 @@
 #include "schema_system_catalog_install.hpp" /* system_catalog_initializer */
 #include "schema_system_metadata_builder.hpp" /* system_metadata_builder::define_classes () */
 #include "trigger_manager.h" /* tr_invalidate_user_cache () */
+// XXX: SHOULD BE THE LAST INCLUDE HEADER
+#include "memory_wrapper.hpp"
 
 #if !defined (SERVER_MODE)
 bool use_console_password = false; // If true, allows password input from the console

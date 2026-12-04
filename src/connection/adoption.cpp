@@ -71,6 +71,8 @@
 #include "thread_entry.hpp"
 #include "thread_manager.hpp"
 #include "xserver_interface.h"
+// XXX: SHOULD BE THE LAST INCLUDE HEADER
+#include "memory_wrapper.hpp"
 
 namespace cubconn
 {

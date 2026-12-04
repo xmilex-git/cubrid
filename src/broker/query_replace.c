@@ -55,6 +55,8 @@
 #include "parse_tree.h"
 #include "parser.h"
 #include "language_support.h"
+// XXX: SHOULD BE THE LAST INCLUDE HEADER
+#include "memory_wrapper.hpp"
 
 /* free and nullify: this TU does not pull in memory_alloc.h's free_and_init, so
  * provide the same guarded macro locally (matching broker_log_replay.c). */

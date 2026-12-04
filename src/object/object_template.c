@@ -63,6 +63,8 @@
 #include "sp_context_rules.hpp"
 
 #include "dbtype.h"
+// XXX: SHOULD BE THE LAST INCLUDE HEADER
+#include "memory_wrapper.hpp"
 
 #define OBJ_INTERNAL_SAVEPOINT_NAME "*template-unique*"
 

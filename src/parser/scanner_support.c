@@ -38,6 +38,8 @@
 #include "csql_grammar_scan.h"
 #include "memory_alloc.h"
 #include "misc_string.h"
+// XXX: SHOULD BE THE LAST INCLUDE HEADER
+#include "memory_wrapper.hpp"
 
 #define IS_WHITE_SPACE(c) (char_isspace2((c)))
 

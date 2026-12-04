@@ -32,6 +32,8 @@
 #include "cas_execute.h"
 #include "cas_db_inc.h"
 #include "xa.h"
+// XXX: SHOULD BE THE LAST INCLUDE HEADER
+#include "memory_wrapper.hpp"
 
 #define CAS_SUPPORT_XA
 #define MAX_GTRIDS	100

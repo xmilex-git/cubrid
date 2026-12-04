@@ -77,6 +77,8 @@
 #include "ddl_log.h"
 #include "query_replace.h"
 #include "trigger_manager.h"	// tr_set_execution_state
+// XXX: SHOULD BE THE LAST INCLUDE HEADER
+#include "memory_wrapper.hpp"
 
 extern thread_local unsigned int db_on_server;	/* network_interface_sr.cpp */
 

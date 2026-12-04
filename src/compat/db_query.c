@@ -42,6 +42,8 @@
 #include "network_interface_cl.h"
 #include "transaction_cl.h"
 #include "dbtype.h"
+// XXX: SHOULD BE THE LAST INCLUDE HEADER
+#include "memory_wrapper.hpp"
 
 #define DB_OID_INCLUDED(r)      ((r)->oid_included == true)
 #define DB_INVALID_INDEX(i,cnt) ((i) < 0 || (i) >= (cnt))

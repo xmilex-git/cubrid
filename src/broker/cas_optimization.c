@@ -28,6 +28,8 @@
 #include "system_parameter.h"
 #include "cas_optimization.h"
 #include "cas_common_vars.h"	/* CAS_TLS */
+// XXX: SHOULD BE THE LAST INCLUDE HEADER
+#include "memory_wrapper.hpp"
 
 /* per session in the folded server: concurrent query-plan-only executes must not swap their saved levels */
 static CAS_TLS int saved_Optimization_level = -1;

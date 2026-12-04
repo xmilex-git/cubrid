@@ -115,8 +115,6 @@
 #if defined(SA_MODE)
 #include "domain_rules.h"
 #endif /* SA_MODE */
-// XXX: SHOULD BE THE LAST INCLUDE HEADER
-#include "memory_wrapper.hpp"
 
 #define BOOT_FORMAT_MAX_LENGTH 500
 
@@ -147,6 +145,8 @@ static CUB_THREAD_LOCAL BOOT_SERVER_CREDENTIAL boot_Server_credential = {
   NULL
 };
 #endif /* !SERVER_MODE */
+// XXX: SHOULD BE THE LAST INCLUDE HEADER
+#include "memory_wrapper.hpp"
 
 static const char *boot_Client_no_user_string = "(nouser)";
 static const char *boot_Client_id_unknown_string = "(unknown)";

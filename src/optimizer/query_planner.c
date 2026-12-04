@@ -61,6 +61,9 @@
 #if defined (SERVER_MODE)
 #include <climits>
 #include "client_session_context.hpp"
+#include "csql_parser_tls.h"
+// XXX: SHOULD BE THE LAST INCLUDE HEADER
+#include "memory_wrapper.hpp"
 #endif
 
 #define TEST_DUMP_PLAN_SCAN_COST 0
@@ -265,7 +268,6 @@ typedef int (*QO_WALK_FUNCTION) (QO_PLAN *, void *);
 
 /* per-thread: plan/info accounting and the plan free list live for the
  * optimizations running on one thread (see csql_parser_tls.h) */
-#include "csql_parser_tls.h"
 
 static CSQL_PARSER_TLS int infos_allocated = 0;
 static CSQL_PARSER_TLS int infos_deallocated = 0;

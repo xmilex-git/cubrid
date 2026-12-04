@@ -44,6 +44,8 @@
 #include "error_code.h"
 #include "dbtype.h"
 #include "byte_order.h"
+// XXX: SHOULD BE THE LAST INCLUDE HEADER
+#include "memory_wrapper.hpp"
 
 static int net_buf_realloc (T_NET_BUF * net_buf, int size);
 static int _net_buf_size = INT_DEFAULE_NET_BUF_SIZE;

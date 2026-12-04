@@ -53,6 +53,8 @@
 #if defined (SERVER_MODE)
 #include "adoption.hpp"
 #endif
+// XXX: SHOULD BE THE LAST INCLUDE HEADER
+#include "memory_wrapper.hpp"
 
 int
 restart_is_needed (void)

@@ -63,6 +63,9 @@
 #include "jsp_cl.h"
 #include "msgcat_glossary.hpp"
 #include "histogram_cl.hpp"
+#include "client_session_context.hpp"
+// XXX: SHOULD BE THE LAST INCLUDE HEADER
+#include "memory_wrapper.hpp"
 
 #if defined (SUPPRESS_STRLEN_WARNING)
 #define strlen(s1)  ((int) strlen(s1))
@@ -418,7 +421,6 @@ static int do_alter_index_compact_one_class (MOP class_mop, const char *index_na
 
 #if defined (SERVER_MODE)
 /* the online-index thread count of the session's running DDL */
-#include "client_session_context.hpp"
 #define ib_thread_count (csc_current ()->ib_thread_count)
 #else
 int ib_thread_count = 0;

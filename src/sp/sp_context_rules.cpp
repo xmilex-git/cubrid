@@ -39,6 +39,8 @@
 #include <array>
 #include <map>
 #include <utility>
+// XXX: SHOULD BE THE LAST INCLUDE HEADER
+#include "memory_wrapper.hpp"
 
 SP_CONTEXT_TLS int sp_In_sql_depth = 0;
 SP_CONTEXT_TLS int sp_In_trigger_depth = 0;

@@ -49,8 +49,6 @@
 #if defined (SERVER_MODE)
 #include "thread_manager.hpp"	/* thread_get_thread_entry_info () — xts_debug_check */
 #endif
-// XXX: SHOULD BE THE LAST INCLUDE HEADER
-#include "memory_wrapper.hpp"
 
 #define    BYTE_SIZE        OR_INT_SIZE
 #define    LONG_SIZE        OR_INT_SIZE
@@ -68,6 +66,8 @@ struct xts_visited_ptr
 
 /* the packing state lives for one xts_map_*_to_stream call on one thread */
 #include "csql_parser_tls.h"
+// XXX: SHOULD BE THE LAST INCLUDE HEADER
+#include "memory_wrapper.hpp"
 
 /* linear byte stream to store the given XASL tree */
 static CSQL_PARSER_TLS char *xts_Stream_buffer = NULL;	/* pointer to the stream */
