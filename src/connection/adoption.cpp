@@ -1536,7 +1536,7 @@ namespace cubconn
 	  std::lock_guard<std::mutex> guard (binding->mutex);
 	  const bool port_ok = (body.client_port == 0 || body.client_port == binding->client_port);
 	  const bool sid_ok = body.has_session_id ? (body.session_id == binding->session_id)
-						  : !binding->session_id_required;
+			      : !binding->session_id_required;
 	  if (!binding->closing && port_ok && sid_ok)
 	    {
 	      /* an idle session accepts the cancel and has nothing to interrupt */

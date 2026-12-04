@@ -942,8 +942,7 @@ cas_process_request (SOCKET sock_fd, T_NET_BUF * net_buf, T_REQ_INFO * req_info,
       &&
       ((as_info->con_status != CON_STATUS_IN_TRAN && as_info->num_holdable_results < 1
 	&& as_info->cas_change_mode == CAS_CHANGE_MODE_AUTO && !stream_from_is_open ()
-	&& !stream_from_holds_download () && !hm_has_result_tied_to_tran ())
-       || (cas_get_db_connect_status () == -1)))
+	&& !stream_from_holds_download () && !hm_has_result_tied_to_tran ()) || (cas_get_db_connect_status () == -1)))
     {
       fn_ret = FN_KEEP_SESS;
       db_set_keep_session (true);

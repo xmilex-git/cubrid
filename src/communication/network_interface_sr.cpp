@@ -15153,8 +15153,8 @@ sstream_from_init (THREAD_ENTRY *thread_p, unsigned int rid, char *request, int 
   else
     {
       error_code =
-	xstream_from_init (thread_p, stream_kind, flags, ptr, config_len, ptr + config_len,
-			   reqlen - header_size - config_len, &count, &ends_unit_of_work);
+	      xstream_from_init (thread_p, stream_kind, flags, ptr, config_len, ptr + config_len,
+				 reqlen - header_size - config_len, &count, &ends_unit_of_work);
     }
 
   /* On error, stage the error (code + message) so it travels with the reply;
