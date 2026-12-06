@@ -1104,6 +1104,7 @@ namespace brd
     config.statement_pooling = shm->statement_pooling;
     config.cci_default_autocommit = shm->cci_default_autocommit;
     config.max_prepared_stmt_count = shm->max_prepared_stmt_count;
+    config.max_cached_stmt_count = shm->max_cached_stmt_count;
     config.session_timeout = shm->session_timeout;
     config.query_timeout = shm->query_timeout;
     config.max_string_length = shm->max_string_length;

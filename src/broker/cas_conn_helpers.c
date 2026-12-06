@@ -57,6 +57,22 @@
 // XXX: SHOULD BE THE LAST INCLUDE HEADER
 #include "memory_wrapper.hpp"
 
+#if !defined(WINDOWS)
+/* the size, in KB, past which the CAS restarts (restart_is_needed ()) */
+int
+cas_max_process_size (void)
+{
+#if defined(AIX)
+  /* In linux, getsize() returns VSM(55M). but in AIX, getsize() returns vritual meory size for data(900K). so, the
+   * size of cub_cas process exceeds 'psize_at_start * 2' very easily. the linux's rule to restart cub_cas is not suit
+   * for AIX. In AIX, we use 20M as max_process_size. */
+  return (shm_appl->appl_server_max_size > 0) ? shm_appl->appl_server_max_size : 20 * ONE_K;
+#else
+  return (shm_appl->appl_server_max_size > 0) ? shm_appl->appl_server_max_size : (psize_at_start * 10);
+#endif
+}
+#endif /* !WINDOWS */
+
 int
 restart_is_needed (void)
 {
@@ -89,14 +105,7 @@ restart_is_needed (void)
 #else /* WINDOWS */
   int max_process_size;
 
-#if defined(AIX)
-  /* In linux, getsize() returns VSM(55M). but in AIX, getsize() returns vritual meory size for data(900K). so, the
-   * size of cub_cas process exceeds 'psize_at_start * 2' very easily. the linux's rule to restart cub_cas is not suit
-   * for AIX. In AIX, we use 20M as max_process_size. */
-  max_process_size = (shm_appl->appl_server_max_size > 0) ? shm_appl->appl_server_max_size : 20 * ONE_K;
-#else
-  max_process_size = (shm_appl->appl_server_max_size > 0) ? shm_appl->appl_server_max_size : (psize_at_start * 10);
-#endif
+  max_process_size = cas_max_process_size ();
 
   if (as_info->psize > max_process_size)
     {
@@ -107,6 +116,18 @@ restart_is_needed (void)
       return 0;
     }
 #endif /* !WINDOWS */
+}
+
+/* whether the CAS has grown past 80% of the size that restarts it, measured now: as_info->psize lags a second */
+int
+restart_is_near (void)
+{
+#if defined(WINDOWS) || defined (SERVER_MODE)
+  /* a session of the server never restarts for its size */
+  return 0;
+#else
+  return getsize (getpid ()) > cas_max_process_size () / 5 * 4;
+#endif
 }
 
 int

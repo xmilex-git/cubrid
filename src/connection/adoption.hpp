@@ -127,6 +127,7 @@ namespace cubconn
       std::int32_t statement_pooling;
       std::int32_t cci_default_autocommit;
       std::int32_t max_prepared_stmt_count;
+      std::int32_t max_cached_stmt_count;
       std::int32_t session_timeout;
       std::int32_t query_timeout;
       std::int32_t max_string_length;
