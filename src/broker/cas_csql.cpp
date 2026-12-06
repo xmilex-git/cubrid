@@ -59,6 +59,7 @@
 #include "thread_manager.hpp"
 
 #include "csql.h"
+#include "utility.h"
 #include "adoption.hpp"
 // XXX: SHOULD BE THE LAST INCLUDE HEADER
 #include "memory_wrapper.hpp"
@@ -301,6 +302,27 @@ csql_capture_write (void *cookie, const char *buf, size_t size)
 
 /* the chunks of the csql request this thread is rendering, for csc_render_fflush */
 static thread_local csql_chunk_vec *csql_Flush_chunks = nullptr;
+/* the output capture of the request this thread is running, for csql_capture_send_now */
+static thread_local csql_capture_cookie *csql_Out_cookie = nullptr;
+
+/* send what the request has printed so far, as a utility that prints at intervals flushed its output */
+void
+csql_capture_send_now (void)
+{
+  csql_capture_cookie *cap = csql_Out_cookie;
+
+  if (cap != nullptr && !*cap->overflow && !cap->chunks->empty () && !IS_INVALID_SOCKET (cap->fd))
+    {
+      if (csql_send_partial (cap->fd, *cap->chunks))
+	{
+	  *cap->total = 0;
+	}
+      else
+	{
+	  *cap->overflow = true;	/* the client is gone; the final reply fails the same way */
+	}
+    }
+}
 
 void
 csql_capture_mark_flush (void)
@@ -440,15 +462,18 @@ fn_csql_request (SOCKET sock_fd, int argc, void **argv, T_NET_BUF *net_buf, T_RE
     ~flush_target ()
     {
       csql_Flush_chunks = nullptr;
+      csql_Out_cookie = nullptr;
     }
   } flush_target (&chunks);
   csql_capture_cookie out_cookie = { &chunks, &captured, &overflow, CAS_CSQL_CHUNK_OUT, 0, sock_fd };
+  csql_capture_cookie util_log_cookie = { &chunks, &captured, &overflow, CAS_CSQL_CHUNK_UTIL_LOG, 0, sock_fd };
   csql_capture_cookie err_cookie = { &chunks, &captured, &overflow, CAS_CSQL_CHUNK_ERR, 0, sock_fd };
   csql_capture_cookie log_cookie = { &chunks, &captured, &overflow, CAS_CSQL_CHUNK_LOG, 0, sock_fd };
   csql_capture_cookie stdout_cookie = { &chunks, &captured, &overflow, CAS_CSQL_CHUNK_STDOUT, 0, sock_fd };
-  FILE *out_fp = NULL, *err_fp = NULL, *stdout_fp = NULL;
+  FILE *out_fp = NULL, *err_fp = NULL, *stdout_fp = NULL, *util_log_fp = NULL;
   int status = -1;
 
+  csql_Out_cookie = &out_cookie;
   out_fp = csql_capture_open (&out_cookie);
   err_fp = csql_capture_open (&err_cookie);
   stdout_fp = csql_capture_open (&stdout_cookie);
@@ -603,6 +628,54 @@ fn_csql_request (SOCKET sock_fd, int argc, void **argv, T_NET_BUF *net_buf, T_RE
 	    }
 	  status = NO_ERROR;
 	}
+      else if (sub_code == CAS_CSQL_SUB_UTILITY)
+	{
+	  /* a thin command tool: the utility's name, then its integers and strings */
+	  char *name = NULL;
+	  int int_args[CAS_CSQL_UTILITY_INT_ARGS];
+	  const char *str_args[CAS_CSQL_UTILITY_STR_ARGS];
+	  int sz = 0, i;
+
+	  if (argc != 2 + CAS_CSQL_UTILITY_INT_ARGS + CAS_CSQL_UTILITY_STR_ARGS
+	      || !csql_arg_str_ok (argv[1], &name, &sz))
+	    {
+	      goto arg_error;
+	    }
+	  for (i = 0; i < CAS_CSQL_UTILITY_INT_ARGS; i++)
+	    {
+	      if (!csql_arg_int_ok (argv[2 + i]))
+		{
+		  goto arg_error;
+		}
+	      net_arg_get_int (&int_args[i], argv[2 + i]);
+	    }
+	  for (i = 0; i < CAS_CSQL_UTILITY_STR_ARGS; i++)
+	    {
+	      char *value = NULL;
+
+	      if (!csql_arg_str_ok (argv[2 + CAS_CSQL_UTILITY_INT_ARGS + i], &value, &sz))
+		{
+		  goto arg_error;
+		}
+	      str_args[i] = value;
+	    }
+	  /* only the session of a thin command tool runs a utility: a local connection of the server's OS user */
+	  if (db_get_client_type () != DB_CLIENT_TYPE_ADMIN_UTILITY)
+	    {
+	      goto arg_error;
+	    }
+	  util_log_fp = csql_capture_open (&util_log_cookie);
+	  if (util_log_fp == NULL)
+	    {
+	      goto mem_error;
+	    }
+
+	  cas_log_write (0, true, "csql_request utility %s", name);
+	  csql_hangup_watch watch (sock_fd, LOG_FIND_THREAD_TRAN_INDEX (thread_get_thread_entry_info ()));
+	  status = util_server_request (name, int_args, str_args, out_fp, stdout_fp, err_fp, util_log_fp);
+	  fclose (util_log_fp);
+	  util_log_fp = NULL;
+	}
       else if (sub_code == CAS_CSQL_SUB_DB_CODESET)
 	{
 	  /* the fat client's lang_charset () was the database's; the thin
@@ -650,6 +723,10 @@ arg_error:
   if (stdout_fp != NULL)
     {
       fclose (stdout_fp);
+    }
+  if (util_log_fp != NULL)
+    {
+      fclose (util_log_fp);
     }
   ERROR_INFO_SET (cas_err, CAS_ERROR_INDICATOR);
   NET_BUF_ERR_SET (net_buf);

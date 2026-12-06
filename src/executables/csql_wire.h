@@ -59,6 +59,13 @@ extern "C"
  * Returns the server DO_CMD_* code or a negative code on a wire error. */
   extern int csql_wire_session_cmd (const CSQL_ARGUMENT * csql_arg, const char *line);
 
+/* A thin command tool: name the utility before csql_wire_connect (trust_os_user: it ran as DBA without a
+ * password), then send its requests, CAS_CSQL_UTILITY_INT_ARGS ints and CAS_CSQL_UTILITY_STR_ARGS strings
+ * (NULL is ""). The reply's text goes to csql_Output_fp, stdout and csql_Error_fp as the server wrote it.
+ * Returns the server's status (>= 0) or a negative code on a wire or server error. */
+  extern void csql_wire_set_utility (const char *name, bool trust_os_user);
+  extern int csql_wire_utility (const int *int_args, const char *const *str_args);
+
 /* silent commit ('C') / abort ('A') for the exit paths.  Returns 0 on
  * success, 1 on a transaction error, negative on a wire error. */
   extern int csql_wire_tran (char op);

@@ -108,6 +108,7 @@ set(BASE_SOURCES
   ${BASE_DIR}/memory_hash.c
   ${BASE_DIR}/memory_monitor_api.cpp
   ${BASE_DIR}/memory_monitor_sr.cpp
+  ${BASE_DIR}/memory_monitor_cl.cpp
   ${BASE_DIR}/memory_wrapper.cpp
   ${BASE_DIR}/memory_private_allocator.cpp
   ${BASE_DIR}/message_catalog.c
@@ -199,8 +200,10 @@ set (BASE_HEADERS
   ${BASE_DIR}/count_registry.hpp
   )
 
+# util_cs.c: the utilities a thin command tool asks the server to run
 set(EXECUTABLE_SOURCES
   ${EXECUTABLES_DIR}/util_common.c
+  ${EXECUTABLES_DIR}/util_cs.c
   )
 
 set(HEAPLAYER_SOURCES

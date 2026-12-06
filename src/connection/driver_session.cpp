@@ -64,6 +64,7 @@
 #include "cas_common_vars.h"	// req_info (thread_local CAS globals)
 #include "cas_dispatch.h"	// cas_process_request + server-support API
 #include "boot.h"			// client type classes
+#include "authenticate.h"	// AU_DISABLE_PASSWORDS
 #include "boot_cl.h"		// boot_resume_client
 #include "broker_config.h"	// KEEP_CON_AUTO
 #include "cas.h"		// is_xa_prepared
@@ -78,6 +79,7 @@
 #include "ddl_log.h"
 #include "query_replace.h"
 #include "trigger_manager.h"	// tr_set_execution_state
+#include "utility.h"		// util_server_session_end
 // XXX: SHOULD BE THE LAST INCLUDE HEADER
 #include "memory_wrapper.hpp"
 
@@ -236,6 +238,11 @@ namespace cubconn
        * of the right state; the driver's altHosts do that now.  A server without HA is active: it refuses a
        * slave-only broker, as that broker's CAS failed to connect to it.  The brokers get the same verdicts for
        * every broker type (ADMISSION) and turn a driver away before the ack of its header. */
+      if (client_type == DB_CLIENT_TYPE_ADMIN_UTILITY)
+	{
+	  /* an admin utility runs in every HA state; the registration refuses it while the server goes to standby */
+	  return NULL;
+	}
       if (BOOT_REPLICA_ONLY_BROKER_CLIENT_TYPE (client_type) && !is_replica_server)
 	{
 	  return "a replica-only broker needs a replica server";
@@ -552,6 +559,7 @@ namespace cubconn
       bool resumed = false;
       bool yielded = false;
       bool login_refused = false;
+      bool is_utility = false;	/* a thin command tool's session */
       int wake_fd = -1;
       CSS_CONN_ENTRY *conn = NULL;
       client_session_context *ctx = NULL;
@@ -666,6 +674,8 @@ namespace cubconn
 			    NULL);
 	  goto retire;
 	}
+      is_utility = (params.direct && params.client_type == DB_CLIENT_TYPE_ADMIN_UTILITY
+		    && std::strncmp (info.url, UTIL_CONNECT_URL_PREFIX, std::strlen (UTIL_CONNECT_URL_PREFIX)) == 0);
       if (info.is_health_check)
 	{
 	  if (is_ssl)
@@ -818,12 +828,25 @@ namespace cubconn
 	}
       else
 	{
+	  const char *program_name = "driver_session";
+
 	  apply_driver_session_id (info.session_id);
+
+	  if (is_utility)
+	    {
+	      /* a thin command tool: the transaction table names the utility, and one that ran as DBA without a
+	       * password is taken on the word of its OS user, the server's own (SO_PEERCRED) */
+	      program_name = info.url + std::strlen (UTIL_CONNECT_URL_PREFIX);
+	      if (params.driver_header[SRV_CON_MSG_IDX_RESERVED2] == UTIL_CONNECT_TRUST_OS_USER
+		  && info.db_passwd[0] == '\0')
+		{
+		  AU_DISABLE_PASSWORDS ();
+		}
+	    }
 
 	  /* client-half boot with the driver's credentials; serialization is the
 	   * engine's own (boot_restart_client) since A5 */
-	  err = db_restart_ex ("driver_session", info.db_name, info.db_user, info.db_passwd, NULL,
-			       params.client_type);
+	  err = db_restart_ex (program_name, info.db_name, info.db_user, info.db_passwd, NULL, params.client_type);
 	}
       if (err != NO_ERROR)
 	{
@@ -844,7 +867,7 @@ namespace cubconn
 	    {
 	      const bool prompt_pw =
 		      (err == ER_AU_REJECT_LOGIN && ctx->au_context.prompt_password && info.db_passwd[0] == '\0'
-		       && std::strcmp (info.url, "thin_csql") == 0
+		       && (std::strcmp (info.url, "thin_csql") == 0 || is_utility)
 		       && params.driver_header[SRV_CON_MSG_IDX_RESERVED2] == CSQL_CONNECT_PROMPT_PASSWORD);
 	      send_error_reply (params.client_fd, CAS_INFO_STATUS_INACTIVE, DBMS_ERROR_INDICATOR, err, message,
 				prompt_pw);
@@ -971,6 +994,10 @@ retire:
 	{
 	  /* the login on the claimed session failed: it stays as its client left it */
 	  session_rekeep_client_context (entry_p);
+	}
+      if (is_utility)
+	{
+	  util_server_session_end ();
 	}
       registry_begin_session_cleanup (params.token);
       if (wake_fd >= 0)

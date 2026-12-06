@@ -343,6 +343,9 @@ extern "C"
   extern int csql (const char *argv0, CSQL_ARGUMENT * csql_arg);
 
 #if defined(SERVER_MODE)
+/* send what the running CAS_FC_CSQL_REQUEST has printed so far to its client (cas_csql.cpp) */
+  extern void csql_capture_send_now (void);
+
 /* Entry points for CAS_FC_CSQL_REQUEST (cas_csql.cpp).  They run the csql
  * pipeline inside the active session bracket with output captured into the
  * given streams; per-request client settings arrive here instead of living

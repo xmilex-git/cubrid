@@ -1089,6 +1089,7 @@ static UTIL_MAP ua_Utility_Map[] = {
 };
 
 static const char *util_get_library_name (int utility_index);
+static bool util_is_thin (int utility_index);
 static int util_get_function_name (const char **function_name, const char *utility_name);
 static int util_get_utility_index (int *utility_index, const char *utility_name);
 static void print_admin_usage (const char *argv0);
@@ -1176,6 +1177,7 @@ main (int argc, char *argv[])
   int utility_index;
   const char *library_name;
   bool is_valid_arg = true;
+  bool is_thin = false;
 
   if (argc > 1 && strcmp (argv[1], "--version") == 0)
     {
@@ -1195,6 +1197,12 @@ main (int argc, char *argv[])
     }
 
   library_name = util_get_library_name (utility_index);
+  if (util_is_thin (utility_index) && strcmp (library_name, LIB_UTIL_CS_NAME) == 0)
+    {
+      /* the server runs this utility: its thin command tool needs no client library */
+      is_thin = true;
+      library_name = LIB_UTIL_SA_NAME;
+    }
   status = utility_load_library (&library_handle, library_name);
   if (status == NO_ERROR)
     {
@@ -1214,6 +1222,7 @@ main (int argc, char *argv[])
 	  util_func_arg.argv0 = argv[0];
 	  util_func_arg.argv = argv;
 	  util_func_arg.valid_arg = is_valid_arg;
+	  util_func_arg.thin = is_thin;
 	  loaded_function = (UTILITY_FUNCTION) symbol_handle;
 	  status = (*loaded_function) (&util_func_arg);
 	}
@@ -1282,6 +1291,33 @@ util_get_library_name (int utility_index)
   else
     {
       return LIB_UTIL_CS_NAME;
+    }
+}
+
+/*
+ * util_is_thin - does the server run this utility when it is not run standalone?
+ *
+ * return: true for a utility whose executable is a thin command tool
+ */
+static bool
+util_is_thin (int utility_index)
+{
+  switch (utility_index)
+    {
+    case SPACEDB:
+    case LOCKDB:
+    case KILLTRAN:
+    case PLANDUMP:
+    case PARAMDUMP:
+    case STATDUMP:
+    case CHANGEMODE:
+    case ACLDB:
+    case TRANLIST:
+    case MEMMON:
+    case RKCHECK:
+      return true;
+    default:
+      return false;
     }
 }
 

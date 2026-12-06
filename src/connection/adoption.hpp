@@ -62,7 +62,8 @@ namespace cubconn
       IDLE_WATCH = 7,		/* ask for (1) or withdraw (0) one IDLE_HINT; body: token_body */
       RESET = 8,		/* cubrid broker reset: every AUTO session of this broker yields; no body */
       SESSION_CONFIG = 17,	/* the broker's conf changed: every session of the broker takes it; body: session_config */
-      DIRECT_CONNECT = 19,	/* local same-uid thin csql adopts its own control socket; body: direct_connect_body */
+      /* a local same-uid thin csql or thin command tool adopts its own control socket; body: direct_connect_body */
+      DIRECT_CONNECT = 19,
 
       /* server -> broker */
       HELLO_ACK = 9,		/* body: hello_ack_body */
@@ -181,7 +182,7 @@ namespace cubconn
 
     struct direct_connect_body
     {
-      std::uint8_t client_type;	/* DB_CLIENT_TYPE (BOOT_CSQL_CLIENT_TYPE only) */
+      std::uint8_t client_type;	/* DB_CLIENT_TYPE: a csql type, or the admin utility of a thin command tool */
       std::uint8_t pad[3];
       char driver_header[DRIVER_HEADER_SIZE];
       char db_info[DRIVER_DB_INFO_SIZE];

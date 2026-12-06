@@ -1389,7 +1389,8 @@ namespace cubconn
 	}
 
       const int client_type = (int) body.client_type;
-      if (!BOOT_CSQL_CLIENT_TYPE (client_type))
+      /* csql, and a thin command tool (an admin utility: it takes the admin clients' connection outside max_clients) */
+      if (!BOOT_CSQL_CLIENT_TYPE (client_type) && client_type != DB_CLIENT_TYPE_ADMIN_UTILITY)
 	{
 	  reject.reason = (std::int32_t) reject_reason::NOT_AUTHORIZED;
 	  (void) send_message (ch, msg_op::HANDOFF_REJECT, &reject, sizeof (reject));

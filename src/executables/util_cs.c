@@ -71,6 +71,16 @@
 #include "heartbeat.h"
 #endif
 #include "network_histogram.hpp"
+#if defined (SERVER_MODE)
+#include "csql.h"
+#include "log_impl.h"
+#include "thread_manager.hpp"
+#else
+#include "cas_protocol.h"
+#include "csql_wire.h"
+#endif
+// XXX: SHOULD BE THE LAST INCLUDE HEADER
+#include "memory_wrapper.hpp"
 
 #define PASSBUF_SIZE 12
 #define SPACEDB_NUM_VOL_PURPOSE 2
@@ -142,6 +152,34 @@ typedef enum
   TRANDUMP_FULL_INFO
 } TRANDUMP_LEVEL;
 
+/* killtran's requests: KILLTRAN_REQ_RUN lists or kills, and with a verification answers KILLTRAN_STATUS_VERIFY after
+ * it showed the transactions it would kill; KILLTRAN_REQ_KILL_VERIFIED then kills those */
+enum
+{
+  KILLTRAN_REQ_RUN,
+  KILLTRAN_REQ_KILL_VERIFIED
+};
+enum
+{
+  KILLTRAN_BY_NONE,
+  KILLTRAN_BY_TRAN_INDEX,
+  KILLTRAN_BY_USER,
+  KILLTRAN_BY_HOST,
+  KILLTRAN_BY_PROGRAM,
+  KILLTRAN_BY_SQL_ID
+};
+#define KILLTRAN_SHOW_SUMMARY     0x01
+#define KILLTRAN_SHOW_QUERY_INFO  0x02
+#define KILLTRAN_STATUS_VERIFY    2
+
+/* rkcheck's requests: is the replication option on (RKCHECK_STATUS_ENABLED), then the check itself */
+enum
+{
+  RKCHECK_REQ_IS_ENABLED,
+  RKCHECK_REQ_CHECK
+};
+#define RKCHECK_STATUS_ENABLED    2
+
 typedef enum
 {
   SORT_COLUMN_TYPE_INT,
@@ -162,9 +200,262 @@ static int sigusr1_saved_stdout_fd = -1;
 static FILE *sigusr1_dump_outfp = NULL;
 #endif /* CS_MODE && !WINDOWS */
 
-static int tranlist_Sort_column = 0;
-static bool tranlist_Sort_desc = false;
+typedef int (*REPL_CONSTRAINT_CHECK_FUNC) (MOP classop, FILE * fp);
 
+STATIC_INLINE char *
+spacedb_get_size_str (char *buf, UINT64 num_pages, T_SPACEDB_SIZE_UNIT size_unit)
+{
+#define UNIT_STR(un) (((un) == SPACEDB_SIZE_UNIT_MBYTES) ? 'M' : ((un) == SPACEDB_SIZE_UNIT_GBYTES) ? 'G' : 'T')
+  int pgsize, i;
+  double size;
+
+  assert (buf);
+
+  if (size_unit == SPACEDB_SIZE_UNIT_PAGE)
+    {
+      sprintf (buf, "%13llu", (long long unsigned int) num_pages);
+    }
+  else
+    {
+      pgsize = IO_PAGESIZE / 1024;
+      size = pgsize * ((double) num_pages);
+
+      if (size_unit == SPACEDB_SIZE_UNIT_HUMAN_READABLE)
+	{
+	  for (i = SPACEDB_SIZE_UNIT_MBYTES; i <= SPACEDB_SIZE_UNIT_TBYTES; i++)
+	    {
+	      size /= 1024;
+
+	      if (size < 1024)
+		{
+		  break;
+		}
+	    }
+	  sprintf (buf, "%9.1f %c", size, UNIT_STR (i));
+	}
+      else
+	{
+	  for (i = size_unit; i > (int) SPACEDB_SIZE_UNIT_PAGE; i--)
+	    {
+	      size /= 1024;
+	    }
+	  sprintf (buf, "%9.1f %c", size, UNIT_STR (size_unit));
+	}
+    }
+
+  return buf;
+#undef UNIT_STR
+}
+
+/*
+ * spacedb_print () - print the space usage of the database this client is connected to
+ *   return: NO_ERROR, or the error the space information could not be read with
+ */
+static int
+spacedb_print (FILE * outfp, const char *database_name, T_SPACEDB_SIZE_UNIT size_unit_type, bool summarize,
+	       bool purpose)
+{
+#define SPACEDB_TO_SIZE_ARG(no, npage) spacedb_get_size_str (size_str_##no, npage, size_unit_type)
+
+  int i;
+  char io_size_str[64], log_size_str[64];
+
+  SPACEDB_ALL all[SPACEDB_ALL_COUNT];
+  SPACEDB_ONEVOL *vols = NULL;
+  SPACEDB_ONEVOL **volsp = NULL;
+  SPACEDB_FILES files[SPACEDB_FILE_COUNT];
+  SPACEDB_FILES *filesp = NULL;
+
+  char size_str_1[64];
+  char size_str_2[64];
+  char size_str_3[64];
+  char size_str_4[64];
+
+  const char *file_type_strings[] = {
+    "INDEX", "HEAP", "SYSTEM", "TEMP", "-"
+  };
+
+  util_byte_to_size_string (io_size_str, 64, IO_PAGESIZE);
+  util_byte_to_size_string (log_size_str, 64, LOG_PAGESIZE);
+
+  if (!summarize)
+    {
+      /* we need space info per each volume. set volsp to non-NULL value */
+      volsp = &vols;
+    }
+  if (purpose)
+    {
+      /* we need detailed space info for file usage. set filesp to non-NULL value */
+      filesp = files;
+    }
+
+  if (netcl_spacedb (all, volsp, filesp) != NO_ERROR)
+    {
+      ASSERT_ERROR ();
+      return er_errid ();
+    }
+
+  /* print title */
+  fprintf (outfp, msgcat_message (MSGCAT_CATALOG_UTILS, MSGCAT_UTIL_SET_SPACEDB, SPACEDB_OUTPUT_TITLE), database_name,
+	   io_size_str, log_size_str);
+  fprintf (outfp, "\n");
+
+  /* print aggregated info */
+  /* print header */
+  if (size_unit_type == SPACEDB_SIZE_UNIT_PAGE)
+    {
+      fprintf (outfp, "%s",
+	       msgcat_message (MSGCAT_CATALOG_UTILS, MSGCAT_UTIL_SET_SPACEDB, SPACEDB_MSG_ALL_HEADER_PAGES));
+    }
+  else
+    {
+      fprintf (outfp, "%s",
+	       msgcat_message (MSGCAT_CATALOG_UTILS, MSGCAT_UTIL_SET_SPACEDB, SPACEDB_MSG_ALL_HEADER_SIZE));
+    }
+  /* print values. the format is:
+   * type, purpose, used pages/size, free pages/size, total pages/size */
+  /* print perm perm values */
+  for (i = 0; i < SPACEDB_ALL_COUNT; i++)
+    {
+      fprintf (outfp, msgcat_message (MSGCAT_CATALOG_UTILS, MSGCAT_UTIL_SET_SPACEDB, SPACEDB_MSG_PERM_PERM_FORMAT + i),
+	       all[i].nvols, SPACEDB_TO_SIZE_ARG (1, all[i].npage_used),
+	       SPACEDB_TO_SIZE_ARG (2, all[i].npage_free),
+	       SPACEDB_TO_SIZE_ARG (3, all[i].npage_used + all[i].npage_free));
+    }
+  fprintf (outfp, "\n");
+
+  if (volsp != NULL)
+    {
+      /* print information on all volumes */
+      MSGCAT_SPACEDB_MSG msg_vols_format;
+
+      /* print title */
+      fprintf (outfp, "%s", msgcat_message (MSGCAT_CATALOG_UTILS, MSGCAT_UTIL_SET_SPACEDB, SPACEDB_MSG_VOLS_TITLE));
+      /* print header */
+      if (size_unit_type == SPACEDB_SIZE_UNIT_PAGE)
+	{
+	  fprintf (outfp,
+		   "%s", msgcat_message (MSGCAT_CATALOG_UTILS, MSGCAT_UTIL_SET_SPACEDB, SPACEDB_MSG_VOLS_HEADER_PAGES));
+	}
+      else
+	{
+	  fprintf (outfp, "%s",
+		   msgcat_message (MSGCAT_CATALOG_UTILS, MSGCAT_UTIL_SET_SPACEDB, SPACEDB_MSG_VOLS_HEADER_SIZE));
+	}
+
+      /* print each volume */
+      for (i = 0; i < all[SPACEDB_TOTAL_ALL].nvols; i++)
+	{
+	  if (vols[i].type == DB_PERMANENT_VOLTYPE)
+	    {
+	      if (vols[i].purpose == DB_PERMANENT_DATA_PURPOSE)
+		{
+		  msg_vols_format = SPACEDB_MSG_VOLS_PERM_PERM_FORMAT;
+		}
+	      else
+		{
+		  msg_vols_format = SPACEDB_MSG_VOLS_PERM_TEMP_FORMAT;
+		}
+	    }
+	  else
+	    {
+	      msg_vols_format = SPACEDB_MSG_VOLS_TEMP_TEMP_FORMAT;
+	    }
+	  /* the format is:
+	   * volid, type, purpose, used pages/size, free pages/size, total pages/size, volume name */
+	  fprintf (outfp, msgcat_message (MSGCAT_CATALOG_UTILS, MSGCAT_UTIL_SET_SPACEDB, msg_vols_format),
+		   vols[i].volid, SPACEDB_TO_SIZE_ARG (1, vols[i].npage_used),
+		   SPACEDB_TO_SIZE_ARG (2, vols[i].npage_free),
+		   SPACEDB_TO_SIZE_ARG (3, vols[i].npage_used + vols[i].npage_free), vols[i].name);
+	}
+      fprintf (outfp, "\n");
+    }
+
+  if (filesp != NULL)
+    {
+      /* print detailed files information */
+
+      /* print title */
+      fprintf (outfp, "%s", msgcat_message (MSGCAT_CATALOG_UTILS, MSGCAT_UTIL_SET_SPACEDB, SPACEDB_MSG_FILES_TITLE));
+      /* print header */
+      if (size_unit_type == SPACEDB_SIZE_UNIT_PAGE)
+	{
+	  fprintf (outfp,
+		   "%s", msgcat_message (MSGCAT_CATALOG_UTILS, MSGCAT_UTIL_SET_SPACEDB,
+					 SPACEDB_MSG_FILES_HEADER_PAGES));
+	}
+      else
+	{
+	  fprintf (outfp,
+		   "%s", msgcat_message (MSGCAT_CATALOG_UTILS, MSGCAT_UTIL_SET_SPACEDB, SPACEDB_MSG_FILES_HEADER_SIZE));
+	}
+
+      /* the format is:
+       * data_type, file_count, used pages/size, ftab pages/size, reserved pages/size, total pages/size */
+      for (i = 0; i < SPACEDB_FILE_COUNT; i++)
+	{
+	  fprintf (outfp, msgcat_message (MSGCAT_CATALOG_UTILS, MSGCAT_UTIL_SET_SPACEDB, SPACEDB_MSG_FILES_FORMAT),
+		   file_type_strings[i], files[i].nfile,
+		   SPACEDB_TO_SIZE_ARG (1, files[i].npage_user), SPACEDB_TO_SIZE_ARG (2, files[i].npage_ftab),
+		   SPACEDB_TO_SIZE_ARG (3, files[i].npage_reserved),
+		   SPACEDB_TO_SIZE_ARG (4, files[i].npage_user + files[i].npage_ftab + files[i].npage_reserved));
+	}
+      fprintf (outfp, "\n");
+    }
+
+  if (!summarize)
+    {
+      fprintf (outfp, msgcat_message (MSGCAT_CATALOG_UTILS, MSGCAT_UTIL_SET_SPACEDB, SPACEDB_OUTPUT_TITLE_LOB),
+	       boot_get_lob_path ());
+    }
+
+  if (vols != NULL)
+    {
+      free_and_init (vols);
+    }
+
+  return NO_ERROR;
+
+#undef SPACEDB_TO_SIZE_ARG
+}
+
+/*
+ * paramdump_print_client () - print the client parameters of this process: of a standalone utility, or in the
+ *                             server of the session that runs a thin command tool's paramdump
+ */
+static void
+paramdump_print_client (FILE * outfp, unsigned int in_flags, SYSPRM_DUMP_CONDITION if_cond, unsigned int out_flags,
+			bool old_style)
+{
+  fprintf (outfp, "%s",
+	   msgcat_message (MSGCAT_CATALOG_UTILS, MSGCAT_UTIL_SET_PARAMDUMP, PARAMDUMP_MSG_CLIENT_PARAMETER));
+  sysprm_dump_parameters (outfp, 'C', in_flags, if_cond, out_flags, PRM_OR_CONDITION, old_style);
+  fprintf (outfp, "\n");
+}
+
+/*
+ * paramdump_print_server () - print the parameters of the server this client is connected to
+ *   for_cm(in): the old style cubrid manager reads
+ */
+static void
+paramdump_print_server (FILE * outfp, const char *database_name, bool for_cm, unsigned int added_in_flags,
+			unsigned int out_flags)
+{
+  fprintf (outfp, msgcat_message (MSGCAT_CATALOG_UTILS, MSGCAT_UTIL_SET_PARAMDUMP, PARAMDUMP_MSG_SERVER_PARAMETER),
+	   database_name);
+  if (for_cm)
+    {
+      sysprm_dump_server_parameters (outfp, PRM_FOR_SERVER | PRM_FOR_SERVER, PRM_OR_CONDITION, out_flags,
+				     PRM_OR_CONDITION, true);
+    }
+  else
+    {
+      sysprm_dump_server_parameters (outfp, PRM_FOR_SERVER | added_in_flags, PRM_AND_CONDITION, out_flags,
+				     PRM_OR_CONDITION, false);
+    }
+}
+
+#if !defined (SERVER_MODE)
 static bool is_Sigint_caught = false;
 #if defined(WINDOWS)
 static BOOL WINAPI intr_handler (int sig_no);
@@ -172,23 +463,13 @@ static BOOL WINAPI intr_handler (int sig_no);
 static void intr_handler (int sig_no);
 #endif
 
-typedef int (*REPL_CONSTRAINT_CHECK_FUNC) (MOP classop, FILE * fp);
-
 static void crash_handler (int sig_no);
 static void backupdb_sig_interrupt_handler (int sig_no);
-STATIC_INLINE char *spacedb_get_size_str (char *buf, UINT64 num_pages, T_SPACEDB_SIZE_UNIT size_unit);
-static void print_timestamp (FILE * outfp);
-static int print_tran_entry (const ONE_TRAN_INFO * tran_info, TRANDUMP_LEVEL dump_level, bool full_sqltext);
-static int tranlist_cmp_f (const void *p1, const void *p2);
 static OID *util_get_class_oids_and_index_btid (dynamic_array * darray, const char *index_name, BTID * index_btid);
 static char *generate_violation_list_file_name (char *out, char *database_name, const char *util_name);
 static FILE *open_violation_list_file (const char *database_name, const char *util_name, char *file_path,
 				       size_t file_path_size);
 static int get_print_flags (UTIL_ARG_MAP * arg_map);
-static int check_rk_constraint (MOP classop, FILE * fp);
-static int check_fk_constraint (MOP classop, FILE * fp);
-static int check_repl_constraint_violations (DB_OBJLIST * classes, FILE * fp, REPL_CONSTRAINT_CHECK_FUNC check_func,
-					     int *violation_count);
 
 /*
  * backupdb() - backupdb main routine
@@ -968,40 +1249,78 @@ error_exit:
 
 
 /*
+ * A thin command tool: the utility's work runs in the server. The tool opens a session on the server's local
+ * socket as DBA, sends the utility's requests and writes the text the server returns.
+ */
+
+/*
+ * util_thin_connect () - open the utility's session
+ *   return: NO_ERROR, or the error the connection ended with (its message: util_thin_error ())
+ *   command_name(in): the utility's name
+ *   database_name(in):
+ *   dba_password(in): NULL or "" for none
+ *   trust_os_user(in): the utility ran as DBA without a password, and its OS user is taken for it
+ *   outfp(in): where the utility's output goes
+ */
+static int
+util_thin_connect (const char *command_name, const char *database_name, const char *dba_password, bool trust_os_user,
+		   FILE * outfp)
+{
+  csql_wire_set_utility (command_name, trust_os_user);
+  csql_Output_fp = outfp;
+  csql_Error_fp = stderr;
+  csql_Pager_cmd[0] = '\0';
+
+  return csql_wire_connect (database_name, "DBA", (dba_password != NULL && dba_password[0] != '\0')
+			    ? dba_password : NULL, DB_CLIENT_TYPE_ADMIN_UTILITY);
+}
+
+static const char *
+util_thin_error (void)
+{
+  char *msg = NULL;
+
+  (void) csql_wire_last_error (&msg);
+  return msg != NULL ? msg : "";
+}
+
+/*
+ * util_thin_request () - send one request of the utility and write the text of its reply
+ *   return: the status the server ended the request with; EXIT_FAILURE, with the error printed, when the
+ *           request did not reach the utility or its reply was lost
+ */
+static int
+util_thin_request (int i0, int i1, int i2, int i3, const char *s0, const char *s1, const char *s2)
+{
+  const int int_args[CAS_CSQL_UTILITY_INT_ARGS] = { i0, i1, i2, i3 };
+  const char *const str_args[CAS_CSQL_UTILITY_STR_ARGS] = { s0, s1, s2 };
+  int status;
+
+  status = csql_wire_utility (int_args, str_args);
+  if (csql_wire_last_error (NULL) != NO_ERROR)
+    {
+      PRINT_AND_LOG_ERR_MSG ("%s\n", util_thin_error ());
+      return EXIT_FAILURE;
+    }
+  return status;
+}
+
+/*
  * spacedb() - spacedb main routine
  *   return: EXIT_SUCCESS/EXIT_FAILURE
  */
 int
 spacedb (UTIL_FUNCTION_ARG * arg)
 {
-#define SPACEDB_TO_SIZE_ARG(no, npage) spacedb_get_size_str (size_str_##no, npage, size_unit_type)
-
   UTIL_ARG_MAP *arg_map = arg->arg_map;
   char er_msg_file[PATH_MAX];
   const char *database_name;
   const char *output_file = NULL;
-  int i;
   const char *size_unit;
   T_SPACEDB_SIZE_UNIT size_unit_type;
 
   bool summarize, purpose;
   FILE *outfp = NULL;
-  char io_size_str[64], log_size_str[64];
-
-  SPACEDB_ALL all[SPACEDB_ALL_COUNT];
-  SPACEDB_ONEVOL *vols = NULL;
-  SPACEDB_ONEVOL **volsp = NULL;
-  SPACEDB_FILES files[SPACEDB_FILE_COUNT];
-  SPACEDB_FILES *filesp = NULL;
-
-  char size_str_1[64];
-  char size_str_2[64];
-  char size_str_3[64];
-  char size_str_4[64];
-
-  const char *file_type_strings[] = {
-    "INDEX", "HEAP", "SYSTEM", "TEMP", "-"
-  };
   const char *dba_password = NULL;
 
   /* todo: there is a lot of work to do here */
@@ -1074,6 +1393,24 @@ spacedb (UTIL_FUNCTION_ARG * arg)
   snprintf (er_msg_file, sizeof (er_msg_file) - 1, "%s_%s.err", database_name, arg->command_name);
   er_init (er_msg_file, ER_NEVER_EXIT);
 
+  if (arg->thin)
+    {
+      int status;
+
+      if (util_thin_connect (arg->command_name, database_name, dba_password, true, outfp) != NO_ERROR)
+	{
+	  PRINT_AND_LOG_ERR_MSG ("%s\n", util_thin_error ());
+	  goto error_exit;
+	}
+      status = util_thin_request (size_unit_type, summarize, purpose, 0, database_name, NULL, NULL);
+      csql_wire_disconnect ();
+      if (outfp != stdout)
+	{
+	  fclose (outfp);
+	}
+      return status;
+    }
+
   /* tuning system parameters */
   sysprm_set_force (PRM_ID_PB_NBUFFERS, "1024");
 
@@ -1084,151 +1421,17 @@ spacedb (UTIL_FUNCTION_ARG * arg)
       goto error_exit;
     }
 
-  util_byte_to_size_string (io_size_str, 64, IO_PAGESIZE);
-  util_byte_to_size_string (log_size_str, 64, LOG_PAGESIZE);
-
-  if (!summarize)
+  if (spacedb_print (outfp, database_name, size_unit_type, summarize, purpose) != NO_ERROR)
     {
-      /* we need space info per each volume. set volsp to non-NULL value */
-      volsp = &vols;
-    }
-  if (purpose)
-    {
-      /* we need detailed space info for file usage. set filesp to non-NULL value */
-      filesp = files;
-    }
-
-  if (netcl_spacedb (all, volsp, filesp) != NO_ERROR)
-    {
-      ASSERT_ERROR ();
       PRINT_AND_LOG_ERR_MSG ("%s\n", db_error_string (ER_WARNING_SEVERITY));
       db_shutdown ();
       goto error_exit;
-    }
-
-  /* print title */
-  fprintf (outfp, msgcat_message (MSGCAT_CATALOG_UTILS, MSGCAT_UTIL_SET_SPACEDB, SPACEDB_OUTPUT_TITLE), database_name,
-	   io_size_str, log_size_str);
-  fprintf (outfp, "\n");
-
-  /* print aggregated info */
-  /* print header */
-  if (size_unit_type == SPACEDB_SIZE_UNIT_PAGE)
-    {
-      fprintf (outfp, "%s",
-	       msgcat_message (MSGCAT_CATALOG_UTILS, MSGCAT_UTIL_SET_SPACEDB, SPACEDB_MSG_ALL_HEADER_PAGES));
-    }
-  else
-    {
-      fprintf (outfp, "%s",
-	       msgcat_message (MSGCAT_CATALOG_UTILS, MSGCAT_UTIL_SET_SPACEDB, SPACEDB_MSG_ALL_HEADER_SIZE));
-    }
-  /* print values. the format is:
-   * type, purpose, used pages/size, free pages/size, total pages/size */
-  /* print perm perm values */
-  for (i = 0; i < SPACEDB_ALL_COUNT; i++)
-    {
-      fprintf (outfp, msgcat_message (MSGCAT_CATALOG_UTILS, MSGCAT_UTIL_SET_SPACEDB, SPACEDB_MSG_PERM_PERM_FORMAT + i),
-	       all[i].nvols, SPACEDB_TO_SIZE_ARG (1, all[i].npage_used),
-	       SPACEDB_TO_SIZE_ARG (2, all[i].npage_free),
-	       SPACEDB_TO_SIZE_ARG (3, all[i].npage_used + all[i].npage_free));
-    }
-  fprintf (outfp, "\n");
-
-  if (volsp != NULL)
-    {
-      /* print information on all volumes */
-      MSGCAT_SPACEDB_MSG msg_vols_format;
-
-      /* print title */
-      fprintf (outfp, "%s", msgcat_message (MSGCAT_CATALOG_UTILS, MSGCAT_UTIL_SET_SPACEDB, SPACEDB_MSG_VOLS_TITLE));
-      /* print header */
-      if (size_unit_type == SPACEDB_SIZE_UNIT_PAGE)
-	{
-	  fprintf (outfp,
-		   "%s", msgcat_message (MSGCAT_CATALOG_UTILS, MSGCAT_UTIL_SET_SPACEDB, SPACEDB_MSG_VOLS_HEADER_PAGES));
-	}
-      else
-	{
-	  fprintf (outfp, "%s",
-		   msgcat_message (MSGCAT_CATALOG_UTILS, MSGCAT_UTIL_SET_SPACEDB, SPACEDB_MSG_VOLS_HEADER_SIZE));
-	}
-
-      /* print each volume */
-      for (i = 0; i < all[SPACEDB_TOTAL_ALL].nvols; i++)
-	{
-	  if (vols[i].type == DB_PERMANENT_VOLTYPE)
-	    {
-	      if (vols[i].purpose == DB_PERMANENT_DATA_PURPOSE)
-		{
-		  msg_vols_format = SPACEDB_MSG_VOLS_PERM_PERM_FORMAT;
-		}
-	      else
-		{
-		  msg_vols_format = SPACEDB_MSG_VOLS_PERM_TEMP_FORMAT;
-		}
-	    }
-	  else
-	    {
-	      msg_vols_format = SPACEDB_MSG_VOLS_TEMP_TEMP_FORMAT;
-	    }
-	  /* the format is:
-	   * volid, type, purpose, used pages/size, free pages/size, total pages/size, volume name */
-	  fprintf (outfp, msgcat_message (MSGCAT_CATALOG_UTILS, MSGCAT_UTIL_SET_SPACEDB, msg_vols_format),
-		   vols[i].volid, SPACEDB_TO_SIZE_ARG (1, vols[i].npage_used),
-		   SPACEDB_TO_SIZE_ARG (2, vols[i].npage_free),
-		   SPACEDB_TO_SIZE_ARG (3, vols[i].npage_used + vols[i].npage_free), vols[i].name);
-	}
-      fprintf (outfp, "\n");
-    }
-
-  if (filesp != NULL)
-    {
-      /* print detailed files information */
-
-      /* print title */
-      fprintf (outfp, "%s", msgcat_message (MSGCAT_CATALOG_UTILS, MSGCAT_UTIL_SET_SPACEDB, SPACEDB_MSG_FILES_TITLE));
-      /* print header */
-      if (size_unit_type == SPACEDB_SIZE_UNIT_PAGE)
-	{
-	  fprintf (outfp,
-		   "%s", msgcat_message (MSGCAT_CATALOG_UTILS, MSGCAT_UTIL_SET_SPACEDB,
-					 SPACEDB_MSG_FILES_HEADER_PAGES));
-	}
-      else
-	{
-	  fprintf (outfp,
-		   "%s", msgcat_message (MSGCAT_CATALOG_UTILS, MSGCAT_UTIL_SET_SPACEDB, SPACEDB_MSG_FILES_HEADER_SIZE));
-	}
-
-      /* the format is:
-       * data_type, file_count, used pages/size, ftab pages/size, reserved pages/size, total pages/size */
-      for (i = 0; i < SPACEDB_FILE_COUNT; i++)
-	{
-	  fprintf (outfp, msgcat_message (MSGCAT_CATALOG_UTILS, MSGCAT_UTIL_SET_SPACEDB, SPACEDB_MSG_FILES_FORMAT),
-		   file_type_strings[i], files[i].nfile,
-		   SPACEDB_TO_SIZE_ARG (1, files[i].npage_user), SPACEDB_TO_SIZE_ARG (2, files[i].npage_ftab),
-		   SPACEDB_TO_SIZE_ARG (3, files[i].npage_reserved),
-		   SPACEDB_TO_SIZE_ARG (4, files[i].npage_user + files[i].npage_ftab + files[i].npage_reserved));
-	}
-      fprintf (outfp, "\n");
-    }
-
-  if (!summarize)
-    {
-      fprintf (outfp, msgcat_message (MSGCAT_CATALOG_UTILS, MSGCAT_UTIL_SET_SPACEDB, SPACEDB_OUTPUT_TITLE_LOB),
-	       boot_get_lob_path ());
     }
 
   db_shutdown ();
   if (outfp != stdout)
     {
       fclose (outfp);
-    }
-
-  if (vols != NULL)
-    {
-      free_and_init (vols);
     }
 
   return EXIT_SUCCESS;
@@ -1243,13 +1446,7 @@ error_exit:
     {
       fclose (outfp);
     }
-  if (vols != NULL)
-    {
-      free_and_init (vols);
-    }
   return EXIT_FAILURE;
-
-#undef SPACEDB_TO_SIZE_ARG
 }
 
 /*
@@ -1259,7 +1456,6 @@ error_exit:
 int
 acldb (UTIL_FUNCTION_ARG * arg)
 {
-#if defined (CS_MODE)
   UTIL_ARG_MAP *arg_map = arg->arg_map;
   char er_msg_file[PATH_MAX];
   const char *database_name;
@@ -1290,26 +1486,14 @@ acldb (UTIL_FUNCTION_ARG * arg)
   sprintf (er_msg_file, "%s_%s.err", database_name, arg->command_name);
   er_init (er_msg_file, ER_NEVER_EXIT);
 
-  /* should have little copyright herald message ? */
-  if (util_restart_as_dba (arg->command_name, database_name, dba_password, DB_CLIENT_TYPE_ADMIN_UTILITY) != NO_ERROR)
+  if (util_thin_connect (arg->command_name, database_name, dba_password, true, stdout) != NO_ERROR)
     {
-      fprintf (stderr, "%s\n", db_error_string (3));
+      fprintf (stderr, "%s\n", util_thin_error ());
       goto error_exit;
     }
 
-  if (reload)
-    {
-      ret_code = acl_reload ();
-      if (ret_code != NO_ERROR)
-	{
-	  fprintf (stderr, "%s\n", db_error_string (3));
-	}
-    }
-  else
-    {
-      acl_dump (stdout);
-    }
-  db_shutdown ();
+  ret_code = util_thin_request (reload, 0, 0, 0, NULL, NULL, NULL);
+  csql_wire_disconnect ();
 
   return ret_code;
 
@@ -1318,11 +1502,6 @@ print_acl_usage:
 	   basename (arg->argv0));
 error_exit:
   return EXIT_FAILURE;
-#else /* CS_MODE */
-  fprintf (stderr, msgcat_message (MSGCAT_CATALOG_UTILS, MSGCAT_UTIL_SET_ACLDB, ACLDB_MSG_NOT_IN_STANDALONE),
-	   basename (arg->argv0));
-  return EXIT_FAILURE;
-#endif /* !CS_MODE */
 }
 
 /*
@@ -1332,13 +1511,13 @@ error_exit:
 int
 lockdb (UTIL_FUNCTION_ARG * arg)
 {
-#if defined (CS_MODE)
   UTIL_ARG_MAP *arg_map = arg->arg_map;
   char er_msg_file[PATH_MAX];
   const char *database_name;
   const char *output_file = NULL;
   FILE *outfp = NULL;
   int is_contention;
+  int status;
   const char *dba_password = NULL;
 
   if (utility_get_option_string_table_size (arg_map) != 1)
@@ -1379,24 +1558,21 @@ lockdb (UTIL_FUNCTION_ARG * arg)
   snprintf (er_msg_file, sizeof (er_msg_file) - 1, "%s_%s.err", database_name, arg->command_name);
   er_init (er_msg_file, ER_NEVER_EXIT);
 
-  /* should have little copyright herald message ? */
-  if (util_restart_as_dba (arg->command_name, database_name, dba_password, DB_CLIENT_TYPE_ADMIN_UTILITY) != NO_ERROR)
+  if (util_thin_connect (arg->command_name, database_name, dba_password, true, outfp) != NO_ERROR)
     {
-      PRINT_AND_LOG_ERR_MSG ("%s\n", db_error_string (3));
+      PRINT_AND_LOG_ERR_MSG ("%s\n", util_thin_error ());
       goto error_exit;
     }
 
-  (void) db_set_isolation (TRAN_READ_COMMITTED);
-
-  lock_dump (outfp, is_contention);
-  db_shutdown ();
+  status = util_thin_request (is_contention, 0, 0, 0, NULL, NULL, NULL);
+  csql_wire_disconnect ();
 
   if (outfp != stdout)
     {
       fclose (outfp);
     }
 
-  return EXIT_SUCCESS;
+  return status;
 
 print_lock_usage:
   fprintf (stderr, msgcat_message (MSGCAT_CATALOG_UTILS, MSGCAT_UTIL_SET_LOCKDB, LOCKDB_MSG_USAGE),
@@ -1409,391 +1585,6 @@ error_exit:
       fclose (outfp);
     }
   return EXIT_FAILURE;
-#else /* CS_MODE */
-  fprintf (stderr, msgcat_message (MSGCAT_CATALOG_UTILS, MSGCAT_UTIL_SET_LOCKDB, LOCKDB_MSG_NOT_IN_STANDALONE),
-	   basename (arg->argv0));
-  return EXIT_FAILURE;
-#endif /* !CS_MODE */
-}
-
-/*
- * isvalid_transaction() - test if transaction is valid
- *   return: non-zero if valid transaction
- *   tran(in)
- */
-static int
-isvalid_transaction (const ONE_TRAN_INFO * tran)
-{
-  int valid;
-
-  valid = (tran != NULL && tran->tran_index != -1 && tran->tran_index != tm_Tran_index);
-
-  return valid;
-}
-
-/*
- * doesmatch_transaction() - test if matching transaction
- *   return: non-zero if the information matches this transaction
- *   tran(in)
- *   tran_index_list(in)
- *   index_list_size(in)
- *   user_name(in)
- *   hostname(in)
- *   progname(in)
- */
-static bool
-doesmatch_transaction (const ONE_TRAN_INFO * tran, int *tran_index_list, int index_list_size, const char *username,
-		       const char *hostname, const char *progname, const char *sql_id)
-{
-  int i;
-
-  if (!isvalid_transaction (tran))
-    {
-      return false;
-    }
-
-  if ((username != NULL && strcmp (tran->login_name, username) == 0)
-      || (hostname != NULL && strcmp (tran->host_name, hostname) == 0)
-      || (progname != NULL && strcmp (tran->program_name, progname) == 0)
-      || (sql_id != NULL && tran->query_exec_info.sql_id != NULL && strcmp (tran->query_exec_info.sql_id, sql_id) == 0))
-    {
-      return true;
-    }
-
-  for (i = 0; i < index_list_size; i++)
-    {
-      if (tran->tran_index == tran_index_list[i])
-	{
-	  return true;
-	}
-    }
-
-  return false;
-}
-
-/*
- * dump_trantb() - Displays information about all the currently
- *                 active transactions
- *   return: none
- *   info(in) :
- *   dump_level(in) :
- */
-static void
-dump_trantb (TRANS_INFO * info, TRANDUMP_LEVEL dump_level, bool full_sqltext)
-{
-  int i;
-  int num_valid = 0;
-  MSGCAT_TRANLIST_MSG header = TRANLIST_MSG_SUMMARY_HEADER;
-  MSGCAT_TRANLIST_MSG underscore = TRANLIST_MSG_SUMMARY_UNDERSCORE;
-
-  if (dump_level == TRANDUMP_FULL_INFO)
-    {
-      header = TRANLIST_MSG_FULL_INFO_HEADER;
-      underscore = TRANLIST_MSG_FULL_INFO_UNDERSCORE;
-    }
-  else if (dump_level == TRANDUMP_QUERY_INFO)
-    {
-      header = TRANLIST_MSG_QUERY_INFO_HEADER;
-      underscore = TRANLIST_MSG_QUERY_INFO_UNDERSCORE;
-    }
-
-  if (info != NULL && info->num_trans > 0)
-    {
-      /*
-       * remember that we have to print the messages one at a time, mts_
-       * reuses the message buffer on each call.
-       */
-      for (i = 0; i < info->num_trans; i++)
-	{
-	  /*
-	   * Display transactions in transaction table that seems to be valid
-	   */
-	  if (isvalid_transaction (&info->tran[i]))
-	    {
-	      if (num_valid == 0)
-		{
-		  /* Dump table header */
-		  fprintf (stdout, "%s", msgcat_message (MSGCAT_CATALOG_UTILS, MSGCAT_UTIL_SET_TRANLIST, header));
-		  fprintf (stdout, "%s", msgcat_message (MSGCAT_CATALOG_UTILS, MSGCAT_UTIL_SET_TRANLIST, underscore));
-		}
-
-	      num_valid++;
-	      print_tran_entry (&info->tran[i], dump_level, full_sqltext);
-	    }
-	}
-    }
-
-  if (num_valid > 0)
-    {
-      fprintf (stdout, "%s", msgcat_message (MSGCAT_CATALOG_UTILS, MSGCAT_UTIL_SET_TRANLIST, underscore));
-    }
-  else
-    {
-      fprintf (stdout,
-	       "%s", msgcat_message (MSGCAT_CATALOG_UTILS, MSGCAT_UTIL_SET_TRANLIST, TRANLIST_MSG_NONE_TABLE_ENTRIES));
-    }
-
-  if (info != NULL && (dump_level == TRANDUMP_QUERY_INFO || dump_level == TRANDUMP_FULL_INFO))
-    {
-      int j;
-
-      fprintf (stdout, "\n");
-      /* print query string info */
-      for (i = 0; i < info->num_trans; i++)
-	{
-	  if (isvalid_transaction (&info->tran[i]) && !XASL_ID_IS_NULL (&info->tran[i].query_exec_info.xasl_id))
-	    {
-	      fprintf (stdout, msgcat_message (MSGCAT_CATALOG_UTILS, MSGCAT_UTIL_SET_TRANLIST, TRANLIST_MSG_SQL_ID),
-		       info->tran[i].query_exec_info.sql_id);
-	      fprintf (stdout, msgcat_message (MSGCAT_CATALOG_UTILS, MSGCAT_UTIL_SET_TRANLIST, TRANLIST_MSG_TRAN_INDEX),
-		       info->tran[i].tran_index);
-
-	      for (j = i + 1; j < info->num_trans; j++)
-		{
-		  if (isvalid_transaction (&info->tran[j])
-		      && XASL_ID_EQ (&info->tran[i].query_exec_info.xasl_id, &info->tran[j].query_exec_info.xasl_id))
-		    {
-		      /* same query */
-		      fprintf (stdout, ", %d", info->tran[j].tran_index);
-		      /* reset xasl to skip in next search */
-		      XASL_ID_SET_NULL (&info->tran[j].query_exec_info.xasl_id);
-		    }
-		}
-	      fprintf (stdout, "\n");
-
-	      /* print query statement */
-	      fprintf (stdout, "%s\n\n", info->tran[i].query_exec_info.query_stmt);
-	    }
-	}
-    }
-}
-
-/*
- * kill_transactions() - kill transaction(s)
- *   return: number of killed transactions
- *   info(in/out)
- *   tran_index(in)
- *   username(in)
- *   hostname(in)
- *   progname(in)
- *   verify(in)
- *
- * Note: Kill one or several transactions identified only one of the
- *       above parameters. If the verification flag is set, the user is
- *       prompted for verification wheheter or not to kill the
- *       transaction(s).
- *
- *       if tran_index_list != NULL && != ""
- *         kill transactions in the tran_index comma list.
- *       else if username != NULL && != ""
- *         kill all transactions associated with given user.
- *       else if hostname != NULL && != ""
- *         kill all transactions associated with given host.
- *       else if progname != NULL && != ""
- *         kill all transactions associated with given program.
- *       else
- *         error.
- *
- *    If verify is set, the transactions are only killed after prompting
- *    for verification.
- */
-static int
-kill_transactions (TRANS_INFO * info, int *tran_index_list, int list_size, const char *username, const char *hostname,
-		   const char *progname, const char *sql_id, bool verify)
-{
-  int i, ok;
-  int nkills = 0, nfailures = 0;
-  int ch;
-  MSGCAT_TRANLIST_MSG header = TRANLIST_MSG_SUMMARY_HEADER;
-  MSGCAT_TRANLIST_MSG underscore = TRANLIST_MSG_SUMMARY_UNDERSCORE;
-  TRANDUMP_LEVEL dump_level = TRANDUMP_SUMMARY;
-
-  if (sql_id != NULL)
-    {
-      /* print --query-exec-info table format */
-      header = TRANLIST_MSG_QUERY_INFO_HEADER;
-      underscore = TRANLIST_MSG_QUERY_INFO_UNDERSCORE;
-      dump_level = TRANDUMP_QUERY_INFO;
-    }
-
-  /* see if we have anything do do */
-  for (i = 0; i < info->num_trans; i++)
-    {
-      if (doesmatch_transaction (&info->tran[i], tran_index_list, list_size, username, hostname, progname, sql_id))
-	{
-	  break;
-	}
-    }
-
-  if (i >= info->num_trans)
-    {
-      /*
-       * There is not matches
-       */
-      PRINT_AND_LOG_ERR_MSG (msgcat_message (MSGCAT_CATALOG_UTILS, MSGCAT_UTIL_SET_KILLTRAN, KILLTRAN_MSG_NO_MATCHES));
-    }
-  else
-    {
-      if (!verify)
-	{
-	  ok = 1;
-	}
-      else
-	{
-	  ok = 0;
-	  /*
-	   * display the transactin identifiers that we are about to kill
-	   */
-	  fprintf (stdout, "%s",
-		   msgcat_message (MSGCAT_CATALOG_UTILS, MSGCAT_UTIL_SET_KILLTRAN, KILLTRAN_MSG_READY_TO_KILL));
-
-	  fprintf (stdout, "%s", msgcat_message (MSGCAT_CATALOG_UTILS, MSGCAT_UTIL_SET_TRANLIST, header));
-	  fprintf (stdout, "%s", msgcat_message (MSGCAT_CATALOG_UTILS, MSGCAT_UTIL_SET_TRANLIST, underscore));
-
-	  for (i = 0; i < info->num_trans; i++)
-	    {
-	      if (doesmatch_transaction (&info->tran[i], tran_index_list, list_size, username, hostname, progname,
-					 sql_id))
-		{
-		  print_tran_entry (&info->tran[i], dump_level, false);
-		}
-	    }
-	  fprintf (stdout, "%s", msgcat_message (MSGCAT_CATALOG_UTILS, MSGCAT_UTIL_SET_TRANLIST, underscore));
-
-	  fprintf (stdout, "%s", msgcat_message (MSGCAT_CATALOG_UTILS, MSGCAT_UTIL_SET_KILLTRAN, KILLTRAN_MSG_VERIFY));
-	  fflush (stdout);
-
-	  ch = getc (stdin);
-	  if (ch == 'Y' || ch == 'y')
-	    {
-	      ok = 1;
-	    }
-	}
-
-      if (ok)
-	{
-	  for (i = 0; i < info->num_trans; i++)
-	    {
-	      if (doesmatch_transaction (&info->tran[i], tran_index_list, list_size, username, hostname, progname,
-					 sql_id))
-		{
-		  fprintf (stdout,
-			   msgcat_message (MSGCAT_CATALOG_UTILS, MSGCAT_UTIL_SET_KILLTRAN, KILLTRAN_MSG_KILLING),
-			   info->tran[i].tran_index);
-		  if (thread_kill_tran_index (info->tran[i].tran_index, info->tran[i].db_user, info->tran[i].host_name,
-					      info->tran[i].process_id) == NO_ERROR)
-		    {
-		      info->tran[i].tran_index = -1;	/* Gone */
-		      nkills++;
-		    }
-		  else
-		    {
-		      /*
-		       * Fail to kill the transaction
-		       */
-		      if (nfailures == 0)
-			{
-			  fprintf (stdout, "%s", msgcat_message (MSGCAT_CATALOG_UTILS, MSGCAT_UTIL_SET_KILLTRAN,
-								 KILLTRAN_MSG_KILL_FAILED));
-			  fprintf (stdout, "%s",
-				   msgcat_message (MSGCAT_CATALOG_UTILS, MSGCAT_UTIL_SET_TRANLIST, header));
-			  fprintf (stdout, "%s",
-				   msgcat_message (MSGCAT_CATALOG_UTILS, MSGCAT_UTIL_SET_TRANLIST, underscore));
-			}
-
-		      print_tran_entry (&info->tran[i], dump_level, false);
-
-		      if (er_errid () != NO_ERROR)
-			{
-			  PRINT_AND_LOG_ERR_MSG ("%s\n", db_error_string (3));
-			}
-		      else	/* probably it is the case of timeout */
-			{
-			  PRINT_AND_LOG_ERR_MSG (msgcat_message (MSGCAT_CATALOG_UTILS, MSGCAT_UTIL_SET_KILLTRAN,
-								 KILLTRAN_MSG_KILL_TIMEOUT));
-			}
-		      nfailures++;
-		    }
-		}
-	    }
-
-	  if (nfailures > 0)
-	    {
-	      fprintf (stdout, "%s", msgcat_message (MSGCAT_CATALOG_UTILS, MSGCAT_UTIL_SET_TRANLIST, underscore));
-	    }
-	}
-    }
-
-  return nkills;
-}
-
-/*
- * print_tran_entry()
- *   return: NO_ERROR
- *   tran_info(in) :
- *   include_query_info(in) :
- */
-static int
-print_tran_entry (const ONE_TRAN_INFO * tran_info, TRANDUMP_LEVEL dump_level, bool full_sqltext)
-{
-  char *buf = NULL;
-  char *query_buf;
-  char tmp_query_buf[32];
-
-  if (tran_info == NULL)
-    {
-      assert_release (0);
-      return ER_FAILED;
-    }
-
-  assert_release (dump_level <= TRANDUMP_FULL_INFO);
-
-  if (dump_level == TRANDUMP_FULL_INFO || dump_level == TRANDUMP_QUERY_INFO)
-    {
-      buf = tran_info->query_exec_info.wait_for_tran_index_string;
-
-      if (tran_info->query_exec_info.query_stmt != NULL)
-	{
-	  /* print 31 string */
-	  if (full_sqltext == true)
-	    {
-	      query_buf = tran_info->query_exec_info.query_stmt;
-	    }
-	  else
-	    {
-	      strncpy (tmp_query_buf, tran_info->query_exec_info.query_stmt, 32);
-	      tmp_query_buf[31] = '\0';
-	      query_buf = tmp_query_buf;
-	    }
-	}
-    }
-
-  if (dump_level == TRANDUMP_FULL_INFO)
-    {
-      fprintf (stdout, msgcat_message (MSGCAT_CATALOG_UTILS, MSGCAT_UTIL_SET_TRANLIST, TRANLIST_MSG_FULL_INFO_ENTRY),
-	       tran_info->tran_index, tran_get_tranlist_state_name (tran_info->state), tran_info->db_user,
-	       tran_info->host_name, tran_info->process_id, tran_info->program_name,
-	       tran_info->query_exec_info.query_time, tran_info->query_exec_info.tran_time, (buf == NULL ? "-1" : buf),
-	       ((tran_info->query_exec_info.sql_id) ? tran_info->query_exec_info.sql_id : "*** empty ***"),
-	       ((tran_info->query_exec_info.query_stmt) ? query_buf : " "));
-    }
-  else if (dump_level == TRANDUMP_QUERY_INFO)
-    {
-      fprintf (stdout, msgcat_message (MSGCAT_CATALOG_UTILS, MSGCAT_UTIL_SET_TRANLIST, TRANLIST_MSG_QUERY_INFO_ENTRY),
-	       tran_info->tran_index, tran_get_tranlist_state_name (tran_info->state),
-	       tran_info->process_id, tran_info->program_name, tran_info->query_exec_info.query_time,
-	       tran_info->query_exec_info.tran_time, (buf == NULL ? "-1" : buf),
-	       ((tran_info->query_exec_info.sql_id) ? tran_info->query_exec_info.sql_id : "*** empty ***"),
-	       ((tran_info->query_exec_info.query_stmt) ? query_buf : " "));
-    }
-  else
-    {
-      fprintf (stdout, msgcat_message (MSGCAT_CATALOG_UTILS, MSGCAT_UTIL_SET_TRANLIST, TRANLIST_MSG_SUMMARY_ENTRY),
-	       tran_info->tran_index, tran_get_tranlist_state_name (tran_info->state), tran_info->db_user,
-	       tran_info->host_name, tran_info->process_id, tran_info->program_name);
-    }
-
-  return NO_ERROR;
 }
 
 
@@ -1804,7 +1595,6 @@ print_tran_entry (const ONE_TRAN_INFO * tran_info, TRANDUMP_LEVEL dump_level, bo
 int
 tranlist (UTIL_FUNCTION_ARG * arg)
 {
-#if defined (CS_MODE)
   UTIL_ARG_MAP *arg_map = arg->arg_map;
   char er_msg_file[PATH_MAX];
   const char *database_name;
@@ -1812,11 +1602,10 @@ tranlist (UTIL_FUNCTION_ARG * arg)
   const char *username;
   const char *password;
 #endif
-  char *passbuf = NULL;
-  TRANS_INFO *info = NULL;
-  int error;
-  bool is_summary, include_query_info, full_sqltext = false;
-  TRANDUMP_LEVEL dump_level = TRANDUMP_FULL_INFO;
+  int status;
+  int sort_column;
+  bool sort_desc;
+  bool is_summary, full_sqltext = false;
   const char *dba_password = NULL;
 
   if (utility_get_option_string_table_size (arg_map) != 1)
@@ -1835,8 +1624,8 @@ tranlist (UTIL_FUNCTION_ARG * arg)
   password = utility_get_option_string_value (arg_map, TRANLIST_PASSWORD_S, 0);
 #endif
   is_summary = utility_get_option_bool_value (arg_map, TRANLIST_SUMMARY_S);
-  tranlist_Sort_column = utility_get_option_int_value (arg_map, TRANLIST_SORT_KEY_S);
-  tranlist_Sort_desc = utility_get_option_bool_value (arg_map, TRANLIST_REVERSE_S);
+  sort_column = utility_get_option_int_value (arg_map, TRANLIST_SORT_KEY_S);
+  sort_desc = utility_get_option_bool_value (arg_map, TRANLIST_REVERSE_S);
   full_sqltext = utility_get_option_bool_value (arg_map, TRANLIST_FULL_SQL_S);
   dba_password = utility_get_option_string_value (arg_map, TRANLIST_DBA_PASSWORD_S, 0);
 
@@ -1853,10 +1642,10 @@ tranlist (UTIL_FUNCTION_ARG * arg)
       goto error_exit;
     }
 
-  if (tranlist_Sort_column > 10 || tranlist_Sort_column < 0 || (is_summary && tranlist_Sort_column > 5))
+  if (sort_column > 10 || sort_column < 0 || (is_summary && sort_column > 5))
     {
       PRINT_AND_LOG_ERR_MSG (msgcat_message (MSGCAT_CATALOG_UTILS, MSGCAT_UTIL_SET_TRANLIST,
-					     TRANLIST_MSG_INVALID_SORT_KEY), tranlist_Sort_column);
+					     TRANLIST_MSG_INVALID_SORT_KEY), sort_column);
       goto error_exit;
     }
 
@@ -1864,94 +1653,15 @@ tranlist (UTIL_FUNCTION_ARG * arg)
   snprintf (er_msg_file, sizeof (er_msg_file) - 1, "%s_%s.err", database_name, arg->command_name);
   er_init (er_msg_file, ER_NEVER_EXIT);
 
-#if defined(NEED_PRIVILEGE_PASSWORD)
-  error = db_restart_ex (arg->command_name, database_name, username, password, NULL, DB_CLIENT_TYPE_ADMIN_UTILITY);
-  if (error != NO_ERROR)
+  if (util_thin_connect (arg->command_name, database_name, dba_password, true, stdout) != NO_ERROR)
     {
-      char msg_buf[64];
-
-      if ((error == ER_AU_REJECT_LOGIN && use_console_password) && password == NULL)
-	{
-	  /*
-	   * prompt for a valid password and try again, need a reusable
-	   * password prompter so we can use getpass() on platforms that
-	   * support it.
-	   */
-	  snprintf (msg_buf, 64,
-		    msgcat_message (MSGCAT_CATALOG_UTILS, MSGCAT_UTIL_SET_TRANLIST, TRANLIST_MSG_USER_PASSWORD),
-		    username);
-
-	  passbuf = getpass (msg_buf);
-
-	  if (passbuf[0] == '\0')
-	    {
-	      passbuf = (char *) NULL;
-	    }
-	  password = passbuf;
-
-	  error =
-	    db_restart_ex (arg->command_name, database_name, username, password, NULL, DB_CLIENT_TYPE_ADMIN_UTILITY);
-	}
-
-      if (error != NO_ERROR)
-	{
-	  PRINT_AND_LOG_ERR_MSG ("%s\n", db_error_string (3));
-	  goto error_exit;
-	}
-    }
-
-  if (!au_is_dba_group_member (Au_user))
-    {
-      PRINT_AND_LOG_ERR_MSG (msgcat_message (MSGCAT_CATALOG_UTILS, MSGCAT_UTIL_SET_TRANLIST, TRANLIST_MSG_NOT_DBA_USER),
-			     username);
-      db_shutdown ();
-      goto error_exit;
-    }
-#else
-  if (util_restart_as_dba (arg->command_name, database_name, dba_password, DB_CLIENT_TYPE_ADMIN_UTILITY) != NO_ERROR)
-    {
-      PRINT_AND_LOG_ERR_MSG ("%s: %s. \n\n", arg->command_name, db_error_string (3));
-      goto error_exit;
-    }
-#endif
-
-  /*
-   * Get the current state of transaction table information. All the
-   * transaction kills are going to be based on this information. The
-   * transaction information may be changed back in the server if there
-   * are new transactions starting and finishing. We need to do this way
-   * since verification is required at this level, and we cannot freeze the
-   * state of the server ()transaction table).
-   */
-  include_query_info = !is_summary;
-
-  info = logtb_get_trans_info (include_query_info);
-  if (info == NULL)
-    {
-      util_log_write_errstr ("%s\n", db_error_string (3));
-      db_shutdown ();
+      PRINT_AND_LOG_ERR_MSG ("%s: %s. \n\n", arg->command_name, util_thin_error ());
       goto error_exit;
     }
 
-  if (is_summary)
-    {
-      dump_level = TRANDUMP_SUMMARY;
-    }
-
-  if (tranlist_Sort_column > 0 || tranlist_Sort_desc == true)
-    {
-      qsort ((void *) info->tran, info->num_trans, sizeof (ONE_TRAN_INFO), tranlist_cmp_f);
-    }
-
-  (void) dump_trantb (info, dump_level, full_sqltext);
-
-  if (info)
-    {
-      logtb_free_trans_info (info);
-    }
-
-  (void) db_shutdown ();
-  return EXIT_SUCCESS;
+  status = util_thin_request (is_summary, sort_column, sort_desc, full_sqltext, NULL, NULL, NULL);
+  csql_wire_disconnect ();
+  return status;
 
 print_tranlist_usage:
   fprintf (stderr, msgcat_message (MSGCAT_CATALOG_UTILS, MSGCAT_UTIL_SET_TRANLIST, TRANLIST_MSG_USAGE),
@@ -1960,11 +1670,6 @@ print_tranlist_usage:
 
 error_exit:
   return EXIT_FAILURE;
-#else /* CS_MODE */
-  PRINT_AND_LOG_ERR_MSG (msgcat_message (MSGCAT_CATALOG_UTILS, MSGCAT_UTIL_SET_TRANLIST,
-					 TRANLIST_MSG_NOT_IN_STANDALONE), basename (arg->argv0));
-  return EXIT_FAILURE;
-#endif /* !CS_MODE */
 }
 
 /*
@@ -1974,7 +1679,6 @@ error_exit:
 int
 killtran (UTIL_FUNCTION_ARG * arg)
 {
-#if defined (CS_MODE)
   UTIL_ARG_MAP *arg_map = arg->arg_map;
   char er_msg_file[PATH_MAX];
   const char *database_name;
@@ -1988,15 +1692,11 @@ killtran (UTIL_FUNCTION_ARG * arg)
   bool force = true;
   int isbatch;
   char *passbuf = NULL;
-  TRANS_INFO *info = NULL;
-  int error;
   bool include_query_exec_info;
-  int tran_index_list[MAX_KILLTRAN_INDEX_LIST_NUM];
-  int list_size = 0;
-  int value;
-  char delimiter = ',';
-  const char *ptr;
-  char *tmp;
+  int error;
+  int status;
+  int kill_by = KILLTRAN_BY_NONE;
+  const char *kill_value = NULL;
 
   if (utility_get_option_string_table_size (arg_map) != 1)
     {
@@ -2061,170 +1761,75 @@ killtran (UTIL_FUNCTION_ARG * arg)
   if (isbatch == 0)
     {
       /* -p goes only with a kill option. Without one, killtran only lists the transactions and connects as the
-       * other admin utilities do: the server's host and the HA nodes need no password, and from elsewhere the
-       * password is asked for on a terminal, or with none the error comes at once */
+       * other admin utilities do, without a password */
       if (dba_password != NULL)
 	{
 	  goto print_killtran_usage;
 	}
-      error = util_restart_as_dba (arg->command_name, database_name, NULL, DB_CLIENT_TYPE_ADMIN_UTILITY);
-      if (error != NO_ERROR)
-	{
-	  PRINT_AND_LOG_ERR_MSG ("%s\n", db_error_string (3));
-	  goto error_exit;
-	}
+      error = util_thin_connect (arg->command_name, database_name, NULL, true, stdout);
     }
   else
     {
-      db_set_client_type (DB_CLIENT_TYPE_ADMIN_UTILITY);
-
-      if (db_login ("DBA", dba_password) != NO_ERROR)
+      /* first try with the password given (possibly none) */
+      error = util_thin_connect (arg->command_name, database_name, dba_password, false, stdout);
+      if (error != NO_ERROR && csql_wire_prompt_password () && (dba_password == NULL || strlen (dba_password) == 0))
 	{
-	  PRINT_AND_LOG_ERR_MSG ("%s\n", db_error_string (3));
-	  goto error_exit;
-	}
-
-      /* first try to restart with the password given (possibly none) */
-      error = db_restart (arg->command_name, TRUE, database_name);
-      if (error)
-	{
-	  if ((error == ER_AU_REJECT_LOGIN && use_console_password)
-	      && (dba_password == NULL || strlen (dba_password) == 0))
-	    {
-	      /*
-	       * prompt for a valid password and try again, need a reusable
-	       * password prompter so we can use getpass() on platforms that
-	       * support it.
-	       */
-
-	      /* get password interactively if interactive mode */
-	      passbuf = getpass (msgcat_message (MSGCAT_CATALOG_UTILS, MSGCAT_UTIL_SET_KILLTRAN,
-						 KILLTRAN_MSG_DBA_PASSWORD));
-	      if (passbuf[0] == '\0')	/* to fit into db_login protocol */
-		{
-		  passbuf = (char *) NULL;
-		}
-	      dba_password = passbuf;
-	      if (db_login ("DBA", dba_password) != NO_ERROR)
-		{
-		  PRINT_AND_LOG_ERR_MSG ("%s\n", db_error_string (3));
-		  goto error_exit;
-		}
-	      else
-		{
-		  error = db_restart (arg->command_name, TRUE, database_name);
-		}
-	    }
-
-	  if (error)
-	    {
-	      PRINT_AND_LOG_ERR_MSG ("%s\n", db_error_string (3));
-	      goto error_exit;
-	    }
+	  /* get password interactively and try again */
+	  passbuf = getpass (msgcat_message (MSGCAT_CATALOG_UTILS, MSGCAT_UTIL_SET_KILLTRAN,
+					     KILLTRAN_MSG_DBA_PASSWORD));
+	  error = util_thin_connect (arg->command_name, database_name, passbuf, false, stdout);
 	}
     }
-
-  /*
-   * Get the current state of transaction table information. All the
-   * transaction kills are going to be based on this information. The
-   * transaction information may be changed back in the server if there
-   * are new transactions starting and finishing. We need to do this way
-   * since verification is required at this level, and we cannot freeze the
-   * state of the server ()transaction table).
-   */
-
-  info = logtb_get_trans_info (include_query_exec_info || kill_sql_id);
-  if (info == NULL)
+  if (error != NO_ERROR)
     {
-      util_log_write_errstr ("%s\n", db_error_string (3));
-      db_shutdown ();
+      PRINT_AND_LOG_ERR_MSG ("%s\n", util_thin_error ());
       goto error_exit;
     }
 
-  if (dump_trantab_flag || include_query_exec_info
-      || ((kill_tran_index == NULL || strlen (kill_tran_index) == 0) && (kill_user == NULL || strlen (kill_user) == 0)
-	  && (kill_host == NULL || strlen (kill_host) == 0) && (kill_progname == NULL || strlen (kill_progname) == 0)
-	  && (kill_sql_id == NULL || strlen (kill_sql_id) == 0)))
+  /* only one of the kill options is given: the server gets which one, and its value */
+  if (kill_tran_index != NULL && strlen (kill_tran_index) != 0)
     {
-      TRANDUMP_LEVEL dump_level;
-
-      dump_level = (include_query_exec_info) ? TRANDUMP_QUERY_INFO : TRANDUMP_SUMMARY;
-      dump_trantb (info, dump_level, false);
+      kill_by = KILLTRAN_BY_TRAN_INDEX;
+      kill_value = kill_tran_index;
     }
-  else
+  else if (kill_user != NULL && strlen (kill_user) != 0)
     {
-      if (kill_tran_index != NULL && strlen (kill_tran_index) > 0)
+      kill_by = KILLTRAN_BY_USER;
+      kill_value = kill_user;
+    }
+  else if (kill_host != NULL && strlen (kill_host) != 0)
+    {
+      kill_by = KILLTRAN_BY_HOST;
+      kill_value = kill_host;
+    }
+  else if (kill_progname != NULL && strlen (kill_progname) != 0)
+    {
+      kill_by = KILLTRAN_BY_PROGRAM;
+      kill_value = kill_progname;
+    }
+  else if (kill_sql_id != NULL && strlen (kill_sql_id) != 0)
+    {
+      kill_by = KILLTRAN_BY_SQL_ID;
+      kill_value = kill_sql_id;
+    }
+
+  status = util_thin_request (KILLTRAN_REQ_RUN, kill_by, !force, (dump_trantab_flag ? KILLTRAN_SHOW_SUMMARY : 0)
+			      | (include_query_exec_info ? KILLTRAN_SHOW_QUERY_INFO : 0), kill_value, NULL, NULL);
+  if (status == KILLTRAN_STATUS_VERIFY)
+    {
+      /* the server showed what it is about to kill and waits for the answer */
+      int ch;
+
+      fflush (stdout);
+      ch = getc (stdin);
+      status = EXIT_FAILURE;
+      if (ch == 'Y' || ch == 'y')
 	{
-	  int result;
-
-	  ptr = kill_tran_index;
-
-	  tmp = (char *) strchr (ptr, delimiter);
-	  while (*ptr != '\0' && tmp)
-	    {
-	      if (list_size >= MAX_KILLTRAN_INDEX_LIST_NUM)
-		{
-		  break;
-		}
-
-	      *tmp = '\0';
-	      result = parse_int (&value, ptr, 10);
-	      if (result != 0 || value <= 0)
-		{
-		  PRINT_AND_LOG_ERR_MSG (msgcat_message (MSGCAT_CATALOG_UTILS, MSGCAT_UTIL_SET_KILLTRAN,
-							 KILLTRAN_MSG_INVALID_TRANINDEX), ptr);
-		  if (info)
-		    {
-		      logtb_free_trans_info (info);
-		    }
-		  db_shutdown ();
-		  goto error_exit;
-		}
-
-	      tran_index_list[list_size++] = value;
-	      ptr = tmp + 1;
-	      tmp = (char *) strchr (ptr, delimiter);
-	    }
-
-	  result = parse_int (&value, ptr, 10);
-	  if (result != 0 || value <= 0)
-	    {
-	      PRINT_AND_LOG_ERR_MSG (msgcat_message (MSGCAT_CATALOG_UTILS, MSGCAT_UTIL_SET_KILLTRAN,
-						     KILLTRAN_MSG_INVALID_TRANINDEX), ptr);
-	      if (info)
-		{
-		  logtb_free_trans_info (info);
-		}
-	      db_shutdown ();
-	      goto error_exit;
-	    }
-
-	  if (list_size < MAX_KILLTRAN_INDEX_LIST_NUM)
-	    {
-	      tran_index_list[list_size++] = value;
-	    }
-	}
-
-      /* some piece of transaction identifier was entered, try to use it */
-      if (kill_transactions (info, tran_index_list, list_size, kill_user, kill_host, kill_progname, kill_sql_id, !force)
-	  <= 0)
-	{
-	  if (info)
-	    {
-	      logtb_free_trans_info (info);
-	    }
-	  db_shutdown ();
-	  goto error_exit;
+	  status = util_thin_request (KILLTRAN_REQ_KILL_VERIFIED, 0, 0, 0, NULL, NULL, NULL);
 	}
     }
-
-  if (info)
-    {
-      logtb_free_trans_info (info);
-    }
-
-  (void) db_shutdown ();
-  return EXIT_SUCCESS;
+  csql_wire_disconnect ();
+  return status;
 
 print_killtran_usage:
   fprintf (stderr, msgcat_message (MSGCAT_CATALOG_UTILS, MSGCAT_UTIL_SET_KILLTRAN, KILLTRAN_MSG_USAGE),
@@ -2233,11 +1838,6 @@ print_killtran_usage:
 
 error_exit:
   return EXIT_FAILURE;
-#else /* CS_MODE */
-  PRINT_AND_LOG_ERR_MSG (msgcat_message (MSGCAT_CATALOG_UTILS, MSGCAT_UTIL_SET_KILLTRAN,
-					 KILLTRAN_MSG_NOT_IN_STANDALONE), basename (arg->argv0));
-  return EXIT_FAILURE;
-#endif /* !CS_MODE */
 }
 
 /*
@@ -2247,7 +1847,6 @@ error_exit:
 int
 plandump (UTIL_FUNCTION_ARG * arg)
 {
-#if defined (CS_MODE)
   UTIL_ARG_MAP *arg_map = arg->arg_map;
   char er_msg_file[PATH_MAX];
   const char *database_name;
@@ -2256,6 +1855,7 @@ plandump (UTIL_FUNCTION_ARG * arg)
   bool drop_flag = false;
   bool drop_clone_flag = false;
   FILE *outfp = NULL;
+  int status;
   const char *dba_password = NULL;
 
   database_name = utility_get_option_string_value (arg_map, OPTION_STRING_TABLE, 0);
@@ -2305,42 +1905,18 @@ plandump (UTIL_FUNCTION_ARG * arg)
   snprintf (er_msg_file, sizeof (er_msg_file) - 1, "%s_%s.err", database_name, arg->command_name);
   er_init (er_msg_file, ER_NEVER_EXIT);
 
-  /* should have little copyright herald message ? */
-  if (util_restart_as_dba (arg->command_name, database_name, dba_password, DB_CLIENT_TYPE_ADMIN_UTILITY) != NO_ERROR)
+  if (util_thin_connect (arg->command_name, database_name, dba_password, true, outfp) != NO_ERROR)
     {
-      PRINT_AND_LOG_ERR_MSG ("%s\n", db_error_string (3));
+      PRINT_AND_LOG_ERR_MSG ("%s\n", util_thin_error ());
       goto error_exit;
     }
 
-  if (drop_clone_flag)
+  status = util_thin_request (drop_clone_flag, drop_flag, sha1 != NULL, 0, sha1, NULL, NULL);
+  csql_wire_disconnect ();
+  if (status != EXIT_SUCCESS)
     {
-      if (qmgr_drop_query_clones (sha1) != NO_ERROR)
-	{
-	  PRINT_AND_LOG_ERR_MSG ("%s\n", db_error_string (3));
-	  db_shutdown ();
-	  goto error_exit;
-	}
+      goto error_exit;
     }
-  else if (sha1 != NULL)
-    {
-      if (qmgr_drop_query_plans_by_sha1 (sha1) != NO_ERROR)
-	{
-	  PRINT_AND_LOG_ERR_MSG ("%s\n", db_error_string (3));
-	  db_shutdown ();
-	  goto error_exit;
-	}
-    }
-  else if (drop_flag)
-    {
-      if (qmgr_drop_all_query_plans () != NO_ERROR)
-	{
-	  PRINT_AND_LOG_ERR_MSG ("%s\n", db_error_string (3));
-	  db_shutdown ();
-	  goto error_exit;
-	}
-    }
-  qmgr_dump_query_plans (outfp);
-  db_shutdown ();
 
   if (outfp != stdout)
     {
@@ -2360,11 +1936,6 @@ error_exit:
       fclose (outfp);
     }
   return EXIT_FAILURE;
-#else /* CS_MODE */
-  fprintf (stderr, msgcat_message (MSGCAT_CATALOG_UTILS, MSGCAT_UTIL_SET_PLANDUMP, PLANDUMP_MSG_NOT_IN_STANDALONE),
-	   basename (arg->argv0));
-  return EXIT_FAILURE;
-#endif /* !CS_MODE */
 }
 
 /*
@@ -2386,6 +1957,9 @@ paramdump (UTIL_FUNCTION_ARG * arg)
   FILE *outfp = NULL;
   unsigned int added_in_flags, out_flags, dump_flags;
   const char *dba_password = NULL;
+  const char *error_string;
+  int error;
+  int status = EXIT_SUCCESS;
 
   if (utility_get_option_string_table_size (arg_map) != 1)
     {
@@ -2464,65 +2038,51 @@ paramdump (UTIL_FUNCTION_ARG * arg)
 	}
     }
 
-  /* should have little copyright herald message ? */
-  if (util_restart_as_dba (arg->command_name, database_name, dba_password, DB_CLIENT_TYPE_ADMIN_UTILITY) != NO_ERROR)
+  if (arg->thin)
     {
-      PRINT_AND_LOG_ERR_MSG ("%s\n", db_error_string (3));
-      goto error_exit;
-    }
-
-  if (for_cm_flag)
-    {
-#if defined(SA_MODE)
-      fprintf (outfp,
-	       "%s", msgcat_message (MSGCAT_CATALOG_UTILS, MSGCAT_UTIL_SET_PARAMDUMP,
-				     PARAMDUMP_MSG_STANDALONE_PARAMETER));
-      sysprm_dump_parameters (outfp, ' ', PRM_FOR_CLIENT | PRM_FOR_SERVER, PRM_OR_CONDITION, out_flags,
-			      PRM_OR_CONDITION, true);
-#else
-      if (both_flag)
-	{
-	  /* dump client's parameters */
-	  fprintf (outfp,
-		   "%s", msgcat_message (MSGCAT_CATALOG_UTILS, MSGCAT_UTIL_SET_PARAMDUMP,
-					 PARAMDUMP_MSG_CLIENT_PARAMETER));
-	  sysprm_dump_parameters (outfp, 'C', PRM_FOR_CLIENT | PRM_FOR_SERVER, PRM_OR_CONDITION, out_flags,
-				  PRM_OR_CONDITION, true);
-	  fprintf (outfp, "\n");
-	}
-
-      /* dump server's parameters */
-      fprintf (outfp, msgcat_message (MSGCAT_CATALOG_UTILS, MSGCAT_UTIL_SET_PARAMDUMP, PARAMDUMP_MSG_SERVER_PARAMETER),
-	       database_name);
-      sysprm_dump_server_parameters (outfp, PRM_FOR_SERVER | PRM_FOR_SERVER, PRM_OR_CONDITION, out_flags,
-				     PRM_OR_CONDITION, true);
-#endif
+      error = util_thin_connect (arg->command_name, database_name, dba_password, true, outfp);
+      error_string = util_thin_error ();
     }
   else
     {
-
-      /* dump client's parameters */
-      fprintf (outfp, "%s",
-	       msgcat_message (MSGCAT_CATALOG_UTILS, MSGCAT_UTIL_SET_PARAMDUMP, PARAMDUMP_MSG_CLIENT_PARAMETER));
-      sysprm_dump_parameters (outfp, 'C', PRM_FOR_CLIENT | added_in_flags, PRM_AND_CONDITION, out_flags,
-			      PRM_OR_CONDITION, false);
-      fprintf (outfp, "\n");
-
-      /* dump server's parameters */
-      fprintf (outfp, msgcat_message (MSGCAT_CATALOG_UTILS, MSGCAT_UTIL_SET_PARAMDUMP, PARAMDUMP_MSG_SERVER_PARAMETER),
-	       database_name);
-      sysprm_dump_server_parameters (outfp, PRM_FOR_SERVER | added_in_flags, PRM_AND_CONDITION, out_flags,
-				     PRM_OR_CONDITION, false);
+      error = util_restart_as_dba (arg->command_name, database_name, dba_password, DB_CLIENT_TYPE_ADMIN_UTILITY);
+      error_string = db_error_string (3);
+    }
+  if (error != NO_ERROR)
+    {
+      PRINT_AND_LOG_ERR_MSG ("%s\n", error_string);
+      goto error_exit;
     }
 
-  db_shutdown ();
+  if (!arg->thin)
+    {
+      if (for_cm_flag)
+	{
+	  fprintf (outfp, "%s", msgcat_message (MSGCAT_CATALOG_UTILS, MSGCAT_UTIL_SET_PARAMDUMP,
+						PARAMDUMP_MSG_STANDALONE_PARAMETER));
+	  sysprm_dump_parameters (outfp, ' ', PRM_FOR_CLIENT | PRM_FOR_SERVER, PRM_OR_CONDITION, out_flags,
+				  PRM_OR_CONDITION, true);
+	}
+      else
+	{
+	  paramdump_print_client (outfp, PRM_FOR_CLIENT | added_in_flags, PRM_AND_CONDITION, out_flags, false);
+	  paramdump_print_server (outfp, database_name, false, added_in_flags, out_flags);
+	}
+      db_shutdown ();
+    }
+  else
+    {
+      status = util_thin_request (for_cm_flag, (int) added_in_flags, (int) out_flags, both_flag, database_name, NULL,
+				  NULL);
+      csql_wire_disconnect ();
+    }
 
   if (outfp != stdout)
     {
       fclose (outfp);
     }
 
-  return EXIT_SUCCESS;
+  return status;
 
 print_dumpparam_usage:
   fprintf (stderr, msgcat_message (MSGCAT_CATALOG_UTILS, MSGCAT_UTIL_SET_PARAMDUMP, PARAMDUMP_MSG_USAGE),
@@ -2537,17 +2097,20 @@ error_exit:
   return EXIT_FAILURE;
 }
 
+/*
+ * statdump_intr_handler() - SIGINT ends the statdump the server is running
+ */
+#if defined(WINDOWS)
+static BOOL WINAPI
+#else
 static void
-print_timestamp (FILE * outfp)
+#endif
+statdump_intr_handler (int sig_no)
 {
-  time_t tloc;
-  struct tm tmloc;
-  char str[80];
-
-  tloc = time (NULL);
-  utility_localtime (&tloc, &tmloc);
-  strftime (str, 80, "%a %B %d %H:%M:%S %Z %Y", &tmloc);
-  fprintf (outfp, "\n\t%s\n", str);
+  csql_wire_cancel ();
+#if defined(WINDOWS)
+  return TRUE;
+#endif
 }
 
 /*
@@ -2557,7 +2120,6 @@ print_timestamp (FILE * outfp)
 int
 statdump (UTIL_FUNCTION_ARG * arg)
 {
-#if defined (CS_MODE)
   UTIL_ARG_MAP *arg_map = arg->arg_map;
   char er_msg_file[PATH_MAX];
   const char *database_name;
@@ -2567,6 +2129,7 @@ statdump (UTIL_FUNCTION_ARG * arg)
   const char *substr;
   FILE *outfp = NULL;
   const char *dba_password = NULL;
+  int status;
 
   if (utility_get_option_string_table_size (arg_map) != 1)
     {
@@ -2618,44 +2181,28 @@ statdump (UTIL_FUNCTION_ARG * arg)
   snprintf (er_msg_file, sizeof (er_msg_file) - 1, "%s_%s.err", database_name, arg->command_name);
   er_init (er_msg_file, ER_NEVER_EXIT);
 
-  /* should have little copyright herald message ? */
-  if (util_restart_as_dba (arg->command_name, database_name, dba_password, DB_CLIENT_TYPE_ADMIN_UTILITY) != NO_ERROR)
+  if (util_thin_connect (arg->command_name, database_name, dba_password, true, outfp) != NO_ERROR)
     {
-      PRINT_AND_LOG_ERR_MSG ("%s\n", db_error_string (3));
-      goto error_exit;
-    }
-
-  if (histo_start (true) != NO_ERROR)
-    {
+      PRINT_AND_LOG_ERR_MSG ("%s\n", util_thin_error ());
       goto error_exit;
     }
 
   if (interval > 0)
     {
-      is_Sigint_caught = false;
+      /* the server prints at every interval until the request is cancelled */
 #if defined(WINDOWS)
-      SetConsoleCtrlHandler ((PHANDLER_ROUTINE) intr_handler, TRUE);
+      SetConsoleCtrlHandler ((PHANDLER_ROUTINE) statdump_intr_handler, TRUE);
 #else
-      os_set_signal_handler (SIGINT, intr_handler);
+      os_set_signal_handler (SIGINT, statdump_intr_handler);
 #endif
     }
 
-  do
+  status = util_thin_request (interval, cumulative, substr != NULL, 0, substr, NULL, NULL);
+  csql_wire_disconnect ();
+  if (status != EXIT_SUCCESS)
     {
-      print_timestamp (outfp);
-      if (histo_print_global_stats (outfp, cumulative, substr) != NO_ERROR)
-	{
-	  histo_stop ();
-	  goto error_exit;
-	}
-      fflush (outfp);
-      sleep (interval);
+      goto error_exit;
     }
-  while (interval > 0 && !is_Sigint_caught);
-
-  histo_stop ();
-
-  db_shutdown ();
 
   if (outfp != stdout)
     {
@@ -2675,12 +2222,6 @@ error_exit:
       fclose (outfp);
     }
   return EXIT_FAILURE;
-#else /* CS_MODE */
-  PRINT_AND_LOG_ERR_MSG (msgcat_message (MSGCAT_CATALOG_UTILS, MSGCAT_UTIL_SET_STATDUMP,
-					 STATDUMP_MSG_NOT_IN_STANDALONE), basename (arg->argv0));
-
-  return EXIT_FAILURE;
-#endif /* !CS_MODE */
 }
 
 #if defined (ENABLE_UNUSED_FUNCTION)
@@ -2724,12 +2265,11 @@ changemode (UTIL_FUNCTION_ARG * arg)
 
   return EXIT_FAILURE;
 #else /* WINDOWS */
-#if defined (CS_MODE)
   UTIL_ARG_MAP *arg_map = arg->arg_map;
   char er_msg_file[PATH_MAX];
   const char *database_name;
   char *mode_name;
-  int error;
+  int status;
   HA_SERVER_STATE ha_state = HA_SERVER_STATE_NA;
   bool force;
   int timeout;
@@ -2788,55 +2328,15 @@ changemode (UTIL_FUNCTION_ARG * arg)
   snprintf (er_msg_file, sizeof (er_msg_file) - 1, "%s_%s.err", database_name, arg->command_name);
   er_init (er_msg_file, ER_NEVER_EXIT);
 
-  error = util_restart_as_dba (arg->command_name, database_name, dba_password, DB_CLIENT_TYPE_ADMIN_UTILITY);
-  if (error != NO_ERROR)
+  if (util_thin_connect (arg->command_name, database_name, dba_password, true, stdout) != NO_ERROR)
     {
-      PRINT_AND_LOG_ERR_MSG ("%s\n", db_error_string (3));
+      PRINT_AND_LOG_ERR_MSG ("%s\n", util_thin_error ());
       goto error_exit;
     }
 
-  if (HA_DISABLED ())
-    {
-      PRINT_AND_LOG_ERR_MSG (msgcat_message (MSGCAT_CATALOG_UTILS, MSGCAT_UTIL_SET_CHANGEMODE,
-					     CHANGEMODE_MSG_NOT_HA_MODE));
-      goto error_exit;
-    }
-
-  if (mode_name == NULL)
-    {
-      /* display the value of current ha_state */
-      ha_state = boot_change_ha_mode (HA_SERVER_STATE_NA, false, timeout);
-    }
-  else
-    {
-      /* change server's HA state */
-      ha_state = boot_change_ha_mode (ha_state, force, timeout);
-    }
-  if (ha_state != HA_SERVER_STATE_NA)
-    {
-      int keyval = (int) ha_state;
-      mode_name = NULL;
-      if (changemode_keyword (&keyval, &mode_name) != NO_ERROR)
-	{
-	  fprintf (stderr, msgcat_message (MSGCAT_CATALOG_UTILS, MSGCAT_UTIL_SET_CHANGEMODE, CHANGEMODE_MSG_BAD_MODE),
-		   (mode_name ? mode_name : "unknown"));
-	}
-      else
-	{
-	  fprintf (stdout,
-		   msgcat_message (MSGCAT_CATALOG_UTILS, MSGCAT_UTIL_SET_CHANGEMODE, CHANGEMODE_MSG_SERVER_MODE),
-		   database_name, mode_name);
-	}
-      ha_state = (HA_SERVER_STATE) keyval;
-    }
-  else
-    {
-      PRINT_AND_LOG_ERR_MSG ("%s\n", db_error_string (3));
-      goto error_exit;
-    }
-
-  (void) db_shutdown ();
-  return EXIT_SUCCESS;
+  status = util_thin_request (mode_name != NULL, (int) ha_state, force, timeout, database_name, NULL, NULL);
+  csql_wire_disconnect ();
+  return status;
 
 print_changemode_usage:
   fprintf (stderr, msgcat_message (MSGCAT_CATALOG_UTILS, MSGCAT_UTIL_SET_CHANGEMODE, CHANGEMODE_MSG_USAGE),
@@ -2845,11 +2345,6 @@ print_changemode_usage:
 
 error_exit:
   return EXIT_FAILURE;
-#else /* CS_MODE */
-  PRINT_AND_LOG_ERR_MSG (msgcat_message (MSGCAT_CATALOG_UTILS, MSGCAT_UTIL_SET_CHANGEMODE,
-					 CHANGEMODE_MSG_NOT_IN_STANDALONE), basename (arg->argv0));
-  return EXIT_FAILURE;
-#endif /* !CS_MODE */
 #endif /* !WINDOWS */
 }
 
@@ -2906,73 +2401,6 @@ get_repl_check_flags (UTIL_ARG_MAP * arg_map)
     }
 
   return repl_check_flags;
-}
-
-/*
- * check_rk_constraint - Check replication key constraint of a class.
- *
- * return: 1 if replication key constraint is missing, otherwise 0.
- */
-static int
-check_rk_constraint (MOP classop, FILE * fp)
-{
-  if (!classobj_has_class_repl_key_constraint (db_get_constraints (classop)))
-    {
-      fprintf (fp, "%s\n", sm_get_ch_name (classop));
-      return 1;
-    }
-
-  return 0;
-}
-
-static int
-check_fk_constraint (MOP classop, FILE * fp)
-{
-  return log_ha_repl_fk_ref_all_replicated (classop, fp);
-}
-
-/*
- * check_repl_constraint_violations - Check replication constraint violations
- *                                   for replicated user classes.
- *
- * return: NO_ERROR on success, error code otherwise.
- *
- * NOTE:
- *   - System classes are skipped.
- *   - Only replication-enabled classes are checked.
- *   - Vclasses are skipped because they can be created with replication ON,
- *     but do not have replication constraints to validate.
- */
-static int
-check_repl_constraint_violations (DB_OBJLIST * classes, FILE * fp, REPL_CONSTRAINT_CHECK_FUNC check_func,
-				  int *violation_count)
-{
-  DB_OBJLIST *c;
-  int is_vclass;
-  int check_result;
-
-  for (c = classes; c != NULL; c = c->next)
-    {
-      is_vclass = db_is_vclass (c->op);
-      if (is_vclass < 0)
-	{
-	  return is_vclass;
-	}
-
-      if (db_is_system_class (c->op) || is_vclass > 0 || !sm_is_replication_class (c->op))
-	{
-	  continue;
-	}
-
-      check_result = check_func (c->op, fp);
-      if (check_result < 0)
-	{
-	  return check_result;
-	}
-
-      *violation_count += check_result;
-    }
-  return NO_ERROR;
 }
 
 #if defined (CS_MODE) && !defined(WINDOWS)
@@ -3292,11 +2720,9 @@ int
 rkcheck (UTIL_FUNCTION_ARG * arg)
 {
   int err = NO_ERROR;
-  DB_OBJLIST *classes = NULL;
   UTIL_ARG_MAP *arg_map = arg->arg_map;
   char *database_name = NULL;
   char tmp_database_name[CUB_MAXHOSTNAMELEN];
-  int rk_violation_count = 0, fk_violation_count = 0;
   char er_msg_file[PATH_MAX];
   char violation_list_file[PATH_MAX];
   FILE *fp = NULL;
@@ -3315,10 +2741,6 @@ rkcheck (UTIL_FUNCTION_ARG * arg)
   snprintf (er_msg_file, PATH_MAX, "%s_%s.err", database_name, arg->command_name);
   er_init (er_msg_file, ER_NEVER_EXIT);
 
-  AU_DISABLE_PASSWORDS ();	/* disable authorization for this operation */
-  db_set_client_type (DB_CLIENT_TYPE_ADMIN_UTILITY);
-  db_login ("DBA", NULL);
-
   if (strchr (database_name, '@') == NULL)
     {
       /* TODO: Handle truncation explicitly here; keep this in sync with applyinfo() local_database_name build path. */
@@ -3332,15 +2754,18 @@ rkcheck (UTIL_FUNCTION_ARG * arg)
       goto end2;
     }
 
-  if (db_restart (arg->command_name, TRUE, database_name))
+  if (util_thin_connect (arg->command_name, database_name, NULL, true, stdout) != NO_ERROR)
     {
       err = ER_FAILED;
-      PRINT_AND_LOG_ERR_MSG ("%s: %s\n", arg->command_name, db_error_string (3));
+      PRINT_AND_LOG_ERR_MSG ("%s: %s\n", arg->command_name, util_thin_error ());
       goto end2;
     }
 
-  if (!prm_get_bool_value (PRM_ID_HA_ENABLE_REPLICATION_OPTION))
+  err = util_thin_request (RKCHECK_REQ_IS_ENABLED, 0, 0, 0, NULL, NULL, NULL);
+  if (err != RKCHECK_STATUS_ENABLED)
     {
+      /* the replication option is off (nothing to check), or the request failed */
+      err = (err == EXIT_SUCCESS) ? NO_ERROR : ER_FAILED;
       goto end1;
     }
 
@@ -3355,86 +2780,16 @@ rkcheck (UTIL_FUNCTION_ARG * arg)
       goto end1;
     }
 
-  classes = db_get_all_classes ();
-  if (classes == NULL)
+  /* the list goes to the file, the summary to the terminal */
+  csql_Output_fp = fp;
+  err = util_thin_request (RKCHECK_REQ_CHECK, repl_check_flags, 0, 0, violation_list_file, NULL, NULL);
+  if (err == EXIT_FAILURE)
     {
       err = ER_FAILED;
-      PRINT_AND_LOG_ERR_MSG ("%s: %s\n", arg->command_name, db_error_string (3));
-      goto end1;
     }
-
-  if ((repl_check_flags & REPL_CHECK_RK) != 0)
-    {
-      PRINT_SECTION_TITLE (fp, RK_CONSTRAINT_VIOLATIONS_SECTION_TITLE);
-      err = check_repl_constraint_violations (classes, fp, check_rk_constraint, &rk_violation_count);
-      if (err != NO_ERROR)
-	{
-	  PRINT_AND_LOG_ERR_MSG ("%s: RK constraint check failed (error=%d)\n", arg->command_name, err);
-	  goto end1;
-	}
-      if (rk_violation_count == 0)
-	{
-	  PRINT_MESSAGE (fp, RK_CONSTRAINT_COMPLIANCE_MESSAGE);
-	}
-      PRINT_BLANK_LINE (fp);
-    }
-
-  if ((repl_check_flags & REPL_CHECK_FK) != 0)
-    {
-      PRINT_SECTION_TITLE (fp, FK_CONSTRAINT_VIOLATIONS_SECTION_TITLE);
-      err = check_repl_constraint_violations (classes, fp, check_fk_constraint, &fk_violation_count);
-      if (err != NO_ERROR)
-	{
-	  PRINT_AND_LOG_ERR_MSG ("%s: FK constraint check failed (error=%d)\n", arg->command_name, err);
-	  goto end1;
-	}
-      if (fk_violation_count == 0)
-	{
-	  PRINT_MESSAGE (fp, FK_CONSTRAINT_COMPLIANCE_MESSAGE);
-	}
-      PRINT_BLANK_LINE (fp);
-    }
-
-  if (rk_violation_count > 0 || fk_violation_count > 0)
-    {
-      // Print terminal
-      fprintf (stdout, " - check ha constraints: failed.\n");
-      if ((repl_check_flags & REPL_CHECK_RK) != 0)
-	{
-	  fprintf (stdout, " - Replication Key violations: %d\n", rk_violation_count);
-	}
-      if ((repl_check_flags & REPL_CHECK_FK) != 0)
-	{
-	  fprintf (stdout, " - Foreign Key violations: %d\n", fk_violation_count);
-	}
-
-      // Print how to fix (.list file)
-      PRINT_SECTION_TITLE (fp, CONSTRAINT_VIOLATIONS_HOW_TO_FIX_TITLE);
-      if ((repl_check_flags & REPL_CHECK_RK) != 0)
-	{
-	  PRINT_MESSAGE (fp, REPLICATION_KEY_VIOLATIONS_HOW_TO_FIX);
-	}
-      if ((repl_check_flags & REPL_CHECK_FK) != 0)
-	{
-	  PRINT_MESSAGE (fp, FOREIGN_KEY_VIOLATIONS_HOW_TO_FIX);
-	}
-
-      // Print .err file
-      err = ER_HA_REPLICATION_CONSTRAINT_VIOLATION;
-      er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, err, 2, rk_violation_count + fk_violation_count, violation_list_file);
-
-      goto end1;
-    }
-
-  fprintf (stdout, "\nConstraint checks completed for all replication-enabled tables.\n\n");
 
 end1:
-  if (classes)
-    {
-      db_objlist_free (classes);
-    }
-
-  (void) db_shutdown ();
+  csql_wire_disconnect ();
 
   if (fp != NULL)
     {
@@ -3958,51 +3313,6 @@ backupdb_sig_interrupt_handler (int sig_no)
   db_set_interrupt (1);
 }
 
-STATIC_INLINE char *
-spacedb_get_size_str (char *buf, UINT64 num_pages, T_SPACEDB_SIZE_UNIT size_unit)
-{
-#define UNIT_STR(un) (((un) == SPACEDB_SIZE_UNIT_MBYTES) ? 'M' : ((un) == SPACEDB_SIZE_UNIT_GBYTES) ? 'G' : 'T')
-  int pgsize, i;
-  double size;
-
-  assert (buf);
-
-  if (size_unit == SPACEDB_SIZE_UNIT_PAGE)
-    {
-      sprintf (buf, "%13llu", (long long unsigned int) num_pages);
-    }
-  else
-    {
-      pgsize = IO_PAGESIZE / 1024;
-      size = pgsize * ((double) num_pages);
-
-      if (size_unit == SPACEDB_SIZE_UNIT_HUMAN_READABLE)
-	{
-	  for (i = SPACEDB_SIZE_UNIT_MBYTES; i <= SPACEDB_SIZE_UNIT_TBYTES; i++)
-	    {
-	      size /= 1024;
-
-	      if (size < 1024)
-		{
-		  break;
-		}
-	    }
-	  sprintf (buf, "%9.1f %c", size, UNIT_STR (i));
-	}
-      else
-	{
-	  for (i = size_unit; i > (int) SPACEDB_SIZE_UNIT_PAGE; i--)
-	    {
-	      size /= 1024;
-	    }
-	  sprintf (buf, "%9.1f %c", size, UNIT_STR (size_unit));
-	}
-    }
-
-  return buf;
-#undef UNIT_STR
-}
-
 /* the server refused the login: a wrong or missing password, or an account that may not log in */
 #define APPLYINFO_LOGIN_REFUSED(error) \
   ((error) == ER_AU_REJECT_LOGIN || (error) == ER_AU_INVALID_PASSWORD || (error) == ER_AU_LOGIN_DISABLED)
@@ -4358,132 +3668,6 @@ crash_handler (int sig_no)
     }
 
   er_print_crash_callstack (sig_no);
-}
-
-/*
- * tranlist_cmp_f() - qsort compare function used in tranlist().
- *   return:
- */
-static int
-tranlist_cmp_f (const void *p1, const void *p2)
-{
-  int ret;
-  SORT_COLUMN_TYPE column_type;
-  const ONE_TRAN_INFO *info1, *info2;
-  const char *str_key1 = NULL, *str_key2 = NULL;
-  double number_key1 = 0, number_key2 = 0;
-
-  info1 = (ONE_TRAN_INFO *) p1;
-  info2 = (ONE_TRAN_INFO *) p2;
-
-  switch (tranlist_Sort_column)
-    {
-    case 0:
-    case 1:
-      number_key1 = info1->tran_index;
-      number_key2 = info2->tran_index;
-      column_type = SORT_COLUMN_TYPE_INT;
-      break;
-    case 2:
-      str_key1 = info1->db_user;
-      str_key2 = info2->db_user;
-      column_type = SORT_COLUMN_TYPE_STR;
-      break;
-    case 3:
-      str_key1 = info1->host_name;
-      str_key2 = info2->host_name;
-      column_type = SORT_COLUMN_TYPE_STR;
-      break;
-    case 4:
-      number_key1 = info1->process_id;
-      number_key2 = info2->process_id;
-      column_type = SORT_COLUMN_TYPE_INT;
-      break;
-    case 5:
-      str_key1 = info1->program_name;
-      str_key2 = info2->program_name;
-      column_type = SORT_COLUMN_TYPE_STR;
-      break;
-    case 6:
-      number_key1 = info1->query_exec_info.query_time;
-      number_key2 = info2->query_exec_info.query_time;
-      column_type = SORT_COLUMN_TYPE_FLOAT;
-      break;
-    case 7:
-      number_key1 = info1->query_exec_info.tran_time;
-      number_key2 = info2->query_exec_info.tran_time;
-      column_type = SORT_COLUMN_TYPE_FLOAT;
-      break;
-    case 8:
-      str_key1 = info1->query_exec_info.wait_for_tran_index_string;
-      str_key2 = info2->query_exec_info.wait_for_tran_index_string;
-      column_type = SORT_COLUMN_TYPE_STR;
-      break;
-    case 9:
-      str_key1 = info1->query_exec_info.sql_id;
-      str_key2 = info2->query_exec_info.sql_id;
-      column_type = SORT_COLUMN_TYPE_STR;
-      break;
-    case 10:
-      str_key1 = info1->query_exec_info.query_stmt;
-      str_key2 = info2->query_exec_info.query_stmt;
-      column_type = SORT_COLUMN_TYPE_STR;
-      break;
-    default:
-      assert (0);
-      return 0;
-    }
-
-  switch (column_type)
-    {
-    case SORT_COLUMN_TYPE_INT:
-    case SORT_COLUMN_TYPE_FLOAT:
-      {
-	if (number_key1 == number_key2)
-	  {
-	    ret = 0;
-	  }
-	else if (number_key1 > number_key2)
-	  {
-	    ret = 1;
-	  }
-	else
-	  {
-	    ret = -1;
-	  }
-      }
-      break;
-    case SORT_COLUMN_TYPE_STR:
-      {
-	if (str_key1 == NULL && str_key2 == NULL)
-	  {
-	    ret = 0;
-	  }
-	else if (str_key1 == NULL && str_key2 != NULL)
-	  {
-	    ret = -1;
-	  }
-	else if (str_key1 != NULL && str_key2 == NULL)
-	  {
-	    ret = 1;
-	  }
-	else
-	  {
-	    ret = strcmp (str_key1, str_key2);
-	  }
-      }
-      break;
-    default:
-      assert (0);
-      ret = 0;
-    }
-
-  if (tranlist_Sort_desc == true)
-    {
-      ret *= (-1);
-    }
-
-  return ret;
 }
 
 /*
@@ -5438,16 +4622,13 @@ error_exit:
 int
 memmon (UTIL_FUNCTION_ARG * arg)
 {
-#if defined(CS_MODE)
   UTIL_ARG_MAP *arg_map = arg->arg_map;
   char er_msg_file[PATH_MAX];
   const char *database_name;
-  bool need_shutdown = false;
   const char *outfile_name;
   bool disable_force = false;
   FILE *outfile_fp = NULL;
-  int error_code = NO_ERROR;
-  MMON_SERVER_INFO server_info;
+  int status;
   const char *dba_password = NULL;
 
   outfile_name = utility_get_option_string_value (arg_map, MEMMON_OUTPUT_S, 0);
@@ -5493,65 +4674,20 @@ memmon (UTIL_FUNCTION_ARG * arg)
   snprintf (er_msg_file, sizeof (er_msg_file) - 1, "%s_%s.err", database_name, arg->command_name);
   er_init (er_msg_file, ER_NEVER_EXIT);
 
-  if (util_restart_as_dba (arg->command_name, database_name, dba_password, DB_CLIENT_TYPE_ADMIN_UTILITY) != NO_ERROR)
+  if (util_thin_connect (arg->command_name, database_name, dba_password, true, outfile_fp) != NO_ERROR)
     {
-      PRINT_AND_LOG_ERR_MSG ("%s: %s. \n\n", arg->command_name, db_error_string (3));
-      goto error_exit;
-    }
-  need_shutdown = true;
-
-  if (!prm_get_bool_value (PRM_ID_ENABLE_MEMORY_MONITORING))
-    {
-      PRINT_AND_LOG_ERR_MSG (msgcat_message (MSGCAT_CATALOG_UTILS, MSGCAT_UTIL_SET_MEMMON, MEMMON_MSG_NOT_SUPPORTED));
+      PRINT_AND_LOG_ERR_MSG ("%s: %s. \n\n", arg->command_name, util_thin_error ());
       goto error_exit;
     }
 
-  if (disable_force)
+  status = util_thin_request (disable_force, 0, 0, 0, NULL, NULL, NULL);
+  csql_wire_disconnect ();
+  if (status != EXIT_SUCCESS)
     {
-      error_code = mmon_disable_force ();
-      if (error_code != NO_ERROR)
-	{
-	  switch (error_code)
-	    {
-	    case ER_INTERFACE_NOT_SUPPORTED_OPERATION:
-	      PRINT_AND_LOG_ERR_MSG (msgcat_message (MSGCAT_CATALOG_UTILS, MSGCAT_UTIL_SET_MEMMON,
-						     MEMMON_MSG_NOT_SUPPORTED_OS));
-	      break;
-	    default:
-	      break;
-	    }
-	  goto error_exit;
-	}
-      fprintf (stdout, "%s", msgcat_message (MSGCAT_CATALOG_UTILS, MSGCAT_UTIL_SET_MEMMON, MEMMON_MSG_DISABLE_SUCCESS));
-      goto success_exit;
-    }
-
-  /* execute phase */
-  error_code = mmon_get_server_info (server_info);
-  if (error_code != NO_ERROR)
-    {
-      switch (error_code)
-	{
-	case ER_FAILED:
-	  PRINT_AND_LOG_ERR_MSG (msgcat_message (MSGCAT_CATALOG_UTILS, MSGCAT_UTIL_SET_MEMMON,
-						 MEMMON_MSG_MEMORY_MONITOR_IS_DISABLED));
-	  break;
-	case ER_INTERFACE_NOT_SUPPORTED_OPERATION:
-	  PRINT_AND_LOG_ERR_MSG (msgcat_message (MSGCAT_CATALOG_UTILS, MSGCAT_UTIL_SET_MEMMON,
-						 MEMMON_MSG_NOT_SUPPORTED_OS));
-	  break;
-	default:
-	  break;
-	}
       goto error_exit;
     }
 
-  mmon_print_server_info (server_info, outfile_fp);
-
-success_exit:
   fclose (outfile_fp);
-
-  db_shutdown ();
 
   return EXIT_SUCCESS;
 
@@ -5561,22 +4697,12 @@ print_memmon_usage:
   util_log_write_errid (MSGCAT_UTIL_GENERIC_INVALID_ARGUMENT);
 
 error_exit:
-  if (need_shutdown)
-    {
-      db_shutdown ();
-    }
-
   if (outfile_fp)
     {
       fclose (outfile_fp);
     }
 
   return EXIT_FAILURE;
-#else /* CS_MODE */
-  fprintf (stderr, msgcat_message (MSGCAT_CATALOG_UTILS, MSGCAT_UTIL_SET_MEMMON, MEMMON_MSG_NOT_IN_STANDALONE),
-	   basename (arg->argv0));
-  return EXIT_FAILURE;
-#endif /* !CS_MODE */
 }
 
 /*
@@ -5718,3 +4844,1217 @@ error_exit:
 
   return EXIT_FAILURE;
 }
+#endif /* !SERVER_MODE */
+
+#if defined (SERVER_MODE)
+/*
+ * The utilities a thin command tool asks the server to run (util_server_request ()). Each runs on the thread of
+ * the tool's session, as the in-process client of that session, and writes to the streams of the request: what
+ * the tool prints into its output file or stdout, onto its stdout, onto its stderr, and into its utility log.
+ */
+static thread_local FILE *util_Sv_out = NULL;
+static thread_local FILE *util_Sv_stdout = NULL;
+static thread_local FILE *util_Sv_err = NULL;
+static thread_local FILE *util_Sv_log = NULL;
+
+#undef PRINT_AND_LOG_ERR_MSG
+#define PRINT_AND_LOG_ERR_MSG(...) \
+  do {\
+    _Pragma("GCC diagnostic push") \
+    _Pragma("GCC diagnostic ignored \"-Wformat-security\"") \
+    fprintf (util_Sv_err, __VA_ARGS__);\
+    fprintf (util_Sv_log, __VA_ARGS__);\
+    _Pragma("GCC diagnostic pop") \
+  } while (0)
+
+/* the steps of kill_transactions () */
+typedef enum
+{
+  KILLTRAN_STEP_KILL,		/* kill what matches */
+  KILLTRAN_STEP_SHOW,		/* show what matches and ask for the verification */
+  KILLTRAN_STEP_KILL_SHOWN	/* kill what was shown */
+} KILLTRAN_STEP;
+
+/* what killtran showed for the verification, kept for the request that follows the tool's answer */
+static thread_local struct
+{
+  TRANS_INFO *info;
+  int tran_index_list[MAX_KILLTRAN_INDEX_LIST_NUM];
+  int list_size;
+  int kill_by;
+  char *value;
+} util_Sv_killtran =
+{
+  NULL,
+  {
+0}, 0, KILLTRAN_BY_NONE, NULL};
+
+static thread_local int tranlist_Sort_column = 0;
+static thread_local bool tranlist_Sort_desc = false;
+
+static int print_tran_entry (const ONE_TRAN_INFO * tran_info, TRANDUMP_LEVEL dump_level, bool full_sqltext);
+static int tranlist_cmp_f (const void *p1, const void *p2);
+
+/*
+ * isvalid_transaction() - test if transaction is valid
+ *   return: non-zero if valid transaction
+ *   tran(in)
+ */
+static int
+isvalid_transaction (const ONE_TRAN_INFO * tran)
+{
+  int valid;
+
+  valid = (tran != NULL && tran->tran_index != -1 && tran->tran_index != tm_Tran_index);
+
+  return valid;
+}
+
+/*
+ * doesmatch_transaction() - test if matching transaction
+ *   return: non-zero if the information matches this transaction
+ *   tran(in)
+ *   tran_index_list(in)
+ *   index_list_size(in)
+ *   user_name(in)
+ *   hostname(in)
+ *   progname(in)
+ */
+static bool
+doesmatch_transaction (const ONE_TRAN_INFO * tran, int *tran_index_list, int index_list_size, const char *username,
+		       const char *hostname, const char *progname, const char *sql_id)
+{
+  int i;
+
+  if (!isvalid_transaction (tran))
+    {
+      return false;
+    }
+
+  if ((username != NULL && strcmp (tran->login_name, username) == 0)
+      || (hostname != NULL && strcmp (tran->host_name, hostname) == 0)
+      || (progname != NULL && strcmp (tran->program_name, progname) == 0)
+      || (sql_id != NULL && tran->query_exec_info.sql_id != NULL && strcmp (tran->query_exec_info.sql_id, sql_id) == 0))
+    {
+      return true;
+    }
+
+  for (i = 0; i < index_list_size; i++)
+    {
+      if (tran->tran_index == tran_index_list[i])
+	{
+	  return true;
+	}
+    }
+
+  return false;
+}
+
+/*
+ * dump_trantb() - Displays information about all the currently
+ *                 active transactions
+ *   return: none
+ *   info(in) :
+ *   dump_level(in) :
+ */
+static void
+dump_trantb (TRANS_INFO * info, TRANDUMP_LEVEL dump_level, bool full_sqltext)
+{
+  int i;
+  int num_valid = 0;
+  MSGCAT_TRANLIST_MSG header = TRANLIST_MSG_SUMMARY_HEADER;
+  MSGCAT_TRANLIST_MSG underscore = TRANLIST_MSG_SUMMARY_UNDERSCORE;
+
+  if (dump_level == TRANDUMP_FULL_INFO)
+    {
+      header = TRANLIST_MSG_FULL_INFO_HEADER;
+      underscore = TRANLIST_MSG_FULL_INFO_UNDERSCORE;
+    }
+  else if (dump_level == TRANDUMP_QUERY_INFO)
+    {
+      header = TRANLIST_MSG_QUERY_INFO_HEADER;
+      underscore = TRANLIST_MSG_QUERY_INFO_UNDERSCORE;
+    }
+
+  if (info != NULL && info->num_trans > 0)
+    {
+      /*
+       * remember that we have to print the messages one at a time, mts_
+       * reuses the message buffer on each call.
+       */
+      for (i = 0; i < info->num_trans; i++)
+	{
+	  /*
+	   * Display transactions in transaction table that seems to be valid
+	   */
+	  if (isvalid_transaction (&info->tran[i]))
+	    {
+	      if (num_valid == 0)
+		{
+		  /* Dump table header */
+		  fprintf (util_Sv_out, "%s", msgcat_message (MSGCAT_CATALOG_UTILS, MSGCAT_UTIL_SET_TRANLIST, header));
+		  fprintf (util_Sv_out, "%s",
+			   msgcat_message (MSGCAT_CATALOG_UTILS, MSGCAT_UTIL_SET_TRANLIST, underscore));
+		}
+
+	      num_valid++;
+	      print_tran_entry (&info->tran[i], dump_level, full_sqltext);
+	    }
+	}
+    }
+
+  if (num_valid > 0)
+    {
+      fprintf (util_Sv_out, "%s", msgcat_message (MSGCAT_CATALOG_UTILS, MSGCAT_UTIL_SET_TRANLIST, underscore));
+    }
+  else
+    {
+      fprintf (util_Sv_out,
+	       "%s", msgcat_message (MSGCAT_CATALOG_UTILS, MSGCAT_UTIL_SET_TRANLIST, TRANLIST_MSG_NONE_TABLE_ENTRIES));
+    }
+
+  if (info != NULL && (dump_level == TRANDUMP_QUERY_INFO || dump_level == TRANDUMP_FULL_INFO))
+    {
+      int j;
+
+      fprintf (util_Sv_out, "\n");
+      /* print query string info */
+      for (i = 0; i < info->num_trans; i++)
+	{
+	  if (isvalid_transaction (&info->tran[i]) && !XASL_ID_IS_NULL (&info->tran[i].query_exec_info.xasl_id))
+	    {
+	      fprintf (util_Sv_out,
+		       msgcat_message (MSGCAT_CATALOG_UTILS, MSGCAT_UTIL_SET_TRANLIST, TRANLIST_MSG_SQL_ID),
+		       info->tran[i].query_exec_info.sql_id);
+	      fprintf (util_Sv_out,
+		       msgcat_message (MSGCAT_CATALOG_UTILS, MSGCAT_UTIL_SET_TRANLIST, TRANLIST_MSG_TRAN_INDEX),
+		       info->tran[i].tran_index);
+
+	      for (j = i + 1; j < info->num_trans; j++)
+		{
+		  if (isvalid_transaction (&info->tran[j])
+		      && XASL_ID_EQ (&info->tran[i].query_exec_info.xasl_id, &info->tran[j].query_exec_info.xasl_id))
+		    {
+		      /* same query */
+		      fprintf (util_Sv_out, ", %d", info->tran[j].tran_index);
+		      /* reset xasl to skip in next search */
+		      XASL_ID_SET_NULL (&info->tran[j].query_exec_info.xasl_id);
+		    }
+		}
+	      fprintf (util_Sv_out, "\n");
+
+	      /* print query statement */
+	      fprintf (util_Sv_out, "%s\n\n", info->tran[i].query_exec_info.query_stmt);
+	    }
+	}
+    }
+}
+
+/*
+ * kill_transactions() - kill transaction(s)
+ *   return: number of killed transactions
+ *   info(in/out)
+ *   tran_index(in)
+ *   username(in)
+ *   hostname(in)
+ *   progname(in)
+ *   step(in)
+ *
+ * Note: Kill one or several transactions identified only one of the
+ *       above parameters.
+ *
+ *       if tran_index_list != NULL && != ""
+ *         kill transactions in the tran_index comma list.
+ *       else if username != NULL && != ""
+ *         kill all transactions associated with given user.
+ *       else if hostname != NULL && != ""
+ *         kill all transactions associated with given host.
+ *       else if progname != NULL && != ""
+ *         kill all transactions associated with given program.
+ *       else
+ *         error.
+ *
+ *    KILLTRAN_STEP_SHOW shows the transactions for the tool's verification
+ *    prompt and returns 1 when there is one; KILLTRAN_STEP_KILL_SHOWN then
+ *    kills them on the same transaction information.
+ */
+static int
+kill_transactions (TRANS_INFO * info, int *tran_index_list, int list_size, const char *username, const char *hostname,
+		   const char *progname, const char *sql_id, KILLTRAN_STEP step)
+{
+  int i, ok;
+  int nkills = 0, nfailures = 0;
+  MSGCAT_TRANLIST_MSG header = TRANLIST_MSG_SUMMARY_HEADER;
+  MSGCAT_TRANLIST_MSG underscore = TRANLIST_MSG_SUMMARY_UNDERSCORE;
+  TRANDUMP_LEVEL dump_level = TRANDUMP_SUMMARY;
+
+  if (sql_id != NULL)
+    {
+      /* print --query-exec-info table format */
+      header = TRANLIST_MSG_QUERY_INFO_HEADER;
+      underscore = TRANLIST_MSG_QUERY_INFO_UNDERSCORE;
+      dump_level = TRANDUMP_QUERY_INFO;
+    }
+
+  /* see if we have anything do do */
+  for (i = 0; i < info->num_trans; i++)
+    {
+      if (doesmatch_transaction (&info->tran[i], tran_index_list, list_size, username, hostname, progname, sql_id))
+	{
+	  break;
+	}
+    }
+
+  if (i >= info->num_trans)
+    {
+      /*
+       * There is not matches
+       */
+      if (step != KILLTRAN_STEP_KILL_SHOWN)
+	{
+	  PRINT_AND_LOG_ERR_MSG (msgcat_message (MSGCAT_CATALOG_UTILS, MSGCAT_UTIL_SET_KILLTRAN,
+						 KILLTRAN_MSG_NO_MATCHES));
+	}
+    }
+  else
+    {
+      if (step != KILLTRAN_STEP_SHOW)
+	{
+	  ok = 1;
+	}
+      else
+	{
+	  ok = 0;
+	  /*
+	   * display the transactin identifiers that we are about to kill
+	   */
+	  fprintf (util_Sv_out, "%s",
+		   msgcat_message (MSGCAT_CATALOG_UTILS, MSGCAT_UTIL_SET_KILLTRAN, KILLTRAN_MSG_READY_TO_KILL));
+
+	  fprintf (util_Sv_out, "%s", msgcat_message (MSGCAT_CATALOG_UTILS, MSGCAT_UTIL_SET_TRANLIST, header));
+	  fprintf (util_Sv_out, "%s", msgcat_message (MSGCAT_CATALOG_UTILS, MSGCAT_UTIL_SET_TRANLIST, underscore));
+
+	  for (i = 0; i < info->num_trans; i++)
+	    {
+	      if (doesmatch_transaction (&info->tran[i], tran_index_list, list_size, username, hostname, progname,
+					 sql_id))
+		{
+		  print_tran_entry (&info->tran[i], dump_level, false);
+		}
+	    }
+	  fprintf (util_Sv_out, "%s", msgcat_message (MSGCAT_CATALOG_UTILS, MSGCAT_UTIL_SET_TRANLIST, underscore));
+
+	  fprintf (util_Sv_out, "%s",
+		   msgcat_message (MSGCAT_CATALOG_UTILS, MSGCAT_UTIL_SET_KILLTRAN, KILLTRAN_MSG_VERIFY));
+
+	  /* the tool reads the answer; one transaction to verify counts as the result of this step */
+	  return 1;
+	}
+
+      if (ok)
+	{
+	  for (i = 0; i < info->num_trans; i++)
+	    {
+	      if (doesmatch_transaction (&info->tran[i], tran_index_list, list_size, username, hostname, progname,
+					 sql_id))
+		{
+		  fprintf (util_Sv_out,
+			   msgcat_message (MSGCAT_CATALOG_UTILS, MSGCAT_UTIL_SET_KILLTRAN, KILLTRAN_MSG_KILLING),
+			   info->tran[i].tran_index);
+		  if (thread_kill_tran_index (info->tran[i].tran_index, info->tran[i].db_user, info->tran[i].host_name,
+					      info->tran[i].process_id) == NO_ERROR)
+		    {
+		      info->tran[i].tran_index = -1;	/* Gone */
+		      nkills++;
+		    }
+		  else
+		    {
+		      /*
+		       * Fail to kill the transaction
+		       */
+		      if (nfailures == 0)
+			{
+			  fprintf (util_Sv_out, "%s", msgcat_message (MSGCAT_CATALOG_UTILS, MSGCAT_UTIL_SET_KILLTRAN,
+								      KILLTRAN_MSG_KILL_FAILED));
+			  fprintf (util_Sv_out, "%s",
+				   msgcat_message (MSGCAT_CATALOG_UTILS, MSGCAT_UTIL_SET_TRANLIST, header));
+			  fprintf (util_Sv_out, "%s",
+				   msgcat_message (MSGCAT_CATALOG_UTILS, MSGCAT_UTIL_SET_TRANLIST, underscore));
+			}
+
+		      print_tran_entry (&info->tran[i], dump_level, false);
+
+		      if (er_errid () != NO_ERROR)
+			{
+			  PRINT_AND_LOG_ERR_MSG ("%s\n", db_error_string (3));
+			}
+		      else	/* probably it is the case of timeout */
+			{
+			  PRINT_AND_LOG_ERR_MSG (msgcat_message (MSGCAT_CATALOG_UTILS, MSGCAT_UTIL_SET_KILLTRAN,
+								 KILLTRAN_MSG_KILL_TIMEOUT));
+			}
+		      nfailures++;
+		    }
+		}
+	    }
+
+	  if (nfailures > 0)
+	    {
+	      fprintf (util_Sv_out, "%s", msgcat_message (MSGCAT_CATALOG_UTILS, MSGCAT_UTIL_SET_TRANLIST, underscore));
+	    }
+	}
+    }
+
+  return nkills;
+}
+
+/*
+ * print_tran_entry()
+ *   return: NO_ERROR
+ *   tran_info(in) :
+ *   include_query_info(in) :
+ */
+static int
+print_tran_entry (const ONE_TRAN_INFO * tran_info, TRANDUMP_LEVEL dump_level, bool full_sqltext)
+{
+  char *buf = NULL;
+  char *query_buf;
+  char tmp_query_buf[32];
+
+  if (tran_info == NULL)
+    {
+      assert_release (0);
+      return ER_FAILED;
+    }
+
+  assert_release (dump_level <= TRANDUMP_FULL_INFO);
+
+  if (dump_level == TRANDUMP_FULL_INFO || dump_level == TRANDUMP_QUERY_INFO)
+    {
+      buf = tran_info->query_exec_info.wait_for_tran_index_string;
+
+      if (tran_info->query_exec_info.query_stmt != NULL)
+	{
+	  /* print 31 string */
+	  if (full_sqltext == true)
+	    {
+	      query_buf = tran_info->query_exec_info.query_stmt;
+	    }
+	  else
+	    {
+	      strncpy (tmp_query_buf, tran_info->query_exec_info.query_stmt, 32);
+	      tmp_query_buf[31] = '\0';
+	      query_buf = tmp_query_buf;
+	    }
+	}
+    }
+
+  if (dump_level == TRANDUMP_FULL_INFO)
+    {
+      fprintf (util_Sv_out,
+	       msgcat_message (MSGCAT_CATALOG_UTILS, MSGCAT_UTIL_SET_TRANLIST, TRANLIST_MSG_FULL_INFO_ENTRY),
+	       tran_info->tran_index, tran_get_tranlist_state_name (tran_info->state), tran_info->db_user,
+	       tran_info->host_name, tran_info->process_id, tran_info->program_name,
+	       tran_info->query_exec_info.query_time, tran_info->query_exec_info.tran_time, (buf == NULL ? "-1" : buf),
+	       ((tran_info->query_exec_info.sql_id) ? tran_info->query_exec_info.sql_id : "*** empty ***"),
+	       ((tran_info->query_exec_info.query_stmt) ? query_buf : " "));
+    }
+  else if (dump_level == TRANDUMP_QUERY_INFO)
+    {
+      fprintf (util_Sv_out,
+	       msgcat_message (MSGCAT_CATALOG_UTILS, MSGCAT_UTIL_SET_TRANLIST, TRANLIST_MSG_QUERY_INFO_ENTRY),
+	       tran_info->tran_index, tran_get_tranlist_state_name (tran_info->state), tran_info->process_id,
+	       tran_info->program_name, tran_info->query_exec_info.query_time, tran_info->query_exec_info.tran_time,
+	       (buf == NULL ? "-1" : buf),
+	       ((tran_info->query_exec_info.sql_id) ? tran_info->query_exec_info.sql_id : "*** empty ***"),
+	       ((tran_info->query_exec_info.query_stmt) ? query_buf : " "));
+    }
+  else
+    {
+      fprintf (util_Sv_out, msgcat_message (MSGCAT_CATALOG_UTILS, MSGCAT_UTIL_SET_TRANLIST, TRANLIST_MSG_SUMMARY_ENTRY),
+	       tran_info->tran_index, tran_get_tranlist_state_name (tran_info->state), tran_info->db_user,
+	       tran_info->host_name, tran_info->process_id, tran_info->program_name);
+    }
+
+  return NO_ERROR;
+}
+
+/*
+ * tranlist_cmp_f() - qsort compare function used in tranlist().
+ *   return:
+ */
+static int
+tranlist_cmp_f (const void *p1, const void *p2)
+{
+  int ret;
+  SORT_COLUMN_TYPE column_type;
+  const ONE_TRAN_INFO *info1, *info2;
+  const char *str_key1 = NULL, *str_key2 = NULL;
+  double number_key1 = 0, number_key2 = 0;
+
+  info1 = (ONE_TRAN_INFO *) p1;
+  info2 = (ONE_TRAN_INFO *) p2;
+
+  switch (tranlist_Sort_column)
+    {
+    case 0:
+    case 1:
+      number_key1 = info1->tran_index;
+      number_key2 = info2->tran_index;
+      column_type = SORT_COLUMN_TYPE_INT;
+      break;
+    case 2:
+      str_key1 = info1->db_user;
+      str_key2 = info2->db_user;
+      column_type = SORT_COLUMN_TYPE_STR;
+      break;
+    case 3:
+      str_key1 = info1->host_name;
+      str_key2 = info2->host_name;
+      column_type = SORT_COLUMN_TYPE_STR;
+      break;
+    case 4:
+      number_key1 = info1->process_id;
+      number_key2 = info2->process_id;
+      column_type = SORT_COLUMN_TYPE_INT;
+      break;
+    case 5:
+      str_key1 = info1->program_name;
+      str_key2 = info2->program_name;
+      column_type = SORT_COLUMN_TYPE_STR;
+      break;
+    case 6:
+      number_key1 = info1->query_exec_info.query_time;
+      number_key2 = info2->query_exec_info.query_time;
+      column_type = SORT_COLUMN_TYPE_FLOAT;
+      break;
+    case 7:
+      number_key1 = info1->query_exec_info.tran_time;
+      number_key2 = info2->query_exec_info.tran_time;
+      column_type = SORT_COLUMN_TYPE_FLOAT;
+      break;
+    case 8:
+      str_key1 = info1->query_exec_info.wait_for_tran_index_string;
+      str_key2 = info2->query_exec_info.wait_for_tran_index_string;
+      column_type = SORT_COLUMN_TYPE_STR;
+      break;
+    case 9:
+      str_key1 = info1->query_exec_info.sql_id;
+      str_key2 = info2->query_exec_info.sql_id;
+      column_type = SORT_COLUMN_TYPE_STR;
+      break;
+    case 10:
+      str_key1 = info1->query_exec_info.query_stmt;
+      str_key2 = info2->query_exec_info.query_stmt;
+      column_type = SORT_COLUMN_TYPE_STR;
+      break;
+    default:
+      assert (0);
+      return 0;
+    }
+
+  switch (column_type)
+    {
+    case SORT_COLUMN_TYPE_INT:
+    case SORT_COLUMN_TYPE_FLOAT:
+      {
+	if (number_key1 == number_key2)
+	  {
+	    ret = 0;
+	  }
+	else if (number_key1 > number_key2)
+	  {
+	    ret = 1;
+	  }
+	else
+	  {
+	    ret = -1;
+	  }
+      }
+      break;
+    case SORT_COLUMN_TYPE_STR:
+      {
+	if (str_key1 == NULL && str_key2 == NULL)
+	  {
+	    ret = 0;
+	  }
+	else if (str_key1 == NULL && str_key2 != NULL)
+	  {
+	    ret = -1;
+	  }
+	else if (str_key1 != NULL && str_key2 == NULL)
+	  {
+	    ret = 1;
+	  }
+	else
+	  {
+	    ret = strcmp (str_key1, str_key2);
+	  }
+      }
+      break;
+    default:
+      assert (0);
+      ret = 0;
+    }
+
+  if (tranlist_Sort_desc == true)
+    {
+      ret *= (-1);
+    }
+
+  return ret;
+}
+
+static void
+print_timestamp (FILE * outfp)
+{
+  time_t tloc;
+  struct tm tmloc;
+  char str[80];
+
+  tloc = time (NULL);
+  utility_localtime (&tloc, &tmloc);
+  strftime (str, 80, "%a %B %d %H:%M:%S %Z %Y", &tmloc);
+  fprintf (outfp, "\n\t%s\n", str);
+}
+
+/*
+ * check_rk_constraint - Check replication key constraint of a class.
+ *
+ * return: 1 if replication key constraint is missing, otherwise 0.
+ */
+static int
+check_rk_constraint (MOP classop, FILE * fp)
+{
+  if (!classobj_has_class_repl_key_constraint (db_get_constraints (classop)))
+    {
+      fprintf (fp, "%s\n", sm_get_ch_name (classop));
+      return 1;
+    }
+
+  return 0;
+}
+
+static int
+check_fk_constraint (MOP classop, FILE * fp)
+{
+  return log_ha_repl_fk_ref_all_replicated (classop, fp);
+}
+
+/*
+ * check_repl_constraint_violations - Check replication constraint violations
+ *                                   for replicated user classes.
+ *
+ * return: NO_ERROR on success, error code otherwise.
+ *
+ * NOTE:
+ *   - System classes are skipped.
+ *   - Only replication-enabled classes are checked.
+ *   - Vclasses are skipped because they can be created with replication ON,
+ *     but do not have replication constraints to validate.
+ */
+static int
+check_repl_constraint_violations (DB_OBJLIST * classes, FILE * fp, REPL_CONSTRAINT_CHECK_FUNC check_func,
+				  int *violation_count)
+{
+  DB_OBJLIST *c;
+  int is_vclass;
+  int check_result;
+
+  for (c = classes; c != NULL; c = c->next)
+    {
+      is_vclass = db_is_vclass (c->op);
+      if (is_vclass < 0)
+	{
+	  return is_vclass;
+	}
+
+      if (db_is_system_class (c->op) || is_vclass > 0 || !sm_is_replication_class (c->op))
+	{
+	  continue;
+	}
+
+      check_result = check_func (c->op, fp);
+      if (check_result < 0)
+	{
+	  return check_result;
+	}
+
+      *violation_count += check_result;
+    }
+  return NO_ERROR;
+}
+
+
+/*
+ * util_sv_killtran_forget () - free what killtran kept for a verification
+ */
+static void
+util_sv_killtran_forget (void)
+{
+  if (util_Sv_killtran.info != NULL)
+    {
+      logtb_free_trans_info (util_Sv_killtran.info);
+      util_Sv_killtran.info = NULL;
+    }
+  if (util_Sv_killtran.value != NULL)
+    {
+      free_and_init (util_Sv_killtran.value);
+    }
+}
+
+static int
+util_sv_killtran_matches (KILLTRAN_STEP step)
+{
+  const char *value = util_Sv_killtran.value;
+  int kill_by = util_Sv_killtran.kill_by;
+
+  return kill_transactions (util_Sv_killtran.info, util_Sv_killtran.tran_index_list, util_Sv_killtran.list_size,
+			    kill_by == KILLTRAN_BY_USER ? value : NULL, kill_by == KILLTRAN_BY_HOST ? value : NULL,
+			    kill_by == KILLTRAN_BY_PROGRAM ? value : NULL, kill_by == KILLTRAN_BY_SQL_ID ? value : NULL,
+			    step);
+}
+
+static int
+util_sv_spacedb (const char *name, const int *iv, const char *const *sv)
+{
+  if (iv[0] < SPACEDB_SIZE_UNIT_PAGE || iv[0] > SPACEDB_SIZE_UNIT_HUMAN_READABLE)
+    {
+      return EXIT_FAILURE;
+    }
+  if (spacedb_print (util_Sv_out, sv[0], (T_SPACEDB_SIZE_UNIT) iv[0], iv[1] != 0, iv[2] != 0) != NO_ERROR)
+    {
+      PRINT_AND_LOG_ERR_MSG ("%s\n", db_error_string (ER_WARNING_SEVERITY));
+      return EXIT_FAILURE;
+    }
+  return EXIT_SUCCESS;
+}
+
+static int
+util_sv_acldb (const char *name, const int *iv, const char *const *sv)
+{
+  int ret_code = EXIT_SUCCESS;
+
+  if (iv[0] != 0)
+    {
+      ret_code = acl_reload ();
+      if (ret_code != NO_ERROR)
+	{
+	  fprintf (util_Sv_err, "%s\n", db_error_string (3));
+	}
+    }
+  else
+    {
+      acl_dump (util_Sv_out);
+    }
+  return ret_code;
+}
+
+static int
+util_sv_lockdb (const char *name, const int *iv, const char *const *sv)
+{
+  (void) db_set_isolation (TRAN_READ_COMMITTED);
+
+  lock_dump (util_Sv_out, iv[0]);
+  return EXIT_SUCCESS;
+}
+
+static int
+util_sv_tranlist (const char *name, const int *iv, const char *const *sv)
+{
+  bool is_summary = iv[0] != 0;
+  TRANS_INFO *info;
+
+  /* the tool's own check, for a request that did not come from it */
+  if (iv[1] > 10 || iv[1] < 0 || (is_summary && iv[1] > 5))
+    {
+      return EXIT_FAILURE;
+    }
+  tranlist_Sort_column = iv[1];
+  tranlist_Sort_desc = iv[2] != 0;
+
+  /*
+   * Get the current state of transaction table information. The
+   * transaction information may be changed back in the server if there
+   * are new transactions starting and finishing.
+   */
+  info = logtb_get_trans_info (!is_summary);
+  if (info == NULL)
+    {
+      fprintf (util_Sv_log, "%s\n", db_error_string (3));
+      return EXIT_FAILURE;
+    }
+
+  if (tranlist_Sort_column > 0 || tranlist_Sort_desc == true)
+    {
+      qsort ((void *) info->tran, info->num_trans, sizeof (ONE_TRAN_INFO), tranlist_cmp_f);
+    }
+
+  (void) dump_trantb (info, is_summary ? TRANDUMP_SUMMARY : TRANDUMP_FULL_INFO, iv[3] != 0);
+
+  logtb_free_trans_info (info);
+  return EXIT_SUCCESS;
+}
+
+static int
+util_sv_killtran (const char *name, const int *iv, const char *const *sv)
+{
+  int kill_by = iv[1];
+  bool verify = iv[2] != 0;
+  bool include_query_exec_info = (iv[3] & KILLTRAN_SHOW_QUERY_INFO) != 0;
+  int nkills;
+
+  if (iv[0] == KILLTRAN_REQ_KILL_VERIFIED)
+    {
+      if (util_Sv_killtran.info == NULL)
+	{
+	  return EXIT_FAILURE;
+	}
+      nkills = util_sv_killtran_matches (KILLTRAN_STEP_KILL_SHOWN);
+      util_sv_killtran_forget ();
+      return nkills > 0 ? EXIT_SUCCESS : EXIT_FAILURE;
+    }
+
+  util_sv_killtran_forget ();
+  if (kill_by < KILLTRAN_BY_NONE || kill_by > KILLTRAN_BY_SQL_ID)
+    {
+      return EXIT_FAILURE;
+    }
+
+  /*
+   * Get the current state of transaction table information. All the
+   * transaction kills are going to be based on this information. The
+   * transaction information may be changed back in the server if there
+   * are new transactions starting and finishing. We need to do this way
+   * since verification is required at this level, and we cannot freeze the
+   * state of the server ()transaction table).
+   */
+  util_Sv_killtran.info = logtb_get_trans_info (include_query_exec_info || kill_by == KILLTRAN_BY_SQL_ID);
+  if (util_Sv_killtran.info == NULL)
+    {
+      fprintf (util_Sv_log, "%s\n", db_error_string (3));
+      return EXIT_FAILURE;
+    }
+
+  if (iv[3] != 0 || kill_by == KILLTRAN_BY_NONE)
+    {
+      dump_trantb (util_Sv_killtran.info, include_query_exec_info ? TRANDUMP_QUERY_INFO : TRANDUMP_SUMMARY, false);
+      util_sv_killtran_forget ();
+      return EXIT_SUCCESS;
+    }
+
+  util_Sv_killtran.kill_by = kill_by;
+  util_Sv_killtran.list_size = 0;
+  util_Sv_killtran.value = strdup (sv[0]);
+  if (util_Sv_killtran.value == NULL)
+    {
+      util_sv_killtran_forget ();
+      return EXIT_FAILURE;
+    }
+
+  if (kill_by == KILLTRAN_BY_TRAN_INDEX)
+    {
+      /* a comma list of transaction indexes */
+      char *ptr = util_Sv_killtran.value;
+      char *tmp;
+      int value;
+
+      do
+	{
+	  tmp = strchr (ptr, ',');
+	  if (tmp != NULL && util_Sv_killtran.list_size >= MAX_KILLTRAN_INDEX_LIST_NUM)
+	    {
+	      /* the list is full: what is left is read as one index, and refused */
+	      tmp = NULL;
+	    }
+	  if (tmp != NULL)
+	    {
+	      *tmp = '\0';
+	    }
+	  if (parse_int (&value, ptr, 10) != 0 || value <= 0)
+	    {
+	      PRINT_AND_LOG_ERR_MSG (msgcat_message (MSGCAT_CATALOG_UTILS, MSGCAT_UTIL_SET_KILLTRAN,
+						     KILLTRAN_MSG_INVALID_TRANINDEX), ptr);
+	      util_sv_killtran_forget ();
+	      return EXIT_FAILURE;
+	    }
+	  if (util_Sv_killtran.list_size < MAX_KILLTRAN_INDEX_LIST_NUM)
+	    {
+	      util_Sv_killtran.tran_index_list[util_Sv_killtran.list_size++] = value;
+	    }
+	  if (tmp != NULL)
+	    {
+	      ptr = tmp + 1;
+	    }
+	}
+      while (tmp != NULL);
+    }
+
+  /* some piece of transaction identifier was entered, try to use it */
+  if (verify)
+    {
+      if (util_sv_killtran_matches (KILLTRAN_STEP_SHOW) <= 0)
+	{
+	  util_sv_killtran_forget ();
+	  return EXIT_FAILURE;
+	}
+      return KILLTRAN_STATUS_VERIFY;
+    }
+
+  nkills = util_sv_killtran_matches (KILLTRAN_STEP_KILL);
+  util_sv_killtran_forget ();
+  return nkills > 0 ? EXIT_SUCCESS : EXIT_FAILURE;
+}
+
+static int
+util_sv_plandump (const char *name, const int *iv, const char *const *sv)
+{
+  const char *sha1 = iv[2] != 0 ? sv[0] : NULL;
+  int error = NO_ERROR;
+
+  if (iv[0] != 0)
+    {
+      error = qmgr_drop_query_clones (sha1);
+    }
+  else if (sha1 != NULL)
+    {
+      error = qmgr_drop_query_plans_by_sha1 (sha1);
+    }
+  else if (iv[1] != 0)
+    {
+      error = qmgr_drop_all_query_plans ();
+    }
+  if (error != NO_ERROR)
+    {
+      PRINT_AND_LOG_ERR_MSG ("%s\n", db_error_string (3));
+      return EXIT_FAILURE;
+    }
+  qmgr_dump_query_plans (util_Sv_out);
+  return EXIT_SUCCESS;
+}
+
+static int
+util_sv_paramdump (const char *name, const int *iv, const char *const *sv)
+{
+  bool for_cm = iv[0] != 0;
+  unsigned int added_in_flags = (unsigned int) iv[1];
+  unsigned int out_flags = (unsigned int) iv[2];
+
+  /* the client half of the tool's session is in this process: its client parameters are the session's */
+  if (!for_cm)
+    {
+      paramdump_print_client (util_Sv_out, PRM_FOR_CLIENT | added_in_flags, PRM_AND_CONDITION, out_flags, false);
+    }
+  else if (iv[3] != 0)
+    {
+      paramdump_print_client (util_Sv_out, PRM_FOR_CLIENT | PRM_FOR_SERVER, PRM_OR_CONDITION, out_flags, true);
+    }
+  paramdump_print_server (util_Sv_out, sv[0], for_cm, added_in_flags, out_flags);
+  return EXIT_SUCCESS;
+}
+
+static int
+util_sv_statdump (const char *name, const int *iv, const char *const *sv)
+{
+  THREAD_ENTRY *thread_p = thread_get_thread_entry_info ();
+  int interval = iv[0];
+  const char *substr = iv[2] != 0 ? sv[0] : NULL;
+  bool interrupted = false;
+  bool continue_checking = true;
+  int waited;
+
+  if (histo_start (true) != NO_ERROR)
+    {
+      return EXIT_FAILURE;
+    }
+
+  do
+    {
+      print_timestamp (util_Sv_out);
+      if (histo_print_global_stats (util_Sv_out, iv[1] != 0, substr) != NO_ERROR)
+	{
+	  histo_stop ();
+	  return EXIT_FAILURE;
+	}
+      /* the tool gets each interval's statistics as they are printed */
+      csql_capture_send_now ();
+
+      /* the tool's SIGINT cancels the request, and a tool that died interrupts it */
+      for (waited = 0; waited / 10 < interval && !interrupted; waited++)
+	{
+	  thread_sleep (100);
+	  interrupted = logtb_is_interrupted (thread_p, true, &continue_checking);
+	}
+    }
+  while (interval > 0 && !interrupted);
+
+  histo_stop ();
+  return EXIT_SUCCESS;
+}
+
+static int
+util_sv_changemode (const char *name, const int *iv, const char *const *sv)
+{
+  HA_SERVER_STATE ha_state;
+  char *mode_name = NULL;
+  int keyval;
+
+  if (HA_DISABLED ())
+    {
+      PRINT_AND_LOG_ERR_MSG (msgcat_message (MSGCAT_CATALOG_UTILS, MSGCAT_UTIL_SET_CHANGEMODE,
+					     CHANGEMODE_MSG_NOT_HA_MODE));
+      return EXIT_FAILURE;
+    }
+
+  if (iv[0] == 0)
+    {
+      /* display the value of current ha_state */
+      ha_state = boot_change_ha_mode (HA_SERVER_STATE_NA, false, iv[3]);
+    }
+  else
+    {
+      /* change server's HA state */
+      ha_state = boot_change_ha_mode ((HA_SERVER_STATE) iv[1], iv[2] != 0, iv[3]);
+    }
+  if (ha_state == HA_SERVER_STATE_NA)
+    {
+      PRINT_AND_LOG_ERR_MSG ("%s\n", db_error_string (3));
+      return EXIT_FAILURE;
+    }
+
+  keyval = (int) ha_state;
+  if (changemode_keyword (&keyval, &mode_name) != NO_ERROR)
+    {
+      fprintf (util_Sv_err, msgcat_message (MSGCAT_CATALOG_UTILS, MSGCAT_UTIL_SET_CHANGEMODE, CHANGEMODE_MSG_BAD_MODE),
+	       (mode_name ? mode_name : "unknown"));
+    }
+  else
+    {
+      fprintf (util_Sv_out, msgcat_message (MSGCAT_CATALOG_UTILS, MSGCAT_UTIL_SET_CHANGEMODE,
+					    CHANGEMODE_MSG_SERVER_MODE), sv[0], mode_name);
+    }
+  return EXIT_SUCCESS;
+}
+
+/*
+ * util_sv_rkcheck () - the list goes to the output stream, the summary to the tool's stdout
+ *   return: NO_ERROR or the error code rkcheck exits with
+ */
+static int
+util_sv_rkcheck (const char *name, const int *iv, const char *const *sv)
+{
+  int err = NO_ERROR;
+  DB_OBJLIST *classes = NULL;
+  int rk_violation_count = 0, fk_violation_count = 0;
+  int repl_check_flags = iv[1];
+  FILE *fp = util_Sv_out;
+
+  if (iv[0] == RKCHECK_REQ_IS_ENABLED)
+    {
+      return prm_get_bool_value (PRM_ID_HA_ENABLE_REPLICATION_OPTION) ? RKCHECK_STATUS_ENABLED : EXIT_SUCCESS;
+    }
+
+  classes = db_get_all_classes ();
+  if (classes == NULL)
+    {
+      PRINT_AND_LOG_ERR_MSG ("%s: %s\n", name, db_error_string (3));
+      return ER_FAILED;
+    }
+
+  if ((repl_check_flags & REPL_CHECK_RK) != 0)
+    {
+      PRINT_SECTION_TITLE (fp, RK_CONSTRAINT_VIOLATIONS_SECTION_TITLE);
+      err = check_repl_constraint_violations (classes, fp, check_rk_constraint, &rk_violation_count);
+      if (err != NO_ERROR)
+	{
+	  PRINT_AND_LOG_ERR_MSG ("%s: RK constraint check failed (error=%d)\n", name, err);
+	  goto end;
+	}
+      if (rk_violation_count == 0)
+	{
+	  PRINT_MESSAGE (fp, RK_CONSTRAINT_COMPLIANCE_MESSAGE);
+	}
+      PRINT_BLANK_LINE (fp);
+    }
+
+  if ((repl_check_flags & REPL_CHECK_FK) != 0)
+    {
+      PRINT_SECTION_TITLE (fp, FK_CONSTRAINT_VIOLATIONS_SECTION_TITLE);
+      err = check_repl_constraint_violations (classes, fp, check_fk_constraint, &fk_violation_count);
+      if (err != NO_ERROR)
+	{
+	  PRINT_AND_LOG_ERR_MSG ("%s: FK constraint check failed (error=%d)\n", name, err);
+	  goto end;
+	}
+      if (fk_violation_count == 0)
+	{
+	  PRINT_MESSAGE (fp, FK_CONSTRAINT_COMPLIANCE_MESSAGE);
+	}
+      PRINT_BLANK_LINE (fp);
+    }
+
+  if (rk_violation_count > 0 || fk_violation_count > 0)
+    {
+      // Print terminal
+      fprintf (util_Sv_stdout, " - check ha constraints: failed.\n");
+      if ((repl_check_flags & REPL_CHECK_RK) != 0)
+	{
+	  fprintf (util_Sv_stdout, " - Replication Key violations: %d\n", rk_violation_count);
+	}
+      if ((repl_check_flags & REPL_CHECK_FK) != 0)
+	{
+	  fprintf (util_Sv_stdout, " - Foreign Key violations: %d\n", fk_violation_count);
+	}
+
+      // Print how to fix (.list file)
+      PRINT_SECTION_TITLE (fp, CONSTRAINT_VIOLATIONS_HOW_TO_FIX_TITLE);
+      if ((repl_check_flags & REPL_CHECK_RK) != 0)
+	{
+	  PRINT_MESSAGE (fp, REPLICATION_KEY_VIOLATIONS_HOW_TO_FIX);
+	}
+      if ((repl_check_flags & REPL_CHECK_FK) != 0)
+	{
+	  PRINT_MESSAGE (fp, FOREIGN_KEY_VIOLATIONS_HOW_TO_FIX);
+	}
+
+      // Print .err file
+      err = ER_HA_REPLICATION_CONSTRAINT_VIOLATION;
+      er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, err, 2, rk_violation_count + fk_violation_count, sv[0]);
+
+      goto end;
+    }
+
+  fprintf (util_Sv_stdout, "\nConstraint checks completed for all replication-enabled tables.\n\n");
+
+end:
+  db_objlist_free (classes);
+  return err;
+}
+
+static int
+util_sv_memmon (const char *name, const int *iv, const char *const *sv)
+{
+  int error_code = NO_ERROR;
+  MMON_SERVER_INFO server_info;
+
+  if (!prm_get_bool_value (PRM_ID_ENABLE_MEMORY_MONITORING))
+    {
+      PRINT_AND_LOG_ERR_MSG (msgcat_message (MSGCAT_CATALOG_UTILS, MSGCAT_UTIL_SET_MEMMON, MEMMON_MSG_NOT_SUPPORTED));
+      return EXIT_FAILURE;
+    }
+
+  if (iv[0] != 0)
+    {
+      error_code = mmon_disable_force ();
+      if (error_code != NO_ERROR)
+	{
+	  if (error_code == ER_INTERFACE_NOT_SUPPORTED_OPERATION)
+	    {
+	      PRINT_AND_LOG_ERR_MSG (msgcat_message (MSGCAT_CATALOG_UTILS, MSGCAT_UTIL_SET_MEMMON,
+						     MEMMON_MSG_NOT_SUPPORTED_OS));
+	    }
+	  return EXIT_FAILURE;
+	}
+      fprintf (util_Sv_out, "%s",
+	       msgcat_message (MSGCAT_CATALOG_UTILS, MSGCAT_UTIL_SET_MEMMON, MEMMON_MSG_DISABLE_SUCCESS));
+      return EXIT_SUCCESS;
+    }
+
+  /* execute phase */
+  error_code = mmon_get_server_info (server_info);
+  if (error_code != NO_ERROR)
+    {
+      switch (error_code)
+	{
+	case ER_FAILED:
+	  PRINT_AND_LOG_ERR_MSG (msgcat_message (MSGCAT_CATALOG_UTILS, MSGCAT_UTIL_SET_MEMMON,
+						 MEMMON_MSG_MEMORY_MONITOR_IS_DISABLED));
+	  break;
+	case ER_INTERFACE_NOT_SUPPORTED_OPERATION:
+	  PRINT_AND_LOG_ERR_MSG (msgcat_message (MSGCAT_CATALOG_UTILS, MSGCAT_UTIL_SET_MEMMON,
+						 MEMMON_MSG_NOT_SUPPORTED_OS));
+	  break;
+	default:
+	  break;
+	}
+      return EXIT_FAILURE;
+    }
+
+  mmon_print_server_info (server_info, util_Sv_out);
+  return EXIT_SUCCESS;
+}
+
+/*
+ * util_server_request () - run one request of a thin command tool's utility
+ *   return: the status the tool gets (the utility's exit status, unless the utility has its own vocabulary);
+ *           EXIT_FAILURE for a utility the server does not run
+ *   name(in): the utility's name
+ *   iv(in): CAS_CSQL_UTILITY_INT_ARGS integers, their meaning the utility's
+ *   sv(in): CAS_CSQL_UTILITY_STR_ARGS strings, likewise
+ *   out(in): the tool's output file or stdout
+ *   std(in): the tool's stdout
+ *   err(in): the tool's stderr
+ *   log(in): the tool's utility log
+ */
+int
+util_server_request (const char *name, const int *iv, const char *const *sv, FILE * out, FILE * std, FILE * err,
+		     FILE * log)
+{
+  static const struct
+  {
+    const char *name;
+    int (*run) (const char *name, const int *iv, const char *const *sv);
+  } utilities[] =
+  {
+    {
+    UTIL_OPTION_SPACEDB, util_sv_spacedb},
+    {
+    UTIL_OPTION_ACLDB, util_sv_acldb},
+    {
+    UTIL_OPTION_LOCKDB, util_sv_lockdb},
+    {
+    UTIL_OPTION_TRANLIST, util_sv_tranlist},
+    {
+    UTIL_OPTION_KILLTRAN, util_sv_killtran},
+    {
+    UTIL_OPTION_PLANDUMP, util_sv_plandump},
+    {
+    UTIL_OPTION_PARAMDUMP, util_sv_paramdump},
+    {
+    UTIL_OPTION_STATDUMP, util_sv_statdump},
+    {
+    UTIL_OPTION_CHANGEMODE, util_sv_changemode},
+    {
+    UTIL_OPTION_RKCHECK, util_sv_rkcheck},
+    {
+    UTIL_OPTION_MEMMON, util_sv_memmon}
+  };
+  int status = EXIT_FAILURE;
+  size_t i;
+
+  util_Sv_out = out;
+  util_Sv_stdout = std;
+  util_Sv_err = err;
+  util_Sv_log = log;
+  for (i = 0; i < DIM (utilities); i++)
+    {
+      if (strcmp (name, utilities[i].name) == 0)
+	{
+	  status = utilities[i].run (name, iv, sv);
+	  break;
+	}
+    }
+  util_Sv_out = util_Sv_stdout = util_Sv_err = util_Sv_log = NULL;
+
+  return status;
+}
+
+/*
+ * util_server_session_end () - the session of a thin command tool ends: free what its utility kept between requests
+ */
+void
+util_server_session_end (void)
+{
+  util_sv_killtran_forget ();
+}
+#endif /* SERVER_MODE */

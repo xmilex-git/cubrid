@@ -1982,6 +1982,7 @@ extern "C"
     char *argv0;
     char **argv;
     bool valid_arg;
+    bool thin;			/* run as a thin command tool: the server runs the utility */
   } UTIL_FUNCTION_ARG;
   typedef int (*UTILITY_FUNCTION) (UTIL_FUNCTION_ARG *);
 
@@ -2044,6 +2045,13 @@ extern "C"
 
   extern void util_admin_usage (const char *argv0);
   extern void util_admin_version (const char *argv0);
+
+#if defined (SERVER_MODE)
+/* the utilities a thin command tool asks the server to run (util_cs.c) */
+  extern int util_server_request (const char *name, const int *iv, const char *const *sv, FILE * out, FILE * std,
+				  FILE * err, FILE * log);
+  extern void util_server_session_end (void);
+#endif
 #ifdef __cplusplus
 }
 #endif

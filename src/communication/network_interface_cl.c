@@ -57,6 +57,7 @@
 #include "schema_manager.h"
 #include "list_file.h"
 #include "session.h"
+#include "server_support.h"
 #endif /* SERVER_MODE */
 #endif /* defined (SA_MODE) */
 #include "client_session_context.hpp"
@@ -4064,6 +4065,15 @@ acl_reload ()
     }
 
   return error;
+#elif defined(SERVER_MODE)
+  int error;
+  THREAD_ENTRY *thread_p = enter_server ();
+
+  error = xacl_reload (thread_p);
+
+  exit_server (*thread_p);
+
+  return error;
 #else
   return NO_ERROR;
 #endif /* !CS_MODE */
@@ -4088,6 +4098,12 @@ acl_dump (FILE * outfp)
     }
 
   req_error = net_client_request_recv_stream (NET_SERVER_ACL_DUMP, NULL, 0, NULL, 0, NULL, 0, outfp);
+#elif defined(SERVER_MODE)
+  THREAD_ENTRY *thread_p = enter_server ();
+
+  xacl_dump (thread_p, outfp);
+
+  exit_server (*thread_p);
 #endif /* !CS_MODE */
 }
 
@@ -6172,6 +6188,32 @@ boot_change_ha_mode (HA_SERVER_STATE state, bool force, int timeout)
       or_unpack_int (reply, &server_state);
       cur_state = (HA_SERVER_STATE) server_state;
     }
+
+  return cur_state;
+#elif defined(SERVER_MODE)
+  HA_SERVER_STATE cur_state;
+  THREAD_ENTRY *thread_p = enter_server ();
+
+  /* sboot_change_ha_mode's work; its error reply is the NA state a failed request gave the client */
+  if (state > HA_SERVER_STATE_IDLE && state < HA_SERVER_STATE_DEAD)
+    {
+      if (css_change_ha_server_state (thread_p, state, force, timeout, false) != NO_ERROR)
+	{
+	  er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, ERR_CSS_ERROR_FROM_SERVER, 1, "Cannot change server HA mode");
+	  exit_server (*thread_p);
+	  return HA_SERVER_STATE_NA;
+	}
+
+      DB_INFO *db = cfg_find_db (boot_db_name ());
+      if (db != NULL)
+	{
+	  css_set_ha_num_of_hosts (db->num_hosts);
+	  cfg_free_directory (db);
+	}
+    }
+  cur_state = css_ha_server_state ();
+
+  exit_server (*thread_p);
 
   return cur_state;
 #else /* CS_MODE */
@@ -9548,6 +9590,16 @@ thread_kill_tran_index (int kill_tran_index, char *kill_user, char *kill_host, i
   free_and_init (request);
 
   return success;
+#elif defined(SERVER_MODE)
+  int success;
+  THREAD_ENTRY *thread_p = enter_server ();
+
+  success = (xlogtb_kill_tran_index (thread_p, kill_tran_index, kill_user, kill_host, kill_pid) == NO_ERROR
+	     ? NO_ERROR : ER_FAILED);
+
+  exit_server (*thread_p);
+
+  return success;
 #else /* CS_MODE */
   er_log_debug (ARG_FILE_LINE, "css_kill_client: THIS IS ONLY a C/S function");
   return ER_FAILED;
@@ -9734,7 +9786,7 @@ logtb_get_pack_tran_table (char **buffer_p, int *size_p, bool include_query_exec
 
   THREAD_ENTRY *thread_p = enter_server ();
 
-  error = xlogtb_get_pack_tran_table (thread_p, buffer_p, size_p, 0);
+  error = xlogtb_get_pack_tran_table (thread_p, buffer_p, size_p, include_query_exec_info);
 
   exit_server (*thread_p);
 
@@ -12939,6 +12991,13 @@ mmon_get_server_info (MMON_SERVER_INFO & server_info)
   free_and_init (buffer);
 
   return error;
+#elif defined(SERVER_MODE) && !defined(WINDOWS)
+  if (!mmon_is_memory_monitor_enabled ())
+    {
+      return ER_FAILED;
+    }
+  mmon_aggregate_server_info (server_info);
+  return NO_ERROR;
 #else /* CS_MODE */
   er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, ER_NOT_IN_STANDALONE, 1, "memmon");
   return ER_NOT_IN_STANDALONE;
@@ -12980,6 +13039,9 @@ mmon_disable_force ()
   free_and_init (buffer);
 
   return error;
+#elif defined(SERVER_MODE) && !defined(WINDOWS)
+  mmon_disabled = true;
+  return NO_ERROR;
 #else /* CS_MODE */
   er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, ER_NOT_IN_STANDALONE, 1, "memmon");
   return ER_NOT_IN_STANDALONE;

@@ -44,6 +44,7 @@
 #include "error_manager.h"
 #include "message_catalog.h"
 #include "system_parameter.h"
+#include "util_func.h"
 
 #define ADOPTION_PROTOCOL_ONLY
 #include "adoption.hpp"
@@ -86,6 +87,9 @@ static bool wire_Time_on = true;
 static bool wire_Echo_on = false;
 static bool wire_Trace_on = false;
 static bool wire_Interactive = false;
+/* the utility a thin command tool runs; empty for csql */
+static char wire_Utility[64];
+static bool wire_Utility_trust_os_user = false;
 
 /* SIGINT cancel plumbing (PR 7837): the signal handler may only call
  * async-signal-safe functions, so it records the active request generation
@@ -280,7 +284,15 @@ wire_build_driver_header (char *header, const char *passwd)
   header[5] = (char) CAS_CLIENT_CCI;
   header[6] = (char) (CAS_PROTO_INDICATOR | CURRENT_PROTOCOL);
   header[7] = (char) (BROKER_RENEWED_ERROR_CODE | BROKER_SUPPORT_HOLDABLE_RESULT);
-  if (wire_Interactive && passwd == NULL)
+  if (wire_Utility[0] != '\0')
+    {
+      if (passwd == NULL || passwd[0] == '\0')
+	{
+	  header[SRV_CON_MSG_IDX_RESERVED2] =
+	    wire_Utility_trust_os_user ? UTIL_CONNECT_TRUST_OS_USER : CSQL_CONNECT_PROMPT_PASSWORD;
+	}
+    }
+  else if (wire_Interactive && passwd == NULL)
     {
       header[SRV_CON_MSG_IDX_RESERVED2] = CSQL_CONNECT_PROMPT_PASSWORD;
     }
@@ -289,11 +301,17 @@ wire_build_driver_header (char *header, const char *passwd)
 static void
 wire_build_db_info (char *buf, const char *db, const char *user, const char *passwd)
 {
+  char url[sizeof (UTIL_CONNECT_URL_PREFIX) + sizeof (wire_Utility)] = "thin_csql";
+
+  if (wire_Utility[0] != '\0')
+    {
+      snprintf (url, sizeof (url), "%s%s", UTIL_CONNECT_URL_PREFIX, wire_Utility);
+    }
   memset (buf, 0, cubconn::adoption::DRIVER_DB_INFO_SIZE);
   wire_copy (buf, SRV_CON_DBNAME_SIZE, db);
   wire_copy (buf + SRV_CON_DBNAME_SIZE, SRV_CON_DBUSER_SIZE, user != NULL ? user : "");
   wire_copy (buf + SRV_CON_DBNAME_SIZE + SRV_CON_DBUSER_SIZE, SRV_CON_DBPASSWD_SIZE, passwd != NULL ? passwd : "");
-  wire_copy (buf + SRV_CON_DBNAME_SIZE + SRV_CON_DBUSER_SIZE + SRV_CON_DBPASSWD_SIZE, SRV_CON_URL_SIZE, "thin_csql");
+  wire_copy (buf + SRV_CON_DBNAME_SIZE + SRV_CON_DBUSER_SIZE + SRV_CON_DBPASSWD_SIZE, SRV_CON_URL_SIZE, url);
 }
 
 static void
@@ -712,6 +730,15 @@ csql_wire_connect (const char *db_name, const char *user_name, const char *passw
 	}
       err = wire_connect_local (db, user_name, passwd, client_type);
     }
+  else if (wire_Utility[0] != '\0')
+    {
+      /* a thin command tool does not go through a broker, and no other way to another host exists yet */
+      char msg[WIRE_ERR_MSG_MAX];
+
+      snprintf (msg, sizeof (msg), "connecting to a database server on another host (%s) is not supported", host);
+      wire_set_error (ER_FAILED, msg);
+      return ER_FAILED;
+    }
   else
     {
       /* The broker handoff synthesizes the client type from ACCESS_MODE (a
@@ -743,15 +770,18 @@ csql_wire_connect (const char *db_name, const char *user_name, const char *passw
    * connection is its thin equivalent, and csql session commands gate on
    * this global (csql_session.c CMD_CHECK_CONNECT) */
   db_Connect_status = DB_CONNECTION_STATUS_CONNECTED;
-  if (wire_apply_compile_parameters () != NO_ERROR || wire_apply_statement_blocks () != NO_ERROR
-      || wire_apply_locale_parameters () != NO_ERROR)
+  /* the statement blocks and the locale settings go through csql session commands, which a utility never runs */
+  if (wire_apply_compile_parameters () != NO_ERROR
+      || (wire_Utility[0] == '\0'
+	  && (wire_apply_statement_blocks () != NO_ERROR || wire_apply_locale_parameters () != NO_ERROR)))
     {
       csql_wire_disconnect ();
       return wire_Err_code;
     }
   wire_cancel_thread_start ();
   er_set (ER_NOTIFICATION_SEVERITY, ARG_FILE_LINE, ER_BO_CONNECTED_TO, 5,
-	  "csql", (int) getpid (), db, wire_Local ? "localhost" : host, wire_Local ? 0 : wire_Port);
+	  wire_Utility[0] != '\0' ? wire_Utility : "csql", (int) getpid (), db, wire_Local ? "localhost" : host,
+	  wire_Local ? 0 : wire_Port);
   return NO_ERROR;
 }
 
@@ -812,6 +842,13 @@ void
 csql_wire_set_interactive (bool on)
 {
   wire_Interactive = on;
+}
+
+void
+csql_wire_set_utility (const char *name, bool trust_os_user)
+{
+  wire_copy (wire_Utility, sizeof (wire_Utility), name);
+  wire_Utility_trust_os_user = trust_os_user;
 }
 
 /* ------------------------------------------------------------------ */
@@ -1126,7 +1163,7 @@ next_frame:
 	}
       if (tag != CAS_CSQL_CHUNK_OUT && tag != CAS_CSQL_CHUNK_ERR && tag != CAS_CSQL_CHUNK_LOG
 	  && tag != CAS_CSQL_CHUNK_STDOUT && tag != CAS_CSQL_CHUNK_USER && tag != CAS_CSQL_CHUNK_CODESET
-	  && tag != CAS_CSQL_CHUNK_FLUSH)
+	  && tag != CAS_CSQL_CHUNK_FLUSH && tag != CAS_CSQL_CHUNK_UTIL_LOG)
 	{
 	  framing_error = true;
 	  break;
@@ -1190,6 +1227,16 @@ next_frame:
 	  pos += (size_t) clen;
 	  continue;
 	}
+      if (tag == CAS_CSQL_CHUNK_UTIL_LOG)
+	{
+	  /* what the utility wrote into its log beside, or without, its stderr */
+	  if (replay && clen > 0)
+	    {
+	      util_log_write_errstr ("%.*s", clen, reply + pos);
+	    }
+	  pos += (size_t) clen;
+	  continue;
+	}
       if (tag == CAS_CSQL_CHUNK_FLUSH)
 	{
 	  /* the fat client flushed its stdout here (plan dumps), which places a later error in 2>&1 */
@@ -1250,6 +1297,11 @@ next_frame:
     }
   if (saw_more && !framing_error)
     {
+      if (wire_Utility[0] != '\0' && csql_Output_fp != NULL)
+	{
+	  /* a utility flushed what it printed at each step (statdump -i) */
+	  fflush (csql_Output_fp);
+	}
       /* keep the pager open and the request active: the next frame continues this reply */
       free (reply);
       goto next_frame;
@@ -1348,6 +1400,36 @@ wire_session_cmd (int flags, int string_width, const char *widths, const char *l
     }
 
   int status = wire_roundtrip (&b, replay);
+  free (b.buf);
+  return status;
+}
+
+int
+csql_wire_utility (const int *int_args, const char *const *str_args)
+{
+  wire_body b = { NULL, 0, 0 };
+  char fc = (char) CAS_FC_CSQL_REQUEST;
+  bool ok;
+  int i;
+
+  ok = (wire_body_append (&b, &fc, 1) == NO_ERROR && wire_arg_int (&b, CAS_CSQL_SUB_UTILITY) == NO_ERROR
+	&& wire_arg_str (&b, wire_Utility) == NO_ERROR);
+  for (i = 0; ok && i < CAS_CSQL_UTILITY_INT_ARGS; i++)
+    {
+      ok = wire_arg_int (&b, int_args[i]) == NO_ERROR;
+    }
+  for (i = 0; ok && i < CAS_CSQL_UTILITY_STR_ARGS; i++)
+    {
+      ok = wire_arg_str (&b, str_args[i] != NULL ? str_args[i] : "") == NO_ERROR;
+    }
+  if (!ok)
+    {
+      free (b.buf);
+      wire_set_error (ER_FAILED, "out of memory");
+      return ER_FAILED;
+    }
+
+  int status = wire_roundtrip (&b, true);
   free (b.buf);
   return status;
 }

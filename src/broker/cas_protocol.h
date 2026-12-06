@@ -54,6 +54,10 @@ extern "C"
 #define SRV_CON_MSG_IDX_RESERVED2       8
 /* interactive thin csql asks the server to flag a password-promptable ER_AU_REJECT_LOGIN */
 #define CSQL_CONNECT_PROMPT_PASSWORD    1
+/* a thin command tool that ran as DBA without a password asks the server to take its OS user for the login */
+#define UTIL_CONNECT_TRUST_OS_USER      2
+/* the url of a thin command tool's connection is this prefix and the utility's name */
+#define UTIL_CONNECT_URL_PREFIX         "thin_util:"
 /* For backward compatibility */
 #define SRV_CON_MSG_IDX_MAJOR_VER	(SRV_CON_MSG_IDX_PROTO_VERSION)
 #define SRV_CON_MSG_IDX_MINOR_VER	(SRV_CON_MSG_IDX_FUNCTION_FLAG)
@@ -193,6 +197,9 @@ extern "C"
 #define CAS_CSQL_SUB_INIT_PARAMETERS            4	/* first request only: client compiler configuration */
 #define CAS_CSQL_SUB_USER_NAME                  5	/* session user for the \u prompt */
 #define CAS_CSQL_SUB_DB_CODESET                 6	/* database codeset for the multibyte prompt check */
+#define CAS_CSQL_SUB_UTILITY                    7	/* a thin command tool's request: name, 4 ints, 3 strings */
+#define CAS_CSQL_UTILITY_INT_ARGS               4
+#define CAS_CSQL_UTILITY_STR_ARGS               3
 /* CAS_FC_CSQL_REQUEST reply chunk tags: ordered stdout/stderr interleaving */
 #define CAS_CSQL_CHUNK_END                      0
 #define CAS_CSQL_CHUNK_OUT                      1
@@ -203,6 +210,7 @@ extern "C"
 #define CAS_CSQL_CHUNK_CODESET                  6	/* database INTL_CODESET in decimal */
 #define CAS_CSQL_CHUNK_MORE                     7	/* ends a partial reply: another frame follows */
 #define CAS_CSQL_CHUNK_FLUSH                    8	/* empty: client flushes its stdout here */
+#define CAS_CSQL_CHUNK_UTIL_LOG                 9	/* a thin command tool's utility log text */
 
 /* CAS_FC_CSQL_REQUEST request flag bits (thin csql <-> server) */
 #define CAS_CSQL_FLAG_AUTO_COMMIT        0x00000001
