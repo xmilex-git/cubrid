@@ -63,7 +63,7 @@ namespace cubconn
       RESET = 8,		/* cubrid broker reset: every AUTO session of this broker yields; no body */
       SESSION_CONFIG = 17,	/* the broker's conf changed: every session of the broker takes it; body: session_config */
       /* a local same-uid thin csql or thin command tool adopts its own control socket; body: direct_connect_body */
-      DIRECT_CONNECT = 19,
+      DIRECT_CONNECT = 19,	/* also the first frame of a remote channel (a socket cub_master handed over) */
 
       /* server -> broker */
       HELLO_ACK = 9,		/* body: hello_ack_body */
@@ -215,7 +215,8 @@ namespace cubconn
       MALFORMED = 4,		/* bad handoff payload */
       UNSUPPORTED_DRIVER = 5,	/* protocol below V12 (#116 D3) */
       NO_RESOURCES = 6,		/* out of memory for the session */
-      NOT_AUTHORIZED = 7	/* SO_PEERCRED uid mismatch or disallowed client type */
+      NOT_AUTHORIZED = 7,	/* SO_PEERCRED uid mismatch or disallowed client type */
+      INACCESSIBLE_IP = 8	/* a remote channel: access_ip_control, or a log receiver that is not an HA node */
     };
 
     struct reject_body
@@ -253,6 +254,9 @@ namespace cubconn
     int start (const char *db_name);
     /* close everything: channels, adopted sessions, listen socket */
     void stop (void);
+    /* a socket cub_master handed over becomes a remote channel (its first frame: DIRECT_CONNECT or CANCEL), or
+     * is refused with reason when that is not zero. Takes fd. Called by the thread that calls stop (). */
+    void adopt_remote (int fd, reject_reason refuse);
     /* read cas_access_control_file again (cas_server_acl_reload) */
     void acl_reload (void);
     /* the HA state or the replication delay changed: every broker gets the types refused now */

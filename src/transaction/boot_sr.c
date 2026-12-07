@@ -3313,7 +3313,7 @@ boot_check_client_admission (THREAD_ENTRY * thread_p, BOOT_CLIENT_CREDENTIAL * c
     }
 
   /* from this host or an HA node, an admin or log replicator client goes in without the proof */
-  if (conn != NULL && (css_peer_is_this_host (conn->fd) || css_is_ha_node_address (conn->fd)))
+  if (conn != NULL && (conn->fold_peer_near || css_peer_is_this_host (conn->fd) || css_is_ha_node_address (conn->fd)))
     {
       return NO_ERROR;
     }

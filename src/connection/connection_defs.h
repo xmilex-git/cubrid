@@ -89,6 +89,7 @@ enum css_command_type
   SERVER_REQUEST_FROM_SERVER = 3,	/* let new server attach */
   SERVER_REQUEST_FROM_CLIENT = 4,	/* let new client process attach */
   SERVER_REQUEST_NEW = 5,	/* new-style server request */
+  FOLD_REQUEST = 6,		/* hand this connection to the database server as a remote adoption channel */
   MAX_REQUEST
 };
 
@@ -181,7 +182,8 @@ enum css_server_request
   SERVER_REGISTER_HA_PROCESS = 10,
   SERVER_CHANGE_HA_MODE = 11,
   SERVER_DEREGISTER_HA_PROCESS = 12,
-  SERVER_GET_EOF = 13
+  SERVER_GET_EOF = 13,
+  SERVER_START_FOLD_CLIENT = 14	/* the descriptor that follows is a remote adoption channel */
 };
 typedef enum css_server_request CSS_SERVER_REQUEST;
 
@@ -508,6 +510,8 @@ struct css_conn_entry
   char auth_user[DB_MAX_USER_LENGTH + 1];
   bool auth_verified;
   bool auth_dba_group;		/* the account proved is DBA or a member of the DBA group */
+  bool fold_peer_near;		/* a fold session's socketless entry: its client is on this host or an HA node */
+  bool fold_remote;		/* a fold session whose socket cub_master handed over */
   int idx;			/* connection index */
   BOOT_CLIENT_TYPE client_type;
   SYNC_RMUTEX rmutex;		/* connection mutex */

@@ -31,6 +31,7 @@
 #include "adoption.hpp"
 #include "driver_session.hpp"
 
+#include <fcntl.h>
 #include <netinet/in.h>
 #include <sys/socket.h>
 #include <sys/syscall.h>
@@ -69,6 +70,7 @@
 #include "porting.h"
 #include "server_support.h"	// css_ha_server_state
 #include "system_parameter.h"
+#include "tcp.h"			// css_peer_is_this_host
 #include "thread_entry.hpp"
 #include "thread_manager.hpp"
 #include "xserver_interface.h"
@@ -93,6 +95,7 @@ namespace cubconn
       std::thread thread;	/* joinable: stop()/the accept reaper joins it */
       std::atomic<bool> dead { false };
       std::atomic<bool> hello_done { false };	/* a broker's channel: it gets ADMISSIONs */
+      bool remote = false;	/* a socket cub_master handed over: one frame, a DIRECT_CONNECT or a CANCEL */
 
       channel () : id (0), fd (-1)
       {
@@ -1381,7 +1384,7 @@ namespace cubconn
 
       struct ucred cred;
       socklen_t cred_len = sizeof (cred);
-      if (getsockopt (ch.fd, SOL_SOCKET, SO_PEERCRED, &cred, &cred_len) != 0 || cred.uid != geteuid ())
+      if (!ch.remote && (getsockopt (ch.fd, SOL_SOCKET, SO_PEERCRED, &cred, &cred_len) != 0 || cred.uid != geteuid ()))
 	{
 	  reject.reason = (std::int32_t) reject_reason::NOT_AUTHORIZED;
 	  (void) send_message (ch, msg_op::HANDOFF_REJECT, &reject, sizeof (reject));
@@ -1389,10 +1392,29 @@ namespace cubconn
 	}
 
       const int client_type = (int) body.client_type;
-      /* csql, and a thin command tool */
-      if (!BOOT_CSQL_CLIENT_TYPE (client_type) && !BOOT_THIN_UTILITY_CLIENT_TYPE (client_type))
+      /* csql, a thin command tool, and from another host the log receiver of an HA peer */
+      const bool log_copier = ch.remote && client_type == DB_CLIENT_TYPE_LOG_COPIER;
+      if (!BOOT_CSQL_CLIENT_TYPE (client_type) && !BOOT_THIN_UTILITY_CLIENT_TYPE (client_type) && !log_copier)
 	{
 	  reject.reason = (std::int32_t) reject_reason::NOT_AUTHORIZED;
+	  (void) send_message (ch, msg_op::HANDOFF_REJECT, &reject, sizeof (reject));
+	  return false;
+	}
+
+      /* the admission of boot_check_client_admission () goes by the peer's address, which the session's
+       * socketless conn entry does not have */
+      const bool peer_near = !ch.remote || css_peer_is_this_host (ch.fd) || css_is_ha_node_address (ch.fd);
+      struct sockaddr_in peer;
+      socklen_t peer_len = sizeof (peer);
+      std::memset (&peer, 0, sizeof (peer));
+      if (ch.remote && getpeername (ch.fd, (struct sockaddr *) &peer, &peer_len) != 0)
+	{
+	  return false;		/* the peer is gone */
+	}
+      if (log_copier && !peer_near)
+	{
+	  /* a log replicator is let in only from this host or an HA node; a password does not stand in for that */
+	  reject.reason = (std::int32_t) reject_reason::INACCESSIBLE_IP;
 	  (void) send_message (ch, msg_op::HANDOFF_REJECT, &reject, sizeof (reject));
 	  return false;
 	}
@@ -1459,10 +1481,12 @@ namespace cubconn
       params.client_fd = -1;
       params.token = token;
       params.slot_idx = -1;
-      params.client_ip = htonl (INADDR_LOOPBACK);
-      params.client_port = 0;
+      params.client_ip = ch.remote ? peer.sin_addr.s_addr : htonl (INADDR_LOOPBACK);
+      params.client_port = ch.remote ? ntohs (peer.sin_port) : 0;
       params.keep_con_auto = false;
       params.direct = true;
+      params.remote = ch.remote;
+      params.peer_near = peer_near;
       params.client_type = client_type;
       params.config = default_direct_config ();
       params.broker_info[BROKER_INFO_DBMS_TYPE] = CAS_DBMS_CUBRID;
@@ -1476,6 +1500,13 @@ namespace cubconn
       params.broker_name = "__direct__";
       params.server_name = m.db_name;
       binding->config = params.config;
+      if (ch.remote)
+	{
+	  /* the first frame's time limit ends here: the session waits for its client as long as it takes */
+	  struct timeval no_limit = { 0, 0 };
+	  (void) setsockopt (ch.fd, SOL_SOCKET, SO_RCVTIMEO, &no_limit, sizeof (no_limit));
+	  (void) setsockopt (ch.fd, SOL_SOCKET, SO_SNDTIMEO, &no_limit, sizeof (no_limit));
+	}
 
       /* Lock order ch.send_mutex -> m.registry_mutex (same as handle_resync):
        * re-check m.stopping and transfer fd ownership atomically so stop()
@@ -1780,6 +1811,21 @@ namespace cubconn
 	      break;
 	    }
 
+	  if (ch->remote
+	      && (((msg_op) header.op != msg_op::DIRECT_CONNECT && (msg_op) header.op != msg_op::CANCEL)
+		  || ((msg_op) header.op == msg_op::CANCEL
+		      && (header.length != sizeof (session_ref_body)
+			  || !reinterpret_cast<const session_ref_body *> (payload)->has_session_id))))
+	    {
+	      /* the ops of a broker's channel are for the local socket, which its file mode keeps to this OS user;
+	       * so is a cancel that names its session by the token alone, which a broker checked the peer of */
+	      if (handoff_fd >= 0)
+		{
+		  close (handoff_fd);
+		}
+	      break;
+	    }
+
 	  switch ((msg_op) header.op)
 	    {
 	    case msg_op::HELLO:
@@ -1882,6 +1928,10 @@ namespace cubconn
 	    {
 	      close (handoff_fd);	/* fd arrived on a non-handoff message */
 	    }
+	  if (ch->remote)
+	    {
+	      break;		/* one frame: a refused DIRECT_CONNECT or an answered CANCEL ends the channel */
+	    }
 	}
 
 channel_done:
@@ -1910,6 +1960,52 @@ channel_done:
 	}
     }
 
+    /* enters a channel into the table and starts its thread. False when the table is full or no thread can
+     * be made: the caller still owns ch->fd. */
+    static bool
+    channel_start (manager *m, const std::shared_ptr<channel> &ch)
+    {
+      std::lock_guard<std::mutex> guard (m->channels_mutex);
+      /* reap finished channel threads (a dead entry appears once per broker restart or remote connection, so
+       * this stays tiny) */
+      for (auto it = m->channels.begin (); it != m->channels.end ();)
+	{
+	  if (it->second->dead.load ())
+	    {
+	      if (it->second->thread.joinable ())
+		{
+		  it->second->thread.join ();
+		}
+	      it = m->channels.erase (it);
+	    }
+	  else
+	    {
+	      ++it;
+	    }
+	}
+      /* an unauthenticated peer can connect repeatedly; bound the pre-admission channels so thread exhaustion
+       * cannot take the server down (reviewed: PR 7837) */
+      if (m->channels.size () >= (std::size_t) NUM_NORMAL_TRANS + 16)
+	{
+	  return false;
+	}
+      ch->id = m->next_channel_id++;
+      m->channels.emplace (ch->id, ch);
+      try
+	{
+	  /* under channels_mutex: the accept thread and the master connector both reap, and a reaper reads
+	   * ch->thread */
+	  ch->thread = std::thread (channel_thread_run, m, ch);
+	}
+      catch (const std::system_error &)
+	{
+	  /* out of threads is a refused connection, not std::terminate */
+	  m->channels.erase (ch->id);
+	  return false;
+	}
+      return true;
+    }
+
     static void
     accept_thread_run (manager *m)
     {
@@ -1932,60 +2028,73 @@ channel_done:
 
 	  auto ch = std::make_shared<channel> ();
 	  ch->fd = fd;
-	  bool admitted = true;
-	  {
-	    std::lock_guard<std::mutex> guard (m->channels_mutex);
-	    /* reap finished channel threads (a dead entry appears once per
-	     * broker restart, so this stays tiny) */
-	    for (auto it = m->channels.begin (); it != m->channels.end ();)
-	      {
-		if (it->second->dead.load ())
-		  {
-		    if (it->second->thread.joinable ())
-		      {
-			it->second->thread.join ();
-		      }
-		    it = m->channels.erase (it);
-		  }
-		else
-		  {
-		    ++it;
-		  }
-	      }
-	    /* an unauthenticated local peer can connect repeatedly; bound the
-	     * pre-admission channels so thread exhaustion cannot take the
-	     * server down (reviewed: PR 7837) */
-	    if (m->channels.size () >= (std::size_t) NUM_NORMAL_TRANS + 16)
-	      {
-		admitted = false;
-	      }
-	    else
-	      {
-		ch->id = m->next_channel_id++;
-		m->channels.emplace (ch->id, ch);
-	      }
-	  }
-	  if (!admitted)
+	  if (!channel_start (m, ch))
 	    {
-	      close (fd);
-	      ch->fd = -1;
-	      continue;
-	    }
-	  try
-	    {
-	      ch->thread = std::thread (channel_thread_run, m, ch);
-	    }
-	  catch (const std::system_error &)
-	    {
-	      /* out of threads is a refused connection, not std::terminate */
-	      {
-		std::lock_guard<std::mutex> guard (m->channels_mutex);
-		m->channels.erase (ch->id);
-	      }
 	      std::lock_guard<std::mutex> send_guard (ch->send_mutex);
 	      close (ch->fd);
 	      ch->fd = -1;
 	    }
+	}
+    }
+
+    void
+    adopt_remote (int fd, reject_reason refuse)
+    {
+      manager *m = adoption_Manager;
+      std::shared_ptr<channel> ch;
+
+      /* cub_master's descriptor is non-blocking and the passed one shares its open file description */
+      int flags = fcntl (fd, F_GETFL, 0);
+      if (flags >= 0)
+	{
+	  (void) fcntl (fd, F_SETFL, flags & ~O_NONBLOCK);
+	}
+      /* a peer that sends no first frame holds a channel, not a seat, and only this long */
+      struct timeval limit = { prm_get_integer_value (PRM_ID_TCP_CONNECTION_TIMEOUT), 0 };
+      if (limit.tv_sec > 0)
+	{
+	  (void) setsockopt (fd, SOL_SOCKET, SO_RCVTIMEO, &limit, sizeof (limit));
+	  (void) setsockopt (fd, SOL_SOCKET, SO_SNDTIMEO, &limit, sizeof (limit));
+	}
+
+      if (refuse == (reject_reason) 0)
+	{
+	  if (m == NULL || m->stopping.load ())
+	    {
+	      refuse = reject_reason::SHUTDOWN;
+	    }
+	  else
+	    {
+	      try
+		{
+		  ch = std::make_shared<channel> ();
+		  ch->fd = fd;
+		  ch->remote = true;
+		}
+	      catch (const std::bad_alloc &)
+		{
+		  ch.reset ();
+		}
+	      if (ch == nullptr || !channel_start (m, ch))
+		{
+		  refuse = reject_reason::NO_RESOURCES;
+		}
+	    }
+	}
+      if (refuse != (reject_reason) 0)
+	{
+	  msg_header header;
+	  reject_body reject;
+
+	  header.magic = PROTO_MAGIC;
+	  header.op = (std::uint32_t) msg_op::HANDOFF_REJECT;
+	  header.length = sizeof (reject);
+	  reject.reason = (std::int32_t) refuse;
+	  if (send_all (fd, &header, sizeof (header)) == NO_ERROR)
+	    {
+	      (void) send_all (fd, &reject, sizeof (reject));
+	    }
+	  close (fd);
 	}
     }
 

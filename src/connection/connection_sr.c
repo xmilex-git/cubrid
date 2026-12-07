@@ -299,6 +299,8 @@ css_initialize_conn (CSS_CONN_ENTRY * conn, SOCKET fd)
   conn->context = nullptr;
   conn->session_p = NULL;
   conn->client_type = DB_CLIENT_TYPE_UNKNOWN;
+  conn->fold_peer_near = false;
+  conn->fold_remote = false;
 #endif
 
   err = css_initialize_list (&conn->request_queue, 0);

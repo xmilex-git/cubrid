@@ -37,6 +37,9 @@
 
 #include "cas_protocol.h"
 #include "cas_error.h"
+#include "connection_defs.h"
+#include "connection_globals.h"
+#include "connection_support.hpp"
 #include "databases_file.h"
 #include "db_client_type.hpp"
 #include "environment_variable.h"
@@ -45,6 +48,7 @@
 #include "message_catalog.h"
 #include "system_parameter.h"
 #include "util_func.h"
+#include "utility.h"
 
 #define ADOPTION_PROTOCOL_ONLY
 #include "adoption.hpp"
@@ -67,6 +71,7 @@ static int wire_Fd = -1;
 static unsigned int wire_Token = 0;
 static unsigned int wire_Session_id = 0;
 static bool wire_Local = false;
+static bool wire_Master = false;	/* connected through the host's cub_master (remote adoption) */
 static char wire_Host[256];
 static int wire_Port = 0;
 static char wire_Db[64];
@@ -389,7 +394,7 @@ wire_read_connect_reply (int fd, int length)
  * DIRECT_CONNECT refusal arrives as an adoption HANDOFF_REJECT frame whose
  * first bytes are the "ADOP" magic in host order */
 static int
-wire_finish_connect (int fd, const char *db)
+wire_finish_connect (int fd, const char *db, const char *host)
 {
   char first4[4];
   if (wire_read_exact (fd, first4, 4) != NO_ERROR)
@@ -426,12 +431,29 @@ wire_finish_connect (int fd, const char *db)
 	     * matching csql's connect error behavior */
 	    char msg[WIRE_ERR_MSG_MAX];
 	    snprintf (msg, sizeof (msg),
-		      msgcat_message (MSGCAT_CATALOG_CUBRID, MSGCAT_SET_ERROR, -ER_BO_CONNECT_FAILED), db, "localhost");
+		      msgcat_message (MSGCAT_CATALOG_CUBRID, MSGCAT_SET_ERROR, -ER_BO_CONNECT_FAILED), db, host);
 	    wire_set_error (ER_BO_CONNECT_FAILED, msg);
 	  }
 	  break;
 	case cubconn::adoption::reject_reason::DBNAME_MISMATCH:
 	  wire_set_error (ER_FAILED, "database name does not match this server");
+	  break;
+	case cubconn::adoption::reject_reason::INACCESSIBLE_IP:
+	  {
+	    /* the server names the address it saw; this side knows the one it connected from */
+	    struct sockaddr_in self;
+	    socklen_t self_len = sizeof (self);
+	    char ip[INET_ADDRSTRLEN] = "unknown";
+	    char msg[WIRE_ERR_MSG_MAX];
+
+	    if (getsockname (fd, (struct sockaddr *) &self, &self_len) == 0)
+	      {
+		(void) inet_ntop (AF_INET, &self.sin_addr, ip, sizeof (ip));
+	      }
+	    snprintf (msg, sizeof (msg), msgcat_message (MSGCAT_CATALOG_CUBRID, MSGCAT_SET_ERROR, -ER_INACCESSIBLE_IP),
+		      ip);
+	    wire_set_error (ER_INACCESSIBLE_IP, msg);
+	  }
 	  break;
 	case cubconn::adoption::reject_reason::NOT_AUTHORIZED:
 	  wire_set_error (ER_FAILED, "direct connection refused (not authorized)");
@@ -490,7 +512,7 @@ wire_connect_local (const char *db, const char *user, const char *passwd, int cl
       return ER_FAILED;
     }
 
-  int err = wire_finish_connect (fd, db);
+  int err = wire_finish_connect (fd, db, "localhost");
   if (err != NO_ERROR)
     {
       close (fd);
@@ -498,6 +520,7 @@ wire_connect_local (const char *db, const char *user, const char *passwd, int cl
     }
   wire_Fd = fd;
   wire_Local = true;
+  wire_Master = false;
   return NO_ERROR;
 }
 
@@ -642,6 +665,126 @@ wire_connect_broker (const char *host, int port, const char *db, const char *use
     }
   wire_Fd = fd;
   wire_Local = false;
+  wire_Master = false;
+  return NO_ERROR;
+}
+
+/* db@host of another machine: that host's cub_master hands this connection to its database server, which
+ * takes it as a remote adoption channel. Sends cub_master's magic and the request; -1 when it is not reached. */
+static int
+wire_master_open (const char *host, const char *db, int client_type)
+{
+  struct addrinfo hints, *res = NULL;
+  char port_str[16];
+  char arg[64 + sizeof (int)];
+  NET_HEADER magic, command, data;
+  int be_header = htonl ((int) sizeof (NET_HEADER));
+  int arg_len = (int) strlen (db) + 1;
+  int be_type = htonl (client_type);
+  int be_arg, fd;
+
+  if (arg_len > 64)
+    {
+      return -1;
+    }
+  memset (&hints, 0, sizeof (hints));
+  hints.ai_family = AF_INET;
+  hints.ai_socktype = SOCK_STREAM;
+  snprintf (port_str, sizeof (port_str), "%d", prm_get_master_port_id ());
+  if (getaddrinfo (host, port_str, &hints, &res) != 0 || res == NULL)
+    {
+      return -1;
+    }
+  fd = socket (res->ai_family, res->ai_socktype, res->ai_protocol);
+  if (fd < 0 || connect (fd, res->ai_addr, res->ai_addrlen) != 0)
+    {
+      if (fd >= 0)
+	{
+	  close (fd);
+	}
+      freeaddrinfo (res);
+      return -1;
+    }
+  freeaddrinfo (res);
+
+  /* css_send_magic () and css_send_request () of the legacy client, on a bare socket: every part goes with
+   * its length in front, and the request's argument is the server name and the client type */
+  memset (&magic, 0, sizeof (magic));
+  memcpy (&magic, css_Net_magic, sizeof (css_Net_magic));
+  memcpy (arg, db, arg_len);
+  memcpy (arg + arg_len, &be_type, sizeof (be_type));
+  arg_len += (int) sizeof (be_type);
+  be_arg = htonl (arg_len);
+  memset (&command, 0, sizeof (command));
+  memset (&data, 0, sizeof (data));
+  css_set_net_header (&command, COMMAND_TYPE, FOLD_REQUEST, 1, arg_len, -1, 0, 0);
+  css_set_net_header (&data, DATA_TYPE, 0, 1, arg_len, -1, 0, 0);
+  if (wire_write_exact (fd, &be_header, sizeof (be_header)) != NO_ERROR
+      || wire_write_exact (fd, &magic, sizeof (magic)) != NO_ERROR
+      || wire_write_exact (fd, &be_header, sizeof (be_header)) != NO_ERROR
+      || wire_write_exact (fd, &command, sizeof (command)) != NO_ERROR
+      || wire_write_exact (fd, &be_header, sizeof (be_header)) != NO_ERROR
+      || wire_write_exact (fd, &data, sizeof (data)) != NO_ERROR
+      || wire_write_exact (fd, &be_arg, sizeof (be_arg)) != NO_ERROR || wire_write_exact (fd, arg, arg_len) != NO_ERROR)
+    {
+      close (fd);
+      return -1;
+    }
+  return fd;
+}
+
+static int
+wire_connect_master (const char *host, const char *db, const char *user, const char *passwd, int client_type)
+{
+  char msg[WIRE_ERR_MSG_MAX];
+  int peek[2];
+  int fd = wire_master_open (host, db, client_type);
+
+  snprintf (msg, sizeof (msg), msgcat_message (MSGCAT_CATALOG_CUBRID, MSGCAT_SET_ERROR, -ER_BO_CONNECT_FAILED), db,
+	    host);
+  if (fd < 0)
+    {
+      wire_set_error (ER_BO_CONNECT_FAILED, msg);
+      return ER_BO_CONNECT_FAILED;
+    }
+
+  /* the frame waits in the socket until the server reads it as the channel's first */
+  cubconn::adoption::msg_header header;
+  cubconn::adoption::direct_connect_body body;
+  memset (&body, 0, sizeof (body));
+  header.magic = cubconn::adoption::PROTO_MAGIC;
+  header.op = (unsigned int) cubconn::adoption::msg_op::DIRECT_CONNECT;
+  header.length = (unsigned int) sizeof (body);
+  body.client_type = (unsigned char) client_type;
+  wire_build_driver_header (body.driver_header, passwd);
+  wire_build_db_info (body.db_info, db, user, passwd);
+  if (wire_write_exact (fd, &header, sizeof (header)) != NO_ERROR
+      || wire_write_exact (fd, &body, sizeof (body)) != NO_ERROR)
+    {
+      close (fd);
+      wire_set_error (ER_BO_CONNECT_FAILED, msg);
+      return ER_BO_CONNECT_FAILED;
+    }
+
+  /* cub_master answers itself when it has no such server (css_reject_client_request ()): a data packet, whose
+   * first words are the size of a NET_HEADER and DATA_TYPE. A connect reply's second word is its cas_info. */
+  if (recv (fd, peek, sizeof (peek), MSG_PEEK | MSG_WAITALL) != (ssize_t) sizeof (peek)
+      || (ntohl (peek[0]) == (int) sizeof (NET_HEADER) && ntohl (peek[1]) == DATA_TYPE))
+    {
+      close (fd);
+      wire_set_error (ER_BO_CONNECT_FAILED, msg);
+      return ER_BO_CONNECT_FAILED;
+    }
+
+  int err = wire_finish_connect (fd, db, host);
+  if (err != NO_ERROR)
+    {
+      close (fd);
+      return err;
+    }
+  wire_Fd = fd;
+  wire_Local = false;
+  wire_Master = true;
   return NO_ERROR;
 }
 
@@ -731,14 +874,21 @@ csql_wire_connect (const char *db_name, const char *user_name, const char *passw
 	}
       err = wire_connect_local (db, user_name, passwd, client_type);
     }
-  else if (wire_Utility[0] != '\0')
+  else if (strcmp (wire_Utility, UTIL_OPTION_LOADDB) == 0 || strcmp (wire_Utility, UTIL_OPTION_UNLOADDB) == 0)
     {
-      /* a thin command tool does not go through a broker, and no other way to another host exists yet */
+      /* the server opens these tools' files by their paths, which are its own host's */
       char msg[WIRE_ERR_MSG_MAX];
 
       snprintf (msg, sizeof (msg), "connecting to a database server on another host (%s) is not supported", host);
       wire_set_error (ER_FAILED, msg);
       return ER_FAILED;
+    }
+  else if (wire_Utility[0] != '\0' || env == NULL)
+    {
+      /* another host: through its cub_master, as the legacy client went. A thin command tool never goes through
+       * a broker; a csql does when CUBRID_CSQL_BROKER_PORT names one. */
+      err = wire_connect_master (host, db, user_name, passwd, client_type);
+      wire_Port = prm_get_master_port_id ();
     }
   else
     {
@@ -1694,10 +1844,11 @@ wire_cancel_send (void)
 {
   unsigned int token = 0;
   unsigned int session_id = 0;
-  bool local = false;
+  bool local = false, master = false;
   char db[64];
   char host[256];
   int port = 0;
+  int client_type = 0;
   unsigned short client_port = 0;
 
   pthread_mutex_lock (&wire_Cancel_mutex);
@@ -1712,10 +1863,12 @@ wire_cancel_send (void)
   token = wire_Token;
   session_id = wire_Session_id;
   local = wire_Local;
+  master = wire_Master;
+  client_type = wire_Client_type;
   wire_copy (db, sizeof (db), wire_Db);
   wire_copy (host, sizeof (host), wire_Host);
   port = wire_Port;
-  if (!local)
+  if (!local && !master)
     {
       struct sockaddr_in local_addr;
       socklen_t local_len = sizeof (local_addr);
@@ -1730,20 +1883,35 @@ wire_cancel_send (void)
   tv.tv_sec = WIRE_CANCEL_TIMEOUT_SEC;
   tv.tv_usec = 0;
 
-  if (local)
+  if (local || master)
     {
-      char path[512];
-      wire_adoption_socket_path (db, path, sizeof (path));
-      int fd = socket (AF_UNIX, SOCK_STREAM, 0);
+      /* the cancel is the first frame of a second connection: to the server's own socket, or from another
+       * host through its cub_master as a remote adoption channel */
+      int fd = -1;
+      bool connected;
+
+      if (master)
+	{
+	  fd = wire_master_open (host, db, client_type);
+	  connected = fd >= 0;
+	}
+      else
+	{
+	  char path[512];
+	  struct sockaddr_un addr;
+
+	  wire_adoption_socket_path (db, path, sizeof (path));
+	  fd = socket (AF_UNIX, SOCK_STREAM, 0);
+	  memset (&addr, 0, sizeof (addr));
+	  addr.sun_family = AF_UNIX;
+	  wire_copy (addr.sun_path, sizeof (addr.sun_path), path);
+	  connected = fd >= 0 && connect (fd, (struct sockaddr *) &addr, sizeof (addr)) == 0;
+	}
       if (fd >= 0)
 	{
 	  (void) setsockopt (fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof (tv));
 	  (void) setsockopt (fd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof (tv));
-	  struct sockaddr_un addr;
-	  memset (&addr, 0, sizeof (addr));
-	  addr.sun_family = AF_UNIX;
-	  wire_copy (addr.sun_path, sizeof (addr.sun_path), path);
-	  if (connect (fd, (struct sockaddr *) &addr, sizeof (addr)) == 0)
+	  if (connected)
 	    {
 	      cubconn::adoption::msg_header header;
 	      cubconn::adoption::session_ref_body body;

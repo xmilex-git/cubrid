@@ -29,6 +29,7 @@
 #include "heartbeat.h"
 #include "error_manager.h"
 #include "master_connector.hpp"
+#include "adoption.hpp"
 #include "server_support.h"
 #include "filesys_temp.hpp"
 #include "connection_sr.h"
@@ -943,12 +944,14 @@ namespace cubconn::master
     SOCKET new_fd;
     int client_type;
     bool pending_client_type = false;
+    const bool fold = ctx->m_pending_fold;
     result status;
 
     /* master context goes back to waiting for next request regardless of send path */
     NEXT_STATE (ctx, RecvRequestType);
     client_type = ctx->m_pending_client_type;
     ctx->m_pending_client_type = DB_CLIENT_TYPE_UNKNOWN;
+    ctx->m_pending_fold = false;
 
     /* receive new socket descriptor from the master */
     new_fd = css_open_new_socket_from_master (ctx->m_conn->fd, &request_id);
@@ -960,6 +963,16 @@ namespace cubconn::master
 		      this usually indicates the master process cannot accept new connections. \
 		      check master process logs and system fd limits (ulimit -n, /proc/sys/fs/file-max)");
 	return result::Reset;
+      }
+
+    if (fold)
+      {
+	/* this thread calls adoption stop () after its loop, so the channel never appears beside the stop */
+	const bool refused = prm_get_bool_value (PRM_ID_ACCESS_IP_CONTROL) && css_check_accessibility (new_fd) != NO_ERROR;
+	(void) this->opt_socket (new_fd);
+	cubconn::adoption::adopt_remote (new_fd, refused ? cubconn::adoption::reject_reason::INACCESSIBLE_IP
+					 : (cubconn::adoption::reject_reason) 0);
+	return result::Ok;
       }
 
     if (!this->opt_socket (new_fd) || !this->make_nonblocking (new_fd))
@@ -1124,6 +1137,11 @@ namespace cubconn::master
     switch (request)
       {
       case SERVER_START_NEW_CLIENT:
+	NEXT_STATE (ctx, RecvNewClient);
+	break;
+
+      case SERVER_START_FOLD_CLIENT:
+	ctx->m_pending_fold = true;
 	NEXT_STATE (ctx, RecvNewClient);
 	break;
 

@@ -622,6 +622,8 @@ namespace cubconn
       /* pairs with the adoption channel's css_increment_num_conn: css_free_conn
        * decrements by conn->client_type on every exit path */
       conn->client_type = (BOOT_CLIENT_TYPE) params.client_type;
+      conn->fold_peer_near = params.direct && params.peer_near;
+      conn->fold_remote = params.remote;
       css_insert_into_active_conn_list (conn);
       entry_p->conn_entry = conn;
 
@@ -839,15 +841,31 @@ namespace cubconn
 	       * password is taken on the word of its OS user, the server's own (SO_PEERCRED) */
 	      program_name = info.url + std::strlen (UTIL_CONNECT_URL_PREFIX);
 	      if (params.driver_header[SRV_CON_MSG_IDX_RESERVED2] == UTIL_CONNECT_TRUST_OS_USER
-		  && info.db_passwd[0] == '\0')
+		  && info.db_passwd[0] == '\0' && params.peer_near)
 		{
+		  /* from another host: only from this host's address or an HA node's, as the admission by
+		   * address of an admin client that has no proof */
 		  AU_DISABLE_PASSWORDS ();
 		}
+	    }
+	  else if (params.remote && params.client_type == DB_CLIENT_TYPE_LOG_COPIER)
+	    {
+	      /* the log receiver of an HA peer was let in by its address (handle_direct_connect) */
+	      AU_DISABLE_PASSWORDS ();
 	    }
 
 	  /* client-half boot with the driver's credentials; serialization is the
 	   * engine's own (boot_restart_client) since A5 */
 	  err = db_restart_ex (program_name, info.db_name, info.db_user, info.db_passwd, NULL, params.client_type);
+	  if (err == NO_ERROR && !params.peer_near && BOOT_ADMIN_CLIENT_TYPE (params.client_type)
+	      && BOOT_WRITE_ON_STANDY_CLIENT_TYPE (params.client_type) && !au_is_dba_group_member (Au_user))
+	    {
+	      /* the registration vouched for the DBA group (network_interface_cl.c), which holds for a client on
+	       * this host or an HA node; from elsewhere lifting the standby's read-only state is the group's alone */
+	      (void) db_shutdown ();
+	      er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, ER_AU_DBA_ONLY, 1, "write on standby");
+	      err = ER_AU_DBA_ONLY;
+	    }
 	}
       if (err != NO_ERROR)
 	{

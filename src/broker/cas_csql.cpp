@@ -42,6 +42,7 @@
 #include <utility>
 
 #include "cas.h"
+#include "authenticate.h"
 #include "cas_common.h"
 #include "cas_common_vars.h"
 #include "cas_function.h"
@@ -744,17 +745,37 @@ fn_csql_request (SOCKET sock_fd, int argc, void **argv, T_NET_BUF *net_buf, T_RE
 	    {
 	      goto arg_error;
 	    }
-	  util_log_fp = csql_capture_open (&util_log_cookie);
-	  if (util_log_fp == NULL)
+	  /* loaddb and unloaddb take any user, and the server opens their files by the tool's paths: those are
+	   * this host's, and only the local socket vouches for the OS user who names them */
+	  const bool tool_files = strcmp (name, UTIL_OPTION_LOADDB) == 0 || strcmp (name, UTIL_OPTION_UNLOADDB) == 0;
+	  const CSS_CONN_ENTRY *const conn = thread_get_thread_entry_info ()->conn_entry;
+	  if (tool_files && (conn == NULL || conn->fold_remote))
 	    {
-	      goto mem_error;
+	      fprintf (err_fp, "%s: connecting to a database server on another host is not supported\n", name);
+	      status = EXIT_FAILURE;	/* the utility's exit status */
 	    }
+	  /* a tool logs in as DBA; a connection from another host that declared another user gets what the
+	   * server's request table gave it (CHECK_AUTHORIZATION) */
+	  else if (!tool_files && !au_is_dba_group_member (Au_user))
+	    {
+	      er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, ER_AU_DBA_ONLY, 1, name);
+	      fprintf (err_fp, "%s\n", er_msg ());
+	      status = EXIT_FAILURE;	/* the utility's exit status */
+	    }
+	  else
+	    {
+	      util_log_fp = csql_capture_open (&util_log_cookie);
+	      if (util_log_fp == NULL)
+		{
+		  goto mem_error;
+		}
 
-	  cas_log_write (0, true, "csql_request utility %s", name);
-	  csql_hangup_watch watch (sock_fd, LOG_FIND_THREAD_TRAN_INDEX (thread_get_thread_entry_info ()));
-	  status = util_server_request (name, int_args, str_args, out_fp, stdout_fp, err_fp, util_log_fp);
-	  fclose (util_log_fp);
-	  util_log_fp = NULL;
+	      cas_log_write (0, true, "csql_request utility %s", name);
+	      csql_hangup_watch watch (sock_fd, LOG_FIND_THREAD_TRAN_INDEX (thread_get_thread_entry_info ()));
+	      status = util_server_request (name, int_args, str_args, out_fp, stdout_fp, err_fp, util_log_fp);
+	      fclose (util_log_fp);
+	      util_log_fp = NULL;
+	    }
 	}
       else if (sub_code == CAS_CSQL_SUB_DB_CODESET)
 	{

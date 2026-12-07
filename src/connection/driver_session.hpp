@@ -96,6 +96,8 @@ namespace cubconn
       char db_info[DRIVER_DB_INFO_SIZE];
       bool keep_con_auto;	/* the broker's KEEP_CONNECTION is AUTO */
       bool direct = false;	/* DIRECT_CONNECT session: no broker slot, no CAS logs, no broker ACL */
+      bool remote = false;	/* a direct session whose socket cub_master handed over */
+      bool peer_near = true;	/* the peer is this host or an HA node: what the admission by address asks */
       int client_type;		/* the DB_CLIENT_TYPE of the broker's ACCESS_MODE and REPLICA_ONLY */
       session_config config;	/* the broker's conf for the session */
       std::string broker_name;	/* the broker that hands the connection over */

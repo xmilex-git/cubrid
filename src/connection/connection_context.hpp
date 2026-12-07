@@ -89,6 +89,7 @@ namespace cubconn::master
     state m_state { state::SendInHandshake };
     bool m_has_error;
     int m_pending_client_type;
+    bool m_pending_fold { false };	/* the descriptor that follows is a remote adoption channel */
 
     context ();
     ~context ();

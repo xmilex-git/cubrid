@@ -1038,6 +1038,9 @@ css_process_new_connection (SOCKET fd)
 	case DATA_REQUEST:	/* request from a remote client */
 	  css_send_to_existing_server (conn, rid, SERVER_START_NEW_CLIENT);
 	  break;
+	case FOLD_REQUEST:	/* a thin tool, a thin csql or a log receiver of another host */
+	  css_send_to_existing_server (conn, rid, SERVER_START_FOLD_CLIENT);
+	  break;
 	case SERVER_REQUEST_FROM_SERVER:	/* request from a new server */
 	  css_register_new_server (conn, rid, false);
 	  break;
