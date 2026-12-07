@@ -1162,7 +1162,7 @@ pt_new_query_result_descriptor (PARSER_CONTEXT * parser, PT_NODE * query)
 	}
       else if (first_page != NULL)
 	{
-	  free_and_init (first_page);
+	  cursor_free_first_page (first_page);
 	}
       /* free result, which was copied by open cursor operation! */
       cursor_free_self_list_id (list_id);

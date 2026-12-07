@@ -8163,8 +8163,8 @@ qmgr_server_db_values (THREAD_ENTRY * thread_p, int dbval_cnt, const DB_VALUE * 
  * qmgr_attach_first_page_copy - give a driver session's client half the first page of its result, as
  *                               sqmgr_execute_query sends it to a client
  *
- *   list_id(in/out): the copy goes to last_pgptr, which cursor_copy_list_id duplicates and cursor_free_list_id
- *                    frees
+ *   list_id(in/out): the copy goes to last_pgptr, a buffer of the session while one is idle, which the result's
+ *                    cursor takes over and cursor_free_list_id gives back or frees
  *
  * NOTE: the cursor reads that page after the query ended (the generated keys of an autocommit insert), when
  *       the page of the list file is gone.  Without the copy the read goes to the list file, which works
@@ -8182,16 +8182,20 @@ qmgr_attach_first_page_copy (THREAD_ENTRY * thread_p, QFILE_LIST_ID * list_id)
       return;
     }
 
-  page_copy = (char *) malloc (DB_PAGESIZE);
+  page_copy = csc_first_page_acquire ();
   if (page_copy == NULL)
     {
-      return;
+      page_copy = (char *) malloc (DB_PAGESIZE);
+      if (page_copy == NULL)
+	{
+	  return;
+	}
     }
 
   page_ptr = qmgr_get_old_page (thread_p, &list_id->first_vpid, list_id->tfile_vfid);
   if (page_ptr == NULL)
     {
-      free (page_copy);
+      cursor_free_first_page (page_copy);
       return;
     }
 

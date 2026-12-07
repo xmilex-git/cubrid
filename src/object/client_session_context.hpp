@@ -142,7 +142,15 @@ class client_session_context
      * tears it down and deletes it */
     bool orphaned = false;
 
+    /* network_interface_cl.c: the buffers a result's first-page copy reuses (csc_first_page_acquire ()).  A busy
+     * buffer is its cursor's: the cursor gives it back in its session's bracket and frees it anywhere else, so the
+     * destructor frees the idle ones only */
+    static constexpr int FIRST_PAGE_SLOTS = 4;	/* results a session keeps open at once before the copy is a malloc again */
+    char *first_page_slot[FIRST_PAGE_SLOTS] = {};
+    bool first_page_slot_busy[FIRST_PAGE_SLOTS] = {};
+
     client_session_context ();
+    ~client_session_context ();
 };
 // *INDENT-ON*
 
@@ -175,6 +183,10 @@ extern bool csc_has_method_callback_state (void);
 
 /* the rendered-stdout slot a csql server request installs (csql.c) */
 extern FILE **csc_render_stdout_slot (void);
+
+/* a DB_PAGESIZE buffer of the bracketed session for a result's first-page copy; NULL outside a bracket or when
+ * every buffer is busy.  cursor_free_list_id () gives it back through csc_first_page_release () (cursor.h) */
+extern char *csc_first_page_acquire (void);
 
 #else /* SERVER_MODE */
 

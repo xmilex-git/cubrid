@@ -29,6 +29,7 @@
 #include "db_query.h"		// db_final_client_query_result
 #include "method_callback.hpp"	// cubmethod::callback_handler
 #include "network_interface_cl.h"	// stream_from_final
+#include "storage_common.h"	// DB_PAGESIZE
 
 #include <cassert>
 #include <cstddef>
@@ -60,6 +61,72 @@ client_session_context::client_session_context ()
   boot_server_credential.ha_server_state = HA_SERVER_STATE_NA;
   memset (boot_server_credential.server_session_key, 0xFF, SERVER_SESSION_KEY_SIZE);
   boot_server_credential.db_charset = INTL_CODESET_NONE;
+}
+
+client_session_context::~client_session_context ()
+{
+  for (int i = 0; i < FIRST_PAGE_SLOTS; i++)
+    {
+      if (!first_page_slot_busy[i])
+	{
+	  free (first_page_slot[i]);
+	}
+    }
+}
+
+char *
+csc_first_page_acquire (void)
+{
+  client_session_context *ctx = tl_Csc_active;
+
+  if (ctx == NULL)
+    {
+      return NULL;
+    }
+  for (int i = 0; i < client_session_context::FIRST_PAGE_SLOTS; i++)
+    {
+      if (!ctx->first_page_slot_busy[i])
+	{
+	  if (ctx->first_page_slot[i] == NULL)
+	    {
+	      ctx->first_page_slot[i] = (char *) malloc (DB_PAGESIZE);
+	      if (ctx->first_page_slot[i] == NULL)
+		{
+		  return NULL;
+		}
+	    }
+	  ctx->first_page_slot_busy[i] = true;
+	  return ctx->first_page_slot[i];
+	}
+    }
+  return NULL;
+}
+
+/*
+ * csc_first_page_release () - Take a first page back from the cursor that frees it
+ *   return: false when the caller has to free it
+ *
+ * Note: a busy buffer freed outside its session's bracket stays busy; when malloc hands its address out again, it is
+ *       to another first page of DB_PAGESIZE (the only blocks that come here), which this takes as the buffer.
+ */
+bool
+csc_first_page_release (void *page)
+{
+  client_session_context *ctx = tl_Csc_active;
+
+  if (ctx == NULL)
+    {
+      return false;
+    }
+  for (int i = 0; i < client_session_context::FIRST_PAGE_SLOTS; i++)
+    {
+      if (ctx->first_page_slot[i] == page && ctx->first_page_slot_busy[i])
+	{
+	  ctx->first_page_slot_busy[i] = false;
+	  return true;
+	}
+    }
+  return false;
 }
 
 void
