@@ -1285,6 +1285,14 @@ mht_clear (MHT_TABLE * ht, int (*rem_func) (const void *key, void *data, void *a
 
   assert (ht != NULL);
 
+  if (ht->nentries == 0)
+    {
+      /* every bucket and both lists are empty already: a commit clears its tables whether it wrote or not */
+      assert (ht->act_head == NULL && ht->lru_head == NULL);
+      ht->ncollisions = 0;
+      return NO_ERROR;
+    }
+
   /*
    * Go over the hash table, removing all entries and setting the vector
    * entries to NULL.
