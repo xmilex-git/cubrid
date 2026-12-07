@@ -1151,7 +1151,19 @@ pt_new_query_result_descriptor (PARSER_CONTEXT * parser, PT_NODE * query)
   r->type_cnt = degree;
   if (list_id)
     {
+      /* the cursor takes the first page over: list_id is freed just below, so a copy would only be freed again */
+      PAGE_PTR first_page = list_id->last_pgptr;
+
+      list_id->last_pgptr = NULL;
       failure = !cursor_open (&r->res.s.cursor_id, list_id, false, r->oid_included);
+      if (!failure)
+	{
+	  r->res.s.cursor_id.list_id.last_pgptr = first_page;
+	}
+      else if (first_page != NULL)
+	{
+	  free_and_init (first_page);
+	}
       /* free result, which was copied by open cursor operation! */
       cursor_free_self_list_id (list_id);
     }

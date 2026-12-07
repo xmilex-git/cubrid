@@ -552,6 +552,17 @@ cursor_get_list_file_page (CURSOR_ID * cursor_id_p, VPID * vpid_p)
     {
       int ret_val;
 
+      if (cursor_id_p->buffer_area == NULL)
+	{
+	  /* a cursor that stays on the first page (list_id.last_pgptr) never gets here */
+	  cursor_id_p->buffer_area = (char *) malloc (CURSOR_BUFFER_AREA_SIZE);
+	  if (cursor_id_p->buffer_area == NULL)
+	    {
+	      er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, ER_OUT_OF_VIRTUAL_MEMORY, 1, (size_t) CURSOR_BUFFER_AREA_SIZE);
+	      return ER_OUT_OF_VIRTUAL_MEMORY;
+	    }
+	}
+
       ret_val = qfile_get_list_file_page (cursor_id_p->query_id, vpid_p->volid, vpid_p->pageid,
 					  cursor_id_p->buffer_area, &cursor_id_p->buffer_filled_size);
       if (ret_val != NO_ERROR)
@@ -1239,20 +1250,10 @@ cursor_open (CURSOR_ID * cursor_id_p, QFILE_LIST_ID * list_id_p, bool updatable,
 
   cursor_id_p->query_id = list_id_p->query_id;
 
-  if (cursor_id_p->list_id.type_list.type_cnt)
+  /* buffer_area is allocated by the first page fetch (cursor_get_list_file_page ()) */
+  if (cursor_id_p->list_id.type_list.type_cnt && is_oid_included)
     {
-      cursor_id_p->buffer_area = (char *) malloc (CURSOR_BUFFER_AREA_SIZE);
-      cursor_id_p->buffer = cursor_id_p->buffer_area;
-
-      if (cursor_id_p->buffer == NULL)
-	{
-	  return false;
-	}
-
-      if (is_oid_included)
-	{
-	  cursor_allocate_oid_buffer (cursor_id_p);
-	}
+      cursor_allocate_oid_buffer (cursor_id_p);
     }
 
   return true;
@@ -1356,8 +1357,8 @@ cursor_free (CURSOR_ID * cursor_id_p)
     {
       free_and_init (cursor_id_p->buffer_area);
       cursor_id_p->buffer_filled_size = 0;
-      cursor_id_p->buffer = NULL;
     }
+  cursor_id_p->buffer = NULL;	/* it may point to the first page freed above */
 
   free_and_init (cursor_id_p->tuple_record.tpl);
   qfile_slot_clear (&cursor_id_p->tuple_record);
