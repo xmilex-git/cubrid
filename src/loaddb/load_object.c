@@ -58,7 +58,14 @@
 #endif
 
 #define MIGRATION_CHUNK 4096
-static char migration_buffer[MIGRATION_CHUNK];
+/* in the server the utilities run for thin command tools, each on its session's thread */
+#if defined (SERVER_MODE)
+#define LOAD_OBJECT_TLS thread_local
+#else
+#define LOAD_OBJECT_TLS
+#endif
+
+static LOAD_OBJECT_TLS char migration_buffer[MIGRATION_CHUNK];
 
 static int object_disk_size (DESC_OBJ * obj, int *offset_size_ptr);
 static void put_varinfo (OR_BUF * buf, DESC_OBJ * obj, int offset_size);
@@ -991,11 +998,11 @@ desc_disk_to_obj (MOP classop, SM_CLASS * class_, RECDES * record, DESC_OBJ * ob
   return NO_ERROR;
 }
 
-static bool filter_ignore_errors[-ER_LAST_ERROR] = {
+static LOAD_OBJECT_TLS bool filter_ignore_errors[-ER_LAST_ERROR] = {
   false,
 };
 
-static bool filter_ignore_init = false;
+static LOAD_OBJECT_TLS bool filter_ignore_init = false;
 /*
  * init_load_err_filter - init error filter array
  *    return: void

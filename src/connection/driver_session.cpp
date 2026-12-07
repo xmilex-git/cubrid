@@ -238,7 +238,7 @@ namespace cubconn
        * of the right state; the driver's altHosts do that now.  A server without HA is active: it refuses a
        * slave-only broker, as that broker's CAS failed to connect to it.  The brokers get the same verdicts for
        * every broker type (ADMISSION) and turn a driver away before the ack of its header. */
-      if (client_type == DB_CLIENT_TYPE_ADMIN_UTILITY)
+      if (BOOT_THIN_UTILITY_CLIENT_TYPE (client_type) && !BOOT_NORMAL_CLIENT_TYPE (client_type))
 	{
 	  /* an admin utility runs in every HA state; the registration refuses it while the server goes to standby */
 	  return NULL;
@@ -675,7 +675,7 @@ namespace cubconn
 			    NULL);
 	  goto retire;
 	}
-      is_utility = (params.direct && params.client_type == DB_CLIENT_TYPE_ADMIN_UTILITY
+      is_utility = (params.direct && BOOT_THIN_UTILITY_CLIENT_TYPE (params.client_type)
 		    && std::strncmp (info.url, UTIL_CONNECT_URL_PREFIX, std::strlen (UTIL_CONNECT_URL_PREFIX)) == 0);
       if (info.is_health_check)
 	{

@@ -52,6 +52,8 @@
 #include "serial.h"
 #if defined (SERVER_MODE)
 #include "network_interface_sr.h"
+#include "load_class_registry.hpp"
+#include "load_session.hpp"
 #include "connection_sr.h"
 #include "log_impl.h"
 #include "schema_manager.h"
@@ -10988,6 +10990,41 @@ boot_compact_classes (OID ** class_oids, int num_classes, int space_to_process, 
   free_and_init (reply);
 
   return success;
+#elif defined (SERVER_MODE)
+  /* the folded client half of compactdb */
+  int success = ER_FAILED, i;
+  OID *oids;
+  THREAD_ENTRY *thread_p;
+
+  if (class_oids == NULL || num_classes < 0 || space_to_process < 0 || last_processed_class_oid == NULL
+      || last_processed_oid == NULL || total_objects == NULL || failed_objects == NULL || modified_objects == NULL
+      || big_objects == NULL || ids_repr == NULL)
+    {
+      return ER_QPROC_INVALID_PARAMETER;
+    }
+
+  oids = (OID *) malloc (sizeof (OID) * MAX (num_classes, 1));
+  if (oids == NULL)
+    {
+      er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, ER_OUT_OF_VIRTUAL_MEMORY, 1, sizeof (OID) * MAX (num_classes, 1));
+      return ER_OUT_OF_VIRTUAL_MEMORY;
+    }
+  for (i = 0; i < num_classes; i++)
+    {
+      COPY_OID (&oids[i], class_oids[i]);
+    }
+
+  thread_p = enter_server ();
+  if (!modification_is_refused (thread_p))
+    {
+      success = xboot_compact_db (thread_p, oids, num_classes, space_to_process, instance_lock_timeout,
+				  class_lock_timeout, delete_old_repr, last_processed_class_oid, last_processed_oid,
+				  total_objects, failed_objects, modified_objects, big_objects, ids_repr);
+    }
+  exit_server (*thread_p);
+  free (oids);
+
+  return success;
 #else /* CS_MODE */
   return ER_FAILED;
 #endif /* !CS_MODE */
@@ -11034,6 +11071,23 @@ boot_heap_compact (OID * class_oid)
     }
 
   return success;
+#elif defined (SERVER_MODE)
+  int success = ER_FAILED;
+  THREAD_ENTRY *thread_p;
+
+  if (class_oid == NULL)
+    {
+      return ER_QPROC_INVALID_PARAMETER;
+    }
+
+  thread_p = enter_server ();
+  if (!modification_is_refused (thread_p))
+    {
+      success = xboot_heap_compact (thread_p, class_oid);
+    }
+  exit_server (*thread_p);
+
+  return success;
 #else /* CS_MODE */
   return ER_FAILED;
 #endif /* !CS_MODE */
@@ -11063,6 +11117,14 @@ compact_db_start (void)
     }
 
   return success;
+#elif defined (SERVER_MODE)
+  int success;
+  THREAD_ENTRY *thread_p = enter_server ();
+
+  success = xboot_compact_start (thread_p);
+  exit_server (*thread_p);
+
+  return success;
 #else /* CS_MODE */
   return ER_FAILED;
 #endif /* !CS_MODE */
@@ -11090,6 +11152,14 @@ compact_db_stop (void)
     {
       (void) or_unpack_int (reply, &success);
     }
+
+  return success;
+#elif defined (SERVER_MODE)
+  int success;
+  THREAD_ENTRY *thread_p = enter_server ();
+
+  success = xboot_compact_stop (thread_p);
+  exit_server (*thread_p);
 
   return success;
 #else /* CS_MODE */
@@ -12232,6 +12302,21 @@ loaddb_init (cubload::load_args & args)
     }
 
   return rc;
+#elif defined (SERVER_MODE)
+  /* the folded client half of loaddb: what the server's handler of the request does, on the session's thread */
+  THREAD_ENTRY *thread_p = enter_server ();
+  load_session *session = new load_session (args);
+  int error_code;
+
+  session->set_client_type (logtb_find_client_type (thread_p->tran_index));
+  error_code = session_set_load_session (thread_p, session);
+  if (error_code != NO_ERROR)
+    {
+      delete session;
+    }
+  exit_server (*thread_p);
+
+  return error_code;
 #else /* CS_MODE */
   return NO_ERROR;
 #endif /* !CS_MODE */
@@ -12269,6 +12354,25 @@ loaddb_install_class (const cubload::batch & batch, bool & class_is_ignored, std
     }
 
   return rc;
+#elif defined (SERVER_MODE)
+  THREAD_ENTRY *thread_p = enter_server ();
+  load_session *session = NULL;
+  int error_code = session_get_load_session (thread_p, session);
+
+  if (error_code == NO_ERROR)
+    {
+      error_code = session->install_class (*thread_p, batch, class_is_ignored, class_name);
+      /* the session reports through the status: the request gave the client its return value, no error */
+      er_clear ();
+    }
+  else if (er_errid () == NO_ERROR)
+    {
+      error_code = ER_LDR_INVALID_STATE;
+      er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, error_code, 0);
+    }
+  exit_server (*thread_p);
+
+  return error_code;
 #else /* CS_MODE */
   return NO_ERROR;
 #endif /* !CS_MODE */
@@ -12323,6 +12427,37 @@ loaddb_load_batch (const cubload::batch & batch, bool use_temp_batch, bool & is_
   free_and_init (data_reply);
 
   return rc;
+#elif defined (SERVER_MODE)
+  THREAD_ENTRY *thread_p = enter_server ();
+  load_session *session = NULL;
+  cubload::batch * copy = NULL;
+  int error_code = session_get_load_session (thread_p, session);
+
+  if (error_code == NO_ERROR)
+    {
+      if (!use_temp_batch)
+	{
+	  /* the session owns the batch it loads: a copy, as the request's unpacking made one */
+	  packing_packer packer;
+	  cubmem::extensible_block eb;
+
+	  packer.set_buffer_and_pack_all (eb, batch);
+	  packing_unpacker unpacker (eb.get_ptr (), packer.get_current_size ());
+	  copy = new cubload::batch ();
+	  copy->unpack (unpacker);
+	}
+      error_code = session->load_batch (*thread_p, copy, use_temp_batch, is_batch_accepted, status);
+      /* the session reports through the status: the request gave the client its return value, no error */
+      er_clear ();
+    }
+  else if (er_errid () == NO_ERROR)
+    {
+      error_code = ER_LDR_INVALID_STATE;
+      er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, error_code, 0);
+    }
+  exit_server (*thread_p);
+
+  return error_code;
 #else /* CS_MODE */
   return NO_ERROR;
 #endif /* !CS_MODE */
@@ -12358,6 +12493,25 @@ loaddb_fetch_status (load_status & status)
   free_and_init (data_reply);
 
   return req_error;
+#elif defined (SERVER_MODE)
+  THREAD_ENTRY *thread_p = enter_server ();
+  load_session *session = NULL;
+  int error_code = session_get_load_session (thread_p, session);
+
+  if (error_code == NO_ERROR)
+    {
+      session->fetch_status (status, false);
+      /* the session reports through the status: the request gave the client its return value, no error */
+      er_clear ();
+    }
+  else if (er_errid () == NO_ERROR)
+    {
+      error_code = ER_LDR_INVALID_STATE;
+      er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, error_code, 0);
+    }
+  exit_server (*thread_p);
+
+  return error_code;
 #else /* CS_MODE */
   return NO_ERROR;
 #endif /* !CS_MODE */
@@ -12379,6 +12533,20 @@ loaddb_destroy ()
     }
 
   return rc;
+#elif defined (SERVER_MODE)
+  THREAD_ENTRY *thread_p = enter_server ();
+  load_session *session = NULL;
+  int error_code = session_get_load_session (thread_p, session);
+
+  if (error_code == NO_ERROR)
+    {
+      session->wait_for_completion ();
+      delete session;
+      session_set_load_session (thread_p, NULL);
+    }
+  exit_server (*thread_p);
+
+  return error_code;
 #else /* CS_MODE */
   return NO_ERROR;
 #endif /* !CS_MODE */
@@ -12389,6 +12557,17 @@ loaddb_interrupt ()
 {
 #if defined(CS_MODE)
   return net_client_request_no_reply (NET_SERVER_LD_INTERRUPT, NULL, 0);
+#elif defined (SERVER_MODE)
+  THREAD_ENTRY *thread_p = enter_server ();
+  load_session *session = NULL;
+
+  if (session_get_load_session (thread_p, session) == NO_ERROR)
+    {
+      session->interrupt ();
+    }
+  exit_server (*thread_p);
+
+  return NO_ERROR;
 #else /* CS_MODE */
   return NO_ERROR;
 #endif /* !CS_MODE */
@@ -12457,6 +12636,56 @@ cleanup:
     }
 
   return rc;
+#elif defined (SERVER_MODE)
+  THREAD_ENTRY *thread_p = enter_server ();
+  load_session *session = NULL;
+  std::vector < const cubload::class_entry * >class_entries;
+  std::vector < OID > class_oids;
+  int error_code = session_get_load_session (thread_p, session);
+
+  if (error_code == NO_ERROR && !session->get_args ().disable_statistics && !session->get_args ().syntax_check)
+    {
+      session->get_class_registry ().get_all_class_entries (class_entries);
+      /* *INDENT-OFF* */
+      for (const cubload::class_entry *class_entry : class_entries)
+	{
+	  if (!class_entry->is_ignored ())
+	    {
+	      class_oids.push_back (class_entry->get_class_oid ());
+	    }
+	}
+      /* *INDENT-ON* */
+    }
+  exit_server (*thread_p);
+  if (error_code != NO_ERROR || class_oids.empty ())
+    {
+      /* as the client took a reply with no classes */
+      return ER_FAILED;
+    }
+
+  /* *INDENT-OFF* */
+  for (OID &oid : class_oids)
+  /* *INDENT-ON* */
+  {
+    MOP classop = ws_mop (&oid, NULL);
+
+    assert (classop != NULL);
+    if (classop != NULL)
+      {
+	const char *class_name_p = verbose ? db_get_class_name (classop) : NULL;
+
+	if (class_name_p != NULL && util_server_stdout () != NULL)
+	  {
+	    fprintf (util_server_stdout (),
+		     msgcat_message (MSGCAT_CATALOG_UTILS, MSGCAT_UTIL_SET_LOADDB, LOADDB_MSG_CLASS_TITLE),
+		     class_name_p);
+	    fflush (util_server_stdout ());
+	  }
+	stats_update_statistics (classop, STATS_WITH_SAMPLING);
+      }
+  }
+
+  return NO_ERROR;
 #else /* CS_MODE */
   return NO_ERROR;
 #endif /* !CS_MODE */

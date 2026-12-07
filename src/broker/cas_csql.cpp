@@ -58,6 +58,7 @@
 #include "thread_entry.hpp"
 #include "thread_manager.hpp"
 
+#include "boot.h"
 #include "csql.h"
 #include "utility.h"
 #include "adoption.hpp"
@@ -739,7 +740,7 @@ fn_csql_request (SOCKET sock_fd, int argc, void **argv, T_NET_BUF *net_buf, T_RE
 	      str_args[i] = value;
 	    }
 	  /* only the session of a thin command tool runs a utility: a local connection of the server's OS user */
-	  if (db_get_client_type () != DB_CLIENT_TYPE_ADMIN_UTILITY)
+	  if (!BOOT_THIN_UTILITY_CLIENT_TYPE (db_get_client_type ()))
 	    {
 	      goto arg_error;
 	    }

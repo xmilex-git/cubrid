@@ -65,13 +65,19 @@
 #include "porting.h"
 #include "unloaddb.h"
 #include "compressor.hpp"
+#if defined (SERVER_MODE)
+#include "utility.h"
+#define UTIL_SERVER_TOOL_CONSOLE
+#include "utility.h"
+#endif
 
-volatile bool error_occurred = false;
-int g_io_buffer_size = 4096;
-int g_fd_handle = INVALID_FILE_NO;
-bool g_multi_thread_mode = false;
-UNLD_THR_PARAM *g_thr_param = NULL;
-int g_sampling_records = -1;
+UNLD_VAR (volatile bool error_occurred = false);
+UNLD_VAR (int g_io_buffer_size = 4096);
+UNLD_VAR (int g_fd_handle = INVALID_FILE_NO);
+UNLD_VAR (bool g_multi_thread_mode = false);
+UNLD_VAR (UNLD_THR_PARAM * g_thr_param = NULL);
+UNLD_VAR (int g_sampling_records = -1);
+
 
 
 static void print_set (print_output & output_ctx, DB_SET * set);
@@ -85,7 +91,7 @@ static int binary_print_tz (TEXT_OUTPUT * tout, DB_VALUE * value, DB_TYPE type);
 static int write_object_file (TEXT_BUFFER_BLK * head);
 static int binary_compress_output (TEXT_BUFFER_BLK * head, TEXT_BUFFER_BLK ** compressed);
 
-#if !defined(WINDOWS)
+#if !defined(WINDOWS) && !defined (SERVER_MODE)
 extern S_WAITING_INFO wi_write_file;
 #endif
 class text_buffer_mgr
@@ -238,7 +244,9 @@ public:
     if (m_q_blk)
       {
 	TEXT_BUFFER_BLK *head, *pt;
-	assert (m_front == m_rear);
+#if !defined (SERVER_MODE)
+	assert (m_front == m_rear);	/* a run that ended with an error in the server leaves its blocks here */
+#endif
 	while (m_front != m_rear)
 	  {
 	    ++m_front %= m_q_size;
@@ -318,8 +326,36 @@ public:
 };
 
 // define 
+#if defined (SERVER_MODE)
+/* *INDENT-OFF* */
+/* the run's queue and buffers, kept after its other variables of this file */
+struct unld_file_run:unld_file_vars
+{
+  write_block_queue write_blk_queue;
+  text_buffer_mgr text_buf_mgr;
+};
+#define c_write_blk_queue (static_cast <unld_file_run *> (unld_File)->write_blk_queue)
+#define c_text_buf_mgr (static_cast <unld_file_run *> (unld_File)->text_buf_mgr)
+UNLD_RUN_TLS unld_file_vars *unld_File = NULL;
+
+void
+unload_object_file_run_vars (bool begin)
+{
+  if (begin)
+    {
+      unld_File = new unld_file_run ();
+    }
+  else
+    {
+      delete static_cast <unld_file_run *> (unld_File);
+      unld_File = NULL;
+    }
+}
+/* *INDENT-ON* */
+#else
 static class write_block_queue c_write_blk_queue;
 static class text_buffer_mgr c_text_buf_mgr;
+#endif
 
 bool
 init_queue_n_list_for_object_file (int q_size, int blk_size)
@@ -1781,7 +1817,10 @@ write_object_file (TEXT_BUFFER_BLK * head)
 	      _errno = errno;
 #endif
 	      // TODDO: EAGAIN, EINTR ?
+#if !defined (SERVER_MODE)
+	      /* the server does not end for a utility's full disk */
 	      assert (_errno == EINTR || _errno == EBADF);
+#endif
 	      error = ER_IO_WRITE;
 	    }
 	}

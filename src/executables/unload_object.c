@@ -79,6 +79,11 @@
 #include "dbtype.h"
 
 #include "error_context.hpp"
+#if defined (SERVER_MODE)
+#include "csql.h"
+#define UTIL_SERVER_TOOL_CONSOLE
+#include "utility.h"
+#endif
 
 
 #define CREAT_OBJECT_FILE_PERM   0644
@@ -98,16 +103,16 @@
 
 #define GAUGE_INTERVAL	1
 
-static int output_number = 0;
+UNLD_VAR (static int output_number = 0);
 
-static FH_TABLE *obj_table = NULL;
-static FH_TABLE *cl_table = NULL;
+UNLD_VAR (static FH_TABLE * obj_table = NULL);
+UNLD_VAR (static FH_TABLE * cl_table = NULL);
 
-static char *class_requested = NULL;
-static char *class_referenced = NULL;
-static char *class_processed = NULL;
+UNLD_VAR (static char *class_requested = NULL);
+UNLD_VAR (static char *class_referenced = NULL);
+UNLD_VAR (static char *class_processed = NULL);
 
-static OID null_oid;
+UNLD_VAR (static OID null_oid);
 
 static const char *prohibited_classes[] = {
   CT_ROOT_NAME,
@@ -199,23 +204,26 @@ static const char *prohibited_classes[] = {
 };
 
 // *INDENT-OFF*
-static std::atomic <int64_t>  class_objects_atomic = 0;
-static std::atomic <int64_t>  total_objects_atomic = 0;
-static std::atomic <int64_t>  failed_objects_atomic = 0;
+UNLD_VAR (static std::atomic <int64_t>  class_objects_atomic = 0);
+UNLD_VAR (static std::atomic <int64_t>  total_objects_atomic = 0);
+UNLD_VAR (static std::atomic <int64_t>  failed_objects_atomic = 0);
 // *INDENT-ON*
 
-static int64_t approximate_class_objects = 0;
-static int64_t total_approximate_class_objects = 0;
-static char *gauge_class_name;
+UNLD_VAR (static int64_t approximate_class_objects = 0);
+UNLD_VAR (static int64_t total_approximate_class_objects = 0);
+UNLD_VAR (static char *gauge_class_name);
+#if defined (SERVER_MODE)
+UNLD_VAR (static time_t gauge_shown_at = 0);	/* no alarm in the server: the time of the gauge's last line */
+#endif
 
 
-static volatile bool writer_thread_proc_terminate = false;
-static volatile bool extractor_thread_proc_terminate = false;
-static int max_fetched_copyarea_list = 1;
+UNLD_VAR (static volatile bool writer_thread_proc_terminate = false);
+UNLD_VAR (static volatile bool extractor_thread_proc_terminate = false);
+UNLD_VAR (static int max_fetched_copyarea_list = 1);
 #if !defined(WINDOWS)
-static S_WAITING_INFO wi_unload_class;
-static S_WAITING_INFO wi_w_blk_getQ;
-S_WAITING_INFO wi_write_file;
+UNLD_VAR (static S_WAITING_INFO wi_unload_class);
+UNLD_VAR (static S_WAITING_INFO wi_w_blk_getQ);
+UNLD_VAR (S_WAITING_INFO wi_write_file);
 #endif
 #define INVALID_THREAD_ID  ((pthread_t) (-1))
 
@@ -232,7 +240,7 @@ S_WAITING_INFO wi_write_file;
 static char *p_unloadlog_filename = NULL;
 static void unload_log_write (char *log_file_name, const char *fmt, ...);
 #else
-static FILE *unloadlog_file = NULL;
+UNLD_VAR (static FILE * unloadlog_file = NULL);
 #endif
 
 pthread_mutex_t g_update_hash_cs_lock = PTHREAD_MUTEX_INITIALIZER;
@@ -257,8 +265,74 @@ struct _unloaddb_class_info
   volatile bool broadcasted;
 
   class copyarea_list *cparea_lst_ref;
+  TEXT_OUTPUT *session_out;	/* of the areas the session's thread prints itself */
 };
-UNLD_CLASS_PARAM *g_uci = NULL;
+UNLD_VAR (UNLD_CLASS_PARAM * g_uci = NULL);
+
+#if defined (SERVER_MODE)
+// *INDENT-OFF*
+struct unld_obj_vars
+{
+  int output_number = 0;
+  FH_TABLE *obj_table = NULL;
+  FH_TABLE *cl_table = NULL;
+  char *class_requested = NULL;
+  char *class_referenced = NULL;
+  char *class_processed = NULL;
+  OID null_oid;
+  std::atomic <int64_t> class_objects_atomic { 0 };
+  std::atomic <int64_t> total_objects_atomic { 0 };
+  std::atomic <int64_t> failed_objects_atomic { 0 };
+  int64_t approximate_class_objects = 0;
+  int64_t total_approximate_class_objects = 0;
+  char *gauge_class_name;
+  time_t gauge_shown_at = 0;
+  volatile bool writer_thread_proc_terminate = false;
+  volatile bool extractor_thread_proc_terminate = false;
+  int max_fetched_copyarea_list = 1;
+  S_WAITING_INFO wi_unload_class;
+  S_WAITING_INFO wi_w_blk_getQ;
+  FILE *unloadlog_file = NULL;
+  UNLD_CLASS_PARAM *g_uci = NULL;
+};
+// *INDENT-ON*
+static UNLD_RUN_TLS unld_obj_vars *unld_Obj = NULL;
+#define output_number (unld_Obj->output_number)
+#define obj_table (unld_Obj->obj_table)
+#define cl_table (unld_Obj->cl_table)
+#define class_requested (unld_Obj->class_requested)
+#define class_referenced (unld_Obj->class_referenced)
+#define class_processed (unld_Obj->class_processed)
+#define null_oid (unld_Obj->null_oid)
+#define class_objects_atomic (unld_Obj->class_objects_atomic)
+#define total_objects_atomic (unld_Obj->total_objects_atomic)
+#define failed_objects_atomic (unld_Obj->failed_objects_atomic)
+#define approximate_class_objects (unld_Obj->approximate_class_objects)
+#define total_approximate_class_objects (unld_Obj->total_approximate_class_objects)
+#define gauge_class_name (unld_Obj->gauge_class_name)
+#define gauge_shown_at (unld_Obj->gauge_shown_at)
+#define writer_thread_proc_terminate (unld_Obj->writer_thread_proc_terminate)
+#define extractor_thread_proc_terminate (unld_Obj->extractor_thread_proc_terminate)
+#define max_fetched_copyarea_list (unld_Obj->max_fetched_copyarea_list)
+#define wi_unload_class (unld_Obj->wi_unload_class)
+#define wi_w_blk_getQ (unld_Obj->wi_w_blk_getQ)
+#define unloadlog_file (unld_Obj->unloadlog_file)
+#define g_uci (unld_Obj->g_uci)
+
+void
+extract_objects_run_vars (bool begin)
+{
+  if (begin)
+    {
+      unld_Obj = new unld_obj_vars ();
+    }
+  else
+    {
+      delete unld_Obj;
+      unld_Obj = NULL;
+    }
+}
+#endif /* SERVER_MODE */
 
 typedef struct _lc_copyarea_node LC_COPYAREA_NODE;
 struct _lc_copyarea_node
@@ -365,7 +439,8 @@ public:
     pt->lc_copy_area = fetch_area;
 
     pthread_mutex_lock (&m_cs_lock);
-    while (m_max <= m_used)
+    /* a list that stays full is no longer read: every extractor ended with an error */
+    while (m_max <= m_used && !error_occurred)
       {
 	pthread_mutex_unlock (&m_cs_lock);
 	if (!tm_chk_flag)
@@ -395,6 +470,15 @@ public:
       }
     m_used++;
     pthread_mutex_unlock (&m_cs_lock);
+  }
+
+  /* only the fetching thread adds: a list seen with room still has it at the add */
+  bool is_full ()
+  {
+    pthread_mutex_lock (&m_cs_lock);
+    bool full = (m_max <= m_used);
+    pthread_mutex_unlock (&m_cs_lock);
+    return full;
   }
 
   LC_COPYAREA_NODE *get ()
@@ -486,7 +570,7 @@ set_referenced_subclasses (DB_OBJECT * class_)
   error_code = fh_get (cl_table, ws_oid (class_), (FH_DATA *) (&cls_no_ptr));
   if (error_code == NO_ERROR && cls_no_ptr != NULL)
     {
-      if (input_filename)
+      if (UNLD_G (input_filename))
 	{
 	  if (include_references || is_req_class (class_))
 	    {
@@ -668,11 +752,31 @@ extractobjects_cleanup ()
   return;
 }
 
+#if defined (SERVER_MODE)
+/*
+ * extract_objects_give_up - the unload of objects ended where the client process would have exited
+ *    return: void
+ */
+void
+extract_objects_give_up (void)
+{
+  if (unloadlog_file != NULL)
+    {
+      fclose (unloadlog_file);
+      unloadlog_file = NULL;
+    }
+  quit_thread_param ();
+  extractobjects_cleanup ();
+  obj_table = cl_table = NULL;
+}
+#endif /* SERVER_MODE */
+
 /*
  * extractobjects_term_handler - extractobject terminate handler
  *    return: void
  *    sig(in): not used
  */
+#if !defined (SERVER_MODE)
 static void
 extractobjects_term_handler (int sig)
 {
@@ -693,6 +797,7 @@ extractobjects_term_handler (int sig)
   /* terminate a program */
   _exit (1);
 }
+#endif /* !SERVER_MODE */
 
 /*
  * mark_referenced_domain - mark given SM_CLASS closure
@@ -767,6 +872,9 @@ extract_objects (extract_context & ctxt, const char *output_dirname, int nthread
   int64_t total_objects, failed_objects;
   LOG_LSA lsa;
   char unloadlog_filename[PATH_MAX];
+#if defined (SERVER_MODE)
+  char hash_path[PATH_MAX];
+#endif
   char owner_name[DB_MAX_USER_LENGTH] = { '\0' };
   char class_name[DB_MAX_CLASS_LENGTH] = { '\0' };
   char owner_str[DB_MAX_USER_LENGTH + 4] = { '\0' };
@@ -775,12 +883,14 @@ extract_objects (extract_context & ctxt, const char *output_dirname, int nthread
   // set sampling mode
   g_sampling_records = sampling_records;
 
+#if !defined (SERVER_MODE)
   /* register new signal handlers */
   prev_intr_handler = os_set_signal_handler (SIGINT, extractobjects_term_handler);
   prev_term_handler = os_set_signal_handler (SIGTERM, extractobjects_term_handler);
 #if !defined(WINDOWS)
   prev_quit_handler = os_set_signal_handler (SIGQUIT, extractobjects_term_handler);
 #endif
+#endif /* SERVER_MODE */
 
   if (cached_pages <= 0)
     {
@@ -931,7 +1041,7 @@ extract_objects (extract_context & ctxt, const char *output_dirname, int nthread
 	    }
 
 	  fh_put (cl_table, ws_oid (class_table->mops[i]), &i);
-	  if (input_filename)
+	  if (UNLD_G (input_filename))
 	    {
 	      if (is_req_class (class_table->mops[i]))
 		{
@@ -1168,9 +1278,13 @@ extract_objects (extract_context & ctxt, const char *output_dirname, int nthread
   /*
    * Create the hash table
    */
-  obj_table =
-    fh_create ("object hash", est_size, page_size, cached_pages, hash_filename, FH_OID_KEY, DB_SIZEOF (int),
-	       oid_hash, oid_compare_equals);
+  obj_table = fh_create ("object hash", est_size, page_size, cached_pages,
+#if defined (SERVER_MODE)
+			 util_server_path (hash_filename, hash_path),
+#else
+			 hash_filename,
+#endif
+			 FH_OID_KEY, DB_SIZEOF (int), oid_hash, oid_compare_equals);
 
   if (obj_table == NULL)
     {
@@ -1337,12 +1451,14 @@ end:
   quit_thread_param ();
   extractobjects_cleanup ();
 
+#if !defined (SERVER_MODE)
   /* restore previous signal handlers */
   (void) os_set_signal_handler (SIGINT, prev_intr_handler);
   (void) os_set_signal_handler (SIGTERM, prev_term_handler);
 #if !defined (WINDOWS)
   (void) os_set_signal_handler (SIGQUIT, prev_quit_handler);
 #endif
+#endif /* !SERVER_MODE */
 
   return (status);
 }
@@ -1372,17 +1488,37 @@ gauge_alarm_handler (int sig)
 	       ? (int) (100 * ((float) class_objects / (float) approximate_class_objects)) : 100,
 	       (int) (100 * ((float) total_objects / (float) total_approximate_class_objects_tmp)));
       fflush (stdout);
+#if defined (SERVER_MODE)
+      /* the tool shows it now */
+      csql_capture_send_now ();
+#endif
     }
   else
     {
       ;
     }
-#if !defined(WINDOWS)
+#if !defined(WINDOWS) && !defined (SERVER_MODE)
   alarm (GAUGE_INTERVAL);
 #endif
   return;
 }
 
+
+#if defined (SERVER_MODE)
+/*
+ * gauge_show - the gauge's line when its interval has passed; the session's thread prints, it owns the tool's output
+ *    return: void
+ */
+static void
+gauge_show (void)
+{
+  if (verbose_flag && time (NULL) - gauge_shown_at > GAUGE_INTERVAL)
+    {
+      gauge_alarm_handler (SIGALRM);
+      gauge_shown_at = time (NULL);
+    }
+}
+#endif
 
 static int
 unload_printer (LC_COPYAREA * fetch_area, DESC_OBJ * desc_obj, TEXT_OUTPUT * obj_out)
@@ -1446,6 +1582,12 @@ unload_printer (LC_COPYAREA * fetch_area, DESC_OBJ * desc_obj, TEXT_OUTPUT * obj
 	  ++failed_objects_atomic;
 	}
       obj = LC_NEXT_ONEOBJ_PTR_IN_COPYAREA (obj);
+#if defined (SERVER_MODE)
+      if (!g_multi_thread_mode && (i % 10 == 0))
+	{
+	  gauge_show ();
+	}
+#endif
 #if defined(WINDOWS)
       if (verbose_flag && (i % 10 == 0))
 	{
@@ -1484,11 +1626,13 @@ unload_extractor_thread (void *param)
   else
     {
       LC_COPYAREA_NODE *node = NULL;
+#if !defined (SERVER_MODE)
       cuberr::context * er_context_p;
 
       // we need to register a context
       er_context_p = new cuberr::context ();
       er_context_p->register_thread_local ();
+#endif
 
       while (extractor_thread_proc_terminate == false)
 	{
@@ -1529,9 +1673,11 @@ unload_extractor_thread (void *param)
 	  node = g_uci->cparea_lst_ref->get ();
 	}
 
+#if !defined (SERVER_MODE)
       er_context_p->deregister_thread_local ();
       delete er_context_p;
       er_context_p = NULL;
+#endif
 
       desc_free (desc_obj);
     }
@@ -1541,13 +1687,99 @@ unload_extractor_thread (void *param)
       error_occurred = true;
     }
 
-#if defined(WINDOWS)
+#if defined (SERVER_MODE)
+  return NULL;			/* to unload_server_thread () */
+#elif defined(WINDOWS)
   pthread_exit ((THREAD_RET_T) thr_ret);
 #else
   pthread_exit ((THREAD_RET_T) & thr_ret);
 #endif
 }
 
+
+#if defined (SERVER_MODE)
+/*
+ * A run's extractor or writer thread in the server is a server thread: it has its own thread entry (private heap,
+ * error context) and reads records as the server does. It borrows the run of the session's thread, which joins it
+ * before the class is done, and prints into its own text, which the session's thread shows after the join: the
+ * tool's output is the session thread's.
+ */
+struct unld_server_thread
+{
+  unld_main_vars *main_vars;
+  unld_file_vars *file_vars;
+  unld_obj_vars *obj_vars;
+  UNLD_THR_PARAM *extractor;	/* NULL: the writer */
+  pthread_t tid;
+  char *said;
+  size_t said_size;
+  bool fatal;			/* ended where the client process would have exited */
+};
+
+static THREAD_RET_T THREAD_CALLING_CONVENTION unload_writer_thread (void *param);
+
+static THREAD_RET_T THREAD_CALLING_CONVENTION
+unload_server_thread (void *param)
+{
+  unld_server_thread *th = (unld_server_thread *) param;
+  cubthread::entry * entry_p = cubthread::get_manager ()->claim_entry ();
+
+  (void) pthread_setname_np (pthread_self (), th->extractor != NULL ? "unload_extract" : "unload_write");
+  unld_Main = th->main_vars;
+  unld_File = th->file_vars;
+  unld_Obj = th->obj_vars;
+  if (entry_p == NULL || !util_server_thread_console (&th->said, &th->said_size))
+    {
+      th->fatal = true;
+      error_occurred = true;
+    }
+  if (entry_p != NULL)
+    {
+      entry_p->register_id ();
+      entry_p->type = TT_SERVER;
+      entry_p->tran_index = -1;
+      entry_p->m_status = cubthread::entry::status::TS_RUN;
+      entry_p->shutdown = false;
+      entry_p->get_error_context ().register_thread_local ();
+    }
+
+  if (!th->fatal)
+    {
+      /* *INDENT-OFF* */
+      try
+      {
+	if (th->extractor != NULL)
+	  {
+	    (void) unload_extractor_thread (th->extractor);
+	  }
+	else
+	  {
+	    (void) unload_writer_thread (NULL);
+	  }
+      }
+      catch (...)
+      {
+	th->fatal = true;
+	error_occurred = true;
+      }
+      /* *INDENT-ON* */
+    }
+
+  (void) util_server_thread_console (NULL, NULL);
+  unld_Main = NULL;
+  unld_File = NULL;
+  unld_Obj = NULL;
+  if (entry_p != NULL)
+    {
+      entry_p->tran_index = NULL_TRAN_INDEX;
+      entry_p->m_status = cubthread::entry::status::TS_DEAD;
+      entry_p->get_error_context ().deregister_thread_local ();
+      entry_p->unregister_id ();
+      cubthread::get_manager ()->retire_entry (*entry_p);
+    }
+  return NULL;
+}
+#endif /* SERVER_MODE */
 
 int
 unload_fetcher (LC_FETCH_VERSION_TYPE fetch_type)
@@ -1591,6 +1823,24 @@ unload_fetcher (LC_FETCH_VERSION_TYPE fetch_type)
 		      break;
 		    }
 		}
+#if defined (SERVER_MODE)
+	      else if (g_uci->cparea_lst_ref->is_full ())
+		{
+		  /* the extractors are behind: rather than wait for room, this thread prints the area itself */
+		  if (desc_obj == NULL)
+		    {
+		      obj_out = g_uci->session_out;
+		      desc_obj = make_desc_obj (g_uci->class_ptr, g_pre_alloc_varchar_size);
+		    }
+		  error = (desc_obj == NULL) ? ER_FAILED : unload_printer (fetch_area, desc_obj, obj_out);
+		  locator_free_copy_area (fetch_area);
+		  gauge_show ();
+		  if (error != NO_ERROR)
+		    {
+		      break;
+		    }
+		}
+#endif
 	      else
 		{
 		  g_uci->cparea_lst_ref->add (fetch_area, true);
@@ -1599,6 +1849,9 @@ unload_fetcher (LC_FETCH_VERSION_TYPE fetch_type)
 		  g_uci->signaled = true;
 		  pthread_cond_signal (&g_uci->cond);
 		  pthread_mutex_unlock (&g_uci->mtx);
+#if defined (SERVER_MODE)
+		  gauge_show ();
+#endif
 		}
 
 	      if (g_sampling_records > 0)
@@ -1679,7 +1932,9 @@ unload_writer_thread (void *param)
       error_occurred = true;
     }
 
-#if defined(WINDOWS)
+#if defined (SERVER_MODE)
+  return NULL;			/* to unload_server_thread () */
+#elif defined(WINDOWS)
   pthread_exit ((THREAD_RET_T) thr_ret);
 #else
   pthread_exit ((THREAD_RET_T) & thr_ret);
@@ -1861,6 +2116,10 @@ process_class (extract_context & ctxt, int cl_no, int nthreads, int data_format)
   pthread_t writer_tid;
   void *retval = NULL;
   class copyarea_list c_cparea_lst_class;
+#if defined (SERVER_MODE)
+  std::vector < unld_server_thread > server_threads (nthreads + 1);
+  bool fetcher_fatal = false;
+#endif
 
   /*
    * Only process classes that were requested or classes that were
@@ -2031,7 +2290,9 @@ process_class (extract_context & ctxt, int cl_no, int nthreads, int data_format)
   if (verbose_flag)
     {
       gauge_class_name = (char *) sm_ch_name ((MOBJ) class_ptr);
-#if !defined (WINDOWS)
+#if defined (SERVER_MODE)
+      gauge_shown_at = time (NULL);
+#elif !defined (WINDOWS)
       prev_handler = os_set_signal_handler (SIGALRM, gauge_alarm_handler);
       prev_alarm = alarm (GAUGE_INTERVAL);
       enabled_alarm = true;
@@ -2076,6 +2337,7 @@ process_class (extract_context & ctxt, int cl_no, int nthreads, int data_format)
 
   c_cparea_lst_class.set_max_list (max_fetched_copyarea_list);
   unld_cls_info.cparea_lst_ref = &c_cparea_lst_class;
+  unld_cls_info.session_out = &(g_thr_param[nthreads].text_output);
   g_uci = &unld_cls_info;
   g_data_format = data_format;
 
@@ -2093,6 +2355,12 @@ process_class (extract_context & ctxt, int cl_no, int nthreads, int data_format)
 	  goto exit_on_end;
 	}
 
+#if defined (SERVER_MODE)
+      for (i = 0; i <= nthreads; i++)
+	{
+	  server_threads[i].tid = INVALID_THREAD_ID;	/* not created */
+	}
+#endif
       for (i = 0; i < nthreads; i++)
 	{
 	  g_thr_param[i].thread_idx = i;
@@ -2105,22 +2373,65 @@ process_class (extract_context & ctxt, int cl_no, int nthreads, int data_format)
 	  TIMER_CLEAR (&(g_thr_param[i].wi_to_obj_str[0]));
 	  TIMER_CLEAR (&(g_thr_param[i].wi_to_obj_str[1]));
 
+#if defined (SERVER_MODE)
+	  /* the last one is the writer's */
+	  /* *INDENT-OFF* */
+	  server_threads[i] = { unld_Main, unld_File, unld_Obj, g_thr_param + i, INVALID_THREAD_ID, NULL, 0, false };
+	  /* *INDENT-ON* */
+	  if (pthread_create (&server_threads[i].tid, NULL, unload_server_thread, &server_threads[i]) != 0)
+	    {
+	      perror ("pthread_create()\n");
+	      server_threads[i].tid = INVALID_THREAD_ID;
+	      server_threads[i].fatal = true;
+	      error_occurred = true;
+	      break;
+	    }
+#else
 	  if (pthread_create (&(g_thr_param[i].tid), NULL, unload_extractor_thread, (void *) (g_thr_param + i)) != 0)
 	    {
 	      perror ("pthread_create()\n");
 	      _exit (1);
 	    }
+#endif
 	}
 
+#if defined (SERVER_MODE)
+      /* *INDENT-OFF* */
+      server_threads[nthreads] = { unld_Main, unld_File, unld_Obj, NULL, INVALID_THREAD_ID, NULL, 0, false };
+      /* *INDENT-ON* */
+      if (pthread_create (&server_threads[nthreads].tid, NULL, unload_server_thread, &server_threads[nthreads]) != 0)
+	{
+	  perror ("pthread_create()\n");
+	  server_threads[nthreads].tid = INVALID_THREAD_ID;
+	  server_threads[nthreads].fatal = true;
+	  error_occurred = true;
+	}
+#else
       if (pthread_create (&writer_tid, NULL, unload_writer_thread, NULL) != 0)
 	{
 	  perror ("pthread_create()\n");
 	  _exit (1);
 	}
+#endif
     }
 
   YIELD_THREAD ();
+#if defined (SERVER_MODE)
+  /* the threads borrow this frame: nothing leaves it before they are joined */
+  /* *INDENT-OFF* */
+  try
+  {
+    unload_fetcher (fetch_type);
+  }
+  catch (...)
+  {
+    error_occurred = true;
+    fetcher_fatal = true;
+  }
+  /* *INDENT-ON* */
+#else
   unload_fetcher (fetch_type);
+#endif
 
   if (!g_multi_thread_mode)
     {
@@ -2141,6 +2452,13 @@ process_class (extract_context & ctxt, int cl_no, int nthreads, int data_format)
 	{
 	  int _err;
 
+#if defined (SERVER_MODE)
+	  if (server_threads[i].tid == INVALID_THREAD_ID)
+	    {
+	      continue;
+	    }
+	  g_thr_param[i].tid = server_threads[i].tid;
+#endif
 	  pthread_join (g_thr_param[i].tid, &retval);
 	  if ((_err = text_print_request_flush (&(g_thr_param[i].text_output), true)) != NO_ERROR)
 	    {
@@ -2148,14 +2466,44 @@ process_class (extract_context & ctxt, int cl_no, int nthreads, int data_format)
 	    }
 	}
 
+#if defined (SERVER_MODE)
+      /* what this thread printed itself and still holds */
+      if (text_print_request_flush (unld_cls_info.session_out, true) != NO_ERROR)
+	{
+	  error = ER_FAILED;
+	}
+#endif
+
       writer_thread_proc_terminate = true;
+#if defined (SERVER_MODE)
+      if (server_threads[nthreads].tid != INVALID_THREAD_ID)
+	{
+	  pthread_join (server_threads[nthreads].tid, &retval);
+	}
+      for (i = 0; i <= nthreads; i++)
+	{
+	  if (server_threads[i].said != NULL)
+	    {
+	      fwrite (server_threads[i].said, 1, server_threads[i].said_size, stderr);
+	      free (server_threads[i].said);
+	    }
+	  fetcher_fatal = fetcher_fatal || server_threads[i].fatal;
+	}
+#else
       pthread_join (writer_tid, &retval);
+#endif
 
       g_multi_thread_mode = false;
 
       pthread_cond_destroy (&unld_cls_info.cond);
       pthread_mutex_destroy (&unld_cls_info.mtx);
     }
+#if defined (SERVER_MODE)
+  if (fetcher_fatal)
+    {
+      UNLD_FATAL_EXIT ();
+    }
+#endif
 
   if (data_format != OBJECT_FORMAT_TEXT)
     {
@@ -2198,7 +2546,7 @@ exit_on_end:
     }
   if (verbose_flag)
     {
-#if !defined(WINDOWS)
+#if !defined(WINDOWS) && !defined (SERVER_MODE)
       if (enabled_alarm)
 	{
 	  alarm (prev_alarm);
@@ -2529,7 +2877,7 @@ process_value (DB_VALUE * value, TEXT_OUTPUT * obj_out)
 	else
 	  {
 	    cls_no = *cls_no_ptr;
-	    if (!input_filename || include_references || (IS_CLASS_REQUESTED (cls_no)))
+	    if (!UNLD_G (input_filename) || include_references || (IS_CLASS_REQUESTED (cls_no)))
 	      {
 		update_hash (ref_oid, &ref_class_oid, &ref_data);
 
@@ -2703,12 +3051,12 @@ update_hash (OID * object_oid, OID * class_oid, int *data)
       if (fh_put (obj_table, class_oid, data) != NO_ERROR)
 	{
 	  perror ("SYSTEM ERROR related with hash-file\n==>unloaddb is NOT completed");
-	  _exit (1);
+	  UNLD_FATAL_EXIT ();
 	}
       if (fh_put (obj_table, object_oid, data) != NO_ERROR)
 	{
 	  perror ("SYSTEM ERROR related with hash-file\n==>unloaddb is NOT completed");
-	  _exit (1);
+	  UNLD_FATAL_EXIT ();
 	}
     }
   else
@@ -2956,7 +3304,12 @@ open_object_file (extract_context & ctxt, const char *output_dirname, const char
       snprintf (out_fname, PATH_MAX - 1, "%s/%s%s", output_dirname, ctxt.output_prefix, OBJECT_SUFFIX);
     }
 
+#if defined (SERVER_MODE)
+  /* a path of the tool's command line */
+  g_fd_handle = util_server_open (out_fname, O_WRONLY | O_CREAT | O_TRUNC, CREAT_OBJECT_FILE_PERM);
+#else
   g_fd_handle = open (out_fname, O_WRONLY | O_CREAT | O_TRUNC, CREAT_OBJECT_FILE_PERM);
+#endif
   if (g_fd_handle == INVALID_FILE_NO)
     {
       fprintf (stderr, "%s: %s.\n\n", ctxt.exec_name, strerror (errno));
@@ -3045,7 +3398,8 @@ init_thread_param (const char *output_dirname, int nthreads)
   int i;
   int thr_max = (nthreads > 0) ? nthreads : 1;
 
-  g_thr_param = (UNLD_THR_PARAM *) calloc (thr_max, sizeof (UNLD_THR_PARAM));
+  /* one more than the threads: the fetching thread's, for the areas it prints itself */
+  g_thr_param = (UNLD_THR_PARAM *) calloc (thr_max + 1, sizeof (UNLD_THR_PARAM));
   if (g_thr_param == NULL)
     {
       assert (false);
@@ -3053,7 +3407,7 @@ init_thread_param (const char *output_dirname, int nthreads)
       return false;
     }
 
-  for (i = 0; i < thr_max; i++)
+  for (i = 0; i <= thr_max; i++)
     {
       g_thr_param[i].text_output.ref_thread_param_idx = i;
     }
@@ -3067,6 +3421,11 @@ init_thread_param (const char *output_dirname, int nthreads)
   g_io_buffer_size = 1024 * 1024;	/* 1 Mbyte */
 #if !defined (WINDOWS)
   struct stat stbuf;
+#if defined (SERVER_MODE)
+  char dir_path[PATH_MAX];
+
+  output_dirname = util_server_path (output_dirname, dir_path);
+#endif
   if (stat (output_dirname, &stbuf) != -1)
     {
       _blksize = stbuf.st_blksize;

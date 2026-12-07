@@ -127,11 +127,43 @@ extern int64_t binary_max_record_size (void);
 extern int binary_fill_row_size (TEXT_OUTPUT * tout, TEXT_BUFFER_BLK * rec_blk, char *rec_size_ptr, int64_t * row_size);
 extern int text_print_request_flush (TEXT_OUTPUT * tout, bool force);
 
-extern volatile bool error_occurred;
-extern int g_sampling_records;
-extern int g_io_buffer_size;
-extern int g_fd_handle;
-extern bool g_multi_thread_mode;
-extern UNLD_THR_PARAM *g_thr_param;
+/* as unloaddb.h: in the server what an unload keeps of this file is its run's structure */
+#if defined (SERVER_MODE)
+#if !defined (UNLD_VAR)
+#define UNLD_VAR(decl)
+#endif
+#if !defined (UNLD_RUN_TLS)
+#define UNLD_RUN_TLS thread_local __attribute__ ((tls_model ("initial-exec")))
+#endif
+// *INDENT-OFF*
+struct unld_file_vars
+{
+  volatile bool error_occurred = false;
+  int g_io_buffer_size = 4096;
+  int g_fd_handle = -1;
+  bool g_multi_thread_mode = false;
+  UNLD_THR_PARAM *g_thr_param = NULL;
+  int g_sampling_records = -1;
+  S_WAITING_INFO wi_write_file;
+};
+// *INDENT-ON*
+extern UNLD_RUN_TLS unld_file_vars *unld_File;
+#define error_occurred (unld_File->error_occurred)
+#define g_io_buffer_size (unld_File->g_io_buffer_size)
+#define g_fd_handle (unld_File->g_fd_handle)
+#define g_multi_thread_mode (unld_File->g_multi_thread_mode)
+#define g_thr_param (unld_File->g_thr_param)
+#define g_sampling_records (unld_File->g_sampling_records)
+#define wi_write_file (unld_File->wi_write_file)
+#elif !defined (UNLD_VAR)
+#define UNLD_VAR(decl) decl
+#endif
+
+UNLD_VAR (extern volatile bool error_occurred);
+UNLD_VAR (extern int g_sampling_records);
+UNLD_VAR (extern int g_io_buffer_size);
+UNLD_VAR (extern int g_fd_handle);
+UNLD_VAR (extern bool g_multi_thread_mode);
+UNLD_VAR (extern UNLD_THR_PARAM * g_thr_param);
 
 #endif // _LOAD_OBJECT_THREADING_H_

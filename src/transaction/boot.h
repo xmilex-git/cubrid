@@ -97,6 +97,12 @@
          || (client_type) == DB_CLIENT_TYPE_ADMIN_LOADDB_COMPAT_UNDER_11_4 \
          || (client_type) == DB_CLIENT_TYPE_LOADDB_UTILITY)
 
+/* the client types the session of a thin command tool registers as */
+#define BOOT_THIN_UTILITY_CLIENT_TYPE(client_type) \
+        ((client_type) == DB_CLIENT_TYPE_ADMIN_UTILITY \
+         || (client_type) == DB_CLIENT_TYPE_ADMIN_COMPACTDB_WOS \
+         || BOOT_IS_LOADDB_CLIENT_TYPE (client_type))
+
 #define BOOT_CSQL_CLIENT_TYPE(client_type) \
         ((client_type) == DB_CLIENT_TYPE_CSQL \
          || (client_type) == DB_CLIENT_TYPE_READ_ONLY_CSQL \

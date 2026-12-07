@@ -200,9 +200,17 @@ set (BASE_HEADERS
   ${BASE_DIR}/count_registry.hpp
   )
 
-# util_cs.c, checksumdb.c: the utilities a thin command tool asks the server to run
+# the utilities a thin command tool asks the server to run
 set(EXECUTABLE_SOURCES
   ${EXECUTABLES_DIR}/checksumdb.c
+  ${EXECUTABLES_DIR}/compactdb_cl.c
+  ${EXECUTABLES_DIR}/compactdb_common.c
+  ${EXECUTABLES_DIR}/extract_schema.cpp
+  ${EXECUTABLES_DIR}/file_hash.c
+  ${EXECUTABLES_DIR}/unload_object.c
+  ${EXECUTABLES_DIR}/unload_object_file.c
+  ${EXECUTABLES_DIR}/unload_schema.c
+  ${EXECUTABLES_DIR}/unloaddb.c
   ${EXECUTABLES_DIR}/util_common.c
   ${EXECUTABLES_DIR}/util_cs.c
   )
@@ -623,9 +631,11 @@ set(LOADDB_SOURCES
   ${FLEX_loader_lexer_OUTPUTS}
   ${LOADDB_DIR}/load_class_registry.cpp
   ${LOADDB_DIR}/load_common.cpp
+  ${LOADDB_DIR}/load_db.c
   ${LOADDB_DIR}/load_db_value_converter.cpp
   ${LOADDB_DIR}/load_driver.cpp
   ${LOADDB_DIR}/load_error_handler.cpp
+  ${LOADDB_DIR}/load_object.c
   ${LOADDB_DIR}/load_semantic_helper.cpp
   ${LOADDB_DIR}/load_server_loader.cpp
   ${LOADDB_DIR}/load_session.cpp

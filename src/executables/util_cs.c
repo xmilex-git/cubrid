@@ -7026,6 +7026,24 @@ util_sv_checksumdb (const char *name, const int *iv, const char *const *sv)
   return chksum_server_request (iv, sv, util_Sv_out, util_Sv_stdout, util_Sv_err, util_Sv_log);
 }
 
+static int
+util_sv_compactdb (const char *name, const int *iv, const char *const *sv)
+{
+  return compactdb_server_request (iv, sv);
+}
+
+static int
+util_sv_unloaddb (const char *name, const int *iv, const char *const *sv)
+{
+  return unloaddb_server_request (iv, sv);
+}
+
+static int
+util_sv_loaddb (const char *name, const int *iv, const char *const *sv)
+{
+  return loaddb_server_request (iv, sv, util_Sv_out);
+}
+
 /*
  * util_server_stdout () - the stdout of the tool whose utility this thread is running, NULL when it runs none
  */
@@ -7033,6 +7051,178 @@ FILE *
 util_server_stdout (void)
 {
   return util_Sv_stdout;
+}
+
+/*
+ * util_server_stderr () - the stderr of the tool whose utility this thread is running, the server's own when it
+ *                         runs none
+ */
+FILE *
+util_server_stderr (void)
+{
+  return util_Sv_err != NULL ? util_Sv_err : stderr;
+}
+
+/*
+ * util_server_thread_console () - what a thread that a utility started prints goes into a text of its own; the
+ *                                 tool's streams are the session thread's, which shows the text after the join
+ *   return: false when the text cannot be kept
+ *   text(out): the text and its size, set when the thread ends its console (text NULL); the caller frees it
+ */
+bool
+util_server_thread_console (char **text, size_t * size)
+{
+  if (text == NULL)
+    {
+      if (util_Sv_err != NULL)
+	{
+	  fclose (util_Sv_err);
+	}
+      util_Sv_out = util_Sv_stdout = util_Sv_err = util_Sv_log = NULL;
+      return true;
+    }
+  /* shortcut: one text for the four streams, upgrade when a thread's output must keep its stream */
+  util_Sv_out = util_Sv_stdout = util_Sv_err = util_Sv_log = open_memstream (text, size);
+  return util_Sv_err != NULL;
+}
+
+/*
+ * util_server_log () - the utility log of the tool whose utility this thread is running, NULL when it runs none
+ */
+FILE *
+util_server_log (void)
+{
+  return util_Sv_log;
+}
+
+/*
+ * util_server_log_write () - util_log_write_errstr () for the utility this thread is running for a tool
+ *   return: 0
+ */
+int
+util_server_log_write (const char *format, ...)
+{
+  va_list ap;
+
+  if (util_Sv_log != NULL)
+    {
+      va_start (ap, format);
+      vfprintf (util_Sv_log, format, ap);
+      va_end (ap);
+    }
+  return 0;
+}
+
+/* the umask and the directory of the tool whose utility this thread is running: the utility opens the files the
+ * tool's command line names, and the ones it creates get the mode the tool's process would have given them */
+static thread_local int util_Sv_umask = -1;
+static thread_local char util_Sv_cwd[PATH_MAX];
+
+/*
+ * util_server_set_tool () - tell the umask and the directory of the tool this thread's utility runs for
+ *   mask(in): the tool's umask, -1 for the server's own
+ *   cwd(in): the tool's directory, NULL or "" for none
+ */
+void
+util_server_set_tool (int mask, const char *cwd)
+{
+  util_Sv_umask = mask;
+  snprintf (util_Sv_cwd, sizeof (util_Sv_cwd), "%s", cwd != NULL ? cwd : "");
+}
+
+/*
+ * util_server_path () - the file a path of the tool's command line names
+ *   return: path, or buf with the path in the tool's directory when it is relative
+ *   buf(out): PATH_MAX bytes
+ */
+const char *
+util_server_path (const char *path, char *buf)
+{
+  if (path == NULL || path[0] == PATH_SEPARATOR || util_Sv_cwd[0] == '\0'
+      || snprintf (buf, PATH_MAX, "%s%c%s", util_Sv_cwd, PATH_SEPARATOR, path) >= PATH_MAX)
+    {
+      return path;
+    }
+  return buf;
+}
+
+/*
+ * util_server_open () - open () for the utility this thread runs for a tool
+ *   return: the descriptor, or -1 with errno
+ *   path(in): as the tool's command line names it
+ *   flags(in), mode(in): as for open ()
+ *
+ * The server opens the file (ADR 0083 decision 23). A file created here gets the mode the tool's umask allows,
+ * whatever the server's umask is.
+ */
+int
+util_server_open (const char *path, int flags, mode_t mode)
+{
+  char buf[PATH_MAX];
+  int fd;
+
+  path = util_server_path (path, buf);
+  if ((flags & O_CREAT) != 0 && util_Sv_umask >= 0)
+    {
+      /* only a file that did not exist takes a mode */
+      fd = open (path, (flags | O_EXCL) & ~O_TRUNC, mode);
+      if (fd >= 0)
+	{
+	  (void) fchmod (fd, mode & ~(mode_t) util_Sv_umask);
+	  return fd;
+	}
+      if (errno != EEXIST)
+	{
+	  return -1;
+	}
+    }
+  return open (path, flags, mode);
+}
+
+/*
+ * util_server_fopen () - fopen () for the utility this thread runs for a tool, see util_server_open ()
+ *   return: the stream, or NULL with errno
+ */
+FILE *
+util_server_fopen (const char *path, const char *mode)
+{
+  char buf[PATH_MAX];
+  FILE *fp;
+  int fd, flags;
+
+  if (mode[0] == 'r')
+    {
+      return fopen (util_server_path (path, buf), mode);
+    }
+  flags = (strchr (mode, '+') != NULL ? O_RDWR : O_WRONLY) | O_CREAT | (mode[0] == 'a' ? O_APPEND : O_TRUNC);
+  fd = util_server_open (path, flags, 0666);
+  if (fd < 0)
+    {
+      return NULL;
+    }
+  fp = fdopen (fd, mode);
+  if (fp == NULL)
+    {
+      close (fd);
+    }
+  return fp;
+}
+
+/* remove () and access () for a path of the tool's command line */
+int
+util_server_remove (const char *path)
+{
+  char buf[PATH_MAX];
+
+  return remove (util_server_path (path, buf));
+}
+
+int
+util_server_access (const char *path, int mode)
+{
+  char buf[PATH_MAX];
+
+  return access (util_server_path (path, buf), mode);
 }
 
 /*
@@ -7153,7 +7343,13 @@ util_server_request (const char *name, const int *iv, const char *const *sv, FIL
     {
     UTIL_OPTION_FLASHBACK, util_sv_flashback},
     {
-    UTIL_OPTION_CHECKSUMDB, util_sv_checksumdb}
+    UTIL_OPTION_CHECKSUMDB, util_sv_checksumdb},
+    {
+    UTIL_OPTION_COMPACTDB, util_sv_compactdb},
+    {
+    UTIL_OPTION_LOADDB, util_sv_loaddb},
+    {
+    UTIL_OPTION_UNLOADDB, util_sv_unloaddb}
   };
   int status = EXIT_FAILURE;
   size_t i;
@@ -7171,6 +7367,7 @@ util_server_request (const char *name, const int *iv, const char *const *sv, FIL
 	}
     }
   util_Sv_out = util_Sv_stdout = util_Sv_err = util_Sv_log = NULL;
+  util_server_set_tool (-1, NULL);
 
   return status;
 }

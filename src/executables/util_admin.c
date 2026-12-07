@@ -1312,6 +1312,9 @@ util_is_thin (int utility_index)
     case TDE:
     case FLASHBACK:
     case CHECKSUMDB:
+    case COMPACTDB:
+    case LOADDB:
+    case UNLOADDB:
     case SPACEDB:
     case LOCKDB:
     case KILLTRAN:

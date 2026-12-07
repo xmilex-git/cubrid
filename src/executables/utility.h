@@ -1987,6 +1987,7 @@ extern "C"
   typedef int (*UTILITY_FUNCTION) (UTIL_FUNCTION_ARG *);
 
   extern int compactdb (UTIL_FUNCTION_ARG * arg_map);
+  extern int compactdb_thin (UTIL_FUNCTION_ARG * arg_map);
 #if defined (ENABLE_UNUSED_FUNCTION)
   extern int loaddb_dba (UTIL_FUNCTION_ARG * arg_map);
 #endif
@@ -2054,14 +2055,68 @@ extern "C"
 /* for the server's code that talks to the client of a utility: the tool's stdout (NULL on a thread that runs no
  * tool's utility), a question to its operator, the paging of flashback's summary */
   extern FILE *util_server_stdout (void);
+  extern FILE *util_server_stderr (void);
+  extern bool util_server_thread_console (char **text, size_t * size);
+  extern FILE *util_server_log (void);
+  extern int util_server_log_write (const char *format, ...);
+/* The utility opens the files its tool's command line names: a relative path is one of the tool's directory, and a
+ * file created gets the mode the tool's umask allows. */
+  extern void util_server_set_tool (int mask, const char *cwd);
+  extern const char *util_server_path (const char *path, char *buf);
+  extern int util_server_open (const char *path, int flags, mode_t mode);
+  extern FILE *util_server_fopen (const char *path, const char *mode);
+  extern int util_server_remove (const char *path);
+  extern int util_server_access (const char *path, int mode);
   extern int util_server_prompt (int kind, const char *prompt, char *response, const char *failure_prompt,
 				 int range_low, int range_high, const char *secondary_prompt, int reprompt_value);
   extern int util_server_pager_rows (void);
+/* a utility's code compiled into the server reports to its tool, where the tool reported to its own stderr and log */
+#undef PRINT_AND_LOG_ERR_MSG
+#define PRINT_AND_LOG_ERR_MSG(...) \
+  do {\
+    _Pragma("GCC diagnostic push") \
+    _Pragma("GCC diagnostic ignored \"-Wformat-security\"") \
+    fprintf (util_server_stderr (), __VA_ARGS__);\
+    if (util_server_log () != NULL) \
+      { \
+	fprintf (util_server_log (), __VA_ARGS__);\
+      } \
+    _Pragma("GCC diagnostic pop") \
+  } while (0)
 /* checksumdb.c */
   extern int chksum_server_request (const int *iv, const char *const *sv, FILE * out, FILE * std, FILE * err,
 				    FILE * log);
+/* compactdb_cl.c */
+  extern int compactdb_server_request (const int *iv, const char *const *sv);
+/* unloaddb.c */
+  extern int unloaddb_server_request (const int *iv, const char *const *sv);
+/* load_db.c */
+  extern int loaddb_server_request (const int *iv, const char *const *sv, FILE * log);
 #endif
 #ifdef __cplusplus
 }
 #endif
 #endif				/* _UTILITY_H_ */
+
+#if defined (SERVER_MODE) && defined (UTIL_SERVER_TOOL_CONSOLE)
+/*
+ * For a utility's file compiled into the server, included once more after its last header: the utility runs for a
+ * thin command tool on its session's thread, so its console is the tool's. The files of the tool's command line it
+ * opens itself (ADR 0083 decision 23): a relative path in the tool's directory, a new file with the tool's umask.
+ */
+#undef UTIL_SERVER_TOOL_CONSOLE
+#undef stdout
+#define stdout util_server_stdout ()
+#undef stderr
+#define stderr util_server_stderr ()
+#define printf(...) fprintf (stdout, __VA_ARGS__)
+#define vprintf(format, ap) vfprintf (stdout, format, ap)
+#define perror(s) fprintf (stderr, "%s: %s\n", (s), strerror (errno))
+#define fopen(path, mode) util_server_fopen (path, mode)
+#define fopen_ex(path, mode) util_server_fopen (path, mode)
+#define remove(path) util_server_remove (path)
+#define unlink(path) util_server_remove (path)
+#define access(path, mode) util_server_access (path, mode)
+#define util_log_write_errstr util_server_log_write
+#define util_log_write_errid(id) util_server_log_write (utility_get_generic_message (id))
+#endif
