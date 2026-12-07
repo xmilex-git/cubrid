@@ -393,11 +393,24 @@ net_read_int (SOCKET sock_fd, int *value)
 int
 net_decode_str (char *msg, int msg_size, char *func_code, void ***ret_argv)
 {
+  return net_decode_str_into (msg, msg_size, func_code, ret_argv, NULL, 0);
+}
+
+/*
+ * net_decode_str_into () - net_decode_str () that fills the caller's array while the arguments fit
+ *   inline_argv(in): array of inline_cap slots, or NULL
+ *
+ * Note: the caller frees *ret_argv when it is not inline_argv.
+ */
+int
+net_decode_str_into (char *msg, int msg_size, char *func_code, void ***ret_argv, void **inline_argv, int inline_cap)
+{
   int remain_size = msg_size;
   char *cur_p = msg;
   char *argp;
   int i_val;
-  void **argv = NULL;
+  void **argv = inline_argv;
+  int argv_cap = (inline_argv != NULL) ? inline_cap : 0;
   int argc = 0;
 
   *ret_argv = (void **) NULL;
@@ -413,7 +426,10 @@ net_decode_str (char *msg, int msg_size, char *func_code, void ***ret_argv)
     {
       if (remain_size < 4)
 	{
-	  FREE_MEM (argv);
+	  if (argv != inline_argv)
+	    {
+	      FREE_MEM (argv);
+	    }
 	  return CAS_ER_COMMUNICATION;
 	}
       argp = cur_p;
@@ -424,16 +440,43 @@ net_decode_str (char *msg, int msg_size, char *func_code, void ***ret_argv)
 
       if (remain_size < i_val)
 	{
-	  FREE_MEM (argv);
+	  if (argv != inline_argv)
+	    {
+	      FREE_MEM (argv);
+	    }
 	  return CAS_ER_COMMUNICATION;
 	}
 
-      argc++;
-      argv = (void **) REALLOC (argv, sizeof (void *) * argc);
-      if (argv == NULL)
-	return CAS_ER_NO_MORE_MEMORY;
+      if (argc >= argv_cap)
+	{
+	  int new_cap = (argv_cap > 0) ? argv_cap * 2 : 8;
+	  void **new_argv;
 
-      argv[argc - 1] = argp;
+	  if (argv == inline_argv)
+	    {
+	      new_argv = (void **) MALLOC (sizeof (void *) * new_cap);
+	      if (new_argv != NULL && argc > 0)
+		{
+		  memcpy (new_argv, argv, sizeof (void *) * argc);
+		}
+	    }
+	  else
+	    {
+	      new_argv = (void **) realloc (argv, sizeof (void *) * new_cap);
+	    }
+	  if (new_argv == NULL)
+	    {
+	      if (argv != inline_argv)
+		{
+		  FREE_MEM (argv);
+		}
+	      return CAS_ER_NO_MORE_MEMORY;
+	    }
+	  argv = new_argv;
+	  argv_cap = new_cap;
+	}
+
+      argv[argc++] = argp;
 
       cur_p += i_val;
       remain_size -= i_val;

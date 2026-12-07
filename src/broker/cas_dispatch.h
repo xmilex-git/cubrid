@@ -38,6 +38,7 @@ extern "C"
 /* one full request: header read, dispatch through server_fn_table, reply.
  * Serves both the cub_cas process loop and the in-server CAS speaker. */
   extern FN_RETURN cas_process_request (SOCKET sock_fd, T_NET_BUF * net_buf, T_REQ_INFO * req_info, SOCKET srv_sock_fd);
+  extern void cas_request_body_final (void);
 
 /* the shard reconnect cluster (moved from cas.c; cas.c's main loop and
  * process_request share this state) */

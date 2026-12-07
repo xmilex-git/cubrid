@@ -544,6 +544,7 @@ namespace cubconn
 
       cas_log_error_handler_end ();
       net_buf_destroy (&net_buf);
+      cas_request_body_final ();
     }
 
     /* ------------------------------------------------------------------ */

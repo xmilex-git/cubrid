@@ -386,6 +386,71 @@ need_database_reconnect (void)
   return false;
 }
 
+/* The body of a request up to CAS_REQUEST_BODY_KEEP_MAX is read into a buffer the thread keeps between requests.
+ * The arguments and the string bind values of a request point into its body and are used up before
+ * cas_process_request () returns; a larger body, or a request inside a request, is a malloc of its own. */
+#define CAS_REQUEST_BODY_KEEP_MAX (64 * 1024)
+#define CAS_REQUEST_ARGV_INLINE 16
+
+static CAS_TLS char *cas_request_body = NULL;
+static CAS_TLS int cas_request_body_size = 0;
+static CAS_TLS bool cas_request_body_busy = false;
+
+static char *
+cas_request_body_acquire (int size)
+{
+  if (size > CAS_REQUEST_BODY_KEEP_MAX || cas_request_body_busy)
+    {
+      return (char *) MALLOC (size);
+    }
+
+  if (cas_request_body == NULL || size > cas_request_body_size)
+    {
+      int new_size = (cas_request_body_size > 0) ? cas_request_body_size : 1024;
+      char *new_body;
+
+      while (new_size < size)
+	{
+	  new_size *= 2;
+	}
+      /* the old content is not needed: no realloc copy */
+      new_body = (char *) MALLOC (new_size);
+      if (new_body == NULL)
+	{
+	  return NULL;
+	}
+      FREE_MEM (cas_request_body);
+      cas_request_body = new_body;
+      cas_request_body_size = new_size;
+    }
+
+  cas_request_body_busy = true;
+  return cas_request_body;
+}
+
+static void
+cas_request_body_release (char *body)
+{
+  if (body != NULL && body == cas_request_body)
+    {
+      cas_request_body_busy = false;
+      return;
+    }
+  FREE_MEM (body);
+}
+
+/*
+ * cas_request_body_final () - Free the request body buffer of the calling thread, which leaves its request loop
+ */
+void
+cas_request_body_final (void)
+{
+  assert (!cas_request_body_busy);
+  FREE_MEM (cas_request_body);
+  cas_request_body_size = 0;
+  cas_request_body_busy = false;
+}
+
 FN_RETURN
 cas_process_request (SOCKET sock_fd, T_NET_BUF * net_buf, T_REQ_INFO * req_info, SOCKET srv_sock_fd)
 {
@@ -395,6 +460,7 @@ cas_process_request (SOCKET sock_fd, T_NET_BUF * net_buf, T_REQ_INFO * req_info,
   char func_code;
   int argc;
   void **argv = NULL;
+  void *argv_inline[CAS_REQUEST_ARGV_INLINE];
   int err_code;
 
   int con_status_to_restore, old_con_status;
@@ -612,7 +678,7 @@ cas_process_request (SOCKET sock_fd, T_NET_BUF * net_buf, T_REQ_INFO * req_info,
       return FN_CLOSE_CONN;
     }
 
-  read_msg = (char *) MALLOC (*(client_msg_header.msg_body_size_ptr));
+  read_msg = cas_request_body_acquire (*(client_msg_header.msg_body_size_ptr));
   if (read_msg == NULL)
     {
       net_write_error (sock_fd, req_info->client_version, req_info->driver_info, cas_msg_header.info_ptr, cas_info_size,
@@ -621,17 +687,18 @@ cas_process_request (SOCKET sock_fd, T_NET_BUF * net_buf, T_REQ_INFO * req_info,
     }
   if (net_read_stream (sock_fd, read_msg, *(client_msg_header.msg_body_size_ptr)) < 0)
     {
-      FREE_MEM (read_msg);
+      cas_request_body_release (read_msg);
       net_write_error (sock_fd, req_info->client_version, req_info->driver_info, cas_msg_header.info_ptr, cas_info_size,
 		       CAS_ERROR_INDICATOR, CAS_ER_COMMUNICATION, NULL);
       cas_log_write_and_end (0, true, "COMMUNICATION ERROR net_read_stream()");
       return FN_CLOSE_CONN;
     }
 
-  argc = net_decode_str (read_msg, *(client_msg_header.msg_body_size_ptr), &func_code, &argv);
+  argc = net_decode_str_into (read_msg, *(client_msg_header.msg_body_size_ptr), &func_code, &argv, argv_inline,
+			      CAS_REQUEST_ARGV_INLINE);
   if (argc < 0)
     {
-      FREE_MEM (read_msg);
+      cas_request_body_release (read_msg);
       net_write_error (sock_fd, req_info->client_version, req_info->driver_info, cas_msg_header.info_ptr, cas_info_size,
 		       CAS_ERROR_INDICATOR, CAS_ER_COMMUNICATION, NULL);
       return FN_CLOSE_CONN;
@@ -639,8 +706,11 @@ cas_process_request (SOCKET sock_fd, T_NET_BUF * net_buf, T_REQ_INFO * req_info,
 
   if (func_code <= 0 || func_code >= CAS_FC_PROBE_MAX)
     {
-      FREE_MEM (argv);
-      FREE_MEM (read_msg);
+      if (argv != argv_inline)
+	{
+	  FREE_MEM (argv);
+	}
+      cas_request_body_release (read_msg);
       net_write_error (sock_fd, req_info->client_version, req_info->driver_info, cas_msg_header.info_ptr, cas_info_size,
 		       CAS_ERROR_INDICATOR, CAS_ER_COMMUNICATION, NULL);
       return FN_CLOSE_CONN;
@@ -970,8 +1040,11 @@ exit_on_end:
 
   net_buf_clear (net_buf);
 
-  FREE_MEM (read_msg);
-  FREE_MEM (argv);
+  cas_request_body_release (read_msg);
+  if (argv != argv_inline)
+    {
+      FREE_MEM (argv);
+    }
 
   return fn_ret;
 }

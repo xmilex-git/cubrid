@@ -186,6 +186,9 @@ struct t_attr_table
 
 extern void set_query_timeout (T_SRV_HANDLE * srv_handle, int query_timeout);
 
+#define CAS_BIND_INLINE 8	/* bind values of an execute kept on its stack */
+static int make_bind_value_into (int num_bind, int argc, void **argv, DB_VALUE * inline_values, int inline_cap,
+				 DB_VALUE ** ret_val, T_NET_BUF * net_buf, char desired_type, bool typed_null);
 static int netval_to_dbval (void *type, void *value, DB_VALUE * db_val, T_NET_BUF * net_buf, char desired_type,
 			    bool typed_null);
 static DB_TYPE netval_null_type (char u_type);
@@ -2023,6 +2026,7 @@ ux_execute (T_SRV_HANDLE * srv_handle, char flag, int max_col_size, int max_row,
 {
   int err_code;
   DB_VALUE *value_list = NULL;
+  DB_VALUE value_inline[CAS_BIND_INLINE];
   int num_bind = 0;
   int i, n, stmt_id;
   DB_QUERY_RESULT *result = NULL;
@@ -2069,7 +2073,9 @@ ux_execute (T_SRV_HANDLE * srv_handle, char flag, int max_col_size, int max_row,
 
   if (num_bind > 0)
     {
-      err_code = make_bind_value (num_bind, argc, argv, &value_list, net_buf, DB_TYPE_NULL, true);
+      err_code =
+	make_bind_value_into (num_bind, argc, argv, value_inline, CAS_BIND_INLINE, &value_list, net_buf, DB_TYPE_NULL,
+			      true);
       if (err_code < 0)
 	{
 	  goto execute_error;
@@ -2273,7 +2279,10 @@ ux_execute (T_SRV_HANDLE * srv_handle, char flag, int max_col_size, int max_row,
 	{
 	  db_value_clear (&(value_list[i]));
 	}
-      FREE_MEM (value_list);
+      if (value_list != value_inline)
+	{
+	  FREE_MEM (value_list);
+	}
     }
 
   if (*clt_cache_reusable == TRUE)
@@ -2356,7 +2365,10 @@ execute_error:
 	{
 	  db_value_clear (&(value_list[i]));
 	}
-      FREE_MEM (value_list);
+      if (value_list != value_inline)
+	{
+	  FREE_MEM (value_list);
+	}
     }
   return err_code;
 }
@@ -4341,6 +4353,19 @@ int
 make_bind_value (int num_bind, int argc, void **argv, DB_VALUE ** ret_val, T_NET_BUF * net_buf, char desired_type,
 		 bool typed_null)
 {
+  return make_bind_value_into (num_bind, argc, argv, NULL, 0, ret_val, net_buf, desired_type, typed_null);
+}
+
+/*
+ * make_bind_value_into () - make_bind_value () that fills the caller's array while the values fit
+ *   inline_values(in): array of inline_cap values, or NULL
+ *
+ * Note: the caller frees *ret_val when it is not inline_values.
+ */
+static int
+make_bind_value_into (int num_bind, int argc, void **argv, DB_VALUE * inline_values, int inline_cap,
+		      DB_VALUE ** ret_val, T_NET_BUF * net_buf, char desired_type, bool typed_null)
+{
   DB_VALUE *value_list = NULL;
   int i, type_idx, val_idx;
   int err_code;
@@ -4352,10 +4377,17 @@ make_bind_value (int num_bind, int argc, void **argv, DB_VALUE ** ret_val, T_NET
       return ERROR_INFO_SET (CAS_ER_NUM_BIND, CAS_ERROR_INDICATOR);
     }
 
-  value_list = (DB_VALUE *) MALLOC (sizeof (DB_VALUE) * num_bind);
-  if (value_list == NULL)
+  if (inline_values != NULL && num_bind <= inline_cap)
     {
-      return ERROR_INFO_SET (CAS_ER_NO_MORE_MEMORY, CAS_ERROR_INDICATOR);
+      value_list = inline_values;
+    }
+  else
+    {
+      value_list = (DB_VALUE *) MALLOC (sizeof (DB_VALUE) * num_bind);
+      if (value_list == NULL)
+	{
+	  return ERROR_INFO_SET (CAS_ER_NO_MORE_MEMORY, CAS_ERROR_INDICATOR);
+	}
     }
 
   memset (value_list, 0, sizeof (DB_VALUE) * num_bind);
@@ -4371,7 +4403,10 @@ make_bind_value (int num_bind, int argc, void **argv, DB_VALUE ** ret_val, T_NET
 	    {
 	      db_value_clear (&(value_list[i]));
 	    }
-	  FREE_MEM (value_list);
+	  if (value_list != inline_values)
+	    {
+	      FREE_MEM (value_list);
+	    }
 	  return err_code;
 	}
     }
@@ -5519,6 +5554,13 @@ netval_to_dbval (void *net_type, void *net_value, DB_VALUE * out_val, T_NET_BUF 
 
   if (desired_type == DB_TYPE_NULL || coercion_flag == FALSE)
     {
+      if (!db_val.need_clear && TP_IS_CHAR_TYPE (DB_VALUE_DOMAIN_TYPE (&db_val)))
+	{
+	  /* the string stays in the request body, which outlives every use of the bind value (cas_dispatch.c); who
+	   * keeps the value longer copies it (pt_set_host_variables ()) */
+	  *out_val = db_val;
+	  return data_size;
+	}
       db_value_clone (&db_val, out_val);
     }
   else
