@@ -65,6 +65,7 @@
 
 #if defined(SERVER_MODE)
 #include "network_interface_sr.h"
+#include "utility.h"
 #endif /* SERVER_MODE */
 
 #if !defined (CS_MODE)
@@ -5236,6 +5237,13 @@ fileio_request_user_response (THREAD_ENTRY * thread_p, FILEIO_REMOTE_PROMPT_TYPE
   int data_size;
   int remote_status;
   char *ptr;
+
+  if (util_server_stdout () != NULL)
+    {
+      /* a thin command tool's utility: its session asks the tool */
+      return util_server_prompt (prompt_id, prompt_p, response_p, failure_prompt_p, range_low, range_high,
+				 secondary_prompt_p, reprompt_value);
+    }
 
   /* Send the prompt to the client */
   if (xio_send_user_prompt_to_client (thread_p, prompt_id, prompt_p, failure_prompt_p, range_low, range_high,

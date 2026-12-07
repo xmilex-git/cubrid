@@ -324,6 +324,85 @@ csql_capture_send_now (void)
     }
 }
 
+/*
+ * csql_capture_ask () - ask the tool of the request this thread is running
+ *   return: false when no tool can be asked or it gave no answer
+ *   question(in): the body of a CAS_CSQL_CHUNK_PROMPT
+ *   answer(out): the tool's answer, terminated
+ *
+ * What the request printed so far goes out with the question, so the tool shows it first.
+ */
+bool
+csql_capture_ask (const char *question, int question_size, char *answer, int answer_size)
+{
+  csql_capture_cookie *cap = csql_Out_cookie;
+  char head[8];
+  int size, status;
+
+  if (cap == nullptr || *cap->overflow || IS_INVALID_SOCKET (cap->fd))
+    {
+      return false;
+    }
+  cap->chunks->emplace_back (CAS_CSQL_CHUNK_PROMPT, std::string (question, question_size));
+  if (!csql_send_partial (cap->fd, *cap->chunks))
+    {
+      *cap->overflow = true;	/* the client is gone; the final reply fails the same way */
+      return false;
+    }
+  *cap->total = 0;
+
+  /* the session's socket carries nothing else until the tool answers; an interrupt (the tool hung up, a kill,
+   * the server stopping) ends the wait */
+  auto read_exact = [fd = cap->fd] (char *buf, int len)
+  {
+    THREAD_ENTRY *thread_p = thread_get_thread_entry_info ();
+    bool continue_checking = true;
+
+    while (len > 0)
+      {
+	struct pollfd pfd = { fd, POLLIN, 0 };
+	int n = poll (&pfd, 1, 1000);
+
+	if (n == 0 || (n < 0 && errno == EINTR))
+	  {
+	    if (logtb_is_interrupted (thread_p, false, &continue_checking))
+	      {
+		return false;
+	      }
+	    continue;
+	  }
+	ssize_t got = n < 0 ? -1 : recv (fd, buf, len, 0);
+	if (got <= 0)
+	  {
+	    if (got < 0 && errno == EINTR)
+	      {
+		continue;
+	      }
+	    return false;
+	  }
+	buf += got;
+	len -= (int) got;
+      }
+    return true;
+  };
+
+  if (!read_exact (head, sizeof (head)))
+    {
+      *cap->overflow = true;	/* the frames no longer line up: the reply ends the request as failed */
+      return false;
+    }
+  memcpy (&size, head, sizeof (size));
+  size = ntohl (size) - (int) sizeof (status);
+  if (size < 0 || size >= answer_size || size > CAS_CSQL_PROMPT_ANSWER_MAX
+      || !read_exact ((char *) &status, sizeof (status)) || (size > 0 && !read_exact (answer, size)))
+    {
+      *cap->overflow = true;
+      return false;
+    }
+  answer[size] = '\0';
+  return ntohl (status) == NO_ERROR;
+}
+
 void
 csql_capture_mark_flush (void)
 {

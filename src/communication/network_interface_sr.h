@@ -296,6 +296,8 @@ extern void sau_response (THREAD_ENTRY * thread_p, unsigned int rid, char *reque
 /* flashback */
 extern void sflashback_get_summary (THREAD_ENTRY * thread_p, unsigned int rid, char *request, int reqlen);
 extern void sflashback_get_loginfo (THREAD_ENTRY * thread_p, unsigned int rid, char *request, int reqlen);
+extern int xflashback_get_summary (THREAD_ENTRY * thread_p, char *request, int reqlen, char **area_p, int *area_size_p);
+extern int xflashback_get_loginfo (THREAD_ENTRY * thread_p, char *request, int reqlen, char **area_p, int *area_size_p);
 
 /* PL */
 extern void splcsql_transfer_file (THREAD_ENTRY * thread_p, unsigned int rid, char *request, int reqlen);

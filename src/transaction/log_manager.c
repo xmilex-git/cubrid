@@ -15692,9 +15692,15 @@ log_extract_owner_is_alive (const LOG_EXTRACT_OWNER * owner)
   bool alive;
   int r;
 
-  if (owner->fd == INVALID_SOCKET)
+  if (owner->client_id == -1)
     {
       return false;
+    }
+  if (owner->fd == INVALID_SOCKET)
+    {
+      /* the session of a thin command tool: its connection entry has no socket to be found by, and its thread
+       * drops the session itself before the entry goes (util_server_session_end) */
+      return true;
     }
 
   conn = css_find_conn_from_fd (owner->fd);
@@ -15736,6 +15742,8 @@ log_extract_owner_claim (LOG_EXTRACT_OWNER * owner, THREAD_ENTRY * thread_p, boo
 			 int *prev_client_id)
 {
 #if defined (SERVER_MODE)
+  int r;
+
   pthread_mutex_lock (&owner->lock);
 
   if (!takeover && log_extract_owner_is_alive (owner))
@@ -15753,9 +15761,19 @@ log_extract_owner_claim (LOG_EXTRACT_OWNER * owner, THREAD_ENTRY * thread_p, boo
       *prev_client_id = owner->client_id;
     }
 
+  r = rmutex_lock (NULL, &thread_p->conn_entry->rmutex);
+  assert (r == NO_ERROR);
   owner->fd = thread_p->conn_entry->fd;
   owner->client_id = thread_p->conn_entry->client_id;
   owner->busy = true;
+  if (owner->fd == INVALID_SOCKET && thread_p->conn_entry->status != CONN_OPEN)
+    {
+      /* the caller's connection closed under its request: nobody owns the session. An open entry without a
+       * socket is the session of a thin command tool, which owns it by its client id. */
+      log_extract_owner_clear_locked (owner);
+    }
+  r = rmutex_unlock (NULL, &thread_p->conn_entry->rmutex);
+  assert (r == NO_ERROR);
 
   pthread_mutex_unlock (&owner->lock);
   return true;
@@ -15881,7 +15899,7 @@ bool
 log_extract_owner_is_owner_locked (const LOG_EXTRACT_OWNER * owner, THREAD_ENTRY * thread_p)
 {
 #if defined (SERVER_MODE)
-  return (owner->fd != INVALID_SOCKET && thread_p->conn_entry != NULL && thread_p->conn_entry->fd == owner->fd
+  return (owner->client_id != -1 && thread_p->conn_entry != NULL && thread_p->conn_entry->fd == owner->fd
 	  && thread_p->conn_entry->client_id == owner->client_id);
 #else
   return false;

@@ -2051,6 +2051,15 @@ extern "C"
   extern int util_server_request (const char *name, const int *iv, const char *const *sv, FILE * out, FILE * std,
 				  FILE * err, FILE * log);
   extern void util_server_session_end (void);
+/* for the server's code that talks to the client of a utility: the tool's stdout (NULL on a thread that runs no
+ * tool's utility), a question to its operator, the paging of flashback's summary */
+  extern FILE *util_server_stdout (void);
+  extern int util_server_prompt (int kind, const char *prompt, char *response, const char *failure_prompt,
+				 int range_low, int range_high, const char *secondary_prompt, int reprompt_value);
+  extern int util_server_pager_rows (void);
+/* checksumdb.c */
+  extern int chksum_server_request (const int *iv, const char *const *sv, FILE * out, FILE * std, FILE * err,
+				    FILE * log);
 #endif
 #ifdef __cplusplus
 }

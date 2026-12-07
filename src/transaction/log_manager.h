@@ -268,7 +268,8 @@ extern int cdc_find_lsa_in_progress ();
 typedef struct log_extract_owner
 {
   pthread_mutex_t lock;
-  SOCKET fd;			/* the owner's socket, INVALID_SOCKET if there is no session */
+  SOCKET fd;			/* the owner's socket; INVALID_SOCKET if there is no session, or if the owner is the
+				 * session of a thin command tool, whose connection entry has none */
   int client_id;		/* the owner's client id, -1 if there is no session */
   bool busy;			/* one of the owner's requests is being served */
 } LOG_EXTRACT_OWNER;

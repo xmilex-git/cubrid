@@ -66,6 +66,14 @@ extern "C"
   extern void csql_wire_set_utility (const char *name, bool trust_os_user);
   extern int csql_wire_utility (const int *int_args, const char *const *str_args);
 
+/* The server asks the tool in the middle of a request (CAS_CSQL_CHUNK_PROMPT): the handler shows the prompt,
+ * reads the answer (at most CAS_CSQL_PROMPT_ANSWER_MAX bytes, terminated) and returns NO_ERROR, or an error
+ * when there is no answer. Without a handler every question is answered with an error. */
+  typedef int (*CSQL_WIRE_PROMPT_HANDLER) (int kind, int range_low, int range_high, int reprompt_value,
+					   const char *prompt, const char *failure_prompt,
+					   const char *secondary_prompt, char *answer);
+  extern void csql_wire_set_prompt_handler (CSQL_WIRE_PROMPT_HANDLER handler);
+
 /* silent commit ('C') / abort ('A') for the exit paths.  Returns 0 on
  * success, 1 on a transaction error, negative on a wire error. */
   extern int csql_wire_tran (char op);

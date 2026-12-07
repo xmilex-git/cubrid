@@ -35,6 +35,8 @@
 #if !defined(WINDOWS)
 #include <fcntl.h>
 #include <unistd.h>
+#include <termios.h>
+#include <sys/ioctl.h>
 #endif
 
 #include "utility.h"
@@ -71,12 +73,17 @@
 #include "heartbeat.h"
 #endif
 #include "network_histogram.hpp"
+#include "cas_protocol.h"
+#if !defined (CS_MODE)
+#include "file_io_backup.h"
+#endif
 #if defined (SERVER_MODE)
 #include "csql.h"
 #include "log_impl.h"
 #include "thread_manager.hpp"
+#include "flashback.h"
+#include <string>
 #else
-#include "cas_protocol.h"
 #include "csql_wire.h"
 #endif
 // XXX: SHOULD BE THE LAST INCLUDE HEADER
@@ -179,6 +186,30 @@ enum
   RKCHECK_REQ_CHECK
 };
 #define RKCHECK_STATUS_ENABLED    2
+
+/* tde's requests: one for each of its operations */
+enum
+{
+  TDE_REQ_GENERATE,
+  TDE_REQ_SHOW,
+  TDE_REQ_CHANGE,
+  TDE_REQ_DELETE
+};
+
+/* flashback's requests. FLASHBACK_REQ_CHECK answers FLASHBACK_STATUS_BASE + 1 + the index of the first table that
+ * is a system class (FLASHBACK_STATUS_BASE: none); FLASHBACK_REQ_SUMMARY shows the summary, keeps it in the session
+ * and answers FLASHBACK_STATUS_BASE + the seconds the tool's prompt waits; FLASHBACK_REQ_SELECT picks a transaction
+ * of the summary (FLASHBACK_STATUS_NO_TRANSACTION: not there, the tool asks again); FLASHBACK_REQ_LOGINFO prints its
+ * statements. Below FLASHBACK_STATUS_BASE the first two answer the utility's exit status. */
+enum
+{
+  FLASHBACK_REQ_CHECK,
+  FLASHBACK_REQ_SUMMARY,
+  FLASHBACK_REQ_SELECT,
+  FLASHBACK_REQ_LOGINFO
+};
+#define FLASHBACK_STATUS_NO_TRANSACTION 2
+#define FLASHBACK_STATUS_BASE           16
 
 typedef enum
 {
@@ -455,6 +486,8 @@ paramdump_print_server (FILE * outfp, const char *database_name, bool for_cm, un
     }
 }
 
+static OID *util_get_class_oids_and_index_btid (dynamic_array * darray, const char *index_name, BTID * index_btid);
+
 #if !defined (SERVER_MODE)
 static bool is_Sigint_caught = false;
 #if defined(WINDOWS)
@@ -465,11 +498,22 @@ static void intr_handler (int sig_no);
 
 static void crash_handler (int sig_no);
 static void backupdb_sig_interrupt_handler (int sig_no);
-static OID *util_get_class_oids_and_index_btid (dynamic_array * darray, const char *index_name, BTID * index_btid);
 static char *generate_violation_list_file_name (char *out, char *database_name, const char *util_name);
 static FILE *open_violation_list_file (const char *database_name, const char *util_name, char *file_path,
 				       size_t file_path_size);
 static int get_print_flags (UTIL_ARG_MAP * arg_map);
+static int util_thin_connect (const char *command_name, const char *database_name, const char *dba_password,
+			      bool trust_os_user, FILE * outfp);
+static const char *util_thin_error (void);
+static int util_thin_request8 (const int *int_args, const char *s0, const char *s1, const char *s2);
+static int util_thin_request (int i0, int i1, int i2, int i3, const char *s0, const char *s1, const char *s2);
+static char *util_thin_join_names (dynamic_array * darray);
+static int flashback_thin_pager_rows (void);
+#if defined(WINDOWS)
+static BOOL WINAPI util_thin_intr_handler (int sig_no);
+#else
+static void util_thin_intr_handler (int sig_no);
+#endif
 
 /*
  * backupdb() - backupdb main routine
@@ -615,6 +659,42 @@ backupdb (UTIL_FUNCTION_ARG * arg)
   snprintf (er_msg_file, sizeof (er_msg_file) - 1, "%s_%s.err", database_name, arg->command_name);
   er_init (er_msg_file, ER_NEVER_EXIT);
 
+  if (backup_verbose_file && *backup_verbose_file && *backup_verbose_file != '/')
+    {
+      char dirname[PATH_MAX];
+
+      /* resolve relative path */
+      if (getcwd (dirname, PATH_MAX) != NULL)
+	{
+	  if (snprintf (verbose_file_realpath, PATH_MAX - 1, "%s/%s", dirname, backup_verbose_file) < 0)
+	    {
+	      assert (false);
+	      goto error_exit;
+	    }
+	  backup_verbose_file = verbose_file_realpath;
+	}
+    }
+
+  if (arg->thin)
+    {
+      const int int_args[CAS_CSQL_UTILITY_INT_ARGS] = {
+	check, backup_level, remove_log_archives, backup_num_threads, backup_zip_method, backup_zip_level,
+	sleep_msecs, separate_keys
+      };
+      int status;
+
+      if (util_thin_connect (arg->command_name, database_name, dba_password, true, stdout) != NO_ERROR)
+	{
+	  PRINT_AND_LOG_ERR_MSG ("%s\n", util_thin_error ());
+	  goto error_exit;
+	}
+      /* SIGINT stops the server's backup */
+      (void) os_set_signal_handler (SIGINT, util_thin_intr_handler);
+      status = util_thin_request8 (int_args, backup_path, backup_verbose_file, er_get_msglog_filename ());
+      csql_wire_disconnect ();
+      return status;
+    }
+
   if (util_restart_as_dba (arg->command_name, database_name, dba_password, DB_CLIENT_TYPE_ADMIN_UTILITY) != NO_ERROR)
     {
       PRINT_AND_LOG_ERR_MSG ("%s\n", db_error_string (3));
@@ -655,23 +735,6 @@ backupdb (UTIL_FUNCTION_ARG * arg)
       PRINT_AND_LOG_ERR_MSG ("%s\n", db_error_string (3));
       db_shutdown ();
       goto error_exit;
-    }
-
-  if (backup_verbose_file && *backup_verbose_file && *backup_verbose_file != '/')
-    {
-      char dirname[PATH_MAX];
-
-      /* resolve relative path */
-      if (getcwd (dirname, PATH_MAX) != NULL)
-	{
-	  if (snprintf (verbose_file_realpath, PATH_MAX - 1, "%s/%s", dirname, backup_verbose_file) < 0)
-	    {
-	      assert (false);
-	      db_shutdown ();
-	      goto error_exit;
-	    }
-	  backup_verbose_file = verbose_file_realpath;
-	}
     }
 
   if (boot_backup (backup_path, (FILEIO_BACKUP_LEVEL) backup_level, remove_log_archives, backup_verbose_file,
@@ -869,6 +932,26 @@ addvoldb (UTIL_FUNCTION_ARG * arg)
   snprintf (er_msg_file, sizeof (er_msg_file) - 1, "%s_%s.err", database_name, arg->command_name);
   er_init (er_msg_file, ER_NEVER_EXIT);
 
+  if (arg->thin)
+    {
+      /* the size in two integers; which of the three strings were given, as an empty one is not a missing one */
+      const int int_args[CAS_CSQL_UTILITY_INT_ARGS] = {
+	ext_info.max_npages, ext_info.max_writesize_in_sec, ext_info.purpose, ext_info.voltype,
+	(int) (volext_size & 0xffffffff), (int) (volext_size >> 32),
+	(ext_info.name != NULL ? 1 : 0) | (ext_info.path != NULL ? 2 : 0) | (ext_info.comments != NULL ? 4 : 0)
+      };
+      int status;
+
+      if (util_thin_connect (arg->command_name, database_name, dba_password, true, stdout) != NO_ERROR)
+	{
+	  PRINT_AND_LOG_ERR_MSG ("%s\n", util_thin_error ());
+	  goto error_exit;
+	}
+      status = util_thin_request8 (int_args, ext_info.name, ext_info.path, ext_info.comments);
+      csql_wire_disconnect ();
+      return status;
+    }
+
   /* tuning system parameters */
   sysprm_set_force (PRM_ID_PB_NBUFFERS, "1024");
 
@@ -918,107 +1001,6 @@ print_addvol_usage:
   util_log_write_errid (MSGCAT_UTIL_GENERIC_INVALID_ARGUMENT);
 error_exit:
   return EXIT_FAILURE;
-}
-
-/*
- * util_get_class_oids_and_index_btid() -
- *   return: OID array/NULL
- *   index_name(in)
- *   index_btid(out)
- */
-static OID *
-util_get_class_oids_and_index_btid (dynamic_array * darray, const char *index_name, BTID * index_btid)
-{
-  MOP cls_mop;
-  OID *oids;
-  OID *cls_oid;
-  SM_CLASS *cls_sm;
-  SM_CLASS_CONSTRAINT *constraint;
-  char table[SM_MAX_IDENTIFIER_LENGTH];
-  char name[SM_MAX_IDENTIFIER_LENGTH];
-  int i;
-  int num_tables = da_size (darray);
-  MOBJ *obj;
-
-  oids = (OID *) malloc (sizeof (OID) * num_tables);
-  if (oids == NULL)
-    {
-      perror ("malloc");
-      util_log_write_errid (MSGCAT_UTIL_GENERIC_NO_MEM);
-      return NULL;
-    }
-
-  for (i = 0; i < num_tables; i++)
-    {
-      const char *class_name_p = NULL;
-      const char *class_name_only = NULL;
-      char owner_name[DB_MAX_USER_LENGTH] = { '\0' };
-
-      if (da_get (darray, i, table) != NO_ERROR)
-	{
-	  free (oids);
-	  return NULL;
-	}
-
-      OID_SET_NULL (&oids[i]);
-      if (table[0] == '\0')
-	{
-	  continue;
-	}
-
-      sm_qualifier_name (table, owner_name, DB_MAX_USER_LENGTH);
-      class_name_only = sm_remove_qualifier_name (table);
-      if (strcasecmp (owner_name, "dba") == 0 && sm_check_system_class_by_name (class_name_only))
-	{
-	  class_name_p = class_name_only;
-	}
-      else
-	{
-	  class_name_p = table;
-	}
-
-      sm_user_specified_name (class_name_p, name, SM_MAX_IDENTIFIER_LENGTH);
-      cls_mop = locator_find_class (name);
-
-      obj = (MOBJ *) & cls_sm;
-      ws_find (cls_mop, obj);
-      if (cls_sm == NULL || cls_sm->class_type != SM_CLASS_CT)
-	{
-	  PRINT_AND_LOG_ERR_MSG (msgcat_message (MSGCAT_CATALOG_UTILS, MSGCAT_UTIL_SET_CHECKDB,
-						 CHECKDB_MSG_NO_SUCH_CLASS), table);
-	  continue;
-	}
-
-      cls_oid = ws_oid (cls_mop);
-      if (cls_oid)
-	{
-	  oids[i] = *cls_oid;
-	}
-      else
-	{
-	  PRINT_AND_LOG_ERR_MSG (msgcat_message (MSGCAT_CATALOG_UTILS, MSGCAT_UTIL_SET_CHECKDB,
-						 CHECKDB_MSG_NO_SUCH_CLASS), table);
-	  continue;
-	}
-
-      if (index_name != NULL)
-	{
-	  constraint = classobj_find_class_index (cls_sm, index_name);
-	  if (constraint == NULL)
-	    {
-	      PRINT_AND_LOG_ERR_MSG (msgcat_message (MSGCAT_CATALOG_UTILS, MSGCAT_UTIL_SET_CHECKDB,
-						     CHECKDB_MSG_NO_SUCH_INDEX), index_name, name);
-	      free_and_init (oids);
-	      return NULL;
-	    }
-
-	  db_constraint_index (constraint, index_btid);
-
-	  assert (i == 0);
-	}
-    }
-
-  return oids;
 }
 
 /*
@@ -1173,6 +1155,30 @@ checkdb (UTIL_FUNCTION_ARG * arg)
   snprintf (er_msg_file, sizeof (er_msg_file) - 1, "%s_%s.err", database_name, arg->command_name);
   er_init (er_msg_file, ER_NEVER_EXIT);
 
+  if (arg->thin)
+    {
+      char *names = util_thin_join_names (darray);
+      int status = EXIT_FAILURE;
+
+      if (names == NULL)
+	{
+	  util_log_write_errid (MSGCAT_UTIL_GENERIC_NO_MEM);
+	  goto error_exit;
+	}
+      if (util_thin_connect (arg->command_name, database_name, dba_password, true, stdout) != NO_ERROR)
+	{
+	  PRINT_AND_LOG_ERR_MSG ("%s\n", util_thin_error ());
+	}
+      else
+	{
+	  status = util_thin_request (flag, 0, 0, 0, names, index_name, er_get_msglog_filename ());
+	  csql_wire_disconnect ();
+	}
+      free (names);
+      da_destroy (darray);
+      return status;
+    }
+
   if (util_restart_as_dba (arg->command_name, database_name, dba_password, DB_CLIENT_TYPE_ADMIN_UTILITY) == NO_ERROR)
     {
       if (num_tables > 0)
@@ -1254,6 +1260,67 @@ error_exit:
  */
 
 /*
+ * flashback_thin_pager_rows () - how the server pages flashback's summary
+ *   return: -1 when the tool's input is not a terminal (no paging), the terminal's rows, 0 when they are unknown
+ */
+static int
+flashback_thin_pager_rows (void)
+{
+#if !defined(WINDOWS)
+  struct winsize w;
+
+  if (!isatty (STDIN_FILENO))
+    {
+      return -1;
+    }
+  return (ioctl (STDOUT_FILENO, TIOCGWINSZ, &w) != 0) ? 0 : w.ws_row;
+#else
+  return -1;
+#endif
+}
+
+/*
+ * util_thin_prompt () - the server asks the operator in the middle of the utility's work
+ *   return: NO_ERROR, or an error when there is no answer
+ *   answer(out): at most CAS_CSQL_PROMPT_ANSWER_MAX bytes, terminated
+ */
+static int
+util_thin_prompt (int kind, int range_low, int range_high, int reprompt_value, const char *prompt,
+		  const char *failure_prompt, const char *secondary_prompt, char *answer)
+{
+  if (kind == CAS_CSQL_PROMPT_KEY)
+    {
+      int c;
+#if !defined(WINDOWS)
+      struct termios oldt, newt;
+
+      fputs (prompt, stdout);
+      fflush (stdout);
+      tcgetattr (STDIN_FILENO, &oldt);
+      newt = oldt;
+      newt.c_lflag &= ~(ICANON);
+      tcsetattr (STDIN_FILENO, TCSANOW, &newt);
+      c = getchar ();
+      tcsetattr (STDIN_FILENO, TCSANOW, &oldt);
+#else
+      fputs (prompt, stdout);
+      fflush (stdout);
+      c = getchar ();
+#endif
+      answer[0] = (c == EOF) ? '\0' : (char) c;
+      answer[1] = '\0';
+      return (c == EOF) ? ER_FAILED : NO_ERROR;
+    }
+#if defined(SA_MODE)
+  /* the standalone way of asking is the one a tool needs: on its own terminal */
+  return fileio_request_user_response (NULL, (FILEIO_REMOTE_PROMPT_TYPE) kind, prompt, answer, failure_prompt,
+				       range_low, range_high, secondary_prompt, reprompt_value);
+#else
+  return ER_FAILED;
+#endif
+}
+
+/*
  * util_thin_connect () - open the utility's session
  *   return: NO_ERROR, or the error the connection ended with (its message: util_thin_error ())
  *   command_name(in): the utility's name
@@ -1267,6 +1334,7 @@ util_thin_connect (const char *command_name, const char *database_name, const ch
 		   FILE * outfp)
 {
   csql_wire_set_utility (command_name, trust_os_user);
+  csql_wire_set_prompt_handler (util_thin_prompt);
   csql_Output_fp = outfp;
   csql_Error_fp = stderr;
   csql_Pager_cmd[0] = '\0';
@@ -1288,11 +1356,11 @@ util_thin_error (void)
  * util_thin_request () - send one request of the utility and write the text of its reply
  *   return: the status the server ended the request with; EXIT_FAILURE, with the error printed, when the
  *           request did not reach the utility or its reply was lost
+ *   int_args(in): CAS_CSQL_UTILITY_INT_ARGS integers
  */
 static int
-util_thin_request (int i0, int i1, int i2, int i3, const char *s0, const char *s1, const char *s2)
+util_thin_request8 (const int *int_args, const char *s0, const char *s1, const char *s2)
 {
-  const int int_args[CAS_CSQL_UTILITY_INT_ARGS] = { i0, i1, i2, i3 };
   const char *const str_args[CAS_CSQL_UTILITY_STR_ARGS] = { s0, s1, s2 };
   int status;
 
@@ -1303,6 +1371,56 @@ util_thin_request (int i0, int i1, int i2, int i3, const char *s0, const char *s
       return EXIT_FAILURE;
     }
   return status;
+}
+
+/* util_thin_request () - util_thin_request8 () for a utility that needs at most 4 of the request's integers */
+static int
+util_thin_request (int i0, int i1, int i2, int i3, const char *s0, const char *s1, const char *s2)
+{
+  const int int_args[CAS_CSQL_UTILITY_INT_ARGS] = { i0, i1, i2, i3 };
+
+  return util_thin_request8 (int_args, s0, s1, s2);
+}
+
+/*
+ * util_thin_intr_handler() - SIGINT ends what the server is running for the tool
+ */
+#if defined(WINDOWS)
+static BOOL WINAPI
+#else
+static void
+#endif
+util_thin_intr_handler (int sig_no)
+{
+  csql_wire_cancel ();
+#if defined(WINDOWS)
+  return TRUE;
+#endif
+}
+
+/*
+ * util_thin_join_names () - the names of a list in one string, a line each
+ *   return: the string to free, NULL when out of memory
+ */
+static char *
+util_thin_join_names (dynamic_array * darray)
+{
+  char name[SM_MAX_IDENTIFIER_LENGTH];
+  int i, count = da_size (darray);
+  char *names = (char *) malloc ((size_t) count * (SM_MAX_IDENTIFIER_LENGTH + 1) + 1);
+  char *p = names;
+
+  for (i = 0; names != NULL && i < count; i++)
+    {
+      name[0] = '\0';
+      (void) da_get (darray, i, name);
+      p += sprintf (p, "%s\n", name);
+    }
+  if (names != NULL)
+    {
+      *p = '\0';
+    }
+  return names;
 }
 
 /*
@@ -2098,22 +2216,6 @@ error_exit:
 }
 
 /*
- * statdump_intr_handler() - SIGINT ends the statdump the server is running
- */
-#if defined(WINDOWS)
-static BOOL WINAPI
-#else
-static void
-#endif
-statdump_intr_handler (int sig_no)
-{
-  csql_wire_cancel ();
-#if defined(WINDOWS)
-  return TRUE;
-#endif
-}
-
-/*
  * statdump() - statdump main routine
  *   return: EXIT_SUCCESS/EXIT_FAILURE
  */
@@ -2191,9 +2293,9 @@ statdump (UTIL_FUNCTION_ARG * arg)
     {
       /* the server prints at every interval until the request is cancelled */
 #if defined(WINDOWS)
-      SetConsoleCtrlHandler ((PHANDLER_ROUTINE) statdump_intr_handler, TRUE);
+      SetConsoleCtrlHandler ((PHANDLER_ROUTINE) util_thin_intr_handler, TRUE);
 #else
-      os_set_signal_handler (SIGINT, statdump_intr_handler);
+      os_set_signal_handler (SIGINT, util_thin_intr_handler);
 #endif
     }
 
@@ -3726,6 +3828,35 @@ vacuumdb (UTIL_FUNCTION_ARG * arg)
 	}
     }
 
+  if (arg->thin)
+    {
+      if (!dump_flag)
+	{
+	  fprintf (stderr,
+		   msgcat_message (MSGCAT_CATALOG_UTILS, MSGCAT_UTIL_SET_VACUUMDB,
+				   VACUUMDB_MSG_CLIENT_SERVER_NOT_AVAILABLE), basename (arg->argv0));
+	  util_log_write_errid (MSGCAT_UTIL_GENERIC_INVALID_ARGUMENT);
+	  return EXIT_SUCCESS;
+	}
+
+      /* error message log file */
+      snprintf (er_msg_file, sizeof (er_msg_file) - 1, "%s_%s.err", database_name, arg->command_name);
+      er_init (er_msg_file, ER_NEVER_EXIT);
+
+      if (util_thin_connect (arg->command_name, database_name, dba_password, true, outfp) != NO_ERROR)
+	{
+	  PRINT_AND_LOG_ERR_MSG ("%s\n", util_thin_error ());
+	  goto error_exit;
+	}
+      (void) util_thin_request (0, 0, 0, 0, NULL, NULL, NULL);
+      csql_wire_disconnect ();
+      if (outfp != stdout)
+	{
+	  fclose (outfp);
+	}
+      return EXIT_SUCCESS;
+    }
+
 #if defined(SA_MODE)
   /* error message log file */
   snprintf (er_msg_file, sizeof (er_msg_file) - 1, "%s_%s.err", database_name, arg->command_name);
@@ -3909,6 +4040,47 @@ tde (UTIL_FUNCTION_ARG * arg)
   snprintf (er_msg_file, sizeof (er_msg_file) - 1, "%s_%s.err", database_name, arg->command_name);
   er_init (er_msg_file, ER_NEVER_EXIT);
 
+  if (arg->thin)
+    {
+      int op, key_index = 0, status;
+
+      /* first try with the password given (possibly none) */
+      error = util_thin_connect (arg->command_name, database_name, dba_password, false, stdout);
+      if (error != NO_ERROR && csql_wire_prompt_password () && (dba_password == NULL || strlen (dba_password) == 0))
+	{
+	  /* get password interactively and try again */
+	  passbuf = getpass (msgcat_message (MSGCAT_CATALOG_UTILS, MSGCAT_UTIL_SET_TDE, TDE_MSG_DBA_PASSWORD));
+	  error = util_thin_connect (arg->command_name, database_name, passbuf, false, stdout);
+	}
+      if (error != NO_ERROR)
+	{
+	  PRINT_AND_LOG_ERR_MSG ("%s\n", util_thin_error ());
+	  goto error_exit;
+	}
+
+      if (gen_op)
+	{
+	  op = TDE_REQ_GENERATE;
+	}
+      else if (show_op)
+	{
+	  op = TDE_REQ_SHOW;
+	}
+      else if (change_op_idx != -1)
+	{
+	  op = TDE_REQ_CHANGE;
+	  key_index = change_op_idx;
+	}
+      else
+	{
+	  op = TDE_REQ_DELETE;
+	  key_index = delete_op_idx;
+	}
+      status = util_thin_request (op, key_index, print_val, 0, database_name, NULL, NULL);
+      csql_wire_disconnect ();
+      return status;
+    }
+
   db_set_client_type (DB_CLIENT_TYPE_ADMIN_UTILITY);
   if (db_login ("DBA", dba_password) != NO_ERROR)
     {
@@ -4003,7 +4175,7 @@ tde (UTIL_FUNCTION_ARG * arg)
       if (print_val)
 	{
 	  printf ("Key: ");
-	  tde_print_mk (master_key);
+	  tde_print_mk (stdout, master_key);
 	  printf ("\n");
 	}
     }
@@ -4030,7 +4202,7 @@ tde (UTIL_FUNCTION_ARG * arg)
 	  PRINT_AND_LOG_ERR_MSG (msgcat_message (MSGCAT_CATALOG_UTILS, MSGCAT_UTIL_SET_TDE, TDE_MSG_NO_SET_MK_INFO));
 	}
       printf ("\n");
-      if (tde_dump_mks (vdes, print_val) != NO_ERROR)
+      if (tde_dump_mks (stdout, vdes, print_val) != NO_ERROR)
 	{
 	  PRINT_AND_LOG_ERR_MSG ("%s\n", db_error_string (3));
 	  db_shutdown ();
@@ -4159,7 +4331,6 @@ parse_date_string_to_time (char *date_string)
 int
 flashback (UTIL_FUNCTION_ARG * arg)
 {
-#if defined (CS_MODE)
   UTIL_ARG_MAP *arg_map = arg->arg_map;
   char er_msg_file[PATH_MAX];
 
@@ -4338,6 +4509,140 @@ flashback (UTIL_FUNCTION_ARG * arg)
   snprintf (er_msg_file, sizeof (er_msg_file) - 1, "%s_%s.err", database_name, arg->command_name);
   er_init (er_msg_file, ER_NEVER_EXIT);
 
+  if (arg->thin)
+    {
+      const int int_args[CAS_CSQL_UTILITY_INT_ARGS] = {
+	FLASHBACK_REQ_SUMMARY, (int) ((INT64) start_time >> 32), (int) ((INT64) start_time & 0xffffffff),
+	(int) ((INT64) end_time >> 32), (int) ((INT64) end_time & 0xffffffff), is_detail, is_oldest,
+	flashback_thin_pager_rows ()
+      };
+      char *names = NULL;
+      int system_class, status;
+
+      /* first try with the password given (possibly none) */
+      error = util_thin_connect (arg->command_name, database_name, dba_password, false, outfp);
+      if (error != NO_ERROR && csql_wire_prompt_password () && (dba_password == NULL || strlen (dba_password) == 0))
+	{
+	  /* get password interactively and try again */
+	  passbuf =
+	    getpass (msgcat_message (MSGCAT_CATALOG_UTILS, MSGCAT_UTIL_SET_FLASHBACK, FLASHBACK_MSG_DBA_PASSWORD));
+	  error = util_thin_connect (arg->command_name, database_name, passbuf, false, outfp);
+	}
+      if (error != NO_ERROR)
+	{
+	  PRINT_AND_LOG_ERR_MSG ("%s\n", util_thin_error ());
+	  goto error_exit;
+	}
+      need_shutdown = true;
+
+      for (i = 0; i < num_tables; i++)
+	{
+	  table_name = utility_get_option_string_value (arg_map, OPTION_STRING_TABLE, i + 1);
+	  strncpy_bufsize (table_name_buf, table_name);
+	  if (da_add (darray, table_name_buf) != NO_ERROR)
+	    {
+	      util_log_write_errid (MSGCAT_UTIL_GENERIC_NO_MEM);
+	      goto error_exit;
+	    }
+	}
+      names = util_thin_join_names (darray);
+      if (names == NULL)
+	{
+	  util_log_write_errid (MSGCAT_UTIL_GENERIC_NO_MEM);
+	  goto error_exit;
+	}
+
+      /* the server says whether the supplemental log is on, and which of the tables is the first system class */
+      status = util_thin_request (FLASHBACK_REQ_CHECK, 0, 0, 0, names, NULL, NULL);
+      if (status < FLASHBACK_STATUS_BASE)
+	{
+	  free (names);
+	  goto error_exit;
+	}
+      system_class = status - FLASHBACK_STATUS_BASE - 1;
+      for (i = 0; i < num_tables; i++)
+	{
+	  table_name = utility_get_option_string_value (arg_map, OPTION_STRING_TABLE, i + 1);
+	  if (i == system_class)
+	    {
+	      PRINT_AND_LOG_ERR_MSG (msgcat_message
+				     (MSGCAT_CATALOG_UTILS, MSGCAT_UTIL_SET_FLASHBACK,
+				      FLASHBACK_MSG_SYSTEM_CLASS_NOT_SUPPORTED), table_name);
+	      free (names);
+	      goto error_exit;
+	    }
+	  if (utility_check_class_name (table_name) != NO_ERROR)
+	    {
+	      free (names);
+	      goto error_exit;
+	    }
+	}
+
+      /* the summary: the server keeps it for the requests that follow, and says how long the prompt waits */
+      status = util_thin_request8 (int_args, names, user, NULL);
+      free (names);
+      if (status < FLASHBACK_STATUS_BASE)
+	{
+	  goto error_exit;
+	}
+      timeout = status - FLASHBACK_STATUS_BASE;
+
+      for (;;)
+	{
+	  POLL_FD input_fd = { STDIN_FILENO, POLLIN | POLLPRI, 0 };
+
+	  printf ("Enter transaction id (press -1 to quit): ");
+	  fflush (stdout);
+
+	  if (poll (&input_fd, 1, timeout * 1000))
+	    {
+	      int scan_ret = scanf ("%d", &trid);
+	      if (scan_ret == EOF)
+		{
+		  /* nothing to select on a stdin that ended: quit normally */
+		  exit_status = EXIT_SUCCESS;
+		  goto error_exit;
+		}
+	      if (scan_ret != 1)
+		{
+		  /* When non integer value is input, the input buffer must be flushed. */
+		  clean_stdin ();
+
+		  continue;
+		}
+	    }
+	  else
+	    {
+	      PRINT_AND_LOG_ERR_MSG (msgcat_message
+				     (MSGCAT_CATALOG_UTILS, MSGCAT_UTIL_SET_FLASHBACK, FLASHBACK_MSG_TIMEOUT), timeout);
+
+	      goto error_exit;
+	    }
+
+	  if (trid == -1)
+	    {
+	      goto error_exit;
+	    }
+
+	  /* an id that is not in the summary gets the server's message, and the prompt again */
+	  status = util_thin_request (FLASHBACK_REQ_SELECT, trid, 0, 0, NULL, NULL, NULL);
+	  if (status != EXIT_SUCCESS && status != FLASHBACK_STATUS_NO_TRANSACTION)
+	    {
+	      goto error_exit;
+	    }
+
+	  printf ("\n");
+	  if (status == EXIT_SUCCESS)
+	    {
+	      break;
+	    }
+	}
+
+      exit_status = util_thin_request (FLASHBACK_REQ_LOGINFO, 0, 0, 0, NULL, NULL, NULL);
+      goto error_exit;
+    }
+
+#if defined (CS_MODE)
   db_set_client_type (DB_CLIENT_TYPE_ADMIN_UTILITY);
   if (db_login ("DBA", dba_password) != NO_ERROR)
     {
@@ -4582,6 +4887,12 @@ flashback (UTIL_FUNCTION_ARG * arg)
 
   return EXIT_SUCCESS;
 
+#else /* CS_MODE */
+  fprintf (stderr, msgcat_message (MSGCAT_CATALOG_UTILS, MSGCAT_UTIL_SET_FLASHBACK, FLASHBACK_MSG_NOT_IN_STANDALONE),
+	   basename (arg->argv0));
+  goto error_exit;
+#endif /* !CS_MODE */
+
 print_flashback_usage:
   fprintf (stderr, msgcat_message (MSGCAT_CATALOG_UTILS, MSGCAT_UTIL_SET_FLASHBACK, FLASHBACK_MSG_USAGE),
 	   basename (arg->argv0));
@@ -4590,7 +4901,14 @@ error_exit:
 
   if (need_shutdown)
     {
-      db_shutdown ();
+      if (arg->thin)
+	{
+	  csql_wire_disconnect ();
+	}
+      else
+	{
+	  db_shutdown ();
+	}
     }
 
   if (darray != NULL)
@@ -4610,13 +4928,6 @@ error_exit:
 
   /* EXIT_FAILURE for every error path; EXIT_SUCCESS only when set for a clean non-interactive quit */
   return exit_status;
-
-#else /* CS_MODE */
-  fprintf (stderr, msgcat_message (MSGCAT_CATALOG_UTILS, MSGCAT_UTIL_SET_FLASHBACK, FLASHBACK_MSG_NOT_IN_STANDALONE),
-	   basename (arg->argv0));
-  return EXIT_FAILURE;
-#endif /* !CS_MODE */
-
 }
 
 int
@@ -4768,6 +5079,32 @@ cleanfiledb (UTIL_FUNCTION_ARG * arg)
   snprintf (er_msg_file, sizeof (er_msg_file) - 1, "%s_%s.err", db_name, arg->command_name);
   er_init (er_msg_file, ER_NEVER_EXIT);
 
+  if (arg->thin)
+    {
+      const char *target = NULL;
+      int status;
+
+#if !defined(NDEBUG)
+      target = target_vfid_str;
+#endif
+      if (util_thin_connect (arg->command_name, db_name, dba_password, true, outfp) != NO_ERROR)
+	{
+	  PRINT_AND_LOG_ERR_MSG ("%s\n", util_thin_error ());
+	  goto error_exit;
+	}
+      status = util_thin_request (is_dump_file_list, is_clean_invalid_file, target != NULL, 0, db_name, target, NULL);
+      csql_wire_disconnect ();
+      if (status != EXIT_SUCCESS)
+	{
+	  goto error_exit;
+	}
+      if (output_file != NULL && outfp != NULL && outfp != stdout)
+	{
+	  fclose (outfp);
+	}
+      return EXIT_SUCCESS;
+    }
+
   if (util_restart_as_dba (arg->command_name, db_name, dba_password, DB_CLIENT_TYPE_ADMIN_UTILITY) != NO_ERROR)
     {
       PRINT_AND_LOG_ERR_MSG ("%s\n", db_error_string (3));
@@ -4867,6 +5204,112 @@ static thread_local FILE *util_Sv_log = NULL;
     _Pragma("GCC diagnostic pop") \
   } while (0)
 
+#endif /* SERVER_MODE */
+
+/* what the standalone utilities and the server's utilities share comes after the server's PRINT_AND_LOG_ERR_MSG */
+
+/*
+ * util_get_class_oids_and_index_btid() -
+ *   return: OID array/NULL
+ *   index_name(in)
+ *   index_btid(out)
+ */
+static OID *
+util_get_class_oids_and_index_btid (dynamic_array * darray, const char *index_name, BTID * index_btid)
+{
+  MOP cls_mop;
+  OID *oids;
+  OID *cls_oid;
+  SM_CLASS *cls_sm;
+  SM_CLASS_CONSTRAINT *constraint;
+  char table[SM_MAX_IDENTIFIER_LENGTH];
+  char name[SM_MAX_IDENTIFIER_LENGTH];
+  int i;
+  int num_tables = da_size (darray);
+  MOBJ *obj;
+
+  oids = (OID *) malloc (sizeof (OID) * num_tables);
+  if (oids == NULL)
+    {
+      perror ("malloc");
+      util_log_write_errid (MSGCAT_UTIL_GENERIC_NO_MEM);
+      return NULL;
+    }
+
+  for (i = 0; i < num_tables; i++)
+    {
+      const char *class_name_p = NULL;
+      const char *class_name_only = NULL;
+      char owner_name[DB_MAX_USER_LENGTH] = { '\0' };
+
+      if (da_get (darray, i, table) != NO_ERROR)
+	{
+	  free (oids);
+	  return NULL;
+	}
+
+      OID_SET_NULL (&oids[i]);
+      if (table[0] == '\0')
+	{
+	  continue;
+	}
+
+      sm_qualifier_name (table, owner_name, DB_MAX_USER_LENGTH);
+      class_name_only = sm_remove_qualifier_name (table);
+      if (strcasecmp (owner_name, "dba") == 0 && sm_check_system_class_by_name (class_name_only))
+	{
+	  class_name_p = class_name_only;
+	}
+      else
+	{
+	  class_name_p = table;
+	}
+
+      sm_user_specified_name (class_name_p, name, SM_MAX_IDENTIFIER_LENGTH);
+      cls_mop = locator_find_class (name);
+
+      obj = (MOBJ *) & cls_sm;
+      ws_find (cls_mop, obj);
+      if (cls_sm == NULL || cls_sm->class_type != SM_CLASS_CT)
+	{
+	  PRINT_AND_LOG_ERR_MSG (msgcat_message (MSGCAT_CATALOG_UTILS, MSGCAT_UTIL_SET_CHECKDB,
+						 CHECKDB_MSG_NO_SUCH_CLASS), table);
+	  continue;
+	}
+
+      cls_oid = ws_oid (cls_mop);
+      if (cls_oid)
+	{
+	  oids[i] = *cls_oid;
+	}
+      else
+	{
+	  PRINT_AND_LOG_ERR_MSG (msgcat_message (MSGCAT_CATALOG_UTILS, MSGCAT_UTIL_SET_CHECKDB,
+						 CHECKDB_MSG_NO_SUCH_CLASS), table);
+	  continue;
+	}
+
+      if (index_name != NULL)
+	{
+	  constraint = classobj_find_class_index (cls_sm, index_name);
+	  if (constraint == NULL)
+	    {
+	      PRINT_AND_LOG_ERR_MSG (msgcat_message (MSGCAT_CATALOG_UTILS, MSGCAT_UTIL_SET_CHECKDB,
+						     CHECKDB_MSG_NO_SUCH_INDEX), index_name, name);
+	      free_and_init (oids);
+	      return NULL;
+	    }
+
+	  db_constraint_index (constraint, index_btid);
+
+	  assert (i == 0);
+	}
+    }
+
+  return oids;
+}
+
+#if defined (SERVER_MODE)
 /* the steps of kill_transactions () */
 typedef enum
 {
@@ -5985,6 +6428,673 @@ util_sv_memmon (const char *name, const int *iv, const char *const *sv)
 }
 
 /*
+ * util_sv_split_names () - the list of names a tool sent in one string, a line each
+ *   return: the list to destroy, NULL when out of memory
+ */
+static dynamic_array *
+util_sv_split_names (const char *names)
+{
+  char name[SM_MAX_IDENTIFIER_LENGTH];
+  dynamic_array *darray = da_create (1, SM_MAX_IDENTIFIER_LENGTH);
+  const char *end;
+
+  for (; darray != NULL && (end = strchr (names, '\n')) != NULL; names = end + 1)
+    {
+      size_t len = MIN ((size_t) (end - names), sizeof (name) - 1);
+
+      memset (name, 0, sizeof (name));
+      memcpy (name, names, len);
+      if (da_add (darray, name) != NO_ERROR)
+	{
+	  da_destroy (darray);
+	  darray = NULL;
+	}
+    }
+  return darray;
+}
+
+/* the consistency check of checkdb and backupdb: the message names the tool's error log, as the tool's did */
+static int
+util_sv_check_consistency (int flag, OID * oids, int num_oids, BTID * index_btid, const char *tool_msglog)
+{
+  if (db_set_isolation (TRAN_READ_COMMITTED) != NO_ERROR
+      || boot_check_db_consistency (flag, oids, num_oids, index_btid) != NO_ERROR)
+    {
+      PRINT_AND_LOG_ERR_MSG (msgcat_message (MSGCAT_CATALOG_UTILS, MSGCAT_UTIL_SET_CHECKDB, CHECKDB_MSG_INCONSISTENT),
+			     tool_msglog[0] != '\0' ? tool_msglog : "/dev/null");
+      return ER_FAILED;
+    }
+  return NO_ERROR;
+}
+
+static int
+util_sv_backupdb (const char *name, const int *iv, const char *const *sv)
+{
+  if (iv[1] < 0 || iv[1] >= FILEIO_BACKUP_UNDEFINED_LEVEL || iv[3] < FILEIO_BACKUP_NUM_THREADS_AUTO
+      || iv[6] < FILEIO_BACKUP_SLEEP_MSECS_AUTO)
+    {
+      return EXIT_FAILURE;
+    }
+
+  if (iv[0] != 0
+      && util_sv_check_consistency (CHECKDB_FILE_TRACKER_CHECK | CHECKDB_HEAP_CHECK_ALLHEAPS
+				    | CHECKDB_CT_CHECK_CAT_CONSISTENCY | CHECKDB_BTREE_CHECK_ALL_BTREES
+				    | CHECKDB_LC_CHECK_CLASSNAMES, 0, 0, NULL, sv[2]) != NO_ERROR)
+    {
+      return EXIT_FAILURE;
+    }
+
+  /* the tool's SIGINT interrupts the backup, as does a tool that died */
+  if (boot_backup (sv[0][0] != '\0' ? sv[0] : NULL, (FILEIO_BACKUP_LEVEL) iv[1], iv[2] != 0,
+		   sv[1][0] != '\0' ? sv[1] : NULL, iv[3], (FILEIO_ZIP_METHOD) iv[4], (FILEIO_ZIP_LEVEL) iv[5], false,
+		   iv[6], iv[7] != 0) != NO_ERROR)
+    {
+      PRINT_AND_LOG_ERR_MSG ("%s\n", db_error_string (3));
+      return EXIT_FAILURE;
+    }
+
+  if (db_commit_transaction () != NO_ERROR)
+    {
+      PRINT_AND_LOG_ERR_MSG ("%s\n", db_error_string (3));
+    }
+  return EXIT_SUCCESS;
+}
+
+static int
+util_sv_addvoldb (const char *name, const int *iv, const char *const *sv)
+{
+  DBDEF_VOL_EXT_INFO ext_info;
+  UINT64 volext_size = ((UINT64) (unsigned int) iv[5] << 32) | (unsigned int) iv[4];
+
+  ext_info.name = (iv[6] & 1) != 0 ? sv[0] : NULL;
+  ext_info.path = (iv[6] & 2) != 0 ? sv[1] : NULL;
+  ext_info.comments = (iv[6] & 4) != 0 ? sv[2] : NULL;
+  ext_info.max_npages = iv[0];
+  ext_info.max_writesize_in_sec = iv[1];
+  ext_info.purpose = (DB_VOLPURPOSE) iv[2];
+  ext_info.voltype = (DB_VOLTYPE) iv[3];
+  ext_info.overwrite = false;
+
+  if (volext_size == 0)
+    {
+      volext_size = prm_get_bigint_value (PRM_ID_DB_VOLUME_SIZE);
+    }
+  if (ext_info.max_npages == 0)
+    {
+      ext_info.max_npages = (int) (volext_size / IO_PAGESIZE);
+    }
+  if (ext_info.max_npages <= 0)
+    {
+      PRINT_AND_LOG_ERR_MSG (msgcat_message (MSGCAT_CATALOG_UTILS, MSGCAT_UTIL_SET_ADDVOLDB, ADDVOLDB_MSG_BAD_NPAGES),
+			     ext_info.max_npages);
+      return EXIT_FAILURE;
+    }
+
+  if (db_add_volume_ex (&ext_info) != NO_ERROR)
+    {
+      PRINT_AND_LOG_ERR_MSG ("%s\n", db_error_string (3));
+      return EXIT_FAILURE;
+    }
+  db_commit_transaction ();
+  return EXIT_SUCCESS;
+}
+
+static int
+util_sv_checkdb (const char *name, const int *iv, const char *const *sv)
+{
+  const char *index_name = sv[1][0] != '\0' ? sv[1] : NULL;
+  bool repair = (iv[0] & (CHECKDB_REPAIR | CHECKDB_REPAIR_PREV_LINK)) != 0;
+  dynamic_array *darray = util_sv_split_names (sv[0]);
+  OID *oids = NULL;
+  BTID index_btid;
+  int num_tables;
+  int status = EXIT_FAILURE;
+
+  if (darray == NULL)
+    {
+      return EXIT_FAILURE;
+    }
+  num_tables = da_size (darray);
+  if (num_tables > 0)
+    {
+      BTID_SET_NULL (&index_btid);
+      oids = util_get_class_oids_and_index_btid (darray, index_name, &index_btid);
+    }
+  if (num_tables == 0 || oids != NULL)
+    {
+      if (util_sv_check_consistency (iv[0], oids, num_tables, &index_btid, sv[2]) == NO_ERROR)
+	{
+	  status = EXIT_SUCCESS;
+	}
+      else
+	{
+	  fprintf (util_Sv_log, "%s\n", db_error_string (3));
+	}
+      if (repair)
+	{
+	  db_commit_transaction ();
+	}
+    }
+
+  da_destroy (darray);
+  if (oids != NULL)
+    {
+      free (oids);
+    }
+  return status;
+}
+
+static int
+util_sv_vacuumdb (const char *name, const int *iv, const char *const *sv)
+{
+  (void) db_set_isolation (TRAN_READ_COMMITTED);
+
+  vacuum_dump (util_Sv_out);
+  return EXIT_SUCCESS;
+}
+
+static int
+util_sv_cleanfiledb (const char *name, const int *iv, const char *const *sv)
+{
+  bool is_dump_file_list = iv[0] != 0;
+  bool is_clean_invalid_file = iv[1] != 0;
+
+  // Execute with default settings (no command-line options provided)
+  if (!is_dump_file_list && !is_clean_invalid_file && iv[2] == 0)
+    {
+      (void) file_dump_file_list (util_Sv_out, true);
+      return EXIT_SUCCESS;
+    }
+
+  if (is_dump_file_list)
+    {
+      (void) file_dump_file_list (util_Sv_out, false);
+    }
+
+  if (is_clean_invalid_file)
+    {
+      int heap = 0, heap_ovf = 0, btree = 0, btree_ovf = 0;
+
+      if (file_clean_invalid_file (&heap, &heap_ovf, &btree, &btree_ovf) != NO_ERROR)
+	{
+	  PRINT_AND_LOG_ERR_MSG ("%s\n", db_error_string (3));
+	  return EXIT_FAILURE;
+	}
+
+      fprintf (util_Sv_out,
+	       msgcat_message (MSGCAT_CATALOG_UTILS, MSGCAT_UTIL_SET_CLEANFILEDB, CLEANFILEDB_MSG_CLEAN_SUMMARY),
+	       sv[0], heap, heap_ovf, btree, btree_ovf, heap + heap_ovf + btree + btree_ovf);
+    }
+#if !defined(NDEBUG)
+  else if (iv[2] != 0)
+    {
+      (void) file_delete_target_file (sv[1]);
+    }
+#endif
+  return EXIT_SUCCESS;
+}
+
+/* one tde utility at a time reads or changes the key file: the tool's process held a file lock on it, which
+ * does not keep two threads of the server apart. A second one does not wait, as it did not for the file lock. */
+static pthread_mutex_t util_Sv_tde_mutex = PTHREAD_MUTEX_INITIALIZER;
+static INT64 util_Sv_tde_since = 0;	/* when the utility that holds the key file took it */
+
+static int
+util_sv_tde (const char *name, const int *iv, const char *const *sv)
+{
+  FILE *out = util_Sv_stdout;
+  char mk_path[PATH_MAX] = { 0, };
+  int key_index = iv[1];
+  bool print_val = iv[2] != 0;
+  int vdes = NULL_VOLDES;
+  int status = EXIT_FAILURE;
+
+  if (iv[0] < TDE_REQ_GENERATE || iv[0] > TDE_REQ_DELETE)
+    {
+      return EXIT_FAILURE;
+    }
+  if (tde_get_mk_file_path (mk_path) != NO_ERROR)
+    {
+      PRINT_AND_LOG_ERR_MSG ("%s\n", db_error_string (3));
+      return EXIT_FAILURE;
+    }
+
+  fprintf (out, "Key File: %s\n", mk_path);
+
+  if (pthread_mutex_trylock (&util_Sv_tde_mutex) != 0)
+    {
+      char host[CUB_MAXHOSTNAMELEN] = "???";
+      char user[L_cuserid + 1] = "???";
+      char since[CTIME_MAX];
+      time_t since_time = (time_t) ATOMIC_LOAD_64 (&util_Sv_tde_since);
+
+      (void) gethostname (host, sizeof (host) - 1);
+      (void) getuserid (user, sizeof (user));
+      (void) ctime_r (&since_time, since);
+      since[strcspn (since, "\n")] = '\0';
+      er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, ER_IO_MOUNT_LOCKED, 6, mk_path, boot_db_name (), user, (int) getpid (),
+	      host, since);
+      PRINT_AND_LOG_ERR_MSG ("%s\n", db_error_string (3));
+      return EXIT_FAILURE;
+    }
+  ATOMIC_STORE_64 (&util_Sv_tde_since, (INT64) time (NULL));
+
+  /* a descriptor of its own: the volume cache would hand out the one a running backup holds */
+  vdes = fileio_open (mk_path, O_RDWR, 0);
+  if (vdes == NULL_VOLDES)
+    {
+      er_set_with_oserror (ER_ERROR_SEVERITY, ARG_FILE_LINE, ER_IO_MOUNT_FAIL, 1, mk_path);
+      PRINT_AND_LOG_ERR_MSG ("%s\n", db_error_string (3));
+      goto end;
+    }
+
+  fprintf (out, "\n");
+  if (iv[0] == TDE_REQ_GENERATE)
+    {
+      unsigned char master_key[TDE_MASTER_KEY_LENGTH];
+      int mk_index = -1;
+      time_t created_time;
+      char ctime_buf[CTIME_MAX];
+
+      if (tde_create_mk (master_key, &created_time) != NO_ERROR
+	  || tde_add_mk (vdes, master_key, created_time, &mk_index) != NO_ERROR)
+	{
+	  PRINT_AND_LOG_ERR_MSG ("FAILURE: %s\n", db_error_string (3));
+	  goto end;
+	}
+      ctime_r (&created_time, ctime_buf);
+      fprintf (out, "SUCCESS: ");
+      fprintf (out, msgcat_message (MSGCAT_CATALOG_UTILS, MSGCAT_UTIL_SET_TDE, TDE_MSG_MK_GENERATED), mk_index,
+	       ctime_buf);
+      if (print_val)
+	{
+	  fprintf (out, "Key: ");
+	  tde_print_mk (out, master_key);
+	  fprintf (out, "\n");
+	}
+    }
+  else if (iv[0] == TDE_REQ_SHOW)
+    {
+      int mk_index;
+      time_t created_time, set_time;
+      char ctime_buf1[CTIME_MAX];
+      char ctime_buf2[CTIME_MAX];
+
+      fprintf (out, "The current key set on %s:\n", sv[0]);
+      if (tde_get_mk_info (&mk_index, &created_time, &set_time) == NO_ERROR)
+	{
+	  ctime_r (&created_time, ctime_buf1);
+	  ctime_r (&set_time, ctime_buf2);
+
+	  fprintf (out, "Key Index: %d\n", mk_index);
+	  fprintf (out, "Created on %s", ctime_buf1);
+	  fprintf (out, "Set     on %s", ctime_buf2);
+	}
+      else
+	{
+	  PRINT_AND_LOG_ERR_MSG ("%s\n", db_error_string (3));
+	  PRINT_AND_LOG_ERR_MSG (msgcat_message (MSGCAT_CATALOG_UTILS, MSGCAT_UTIL_SET_TDE, TDE_MSG_NO_SET_MK_INFO));
+	}
+      fprintf (out, "\n");
+      if (tde_dump_mks (out, vdes, print_val) != NO_ERROR)
+	{
+	  PRINT_AND_LOG_ERR_MSG ("%s\n", db_error_string (3));
+	  goto end;
+	}
+    }
+  else if (iv[0] == TDE_REQ_CHANGE)
+    {
+      int prev_mk_idx;
+      time_t created_time, set_time;
+
+      if (tde_get_mk_info (&prev_mk_idx, &created_time, &set_time) != NO_ERROR)
+	{
+	  PRINT_AND_LOG_ERR_MSG ("FAILURE: %s\n", db_error_string (3));
+	  goto end;
+	}
+
+      fprintf (out, msgcat_message (MSGCAT_CATALOG_UTILS, MSGCAT_UTIL_SET_TDE, TDE_MSG_MK_CHANGING), prev_mk_idx,
+	       key_index);
+      /* no need to check if the previous key exists or not. It is going to be checked on changing */
+      if (tde_change_mk_on_server (key_index) != NO_ERROR || db_commit_transaction () != NO_ERROR)
+	{
+	  PRINT_AND_LOG_ERR_MSG ("FAILURE: %s\n", db_error_string (3));
+	  goto end;
+	}
+
+      fprintf (out, "SUCCESS: ");
+      fprintf (out, msgcat_message (MSGCAT_CATALOG_UTILS, MSGCAT_UTIL_SET_TDE, TDE_MSG_MK_CHANGED), prev_mk_idx,
+	       key_index);
+    }
+  else
+    {
+      int mk_index;
+      time_t created_time, set_time;
+
+      if (tde_get_mk_info (&mk_index, &created_time, &set_time) != NO_ERROR)
+	{
+	  PRINT_AND_LOG_ERR_MSG ("FAILURE: %s\n", db_error_string (3));
+	  goto end;
+	}
+      if (mk_index == key_index)
+	{
+	  PRINT_AND_LOG_ERR_MSG ("FAILURE: %s",
+				 msgcat_message (MSGCAT_CATALOG_UTILS, MSGCAT_UTIL_SET_TDE,
+						 TDE_MSG_MK_SET_ON_DATABASE_DELETE));
+	  goto end;
+	}
+      if (tde_delete_mk (vdes, key_index) != NO_ERROR)
+	{
+	  PRINT_AND_LOG_ERR_MSG ("FAILURE: %s\n", db_error_string (3));
+	  goto end;
+	}
+      fprintf (out, "SUCCESS: ");
+      fprintf (out, msgcat_message (MSGCAT_CATALOG_UTILS, MSGCAT_UTIL_SET_TDE, TDE_MSG_MK_DELETED), key_index);
+    }
+  status = EXIT_SUCCESS;
+
+end:
+  if (vdes != NULL_VOLDES)
+    {
+      fileio_close (vdes);
+    }
+  pthread_mutex_unlock (&util_Sv_tde_mutex);
+  return status;
+}
+
+/* what flashback keeps in the tool's session between its requests */
+static thread_local struct
+{
+  dynamic_array *tables;
+  OID *oids;
+  FLASHBACK_SUMMARY_INFO *selected;	/* in util_Sv_flashback_summary */
+  bool is_detail;
+  bool is_oldest;
+  int pager_rows;		/* -1: the summary is not paged */
+} util_Sv_flashback =
+{
+NULL, NULL, NULL, false, false, -1};
+
+static thread_local FLASHBACK_SUMMARY_INFO_MAP util_Sv_flashback_summary;
+
+/*
+ * util_sv_flashback_forget () - free what flashback kept, and give up the server's flashback session
+ */
+static void
+util_sv_flashback_forget (void)
+{
+  if (util_Sv_flashback.tables == NULL)
+    {
+      return;
+    }
+  da_destroy (util_Sv_flashback.tables);
+  util_Sv_flashback.tables = NULL;
+  free_and_init (util_Sv_flashback.oids);
+  util_Sv_flashback_summary.clear ();
+  util_Sv_flashback.selected = NULL;
+  util_Sv_flashback.pager_rows = -1;
+
+  /* the session's thread stands for the tool's connection: what a closed connection did for a flashback client */
+  flashback_reset_if_owner (thread_get_thread_entry_info ());
+}
+
+static int
+util_sv_flashback (const char *name, const int *iv, const char *const *sv)
+{
+  int error = NO_ERROR;
+  int i;
+
+  if (iv[0] == FLASHBACK_REQ_CHECK)
+    {
+      dynamic_array *tables;
+      char table[SM_MAX_IDENTIFIER_LENGTH];
+      int status = FLASHBACK_STATUS_BASE;
+
+      if (!prm_get_integer_value (PRM_ID_SUPPLEMENTAL_LOG))
+	{
+	  PRINT_AND_LOG_ERR_MSG (msgcat_message
+				 (MSGCAT_CATALOG_UTILS, MSGCAT_UTIL_SET_FLASHBACK, FLASHBACK_MSG_NO_SUPPLEMENTAL_LOG));
+	  return EXIT_FAILURE;
+	}
+      tables = util_sv_split_names (sv[0]);
+      if (tables == NULL)
+	{
+	  return EXIT_FAILURE;
+	}
+      for (i = 0; i < da_size (tables) && status == FLASHBACK_STATUS_BASE; i++)
+	{
+	  if (da_get (tables, i, table) == NO_ERROR && sm_check_system_class_by_name (table))
+	    {
+	      status = FLASHBACK_STATUS_BASE + 1 + i;
+	    }
+	}
+      da_destroy (tables);
+      return status;
+    }
+
+  if (iv[0] == FLASHBACK_REQ_SUMMARY)
+    {
+      time_t start_time = (time_t) (((INT64) iv[1] << 32) | (unsigned int) iv[2]);
+      time_t end_time = (time_t) (((INT64) iv[3] << 32) | (unsigned int) iv[4]);
+      char *invalid_class = NULL;
+      time_t invalid_time = 0;
+      time_t current_time = time (NULL);
+
+      util_sv_flashback_forget ();
+      util_Sv_flashback.tables = util_sv_split_names (sv[0]);
+      if (util_Sv_flashback.tables == NULL)
+	{
+	  return EXIT_FAILURE;
+	}
+      util_Sv_flashback.oids = (OID *) malloc (sizeof (OID) * MAX (da_size (util_Sv_flashback.tables), 1));
+      if (util_Sv_flashback.oids == NULL)
+	{
+	  fprintf (util_Sv_log, "%s\n", msgcat_message (MSGCAT_CATALOG_UTILS, MSGCAT_UTIL_SET_GENERIC,
+							MSGCAT_UTIL_GENERIC_NO_MEM));
+	  return EXIT_FAILURE;
+	}
+      util_Sv_flashback.is_detail = iv[5] != 0;
+      util_Sv_flashback.is_oldest = iv[6] != 0;
+      util_Sv_flashback.pager_rows = iv[7];
+
+      error = flashback_get_and_show_summary (util_Sv_flashback.tables, sv[1], start_time, end_time,
+					      &util_Sv_flashback_summary, &util_Sv_flashback.oids, &invalid_class,
+					      &invalid_time);
+      util_Sv_flashback.pager_rows = -1;
+      if (error != NO_ERROR)
+	{
+	  /* print error message */
+	  switch (error)
+	    {
+	    case ER_FLASHBACK_INVALID_TIME:
+	      {
+		char db_creation_time[20];
+		char current_time_buf[20];
+		struct tm tm_buf;
+
+		strftime (db_creation_time, 20, "%d-%m-%Y:%H:%M:%S", localtime_r (&invalid_time, &tm_buf));
+		strftime (current_time_buf, 20, "%d-%m-%Y:%H:%M:%S", localtime_r (&current_time, &tm_buf));
+
+		PRINT_AND_LOG_ERR_MSG (msgcat_message
+				       (MSGCAT_CATALOG_UTILS, MSGCAT_UTIL_SET_FLASHBACK, FLASHBACK_MSG_INVALID_TIME),
+				       current_time_buf, db_creation_time);
+		break;
+	      }
+	    case ER_FLASHBACK_INVALID_CLASS:
+	      PRINT_AND_LOG_ERR_MSG (msgcat_message
+				     (MSGCAT_CATALOG_UTILS, MSGCAT_UTIL_SET_FLASHBACK, FLASHBACK_MSG_TABLE_NOT_EXIST),
+				     invalid_class);
+	      free_and_init (invalid_class);
+	      break;
+	    case ER_FLASHBACK_EXCEED_MAX_NUM_TRAN_TO_SUMMARY:
+	      PRINT_AND_LOG_ERR_MSG (msgcat_message
+				     (MSGCAT_CATALOG_UTILS, MSGCAT_UTIL_SET_FLASHBACK,
+				      FLASHBACK_MSG_TOO_MANY_TRANSACTION));
+	      break;
+	    case ER_FLASHBACK_DUPLICATED_REQUEST:
+	      PRINT_AND_LOG_ERR_MSG (msgcat_message
+				     (MSGCAT_CATALOG_UTILS, MSGCAT_UTIL_SET_FLASHBACK,
+				      FLASHBACK_MSG_DUPLICATED_REQUEST));
+	    default:
+	      break;
+	    }
+	  return EXIT_FAILURE;
+	}
+      if (util_Sv_flashback_summary.empty ())
+	{
+	  return EXIT_FAILURE;
+	}
+      return FLASHBACK_STATUS_BASE + MAX (prm_get_integer_value (PRM_ID_FLASHBACK_TIMEOUT), 0);
+    }
+
+  if (util_Sv_flashback.tables == NULL)
+    {
+      return EXIT_FAILURE;	/* no summary in this session */
+    }
+
+  if (iv[0] == FLASHBACK_REQ_SELECT)
+    {
+      FLASHBACK_FIND_SUMMARY_ENTRY (iv[1], util_Sv_flashback_summary, util_Sv_flashback.selected);
+      if (util_Sv_flashback.selected == NULL)
+	{
+	  PRINT_AND_LOG_ERR_MSG (msgcat_message
+				 (MSGCAT_CATALOG_UTILS, MSGCAT_UTIL_SET_FLASHBACK, FLASHBACK_MSG_INVALID_TRANSACTION),
+				 iv[1]);
+	  return FLASHBACK_STATUS_NO_TRANSACTION;
+	}
+      return EXIT_SUCCESS;
+    }
+
+  if (iv[0] == FLASHBACK_REQ_LOGINFO && util_Sv_flashback.selected != NULL)
+    {
+      LOG_LSA start_lsa = util_Sv_flashback.selected->start_lsa;
+      LOG_LSA end_lsa = util_Sv_flashback.selected->end_lsa;
+      int num_tables = da_size (util_Sv_flashback.tables);
+      int invalid_class_idx = 0;
+      int num_item = 5;
+      char *loginfo_list = NULL;
+
+      do
+	{
+	  error = flashback_get_loginfo (util_Sv_flashback.selected->trid, util_Sv_flashback.selected->user,
+					 util_Sv_flashback.oids, num_tables, &start_lsa, &end_lsa, &num_item,
+					 util_Sv_flashback.is_oldest, &loginfo_list, &invalid_class_idx);
+	  if (error != NO_ERROR)
+	    {
+	      switch (error)
+		{
+		case ER_FLASHBACK_SCHEMA_CHANGED:
+		  {
+		    char classname[SM_MAX_IDENTIFIER_LENGTH];
+
+		    da_get (util_Sv_flashback.tables, invalid_class_idx, classname);
+		    PRINT_AND_LOG_ERR_MSG (msgcat_message
+					   (MSGCAT_CATALOG_UTILS, MSGCAT_UTIL_SET_FLASHBACK,
+					    FLASHBACK_MSG_TABLE_SCHEMA_CHANGED), classname);
+		    break;
+		  }
+		case ER_FLASHBACK_LOG_NOT_EXIST:
+		  PRINT_AND_LOG_ERR_MSG (msgcat_message
+					 (MSGCAT_CATALOG_UTILS, MSGCAT_UTIL_SET_FLASHBACK,
+					  FLASHBACK_MSG_LOG_VOLUME_NOT_EXIST));
+		  break;
+		default:
+		  break;
+		}
+	      return EXIT_FAILURE;
+	    }
+
+	  error = flashback_print_loginfo (loginfo_list, num_item, util_Sv_flashback.tables, util_Sv_flashback.oids,
+					   util_Sv_flashback.is_detail, util_Sv_out);
+	  free_and_init (loginfo_list);
+	  if (error != NO_ERROR)
+	    {
+	      return EXIT_FAILURE;
+	    }
+	}
+      while (!LSA_ISNULL (&start_lsa) && !LSA_ISNULL (&end_lsa) && LSA_LT (&start_lsa, &end_lsa));
+
+      return EXIT_SUCCESS;
+    }
+
+  return EXIT_FAILURE;
+}
+
+static int
+util_sv_checksumdb (const char *name, const int *iv, const char *const *sv)
+{
+  return chksum_server_request (iv, sv, util_Sv_out, util_Sv_stdout, util_Sv_err, util_Sv_log);
+}
+
+/*
+ * util_server_stdout () - the stdout of the tool whose utility this thread is running, NULL when it runs none
+ */
+FILE *
+util_server_stdout (void)
+{
+  return util_Sv_stdout;
+}
+
+/*
+ * util_server_pager_rows () - the rows after which flashback's summary waits for a key, -1 for no paging
+ */
+int
+util_server_pager_rows (void)
+{
+  int test_rows = prm_get_integer_value (PRM_ID_FLASHBACK_WIN_SIZE);
+
+  if (util_Sv_flashback.pager_rows < 0)
+    {
+      return -1;
+    }
+  /* if window size is set for test purpose, then use it */
+  return test_rows > 0 ? test_rows : util_Sv_flashback.pager_rows > 0 ? util_Sv_flashback.pager_rows : INT_MAX;
+}
+
+/*
+ * util_server_prompt () - ask the operator of the tool whose utility this thread is running
+ *   return: NO_ERROR, ER_FAILED when there is no answer
+ *   kind(in): a FILEIO_REMOTE_PROMPT_TYPE, or CAS_CSQL_PROMPT_KEY for one key
+ *   response(out): NULL, or a buffer of FILEIO_MAX_USER_RESPONSE_SIZE bytes
+ *
+ * The arguments are fileio_request_user_response ()'s, which asks this way for a thin command tool.
+ */
+int
+util_server_prompt (int kind, const char *prompt, char *response, const char *failure_prompt, int range_low,
+		    int range_high, const char *secondary_prompt, int reprompt_value)
+{
+  const int ints[4] = { htonl (kind), htonl (range_low), htonl (range_high), htonl (reprompt_value) };
+  const char *const strings[3] = { prompt, failure_prompt, secondary_prompt };
+  char answer[CAS_CSQL_PROMPT_ANSWER_MAX + 1];
+  std::string question ((const char *) ints, sizeof (ints));
+  int i;
+
+  if (kind == FILEIO_PROMPT_DISPLAY_ONLY)
+    {
+      fprintf (util_Sv_stdout, "%s", prompt);
+      return NO_ERROR;
+    }
+
+  for (i = 0; i < 3; i++)
+    {
+      question.append (strings[i] != NULL ? strings[i] : "");
+      question.push_back ('\0');
+    }
+  if (!csql_capture_ask (question.data (), (int) question.size (), answer, sizeof (answer)))
+    {
+      return ER_FAILED;
+    }
+  if (response != NULL)
+    {
+      size_t size = MIN (strlen (answer), (size_t) FILEIO_MAX_USER_RESPONSE_SIZE - 1);
+
+      memcpy (response, answer, size);
+      response[size] = '\0';
+    }
+  return NO_ERROR;
+}
+
+/*
  * util_server_request () - run one request of a thin command tool's utility
  *   return: the status the tool gets (the utility's exit status, unless the utility has its own vocabulary);
  *           EXIT_FAILURE for a utility the server does not run
@@ -6027,7 +7137,23 @@ util_server_request (const char *name, const int *iv, const char *const *sv, FIL
     {
     UTIL_OPTION_RKCHECK, util_sv_rkcheck},
     {
-    UTIL_OPTION_MEMMON, util_sv_memmon}
+    UTIL_OPTION_MEMMON, util_sv_memmon},
+    {
+    UTIL_OPTION_BACKUPDB, util_sv_backupdb},
+    {
+    UTIL_OPTION_ADDVOLDB, util_sv_addvoldb},
+    {
+    UTIL_OPTION_CHECKDB, util_sv_checkdb},
+    {
+    UTIL_OPTION_VACUUMDB, util_sv_vacuumdb},
+    {
+    UTIL_OPTION_CLEANFILEDB, util_sv_cleanfiledb},
+    {
+    UTIL_OPTION_TDE, util_sv_tde},
+    {
+    UTIL_OPTION_FLASHBACK, util_sv_flashback},
+    {
+    UTIL_OPTION_CHECKSUMDB, util_sv_checksumdb}
   };
   int status = EXIT_FAILURE;
   size_t i;
@@ -6056,5 +7182,6 @@ void
 util_server_session_end (void)
 {
   util_sv_killtran_forget ();
+  util_sv_flashback_forget ();
 }
 #endif /* SERVER_MODE */

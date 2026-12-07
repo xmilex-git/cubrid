@@ -220,7 +220,7 @@ extern int tde_add_mk (int vdes, const unsigned char *master_key, time_t created
 extern int tde_find_mk (int vdes, int mk_index, unsigned char *master_key, time_t * created_time);
 extern int tde_find_first_mk (int vdes, int *mk_index, unsigned char *master_key, time_t * created_time);
 extern int tde_delete_mk (int vdes, const int mk_index);
-extern void tde_print_mk (const unsigned char *master_key);
-extern int tde_dump_mks (int vdes, bool print_value);
+extern void tde_print_mk (FILE * fp, const unsigned char *master_key);
+extern int tde_dump_mks (FILE * fp, int vdes, bool print_value);
 extern const char *tde_get_algorithm_name (TDE_ALGORITHM tde_algo);
 #endif /* _TDE_HPP_ */

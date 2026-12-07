@@ -97,6 +97,7 @@
 #include "log_manager.h"
 #include "crypt_opfunc.h"
 #include "flashback.h"
+#include "utility.h"
 #include "pl_struct_compile.hpp"
 #include "pl_compile_handler.hpp"
 #include "pl_session.hpp"
@@ -9212,6 +9213,13 @@ xcallback_console_print (THREAD_ENTRY *thread_p, char *print_str)
   char *ptr;
   char *databuf;
 
+  if (util_server_stdout () != NULL)
+    {
+      /* a thin command tool's utility: its session prints for the tool */
+      fputs (print_str, util_server_stdout ());
+      return NO_ERROR;
+    }
+
   rid = css_get_comm_request_id (thread_p);
   data_len = or_packed_string_length (print_str, &print_len);
 
@@ -13947,12 +13955,19 @@ flashback_check_requester (THREAD_ENTRY *thread_p, unsigned int rid)
   return false;
 }
 
-void
-sflashback_get_summary (THREAD_ENTRY *thread_p, unsigned int rid, char *request, int reqlen)
+/*
+ * xflashback_get_summary () - open a flashback session for the calling connection and make its summary
+ *   return: the error code the requester gets
+ *   request(in): num class | class name list | user | start_time | end_time
+ *   area_p(out): the data of the answer, to free: the summary, or what the error code comes with; NULL for none
+ *   area_size_p(out):
+ *
+ * The connection is a client's (sflashback_get_summary) or the session of a thin command tool, which calls this
+ * as the in-process client (flashback_get_and_show_summary).
+ */
+int
+xflashback_get_summary (THREAD_ENTRY *thread_p, char *request, int reqlen, char **area_p, int *area_size_p)
 {
-  std::function<void ()> deleter;
-  OR_ALIGNED_BUF (OR_INT_SIZE + OR_INT_SIZE) a_reply;
-  char *reply = OR_ALIGNED_BUF_START (a_reply);
   char *area = NULL;
   int area_size = 0;
   UINT64 area_size64 = 0;
@@ -13974,10 +13989,8 @@ sflashback_get_summary (THREAD_ENTRY *thread_p, unsigned int rid, char *request,
 
   char *classname = NULL;
 
-  if (!flashback_check_requester (thread_p, rid))
-    {
-      return;
-    }
+  *area_p = NULL;
+  *area_size_p = 0;
 
   error_code = flashback_initialize (thread_p);
   if (error_code != NO_ERROR)
@@ -14089,10 +14102,6 @@ sflashback_get_summary (THREAD_ENTRY *thread_p, unsigned int rid, char *request,
       goto error;
     }
 
-  /* reply packing : error_code | area size */
-  ptr = or_pack_int (reply, area_size);
-  ptr = or_pack_int (ptr, error_code);
-
   /* area packing : OID list | num summary | summary info list */
   ptr = area;
 
@@ -14114,72 +14123,35 @@ sflashback_get_summary (THREAD_ENTRY *thread_p, unsigned int rid, char *request,
       or_pack_int (num_ptr, tmp_num);
     }
 
-  deleter = [buffer = area]() noexcept
-  {
-    if (buffer != NULL)
-      {
-	free (buffer);
-      }
-  };
   /* Release the request before the reply goes out: the client may send its
    * GET_LOGINFO as soon as it has the summary, and that request must not find
    * this one still being served. The session itself stays open for it. */
   flashback_end_request (thread_p);
 
-  error_code =
-	  css_send_reply_and_data_to_client (thread_p->conn_entry, rid, reply, OR_ALIGNED_BUF_SIZE (a_reply), area,
-	      area_size, std::move (deleter));
+  *area_p = area;
+  *area_size_p = area_size;
+  return NO_ERROR;
 
-  if (error_code != NO_ERROR)
-    {
-      goto css_send_error;
-    }
-
-  return;
 error:
 
   if (error_code == ER_FLASHBACK_INVALID_CLASS)
     {
-      ptr = or_pack_int (reply, strlen (classname));
-      or_pack_int (ptr, error_code);
-
-      char *mem_classname = (char *) malloc (strlen (classname) + 1);
-      std::memcpy (mem_classname, classname, strlen (classname) + 1);
-      deleter = [buffer = mem_classname]() noexcept
-      {
-	if (buffer != NULL)
-	  {
-	    free (buffer);
-	  }
-      };
-      css_send_reply_and_data_to_client (thread_p->conn_entry, rid, reply, OR_ALIGNED_BUF_SIZE (a_reply), mem_classname,
-					 strlen (classname), std::move (deleter));
+      /* the class name, not terminated */
+      *area_p = (char *) malloc (strlen (classname) + 1);
+      if (*area_p != NULL)
+	{
+	  std::memcpy (*area_p, classname, strlen (classname) + 1);
+	  *area_size_p = (int) strlen (classname);
+	}
     }
   else if (error_code == ER_FLASHBACK_INVALID_TIME)
     {
-      area = (char *) malloc (OR_INT64_SIZE);
-
-      ptr = or_pack_int (reply, OR_INT64_SIZE);
-      or_pack_int (ptr, error_code);
-
-      or_pack_int64 (area, log_Gl.hdr.db_creation);
-
-      deleter = [buffer = area]() noexcept
-      {
-	if (buffer != NULL)
-	  {
-	    free (buffer);
-	  }
-      };
-      css_send_reply_and_data_to_client (thread_p->conn_entry, rid, reply, OR_ALIGNED_BUF_SIZE (a_reply), area,
-					 OR_INT64_SIZE, std::move (deleter));
-    }
-  else
-    {
-      ptr = or_pack_int (reply, 0);
-      or_pack_int (ptr, error_code);
-
-      (void) css_send_data_to_client (thread_p->conn_entry, rid, reply, OR_ALIGNED_BUF_SIZE (a_reply));
+      *area_p = (char *) malloc (OR_INT64_SIZE);
+      if (*area_p != NULL)
+	{
+	  or_pack_int64 (*area_p, log_Gl.hdr.db_creation);
+	  *area_size_p = OR_INT64_SIZE;
+	}
     }
 
   if (error_code != ER_FLASHBACK_DUPLICATED_REQUEST)
@@ -14189,20 +14161,63 @@ error:
       flashback_reset_if_owner (thread_p);
     }
 
-  return;
+  return error_code;
+}
 
-css_send_error:
-  flashback_reset_if_owner (thread_p);
+/* flashback_send_reply () - the reply of a flashback request: area size | error code, then the area if there is one */
+static int
+flashback_send_reply (THREAD_ENTRY *thread_p, unsigned int rid, int error_code, char *area, int area_size)
+{
+  OR_ALIGNED_BUF (OR_INT_SIZE + OR_INT_SIZE) a_reply;
+  char *reply = OR_ALIGNED_BUF_START (a_reply);
+  char *ptr;
 
-  return;
+  ptr = or_pack_int (reply, area_size);
+  or_pack_int (ptr, error_code);
+
+  if (area == NULL)
+    {
+      return css_send_data_to_client (thread_p->conn_entry, rid, reply, OR_ALIGNED_BUF_SIZE (a_reply));
+    }
+
+  auto deleter = [buffer = area]() noexcept
+  {
+    free (buffer);
+  };
+  return css_send_reply_and_data_to_client (thread_p->conn_entry, rid, reply, OR_ALIGNED_BUF_SIZE (a_reply), area,
+	 area_size, std::move (deleter));
 }
 
 void
-sflashback_get_loginfo (THREAD_ENTRY *thread_p, unsigned int rid, char *request, int reqlen)
+sflashback_get_summary (THREAD_ENTRY *thread_p, unsigned int rid, char *request, int reqlen)
 {
-  std::function<void ()> deleter;
-  OR_ALIGNED_BUF (OR_INT_SIZE + OR_INT_SIZE) a_reply;
-  char *reply = OR_ALIGNED_BUF_START (a_reply);
+  char *area = NULL;
+  int area_size = 0;
+  int error_code;
+
+  if (!flashback_check_requester (thread_p, rid))
+    {
+      return;
+    }
+
+  error_code = xflashback_get_summary (thread_p, request, reqlen, &area, &area_size);
+  if (flashback_send_reply (thread_p, rid, error_code, area, area_size) != NO_ERROR && error_code == NO_ERROR)
+    {
+      /* the summary did not reach the client: no session is left behind */
+      flashback_reset_if_owner (thread_p);
+    }
+}
+
+/*
+ * xflashback_get_loginfo () - the next log infos of the calling connection's flashback session
+ *   return: the error code the requester gets
+ *   request(in): trid | user | num_class | table oid list | start_lsa | end_lsa | num_item | forward/backward
+ *   area_p(out): the data of the answer, to free: the log infos, or what the error code comes with; NULL for none
+ *   area_size_p(out):
+ */
+int
+xflashback_get_loginfo (THREAD_ENTRY *thread_p, char *request, int reqlen, char **area_p, int *area_size_p)
+{
   char *area = NULL;
   int area_size = 0;
   UINT64 area_size64 = 0;
@@ -14218,12 +14233,8 @@ sflashback_get_loginfo (THREAD_ENTRY *thread_p, unsigned int rid, char *request,
 					{}, {},
 				      };
 
-  /* request : trid | user | num_class | table oid list | start_lsa | end_lsa | num_item | forward/backward */
-
-  if (!flashback_check_requester (thread_p, rid))
-    {
-      return;
-    }
+  *area_p = NULL;
+  *area_size_p = 0;
 
   /* Only the connection that opened the session with GET_SUMMARY may read log
    * info under it, one request at a time. Without this, a GET_LOGINFO from
@@ -14338,10 +14349,6 @@ sflashback_get_loginfo (THREAD_ENTRY *thread_p, unsigned int rid, char *request,
       goto error;
     }
 
-  /* reply packing :  area size | error_code */
-  ptr = or_pack_int (reply, area_size);
-  or_pack_int (ptr, error_code);
-
   /* area packing : start lsa | end lsa | num item | item list */
   ptr = or_pack_log_lsa (area, &context.start_lsa);
   ptr = or_pack_log_lsa (ptr, &context.end_lsa);
@@ -14349,13 +14356,6 @@ sflashback_get_loginfo (THREAD_ENTRY *thread_p, unsigned int rid, char *request,
 
   ptr = flashback_pack_loginfo (thread_p, ptr, context);
 
-  deleter = [buffer = area]() noexcept
-  {
-    if (buffer != NULL)
-      {
-	free (buffer);
-      }
-  };
   /* Settle the session before the reply goes out, as GET_SUMMARY does: the
    * client may send its next GET_LOGINFO as soon as it has this reply, and
    * that request must not find this one still being served. */
@@ -14377,40 +14377,20 @@ sflashback_get_loginfo (THREAD_ENTRY *thread_p, unsigned int rid, char *request,
       flashback_end_request (thread_p);
     }
 
-  error_code =
-	  css_send_reply_and_data_to_client (thread_p->conn_entry, rid, reply, OR_ALIGNED_BUF_SIZE (a_reply), area,
-	      area_size, std::move (deleter));
-  if (error_code != NO_ERROR)
-    {
-      goto css_send_error;
-    }
+  *area_p = area;
+  *area_size_p = area_size;
+  return NO_ERROR;
 
-  return;
 error:
 
   if (error_code == ER_FLASHBACK_SCHEMA_CHANGED)
     {
-      area = (char *) malloc (OR_OID_SIZE);
-
-      ptr = or_pack_int (reply, OR_OID_SIZE);
-      or_pack_int (ptr, error_code);
-      or_pack_oid (area, &context.invalid_class);
-
-      deleter = [buffer = area]() noexcept
-      {
-	if (buffer != NULL)
-	  {
-	    free (buffer);
-	  }
-      };
-      css_send_reply_and_data_to_client (thread_p->conn_entry, rid, reply, OR_ALIGNED_BUF_SIZE (a_reply), area,
-					 OR_OID_SIZE, std::move (deleter));
-    }
-  else
-    {
-      ptr = or_pack_int (reply, 0);
-      or_pack_int (ptr, error_code);
-      (void) css_send_data_to_client (thread_p->conn_entry, rid, reply, OR_ALIGNED_BUF_SIZE (a_reply));
+      *area_p = (char *) malloc (OR_OID_SIZE);
+      if (*area_p != NULL)
+	{
+	  or_pack_oid (*area_p, &context.invalid_class);
+	  *area_size_p = OR_OID_SIZE;
+	}
     }
 
   if (request_begun)
@@ -14418,11 +14398,27 @@ error:
       flashback_reset_if_owner (thread_p);
     }
 
-  return;
-css_send_error:
+  return error_code;
+}
 
-  flashback_reset_if_owner (thread_p);
-  return;
+void
+sflashback_get_loginfo (THREAD_ENTRY *thread_p, unsigned int rid, char *request, int reqlen)
+{
+  char *area = NULL;
+  int area_size = 0;
+  int error_code;
+
+  if (!flashback_check_requester (thread_p, rid))
+    {
+      return;
+    }
+
+  error_code = xflashback_get_loginfo (thread_p, request, reqlen, &area, &area_size);
+  if (flashback_send_reply (thread_p, rid, error_code, area, area_size) != NO_ERROR && error_code == NO_ERROR)
+    {
+      /* the log infos did not reach the client: its session ends */
+      flashback_reset_if_owner (thread_p);
+    }
 }
 
 

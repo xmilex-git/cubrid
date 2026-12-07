@@ -345,6 +345,7 @@ extern "C"
 #if defined(SERVER_MODE)
 /* send what the running CAS_FC_CSQL_REQUEST has printed so far to its client (cas_csql.cpp) */
   extern void csql_capture_send_now (void);
+  extern bool csql_capture_ask (const char *question, int question_size, char *answer, int answer_size);
 
 /* Entry points for CAS_FC_CSQL_REQUEST (cas_csql.cpp).  They run the csql
  * pipeline inside the active session bracket with output captured into the

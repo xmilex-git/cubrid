@@ -90,6 +90,7 @@ static bool wire_Interactive = false;
 /* the utility a thin command tool runs; empty for csql */
 static char wire_Utility[64];
 static bool wire_Utility_trust_os_user = false;
+static CSQL_WIRE_PROMPT_HANDLER wire_Prompt_handler = NULL;
 
 /* SIGINT cancel plumbing (PR 7837): the signal handler may only call
  * async-signal-safe functions, so it records the active request generation
@@ -851,6 +852,12 @@ csql_wire_set_utility (const char *name, bool trust_os_user)
   wire_Utility_trust_os_user = trust_os_user;
 }
 
+void
+csql_wire_set_prompt_handler (CSQL_WIRE_PROMPT_HANDLER handler)
+{
+  wire_Prompt_handler = handler;
+}
+
 /* ------------------------------------------------------------------ */
 /* CAS_FC_CSQL_REQUEST                                                */
 /* ------------------------------------------------------------------ */
@@ -1163,7 +1170,7 @@ next_frame:
 	}
       if (tag != CAS_CSQL_CHUNK_OUT && tag != CAS_CSQL_CHUNK_ERR && tag != CAS_CSQL_CHUNK_LOG
 	  && tag != CAS_CSQL_CHUNK_STDOUT && tag != CAS_CSQL_CHUNK_USER && tag != CAS_CSQL_CHUNK_CODESET
-	  && tag != CAS_CSQL_CHUNK_FLUSH && tag != CAS_CSQL_CHUNK_UTIL_LOG)
+	  && tag != CAS_CSQL_CHUNK_FLUSH && tag != CAS_CSQL_CHUNK_UTIL_LOG && tag != CAS_CSQL_CHUNK_PROMPT)
 	{
 	  framing_error = true;
 	  break;
@@ -1233,6 +1240,47 @@ next_frame:
 	  if (replay && clen > 0)
 	    {
 	      util_log_write_errstr ("%.*s", clen, reply + pos);
+	    }
+	  pos += (size_t) clen;
+	  continue;
+	}
+      if (tag == CAS_CSQL_CHUNK_PROMPT)
+	{
+	  /* the server waits for the answer: 4 ints and 3 terminated strings */
+	  const char *text[3] = { "", "", "" };
+	  char answer[CAS_CSQL_PROMPT_ANSWER_MAX + 1] = "";
+	  char frame[12];
+	  size_t at = pos + 16;
+	  int prompt_status = ER_FAILED;
+	  int i;
+
+	  for (i = 0; i < 3 && clen >= 16 && reply[pos + clen - 1] == '\0' && at < pos + (size_t) clen; i++)
+	    {
+	      text[i] = reply + at;
+	      at += strlen (text[i]) + 1;
+	    }
+	  if (i < 3)
+	    {
+	      framing_error = true;
+	      break;
+	    }
+	  wire_close_output (&output);
+	  if (wire_Prompt_handler != NULL)
+	    {
+	      prompt_status = (*wire_Prompt_handler) ((int) wire_get_be32 (reply + pos),
+						      (int) wire_get_be32 (reply + pos + 4),
+						      (int) wire_get_be32 (reply + pos + 8),
+						      (int) wire_get_be32 (reply + pos + 12), text[0], text[1], text[2],
+						      answer);
+	    }
+	  wire_put_be32 (frame, (unsigned int) (4 + strlen (answer)));
+	  memset (frame + 4, 0xff, 4);
+	  wire_put_be32 (frame + 8, (unsigned int) prompt_status);
+	  if (wire_write_exact (wire_Fd, frame, sizeof (frame)) != NO_ERROR
+	      || wire_write_exact (wire_Fd, answer, strlen (answer)) != NO_ERROR)
+	    {
+	      framing_error = true;
+	      break;
 	    }
 	  pos += (size_t) clen;
 	  continue;

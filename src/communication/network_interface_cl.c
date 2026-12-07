@@ -12621,7 +12621,7 @@ flashback_get_and_show_summary (dynamic_array * class_list, const char *user, ti
 				FLASHBACK_SUMMARY_INFO_MAP * summary, OID ** oid_list, char **invalid_class,
 				time_t * invalid_time)
 {
-#if defined(CS_MODE)
+#if defined(CS_MODE) || defined(SERVER_MODE)
   int error_code = ER_FAILED;
 
   int request_size = 0;
@@ -12632,10 +12632,13 @@ flashback_get_and_show_summary (dynamic_array * class_list, const char *user, ti
 
   char classname[SM_MAX_IDENTIFIER_LENGTH];
 
+#if defined(CS_MODE)
   OR_ALIGNED_BUF (OR_INT_SIZE + OR_INT_SIZE) a_reply;
   char *reply = OR_ALIGNED_BUF_START (a_reply);
-  char *area;
-  int area_size;
+#endif
+  char *area = NULL;
+  int area_size = 0;
+  bool replied = false;
 
   num_class = da_size (class_list);
 
@@ -12677,15 +12680,30 @@ flashback_get_and_show_summary (dynamic_array * class_list, const char *user, ti
 
   request_size = ptr - start_ptr;
 
+#if defined(CS_MODE)
   error_code =
     net_client_request2 (NET_SERVER_FLASHBACK_GET_SUMMARY, start_ptr, request_size, reply,
 			 OR_ALIGNED_BUF_SIZE (a_reply), NULL, 0, &area, &area_size);
-
   if (error_code == NO_ERROR)
     {
       ptr = or_unpack_int (reply, &area_size);
       ptr = or_unpack_int (ptr, &error_code);
+      replied = true;
+    }
+#else /* CS_MODE */
+  {
+    /* the session of a thin command tool is the connection the flashback session belongs to */
+    THREAD_ENTRY *thread_p = enter_server ();
 
+    error_code = xflashback_get_summary (thread_p, start_ptr, request_size, &area, &area_size);
+    replied = true;
+
+    exit_server (*thread_p);
+  }
+#endif /* !CS_MODE */
+
+  if (replied)
+    {
       if (error_code == ER_FLASHBACK_INVALID_CLASS)
 	{
 	  *invalid_class = (char *) calloc (area_size + 1, sizeof (char));
@@ -12720,8 +12738,9 @@ flashback_get_and_show_summary (dynamic_array * class_list, const char *user, ti
   free_and_init (request);
 
   return error_code;
-#endif // CS_MODE
+#else // CS_MODE || SERVER_MODE
   return ER_NOT_IN_STANDALONE;
+#endif
 }
 
 /*
@@ -12743,15 +12762,18 @@ int
 flashback_get_loginfo (int trid, char *user, OID * classlist, int num_class, LOG_LSA * start_lsa, LOG_LSA * end_lsa,
 		       int *num_item, bool forward, char **info_list, int *invalid_class_idx)
 {
-#if defined(CS_MODE)
+#if defined(CS_MODE) || defined(SERVER_MODE)
   int error_code = ER_FAILED;
   int request_size = 0;
   char *request = NULL, *ptr, *start_ptr;
 
+#if defined(CS_MODE)
   OR_ALIGNED_BUF (OR_INT_SIZE + OR_INT_SIZE) a_reply;
   char *reply = OR_ALIGNED_BUF_START (a_reply);
-  char *area;
-  int area_size;
+#endif
+  char *area = NULL;
+  int area_size = 0;
+  bool replied = false;
 
   /* request with : tranid, user, num class, classlist, start_lsa, end_lsa, num_item, forward/backward */
 
@@ -12783,15 +12805,29 @@ flashback_get_loginfo (int trid, char *user, OID * classlist, int num_class, LOG
 
   request_size = ptr - start_ptr;
 
+#if defined(CS_MODE)
   error_code =
     net_client_request2 (NET_SERVER_FLASHBACK_GET_LOGINFO, start_ptr, request_size, reply,
 			 OR_ALIGNED_BUF_SIZE (a_reply), NULL, 0, &area, &area_size);
-
   if (error_code == NO_ERROR)
     {
       ptr = or_unpack_int (reply, &area_size);
       ptr = or_unpack_int (ptr, &error_code);
+      replied = true;
+    }
+#else /* CS_MODE */
+  {
+    THREAD_ENTRY *thread_p = enter_server ();
 
+    error_code = xflashback_get_loginfo (thread_p, start_ptr, request_size, &area, &area_size);
+    replied = true;
+
+    exit_server (*thread_p);
+  }
+#endif /* !CS_MODE */
+
+  if (replied)
+    {
       if (error_code == ER_FLASHBACK_SCHEMA_CHANGED)
 	{
 	  OID invalid_classoid;
@@ -12825,8 +12861,9 @@ flashback_get_loginfo (int trid, char *user, OID * classlist, int num_class, LOG
   free_and_init (request);
 
   return error_code;
-#endif // CS_MODE
+#else // CS_MODE || SERVER_MODE
   return ER_NOT_IN_STANDALONE;
+#endif
 }
 
 int

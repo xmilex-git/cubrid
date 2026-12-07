@@ -200,8 +200,9 @@ set (BASE_HEADERS
   ${BASE_DIR}/count_registry.hpp
   )
 
-# util_cs.c: the utilities a thin command tool asks the server to run
+# util_cs.c, checksumdb.c: the utilities a thin command tool asks the server to run
 set(EXECUTABLE_SOURCES
+  ${EXECUTABLES_DIR}/checksumdb.c
   ${EXECUTABLES_DIR}/util_common.c
   ${EXECUTABLES_DIR}/util_cs.c
   )
@@ -507,6 +508,7 @@ set(TRANSACTION_SOURCES
   ${TRANSACTION_DIR}/transaction_transient.cpp
   ${TRANSACTION_DIR}/wait_for_graph.c
   ${TRANSACTION_DIR}/flashback.c
+  ${TRANSACTION_DIR}/flashback_cl.c
   )
 set(TRANSACTION_HEADERS
   ${TRANSACTION_DIR}/client_credentials.hpp
@@ -536,6 +538,7 @@ set(TRANSACTION_HEADERS
   ${TRANSACTION_DIR}/transaction_exec_token.hpp
   ${TRANSACTION_DIR}/transaction_transient.hpp
   ${TRANSACTION_DIR}/flashback.h
+  ${TRANSACTION_DIR}/flashback_cl.h
   )
 
 set(STORAGE_SOURCES

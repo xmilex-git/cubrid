@@ -1304,6 +1304,14 @@ util_is_thin (int utility_index)
 {
   switch (utility_index)
     {
+    case BACKUPDB:
+    case ADDVOLDB:
+    case CHECKDB:
+    case VACUUMDB:
+    case CLEANFILEDB:
+    case TDE:
+    case FLASHBACK:
+    case CHECKSUMDB:
     case SPACEDB:
     case LOCKDB:
     case KILLTRAN:

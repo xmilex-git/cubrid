@@ -197,8 +197,8 @@ extern "C"
 #define CAS_CSQL_SUB_INIT_PARAMETERS            4	/* first request only: client compiler configuration */
 #define CAS_CSQL_SUB_USER_NAME                  5	/* session user for the \u prompt */
 #define CAS_CSQL_SUB_DB_CODESET                 6	/* database codeset for the multibyte prompt check */
-#define CAS_CSQL_SUB_UTILITY                    7	/* a thin command tool's request: name, 4 ints, 3 strings */
-#define CAS_CSQL_UTILITY_INT_ARGS               4
+#define CAS_CSQL_SUB_UTILITY                    7	/* a thin command tool's request: name, 8 ints, 3 strings */
+#define CAS_CSQL_UTILITY_INT_ARGS               8
 #define CAS_CSQL_UTILITY_STR_ARGS               3
 /* CAS_FC_CSQL_REQUEST reply chunk tags: ordered stdout/stderr interleaving */
 #define CAS_CSQL_CHUNK_END                      0
@@ -211,6 +211,13 @@ extern "C"
 #define CAS_CSQL_CHUNK_MORE                     7	/* ends a partial reply: another frame follows */
 #define CAS_CSQL_CHUNK_FLUSH                    8	/* empty: client flushes its stdout here */
 #define CAS_CSQL_CHUNK_UTIL_LOG                 9	/* a thin command tool's utility log text */
+/* The server asks the thin command tool in the middle of a request: 4 ints (the kind, a
+ * FILEIO_REMOTE_PROMPT_TYPE or CAS_CSQL_PROMPT_KEY, the range's low and high, the value that asks again) and 3
+ * terminated strings (the prompt, the prompt after a wrong answer, the second prompt). The frame ends there
+ * (CAS_CSQL_CHUNK_MORE) and the tool sends one frame back: a status int, then the answer. */
+#define CAS_CSQL_CHUNK_PROMPT                   10
+#define CAS_CSQL_PROMPT_KEY                     (-1)	/* one key, read without waiting for the line's end */
+#define CAS_CSQL_PROMPT_ANSWER_MAX              2048
 
 /* CAS_FC_CSQL_REQUEST request flag bits (thin csql <-> server) */
 #define CAS_CSQL_FLAG_AUTO_COMMIT        0x00000001
