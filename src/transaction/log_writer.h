@@ -54,7 +54,7 @@ enum logwr_mode
 typedef enum logwr_mode LOGWR_MODE;
 #define LOGWR_COPY_FROM_FIRST_PHY_PAGE_MASK	(0x80000000)
 
-#if defined(CS_MODE)
+#if defined(CS_MODE) || defined(SERVER_MODE)
 enum logwr_action
 {
   LOGWR_ACTION_NONE = 0x00,
@@ -120,14 +120,17 @@ struct logwr_global
 	(LOGWR_AT_NEXT_ARCHIVE_PAGE_ID(append_pageid) \
 	 && (logwr_Gl.hdr.eof_lsa.load ().pageid < (append_pageid)))
 
+#if !defined(SERVER_MODE)
 extern LOGWR_GLOBAL logwr_Gl;
+#endif /* !SERVER_MODE */
 extern void logwr_flush_header_page (void);
 extern int logwr_write_log_pages (void);
 extern int logwr_set_hdr_and_flush_info (void);
 #if !defined(WINDOWS)
 extern int logwr_copy_log_header_check (const char *db_name, bool verbose, LOG_LSA * master_eof_lsa);
 #endif /* !WINDOWS */
-#else /* !CS_MODE = SERVER_MODE || SA_MODE */
+#endif /* CS_MODE || SERVER_MODE */
+#if !defined(CS_MODE)
 enum logwr_status
 {
   LOGWR_STATUS_WAIT,

@@ -143,6 +143,18 @@ struct hbp_proc_register
   char args[HB_MAX_SZ_PROC_ARGS];
 };
 
+/* a server's notice of one of its HA thread groups, which cub_master keeps as a process entry found by args.
+ * A group that ended for good deregisters itself, as a process that met an unrecoverable error did
+ * (hb_deregister_from_master): cub_master does not start it again. */
+#define HB_GROUP_ENDED          0
+#define HB_GROUP_STARTED        1
+#define HB_GROUP_ENDED_FOR_GOOD 2
+typedef struct hbp_group_notice HBP_GROUP_NOTICE;
+struct hbp_group_notice
+{
+  int started;			/* HB_GROUP_STARTED, HB_GROUP_ENDED (or its start was refused), HB_GROUP_ENDED_FOR_GOOD */
+  char args[HB_MAX_SZ_PROC_ARGS];
+};
 
 /*
  * externs

@@ -114,6 +114,15 @@ db_destroy_workspace_heap (void)
 }
 
 /*
+ * db_workspace_heap_size () - the bytes the workspace heap holds
+ */
+size_t
+db_workspace_heap_size (void)
+{
+  return ws_Heap_id != 0 ? hl_lea_heap_footprint (ws_Heap_id) : 0;
+}
+
+/*
  * db_ws_alloc () - call allocation function for the lea heap
  *   return: allocated memory pointer
  *   size(in): size to allocate

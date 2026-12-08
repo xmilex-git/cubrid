@@ -294,6 +294,15 @@ static FILE *er_Msglog_fh = NULL;
 static char er_Accesslog_filename_buff[PATH_MAX];
 static const char *er_Accesslog_filename = NULL;
 static FILE *er_Accesslog_fh = NULL;
+#if defined (SERVER_MODE)
+/* The error log of the HA thread group this thread runs (a log receiver or a log applier), the file the copylogdb
+ * or applylogdb process had as its own. NULL on any other thread, whose errors go to the server's log. */
+static thread_local FILE *er_Thread_msglog_fh = NULL;
+static thread_local char er_Thread_msglog_filename[PATH_MAX];
+#define ER_MSGLOG_FH (er_Thread_msglog_fh != NULL ? er_Thread_msglog_fh : er_Msglog_fh)
+#else /* SERVER_MODE */
+#define ER_MSGLOG_FH er_Msglog_fh
+#endif /* !SERVER_MODE */
 
 
 static ER_FMT er_Fmt_list[(-ER_LAST_ERROR) + 1];
@@ -1036,6 +1045,40 @@ er_set_print_property (int print_console)
   er_Print_to_console = print_console;
 }
 
+#if defined (SERVER_MODE)
+/*
+ * er_set_thread_msglog () - the errors of this thread go to a log file of its own from now on
+ *   msglog_filename(in): a name in the log directory or a path; NULL closes the file, and the thread's errors
+ *                        go to the server's log again
+ */
+void
+er_set_thread_msglog (const char *msglog_filename)
+{
+  // *INDENT-OFF*
+  std::unique_lock<std::mutex> log_file_lock (er_Log_file_mutex);
+  // *INDENT-ON*
+
+  if (er_Thread_msglog_fh != NULL)
+    {
+      (void) fclose (er_Thread_msglog_fh);
+      er_Thread_msglog_fh = NULL;
+    }
+  if (msglog_filename != NULL)
+    {
+      if (IS_ABS_PATH (msglog_filename) || msglog_filename[0] == PATH_CURRENT)
+	{
+	  strncpy (er_Thread_msglog_filename, msglog_filename, PATH_MAX - 1);
+	  er_Thread_msglog_filename[PATH_MAX - 1] = '\0';
+	}
+      else
+	{
+	  envvar_logdir_file (er_Thread_msglog_filename, PATH_MAX, msglog_filename);
+	}
+      er_Thread_msglog_fh = er_file_open (er_Thread_msglog_filename);
+    }
+}
+#endif /* SERVER_MODE */
+
 /*
  * er_file_open - small utility function to open error log file
  *   return: FILE *
@@ -1378,7 +1421,7 @@ er_print_callstack (const char *file_name, const int line_no, const char *fmt, .
   _er_log_debug_internal (file_name, line_no, fmt, &ap);
   va_end (ap);
 
-  FILE *out = (er_Msglog_fh != NULL) ? er_Msglog_fh : stderr;
+  FILE *out = (ER_MSGLOG_FH != NULL) ? ER_MSGLOG_FH : stderr;
   er_dump_call_stack (out);
   fprintf (out, "\n");
 }
@@ -1396,20 +1439,20 @@ er_call_stack_dump_on_error (int severity, int err_id)
 
   if (severity == ER_FATAL_ERROR_SEVERITY)
     {
-      er_dump_call_stack (er_Msglog_fh);
+      er_dump_call_stack (ER_MSGLOG_FH);
     }
   else if (prm_get_bool_value (PRM_ID_CALL_STACK_DUMP_ON_ERROR))
     {
       if (!sysprm_find_err_in_integer_list (PRM_ID_CALL_STACK_DUMP_DEACTIVATION, err_id))
 	{
-	  er_dump_call_stack (er_Msglog_fh);
+	  er_dump_call_stack (ER_MSGLOG_FH);
 	}
     }
   else
     {
       if (sysprm_find_err_in_integer_list (PRM_ID_CALL_STACK_DUMP_ACTIVATION, err_id))
 	{
-	  er_dump_call_stack (er_Msglog_fh);
+	  er_dump_call_stack (ER_MSGLOG_FH);
 	}
     }
 }
@@ -1570,9 +1613,9 @@ er_set_internal (int severity, const char *file_name, const int line_no, int err
 	      char buf[MAX_LINE];
 	      while (fgets (buf, MAX_LINE, fp) != NULL)
 		{
-		  fprintf (er_Msglog_fh, "%s", buf);
+		  fprintf (ER_MSGLOG_FH, "%s", buf);
 		}
-	      (void) fflush (er_Msglog_fh);
+	      (void) fflush (ER_MSGLOG_FH);
 	    }
 	}
 
@@ -1671,6 +1714,14 @@ er_log (int err_id)
       log_file_suffix = ER_ACCESS_LOG_FILE_SUFFIX;
       log_fh = &er_Accesslog_fh;
     }
+#if defined (SERVER_MODE)
+  else if (er_Thread_msglog_fh != NULL)
+    {
+      log_file_name = er_Thread_msglog_filename;
+      log_file_suffix = ER_MSG_LOG_FILE_SUFFIX;
+      log_fh = &er_Thread_msglog_fh;
+    }
+#endif /* SERVER_MODE */
   else
     {
       log_file_name = er_Msglog_filename;
@@ -1708,7 +1759,7 @@ er_log (int err_id)
 	      er_log_debug (ARG_FILE_LINE, er_Cached_msg[ER_LOG_MSGLOG_WARNING], log_file_name);
 	    }
 #if !defined (WINDOWS) && defined (SERVER_MODE)
-	  else
+	  else if (log_fh != &er_Thread_msglog_fh)
 	    {
 	      er_file_create_link_to_current_log_file (log_file_name, log_file_suffix);
 	    }
@@ -2102,7 +2153,7 @@ _er_log_debug_internal (const char *file_name, const int line_no, const char *fm
       return;
     }
 
-  out = (er_Msglog_fh != NULL) ? er_Msglog_fh : stderr;
+  out = (ER_MSGLOG_FH != NULL) ? ER_MSGLOG_FH : stderr;
 
   er_time = time (NULL);
 

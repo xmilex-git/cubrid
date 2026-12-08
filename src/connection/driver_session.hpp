@@ -107,6 +107,11 @@ namespace cubconn
     /* session thread body; owns client_fd and signs off via
      * registry_session_finished (token) on every exit path */
     void driver_session_run (session_params params);
+
+    /* run body as the client of a session of this server that has no socket (a log applier); the calling
+     * thread has its thread entry */
+    int internal_session_run (int client_type, const char *program_name, const char *db_name, int (*body) (void *),
+			      void *arg);
   }				/* namespace adoption */
 }				/* namespace cubconn */
 

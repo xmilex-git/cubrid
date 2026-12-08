@@ -812,6 +812,53 @@ locator_repl_force (LC_COPYAREA * copy_area, LC_COPYAREA ** reply_copy_area)
     }
 
   return error_code;
+#elif defined (SERVER_MODE)
+  LC_COPYAREA_MANYOBJS *mobjs = LC_MANYOBJS_PTR_IN_COPYAREA (copy_area);
+  LC_COPYAREA *copy_area_clone;
+  char *reply_content_ptr = NULL;
+  int error_code;
+
+  /* the objects are put back as they were after the server worked on them: with a connection it works on its own
+   * copy. It reports the errors of the objects in an area that has OR_INT_SIZE more for each. */
+  copy_area_clone = locator_allocate_copy_area_by_length (copy_area->length);
+  if (copy_area_clone == NULL)
+    {
+      return ER_OUT_OF_VIRTUAL_MEMORY;
+    }
+  memcpy (copy_area_clone->mem, copy_area->mem, copy_area->length);
+
+  *reply_copy_area =
+    locator_recv_allocate_copyarea (mobjs->num_objs, &reply_content_ptr,
+				    copy_area->length + OR_INT_SIZE * mobjs->num_objs);
+  if (*reply_copy_area == NULL)
+    {
+      locator_free_copy_area (copy_area_clone);
+      return ER_OUT_OF_VIRTUAL_MEMORY;
+    }
+  LC_MANYOBJS_PTR_IN_COPYAREA (*reply_copy_area)->num_objs = 0;
+
+  THREAD_ENTRY *thread_p = enter_server ();
+
+  if (modification_is_refused (thread_p))
+    {
+      error_code = ER_DB_NO_MODIFICATIONS;
+    }
+  else
+    {
+      error_code = xlocator_repl_force (thread_p, copy_area, reply_copy_area);
+    }
+
+  exit_server (*thread_p);
+
+  memcpy (copy_area->mem, copy_area_clone->mem, copy_area->length);
+  locator_free_copy_area (copy_area_clone);
+  if (*reply_copy_area != NULL && LC_MANYOBJS_PTR_IN_COPYAREA (*reply_copy_area)->num_objs == 0)
+    {
+      locator_free_copy_area (*reply_copy_area);
+      *reply_copy_area = NULL;
+    }
+
+  return error_code;
 #else /* CS_MODE */
   /* Not allowed in SA_MODE */
   return ER_FAILED;
@@ -6254,6 +6301,24 @@ boot_notify_ha_log_applier_state (HA_LOG_APPLIER_STATE state)
     }
 
   return status;
+#elif defined(SERVER_MODE)
+  /* the log applier is a session of this server */
+  int status = ER_FAILED;
+
+  THREAD_ENTRY *thread_p = enter_server ();
+
+  if (state >= HA_LOG_APPLIER_STATE_UNREGISTERED && state <= HA_LOG_APPLIER_STATE_ERROR)
+    {
+      status = css_notify_ha_log_applier_state (thread_p, state);
+      if (status != NO_ERROR)
+	{
+	  er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, ERR_CSS_ERROR_FROM_SERVER, 1, "Error in log applier state");
+	}
+    }
+
+  exit_server (*thread_p);
+
+  return status;
 #else /* CS_MODE */
   /* Cannot run in standalone mode */
   er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, ER_NOT_IN_STANDALONE, 1, "log applier");
@@ -10720,6 +10785,36 @@ locator_check_fk_validity (OID * cls_oid, HFID * hfid, TP_DOMAIN * key_type, int
   return error;
 #endif /* !CS_MODE */
 }
+
+#if defined(SERVER_MODE)
+/*
+ * logwr_serve_log_pages () - the session of a peer's log receiver hands its socket to the log writer
+ *   return: the error the exchange ended with
+ *   fd(in): the session's socket
+ *   request(in): the receiver's first page request (first page id, mode, its last error)
+ */
+int
+logwr_serve_log_pages (int fd, const char *request)
+{
+  OR_ALIGNED_BUF (OR_INT64_SIZE + OR_INT_SIZE * 2) a_request;
+  char *ptr;
+  LOG_PAGEID first_pageid;
+  int mode, remote_error, error;
+
+  memcpy (OR_ALIGNED_BUF_START (a_request), request, OR_ALIGNED_BUF_SIZE (a_request));
+  ptr = or_unpack_int64 (OR_ALIGNED_BUF_START (a_request), &first_pageid);
+  ptr = or_unpack_int (ptr, &mode);
+  ptr = or_unpack_int (ptr, &remote_error);
+
+  THREAD_ENTRY *thread_p = enter_server ();
+
+  error = xlog_serve_log_pages (thread_p, fd, first_pageid, (LOGWR_MODE) mode);
+
+  exit_server (*thread_p);
+
+  return error;
+}
+#endif /* SERVER_MODE */
 
 /*
  * logwr_get_log_pages -

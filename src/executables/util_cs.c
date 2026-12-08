@@ -37,6 +37,7 @@
 #include <unistd.h>
 #include <termios.h>
 #include <sys/ioctl.h>
+#include <sys/wait.h>
 #endif
 
 #include "utility.h"
@@ -79,7 +80,10 @@
 #endif
 #if defined (SERVER_MODE)
 #include "csql.h"
+#include "driver_session.hpp"
+#include "file_io.h"
 #include "log_impl.h"
+#include "server_support.h"
 #include "thread_manager.hpp"
 #include "flashback.h"
 #include <string>
@@ -186,6 +190,18 @@ enum
   RKCHECK_REQ_CHECK
 };
 #define RKCHECK_STATUS_ENABLED    2
+
+/* applyinfo's requests: one for each part of its output. A reply ends with a line of the LSAs the tool computes
+ * the delays from. */
+enum
+{
+  APPLYINFO_REQ_APPLIED,
+  APPLYINFO_REQ_COPIED,
+  APPLYINFO_REQ_ACTIVE
+};
+#define APPLYINFO_FLAG_VERBOSE    1
+#define APPLYINFO_FLAG_REPLICA    2
+#define APPLYINFO_LSA_LINE        "\001LSA"
 
 /* tde's requests: one for each of its operations */
 enum
@@ -2911,6 +2927,509 @@ print_rkcheck_usage:
   return err;
 }
 
+#if !defined (CS_MODE) && !defined (WINDOWS)
+/*
+ * The hand-run copylogdb and applylogdb. The log receiver and the log applier are HA thread groups of the node's
+ * server, which cub_master starts and stops: the tool asks cub_master for the group and stays until the group's
+ * entry is gone. SIGTERM and SIGINT ask cub_master to stop the group.
+ */
+static volatile sig_atomic_t ha_tool_stop = 0;
+
+static void
+ha_tool_stop_handler (int sig_no)
+{
+  ha_tool_stop = 1;
+}
+
+/* ha_tool_commdb () - run cub_commdb with one option and its argument; its exit status */
+static int
+ha_tool_commdb (const char *option, const char *args)
+{
+  char path[PATH_MAX];
+  pid_t pid;
+  int status, fd;
+
+  (void) envvar_bindir_file (path, PATH_MAX, UTIL_COMMDB_NAME);
+  pid = fork ();
+  if (pid == 0)
+    {
+      fd = open ("/dev/null", O_WRONLY);
+      if (fd >= 0)
+	{
+	  (void) dup2 (fd, STDOUT_FILENO);
+	}
+      execl (path, UTIL_COMMDB_NAME, option, args, (char *) NULL);
+      _exit (EXIT_FAILURE);
+    }
+  if (pid < 0)
+    {
+      return EXIT_FAILURE;
+    }
+  while (waitpid (pid, &status, 0) != pid)
+    {
+      if (errno != EINTR)
+	{
+	  return EXIT_FAILURE;
+	}
+    }
+  return WIFEXITED (status) ? WEXITSTATUS (status) : EXIT_FAILURE;
+}
+
+/*
+ * ha_tool_run () - ask cub_master for the HA thread group of the arguments and stay while its entry is there
+ *   return: what the process returned: EXIT_FAILURE after a stop (it ended "by signal") or an error,
+ *           EXIT_SUCCESS when a copy asked for once is done
+ *   args(in): the group's arguments, as 'cubrid heartbeat start' writes them
+ *   once(in): the group ends by itself when its work is done
+ */
+static int
+ha_tool_run (const char *args, bool once)
+{
+  (void) os_set_signal_handler (SIGTERM, ha_tool_stop_handler);
+  (void) os_set_signal_handler (SIGINT, ha_tool_stop_handler);
+
+  if (ha_tool_commdb (COMMDB_HA_START_UTIL_PROCESS, args) != EXIT_SUCCESS)
+    {
+      PRINT_AND_LOG_ERR_MSG ("cub_master did not start it: it has no server of the database to start it in. (%s)\n",
+			     args);
+      return EXIT_FAILURE;
+    }
+
+  /* shortcut: one cub_commdb a second, a connection of the tool's own to cub_master when that costs */
+  while (ha_tool_commdb (COMMDB_IS_REG, args) == EXIT_SUCCESS)
+    {
+      if (ha_tool_stop == 1)
+	{
+	  ha_tool_stop = 2;
+	  (void) ha_tool_commdb (COMMDB_HA_DEREG_BY_ARGS, args);
+	}
+      (void) sleep (1);
+    }
+  return (once && ha_tool_stop == 0) ? EXIT_SUCCESS : EXIT_FAILURE;
+}
+
+static int
+copylogdb_thin (UTIL_FUNCTION_ARG * arg)
+{
+  UTIL_ARG_MAP *arg_map = arg->arg_map;
+  const char *database_name, *log_path, *path;
+  char *mode_name, *keyword;
+  char log_path_buf[PATH_MAX], start_page[64] = "", args[HB_MAX_SZ_PROC_ARGS];
+  int mode = -1;
+  INT64 start_pageid;
+
+  if (utility_get_option_string_table_size (arg_map) != 1)
+    {
+      goto print_copylog_usage;
+    }
+  database_name = utility_get_option_string_value (arg_map, OPTION_STRING_TABLE, 0);
+  if (database_name == NULL)
+    {
+      goto print_copylog_usage;
+    }
+  log_path = utility_get_option_string_value (arg_map, COPYLOG_LOG_PATH_S, 0);
+  mode_name = utility_get_option_string_value (arg_map, COPYLOG_MODE_S, 0);
+  if (check_database_name (database_name))
+    {
+      return EXIT_FAILURE;
+    }
+  if (log_path == NULL)
+    {
+      goto print_copylog_usage;
+    }
+  /* check mode_name option argument */
+  keyword = mode_name;
+  if (mode_name != NULL && ((copylogdb_keyword (&mode, &keyword) != NO_ERROR && sscanf (mode_name, "%d", &mode) != 1)
+			    || !(mode >= LOGWR_MODE_ASYNC && mode <= LOGWR_MODE_SYNC)))
+    {
+      PRINT_AND_LOG_ERR_MSG (msgcat_message (MSGCAT_CATALOG_UTILS, MSGCAT_UTIL_SET_COPYLOGDB, COPYLOGDB_MSG_BAD_MODE),
+			     mode_name);
+      return EXIT_FAILURE;
+    }
+  start_pageid = utility_get_option_bigint_value (arg_map, COPYLOG_START_PAGEID_S);
+  if (start_pageid >= NULL_PAGEID)
+    {
+      snprintf (start_page, sizeof (start_page), "-S %lld ", (long long) start_pageid);
+    }
+
+  /* the server opens the path, which the tool's directory may not be */
+  path = realpath (log_path, log_path_buf);
+  if (snprintf (args, sizeof (args), "%s %s -L %s -m %s %s%s ", UTIL_ADMIN_NAME, arg->command_name,
+		path != NULL ? path : log_path, mode_name != NULL ? mode_name : "sync", start_page, database_name)
+      >= (int) sizeof (args))
+    {
+      goto print_copylog_usage;
+    }
+  return ha_tool_run (args, start_pageid >= NULL_PAGEID);
+
+print_copylog_usage:
+  fprintf (stderr, msgcat_message (MSGCAT_CATALOG_UTILS, MSGCAT_UTIL_SET_COPYLOGDB, COPYLOGDB_MSG_USAGE),
+	   basename (arg->argv0));
+  util_log_write_errid (MSGCAT_UTIL_GENERIC_INVALID_ARGUMENT);
+  return EXIT_FAILURE;
+}
+
+static int
+applylogdb_thin (UTIL_FUNCTION_ARG * arg)
+{
+  UTIL_ARG_MAP *arg_map = arg->arg_map;
+  const char *database_name, *log_path;
+  char log_path_buf[PATH_MAX], args[HB_MAX_SZ_PROC_ARGS];
+  char *replica_time_bound_str;
+
+  if (utility_get_option_string_table_size (arg_map) != 1)
+    {
+      goto print_applylog_usage;
+    }
+  database_name = utility_get_option_string_value (arg_map, OPTION_STRING_TABLE, 0);
+  if (database_name == NULL)
+    {
+      goto print_applylog_usage;
+    }
+  log_path = utility_get_option_string_value (arg_map, APPLYLOG_LOG_PATH_S, 0);
+  if (check_database_name (database_name))
+    {
+      return EXIT_FAILURE;
+    }
+  if (log_path != NULL)
+    {
+      log_path = realpath (log_path, log_path_buf);
+    }
+  if (log_path == NULL)
+    {
+      goto print_applylog_usage;
+    }
+
+  /* initialize system parameters */
+  if (sysprm_load_and_init (database_name, NULL, SYSPRM_LOAD_ALL) != NO_ERROR)
+    {
+      util_log_write_errid (MSGCAT_UTIL_GENERIC_SERVICE_PROPERTY_FAIL);
+      return EXIT_FAILURE;
+    }
+  if (util_get_ha_mode_for_sa_utils () == HA_MODE_OFF)
+    {
+      fprintf (stderr, "%s",
+	       msgcat_message (MSGCAT_CATALOG_UTILS, MSGCAT_UTIL_SET_APPLYLOGDB, APPLYLOGDB_MSG_NOT_HA_MODE));
+      return EXIT_FAILURE;
+    }
+  replica_time_bound_str = prm_get_string_value (PRM_ID_HA_REPLICA_TIME_BOUND);
+  if (util_get_ha_mode_for_sa_utils () == HA_MODE_REPLICA && replica_time_bound_str != NULL
+      && util_str_to_time_since_epoch (replica_time_bound_str) == 0)
+    {
+      PRINT_AND_LOG_ERR_MSG (msgcat_message (MSGCAT_CATALOG_UTILS, MSGCAT_UTIL_SET_GENERIC,
+					     MSGCAT_UTIL_GENERIC_INVALID_PARAMETER),
+			     prm_get_name (PRM_ID_HA_REPLICA_TIME_BOUND), "(the correct format: YYYY-MM-DD hh:mm:ss)");
+      return EXIT_FAILURE;
+    }
+
+  if (snprintf (args, sizeof (args), "%s %s -L %s --%s=%d %s ", UTIL_ADMIN_NAME, arg->command_name, log_path,
+		APPLYLOG_MAX_MEM_SIZE_L, utility_get_option_int_value (arg_map, APPLYLOG_MAX_MEM_SIZE_S), database_name)
+      >= (int) sizeof (args))
+    {
+      goto print_applylog_usage;
+    }
+  return ha_tool_run (args, false);
+
+print_applylog_usage:
+  fprintf (stderr, msgcat_message (MSGCAT_CATALOG_UTILS, MSGCAT_UTIL_SET_APPLYLOGDB, APPLYLOGDB_MSG_USAGE),
+	   basename (arg->argv0));
+  util_log_write_errid (MSGCAT_UTIL_GENERIC_INVALID_ARGUMENT);
+  return EXIT_FAILURE;
+}
+
+/* the server refused the login: a wrong or missing password, or an account that may not log in */
+#define APPLYINFO_THIN_LOGIN_REFUSED(error) \
+  ((error) == ER_AU_REJECT_LOGIN || (error) == ER_AU_INVALID_PASSWORD || (error) == ER_AU_LOGIN_DISABLED)
+
+/*
+ * applyinfo_request () - one part of applyinfo's output from the server the tool is connected to
+ *   return: the status the server ended the request with
+ *   lsa1(out), lsa2(out): the LSAs of the reply's last line
+ */
+static int
+applyinfo_request (int request, int flags, INT64 pageid, const char *database_name, const char *log_path,
+		   LOG_LSA * lsa1, LOG_LSA * lsa2)
+{
+  char *text = NULL, *line;
+  size_t size = 0;
+  FILE *fp;
+  long long page1, page2;
+  int offset1, offset2;
+  int status;
+
+  fp = open_memstream (&text, &size);
+  if (fp == NULL)
+    {
+      return EXIT_FAILURE;
+    }
+  csql_Output_fp = fp;
+  status = util_thin_request (request, flags, (int) (pageid >> 32), (int) pageid, database_name, log_path, NULL);
+  csql_Output_fp = stdout;
+  fclose (fp);
+
+  line = (text != NULL) ? strstr (text, APPLYINFO_LSA_LINE) : NULL;
+  if (line == NULL)
+    {
+      status = EXIT_FAILURE;
+    }
+  else
+    {
+      if (sscanf (line + strlen (APPLYINFO_LSA_LINE), "%lld %d %lld %d", &page1, &offset1, &page2, &offset2) == 4)
+	{
+	  lsa1->pageid = page1;
+	  lsa1->offset = offset1;
+	  lsa2->pageid = page2;
+	  lsa2->offset = offset2;
+	}
+      *line = '\0';
+    }
+  if (text != NULL)
+    {
+      fputs (text, stdout);
+      free (text);
+    }
+  return status;
+}
+
+static void
+applyinfo_print_delay (LOG_LSA working_lsa, LOG_LSA target_lsa, float process_rate)
+{
+  INT64 delayed_page_count = target_lsa.pageid - working_lsa.pageid;
+
+  printf ("%-30s : %lld\n", "Delayed log page count", (long long int) delayed_page_count);
+  if (process_rate == 0.0f)
+    {
+      printf ("%-30s : - second(s)\n", "Estimated Delay");
+    }
+  else
+    {
+      printf ("%-30s : %ld second(s)\n", "Estimated Delay", (long) (INT64) (delayed_page_count / process_rate));
+    }
+}
+
+/*
+ * applyinfo_thin () - applyinfo as a thin command tool: the node's server prints the applied and the copied log
+ *                     info, the server of the -r host prints its log header, the tool computes the delays
+ */
+static int
+applyinfo_thin (UTIL_FUNCTION_ARG * arg)
+{
+  UTIL_ARG_MAP *arg_map = arg->arg_map;
+  char er_msg_file[PATH_MAX];
+  const char *database_name, *master_node_name, *log_path, *path, *dba_password;
+  char local_database_name[CUB_MAXHOSTNAMELEN + 16];
+  char master_database_name[CUB_MAXHOSTNAMELEN * 2];
+  char log_path_buf[PATH_MAX];
+  bool check_applied_info, check_applied_info_temp, check_copied_info, check_copied_info_temp;
+  bool check_master_info, check_master_info_temp, check_replica_info;
+  bool verbose;
+  int error, flags, interval;
+  INT64 pageid;
+  float process_rate = 0.0f;
+  char *replica_time_bound_str;
+  LOG_LSA master_eof_lsa, applied_final_lsa, copied_append_lsa, copied_eof_lsa, unused_lsa;
+  LOG_LSA initial_copied_append_lsa, initial_applied_final_lsa;
+  time_t start_time, cur_time;
+
+  start_time = time (NULL);
+
+  LSA_SET_NULL (&master_eof_lsa);
+  LSA_SET_NULL (&applied_final_lsa);
+  LSA_SET_NULL (&copied_append_lsa);
+  LSA_SET_NULL (&copied_eof_lsa);
+  LSA_SET_NULL (&unused_lsa);
+  LSA_SET_NULL (&initial_copied_append_lsa);
+  LSA_SET_NULL (&initial_applied_final_lsa);
+
+  if (utility_get_option_string_table_size (arg_map) != 1)
+    {
+      goto print_applyinfo_usage;
+    }
+  database_name = utility_get_option_string_value (arg_map, OPTION_STRING_TABLE, 0);
+  if (database_name == NULL)
+    {
+      goto print_applyinfo_usage;
+    }
+
+  /* initialize system parameters */
+  if (sysprm_load_and_init (database_name, NULL, SYSPRM_LOAD_ALL) != NO_ERROR)
+    {
+      util_log_write_errid (MSGCAT_UTIL_GENERIC_SERVICE_PROPERTY_FAIL);
+      return EXIT_FAILURE;
+    }
+
+  master_node_name = utility_get_option_string_value (arg_map, APPLYINFO_REMOTE_NAME_S, 0);
+  check_master_info = (master_node_name != NULL);
+  check_applied_info = utility_get_option_bool_value (arg_map, APPLYINFO_APPLIED_INFO_S);
+  log_path = utility_get_option_string_value (arg_map, APPLYINFO_COPIED_LOG_PATH_S, 0);
+  check_copied_info = (log_path != NULL);
+  if ((!check_copied_info && !check_master_info) || (!check_copied_info && check_applied_info))
+    {
+      goto print_applyinfo_usage;
+    }
+  if (log_path != NULL)
+    {
+      /* the server opens the path, which the tool's directory may not be */
+      path = realpath (log_path, log_path_buf);
+      log_path = (path != NULL) ? path : log_path;
+    }
+
+  check_replica_info = (util_get_ha_mode_for_sa_utils () == HA_MODE_REPLICA);
+  pageid = utility_get_option_bigint_value (arg_map, APPLYINFO_PAGE_S);
+  verbose = utility_get_option_bool_value (arg_map, APPLYINFO_VERBOSE_S);
+  dba_password = utility_get_option_string_value (arg_map, APPLYINFO_DBA_PASSWORD_S, 0);
+  interval = utility_get_option_int_value (arg_map, APPLYINFO_INTERVAL_S);
+  if (interval < 0)
+    {
+      goto print_applyinfo_usage;
+    }
+  flags = (verbose ? APPLYINFO_FLAG_VERBOSE : 0) | (check_replica_info ? APPLYINFO_FLAG_REPLICA : 0);
+
+  replica_time_bound_str = prm_get_string_value (PRM_ID_HA_REPLICA_TIME_BOUND);
+  if (check_replica_info && replica_time_bound_str != NULL
+      && util_str_to_time_since_epoch (replica_time_bound_str) == 0)
+    {
+      PRINT_AND_LOG_ERR_MSG (msgcat_message (MSGCAT_CATALOG_UTILS, MSGCAT_UTIL_SET_GENERIC,
+					     MSGCAT_UTIL_GENERIC_INVALID_PARAMETER),
+			     prm_get_name (PRM_ID_HA_REPLICA_TIME_BOUND), "(the correct format: YYYY-MM-DD hh:mm:ss)");
+      return EXIT_FAILURE;
+    }
+
+  /* error message log file */
+  snprintf (er_msg_file, sizeof (er_msg_file), "%s_%s.err", database_name, arg->command_name);
+  er_init (er_msg_file, ER_NEVER_EXIT);
+
+  is_Sigint_caught = false;
+  os_set_signal_handler (SIGINT, intr_handler);
+
+  snprintf (local_database_name, sizeof (local_database_name), "%s@localhost", database_name);
+  do
+    {
+      check_applied_info_temp = check_applied_info;
+      check_copied_info_temp = check_copied_info;
+      check_master_info_temp = check_master_info;
+
+      /* the node's server prints the applied info and the copied log info */
+      if (check_applied_info_temp)
+	{
+	  printf ("\n *** Applied Info. *** \n");
+	}
+      if (check_applied_info_temp || check_copied_info_temp)
+	{
+	  error = check_database_name (local_database_name) ? ER_FAILED
+	    : util_thin_connect (arg->command_name, local_database_name, dba_password, true, stdout);
+	  if (error != NO_ERROR)
+	    {
+	      if (error != ER_FAILED)
+		{
+		  PRINT_AND_LOG_ERR_MSG ("%s\n", util_thin_error ());
+		}
+	      if (APPLYINFO_THIN_LOGIN_REFUSED (error))
+		{
+		  /* unlike a server that is down, a refused login fails the run, so that a script sees it */
+		  return EXIT_FAILURE;
+		}
+	      check_applied_info_temp = check_copied_info_temp = false;
+	    }
+	  if (check_applied_info_temp
+	      && applyinfo_request (APPLYINFO_REQ_APPLIED, flags, pageid, database_name, log_path, &applied_final_lsa,
+				    &unused_lsa) != EXIT_SUCCESS)
+	    {
+	      check_applied_info_temp = false;
+	    }
+	  if (check_copied_info_temp
+	      && applyinfo_request (APPLYINFO_REQ_COPIED, flags, pageid, database_name, log_path, &copied_eof_lsa,
+				    &copied_append_lsa) != EXIT_SUCCESS)
+	    {
+	      check_copied_info_temp = false;
+	    }
+	  if (error == NO_ERROR)
+	    {
+	      csql_wire_disconnect ();
+	    }
+	}
+
+      /* the server of the -r host prints its log header */
+      if (check_master_info_temp)
+	{
+	  printf ("\n ***  Active Info. *** \n");
+	  snprintf (master_database_name, sizeof (master_database_name), "%s@%s", database_name, master_node_name);
+	  error = check_database_name (master_database_name) ? ER_FAILED
+	    : util_thin_connect (arg->command_name, master_database_name, dba_password, true, stdout);
+	  if (error != NO_ERROR)
+	    {
+	      if (error != ER_FAILED)
+		{
+		  PRINT_AND_LOG_ERR_MSG ("%s\n", util_thin_error ());
+		}
+	      if (APPLYINFO_THIN_LOGIN_REFUSED (error))
+		{
+		  return EXIT_FAILURE;
+		}
+	      check_master_info_temp = false;
+	    }
+	  else
+	    {
+	      if (applyinfo_request (APPLYINFO_REQ_ACTIVE, flags, pageid, database_name, NULL, &master_eof_lsa,
+				     &unused_lsa) != EXIT_SUCCESS)
+		{
+		  check_master_info_temp = false;
+		}
+	      csql_wire_disconnect ();
+	    }
+	}
+
+      /* print delay info */
+      cur_time = time (NULL);
+      if (check_copied_info_temp && check_master_info_temp)
+	{
+	  if (!LSA_ISNULL (&initial_copied_append_lsa))
+	    {
+	      process_rate =
+		(float) (copied_append_lsa.pageid - initial_copied_append_lsa.pageid) / (cur_time - start_time);
+	    }
+	  else
+	    {
+	      initial_copied_append_lsa = copied_append_lsa;
+	      process_rate = 0.0f;
+	    }
+
+	  printf ("\n *** Delay in Copying Active Log *** \n");
+	  applyinfo_print_delay (copied_append_lsa, master_eof_lsa, process_rate);
+	}
+
+      if (check_applied_info_temp)
+	{
+	  if (!LSA_ISNULL (&initial_applied_final_lsa))
+	    {
+	      process_rate =
+		(float) (applied_final_lsa.pageid - initial_applied_final_lsa.pageid) / (cur_time - start_time);
+	    }
+	  else
+	    {
+	      initial_applied_final_lsa = applied_final_lsa;
+	      process_rate = 0.0f;
+	    }
+
+	  printf ("\n *** Delay in Applying Copied Log *** \n");
+	  applyinfo_print_delay (applied_final_lsa, copied_eof_lsa, process_rate);
+	}
+
+      sleep (interval);
+    }
+  while (interval > 0 && !is_Sigint_caught);
+
+  return EXIT_SUCCESS;
+
+print_applyinfo_usage:
+  fprintf (stderr, msgcat_message (MSGCAT_CATALOG_UTILS, MSGCAT_UTIL_SET_APPLYINFO, APPLYINFO_MSG_USAGE),
+	   basename (arg->argv0));
+  util_log_write_errid (MSGCAT_UTIL_GENERIC_INVALID_ARGUMENT);
+
+  return EXIT_FAILURE;
+}
+#endif /* !CS_MODE && !WINDOWS */
+
 /*
  * copylogdb() - copylogdb main routine
  *   return: EXIT_SUCCESS/EXIT_FAILURE
@@ -3153,6 +3672,10 @@ error_exit:
   stop_sigusr1_monitor ();
   return EXIT_FAILURE;
 #else /* CS_MODE */
+  if (arg->thin)
+    {
+      return copylogdb_thin (arg);
+    }
   PRINT_AND_LOG_ERR_MSG (msgcat_message (MSGCAT_CATALOG_UTILS, MSGCAT_UTIL_SET_COPYLOGDB,
 					 COPYLOGDB_MSG_NOT_IN_STANDALONE), basename (arg->argv0));
   return EXIT_FAILURE;
@@ -3395,10 +3918,13 @@ error_exit:
   stop_sigusr1_monitor ();
   return EXIT_FAILURE;
 #else /* CS_MODE */
+  if (arg->thin)
+    {
+      return applylogdb_thin (arg);
+    }
   PRINT_AND_LOG_ERR_MSG (msgcat_message (MSGCAT_CATALOG_UTILS, MSGCAT_UTIL_SET_APPLYLOGDB,
 					 APPLYLOGDB_MSG_NOT_IN_STANDALONE), basename (arg->argv0));
 
-error_exit:
   return EXIT_FAILURE;
 #endif /* !CS_MODE */
 #endif /* !WINDOWS */
@@ -3725,6 +4251,10 @@ print_applyinfo_usage:
 
   return EXIT_FAILURE;
 #else /* CS_MODE */
+  if (arg->thin)
+    {
+      return applyinfo_thin (arg);
+    }
   fprintf (stderr, msgcat_message (MSGCAT_CATALOG_UTILS, MSGCAT_UTIL_SET_APPLYINFO, APPLYINFO_MSG_NOT_IN_STANDALONE),
 	   basename (arg->argv0));
   return EXIT_FAILURE;
@@ -6280,6 +6810,52 @@ util_sv_changemode (const char *name, const int *iv, const char *const *sv)
 }
 
 /*
+ * util_sv_applyinfo () - one part of applyinfo's output, then the line of its LSAs
+ *   return: EXIT_SUCCESS/EXIT_FAILURE
+ */
+static int
+util_sv_applyinfo (const char *name, const int *iv, const char *const *sv)
+{
+  const bool verbose = (iv[1] & APPLYINFO_FLAG_VERBOSE) != 0;
+  const INT64 pageid = ((INT64) iv[2] << 32) | (unsigned int) iv[3];
+  LOG_LSA lsa1, lsa2;
+  int error = ER_FAILED;
+
+  LSA_SET_NULL (&lsa1);
+  LSA_SET_NULL (&lsa2);
+  la_set_applyinfo_out (util_Sv_out);
+  switch (iv[0])
+    {
+    case APPLYINFO_REQ_APPLIED:
+      if (HA_DISABLED ())
+	{
+	  PRINT_AND_LOG_ERR_MSG (msgcat_message (MSGCAT_CATALOG_UTILS, MSGCAT_UTIL_SET_APPLYINFO,
+						 APPLYINFO_MSG_NOT_HA_MODE));
+	}
+      else if (sv[1] != NULL)
+	{
+	  error = la_get_applied_log_info (sv[0], sv[1], (iv[1] & APPLYINFO_FLAG_REPLICA) != 0, verbose, &lsa1);
+	}
+      break;
+    case APPLYINFO_REQ_COPIED:
+      if (sv[1] != NULL)
+	{
+	  error = la_get_copied_log_info (sv[0], sv[1], pageid, verbose, &lsa1, &lsa2);
+	}
+      break;
+    case APPLYINFO_REQ_ACTIVE:
+      error = logwr_copy_log_header_check (sv[0], verbose, &lsa1);
+      break;
+    default:
+      break;
+    }
+  la_set_applyinfo_out (NULL);
+
+  fprintf (util_Sv_out, APPLYINFO_LSA_LINE " %lld %d %lld %d\n", LSA_AS_ARGS (&lsa1), LSA_AS_ARGS (&lsa2));
+  return error == NO_ERROR ? EXIT_SUCCESS : EXIT_FAILURE;
+}
+
+/*
  * util_sv_rkcheck () - the list goes to the output stream, the summary to the tool's stdout
  *   return: NO_ERROR or the error code rkcheck exits with
  */
@@ -7285,6 +7861,245 @@ util_server_prompt (int kind, const char *prompt, char *response, const char *fa
 }
 
 /*
+ * HA thread groups. The log receiver and the log applier this server runs for an HA peer do what the copylogdb
+ * and applylogdb processes did, each on a thread of the server, with the arguments cub_master keeps for the
+ * group's entry and the error log file the process had.
+ */
+
+/*
+ * util_ha_copylogdb () - the log receiver's thread: copylogdb ()'s loop
+ *   return: EXIT_SUCCESS/EXIT_FAILURE
+ */
+static int
+util_ha_copylogdb (const char *db_host, const char *log_path, int mode, INT64 start_pageid)
+{
+  int error;
+  int sleep_nsecs = 1;
+  bool connected_once = false;
+
+  if (start_pageid >= NULL_PAGEID)
+    {
+      /* a copy from a page a user asked for once: cub_master does not start it again */
+      css_ha_group_no_restart ();
+    }
+
+  while (true)
+    {
+      error = logwr_copy_log_file (db_host, log_path, mode, start_pageid);
+      if (error == NO_ERROR || css_ha_group_stop_requested ())
+	{
+	  return EXIT_SUCCESS;
+	}
+      if (!ER_IS_SERVER_DOWN_ERROR (error) && error != ERR_CSS_TCP_CANNOT_CONNECT_TO_MASTER
+	  && error != ERR_CSS_TCP_CONNECT_TIMEDOUT)
+	{
+	  return EXIT_FAILURE;
+	}
+
+      /* the peer's server is not there: wait and connect again. sleep 1, 2, 4, 8, etc; don't wait for more than
+       * 1/2 min. A stop request ends the wait. */
+      if (css_ha_group_sleep (sleep_nsecs * 1000))
+	{
+	  return EXIT_SUCCESS;
+	}
+      connected_once = connected_once || error != ER_NET_CANT_CONNECT_SERVER;
+      if (connected_once)
+	{
+	  sleep_nsecs *= 2;
+	  if (sleep_nsecs > 30)
+	    {
+	      sleep_nsecs = 1;
+	    }
+	}
+    }
+}
+
+struct util_ha_applylogdb_arg
+{
+  const char *database_name;
+  const char *log_path;
+  int max_mem_size;
+};
+
+/* the log applier's work as the client of its session */
+static int
+util_ha_applylogdb_client (void *arg)
+{
+  const struct util_ha_applylogdb_arg *a = (const struct util_ha_applylogdb_arg *) arg;
+  int error;
+
+  /* applylogdb should not fire trigger action */
+  db_disable_trigger ();
+  /* set lock timeout to infinite */
+  db_set_lock_timeout (-1);
+
+  /* a stop request interrupts the session's transaction, which may wait for a lock without a limit */
+  css_ha_group_set_tran_index (tm_Tran_index);
+  error = la_apply_log_file (a->database_name, a->log_path, a->max_mem_size);
+  css_ha_group_set_tran_index (NULL_TRAN_INDEX);
+
+  return error;
+}
+
+/*
+ * util_ha_applylogdb () - the log applier's thread: applylogdb ()'s loop
+ *   return: EXIT_SUCCESS/EXIT_FAILURE
+ */
+static int
+util_ha_applylogdb (const char *database_name, const char *log_path, int max_mem_size)
+{
+  struct util_ha_applylogdb_arg arg = { database_name, log_path, max_mem_size };
+  char db_name[DB_MAX_IDENTIFIER_LENGTH + 1];
+  char log_path_buf[PATH_MAX];
+  const char *at;
+  int error;
+  int sleep_nsecs = 1;
+
+  arg.log_path = realpath (log_path, log_path_buf);
+  if (arg.log_path == NULL || HA_DISABLED ())
+    {
+      return EXIT_FAILURE;
+    }
+  if (HA_GET_MODE () == HA_MODE_REPLICA && prm_get_string_value (PRM_ID_HA_REPLICA_TIME_BOUND) != NULL
+      && util_str_to_time_since_epoch (prm_get_string_value (PRM_ID_HA_REPLICA_TIME_BOUND)) == 0)
+    {
+      er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, ER_HA_GENERIC_ERROR, 1,
+	      "ha_replica_time_bound is not a time (the correct format: YYYY-MM-DD hh:mm:ss)");
+      css_ha_group_no_restart ();
+      return EXIT_FAILURE;
+    }
+
+  /* the session is this server's: the host part of the name is the applier's own */
+  at = strchr (database_name, '@');
+  snprintf (db_name, sizeof (db_name), "%.*s", at != NULL ? (int) (at - database_name) : (int) strlen (database_name),
+	    database_name);
+
+  while (true)
+    {
+      error = cubconn::adoption::internal_session_run (DB_CLIENT_TYPE_LOG_APPLIER, UTIL_APPLYLOGDB, db_name,
+						       util_ha_applylogdb_client, &arg);
+      if (error == NO_ERROR || css_ha_group_stop_requested ())
+	{
+	  return EXIT_SUCCESS;
+	}
+      if (!ER_IS_SERVER_DOWN_ERROR (error) && error != ERR_CSS_TCP_CANNOT_CONNECT_TO_MASTER
+	  && error != ER_NET_SERVER_COMM_ERROR && error != ER_LC_PARTIALLY_FAILED_TO_FLUSH)
+	{
+	  return EXIT_FAILURE;
+	}
+
+      /* sleep 1, 2, 4, 8, etc; don't wait for more than 10 sec. A stop request ends the wait. */
+      if (css_ha_group_sleep (sleep_nsecs * 1000))
+	{
+	  return EXIT_SUCCESS;
+	}
+      if ((sleep_nsecs *= 2) > 10)
+	{
+	  sleep_nsecs = 1;
+	}
+    }
+}
+
+/*
+ * util_server_ha_group () - the thread of an HA thread group of this server
+ *   return: EXIT_SUCCESS/EXIT_FAILURE
+ *   type(in): HB_PTYPE_COPYLOGDB or HB_PTYPE_APPLYLOGDB
+ *   args(in): the group's arguments: "cub_admin copylogdb -L <log path> -m <mode> [-S <page>] <db>@<host>",
+ *             "cub_admin applylogdb -L <log path> [--max-mem-size=<megabytes>] <db>[@localhost]"
+ */
+int
+util_server_ha_group (int type, const char *args)
+{
+  char buf[HB_MAX_SZ_PROC_ARGS];
+  char er_msg_file[PATH_MAX];
+  char *tok, *save, *path_copy;
+  const char *command = NULL, *log_path = NULL, *database_name = NULL;
+  char *mode_name = NULL;
+  int mode = -1;
+  int max_mem_size = 0;
+  INT64 start_pageid = -2;
+  int status = EXIT_FAILURE;
+  int i;
+
+  strncpy_bufsize (buf, args);
+  for (i = 0, tok = strtok_r (buf, " \t\n", &save); tok != NULL; i++, tok = strtok_r (NULL, " \t\n", &save))
+    {
+      if (i == 1)
+	{
+	  command = tok;
+	}
+      else if (strcmp (tok, "-L") == 0)
+	{
+	  log_path = strtok_r (NULL, " \t\n", &save);
+	}
+      else if (strcmp (tok, "-m") == 0)
+	{
+	  mode_name = strtok_r (NULL, " \t\n", &save);
+	}
+      else if (strcmp (tok, "-S") == 0)
+	{
+	  tok = strtok_r (NULL, " \t\n", &save);
+	  start_pageid = tok != NULL ? atoll (tok) : start_pageid;
+	}
+      else if (strncmp (tok, "--" APPLYLOG_MAX_MEM_SIZE_L "=", strlen ("--" APPLYLOG_MAX_MEM_SIZE_L "=")) == 0)
+	{
+	  max_mem_size = atoi (tok + strlen ("--" APPLYLOG_MAX_MEM_SIZE_L "="));
+	}
+      else if (i > 1 && tok[0] != '-')
+	{
+	  database_name = tok;
+	}
+    }
+  if (command == NULL || log_path == NULL || database_name == NULL)
+    {
+      return EXIT_FAILURE;
+    }
+  if (mode_name == NULL)
+    {
+      mode = LOGWR_MODE_SYNC;
+    }
+  else if (copylogdb_keyword (&mode, &mode_name) != NO_ERROR && sscanf (mode_name, "%d", &mode) != 1)
+    {
+      mode = -1;
+    }
+  /* 'SEMISYNC' is treated as 'SYNC'. */
+  mode = (mode == LOGWR_MODE_SEMISYNC) ? LOGWR_MODE_SYNC : mode;
+
+  /* error message log file */
+  if (type == HB_PTYPE_COPYLOGDB)
+    {
+      snprintf (er_msg_file, sizeof (er_msg_file), "%s_%s.err", database_name, command);
+    }
+  else
+    {
+      path_copy = strdup (log_path);
+      snprintf (er_msg_file, sizeof (er_msg_file), "%s_%s_%s.err", database_name, command,
+		path_copy != NULL ? basename (path_copy) : "");
+      free (path_copy);
+    }
+  er_set_thread_msglog (er_msg_file);
+
+  if (type == HB_PTYPE_COPYLOGDB)
+    {
+      if (mode >= LOGWR_MODE_ASYNC && mode <= LOGWR_MODE_SYNC)
+	{
+	  /* the copy log has the volume numbers of this server's own log */
+	  fileio_set_thread_keeps_own_volumes (true);
+	  status = util_ha_copylogdb (database_name, log_path, mode, start_pageid);
+	  fileio_set_thread_keeps_own_volumes (false);
+	}
+    }
+  else
+    {
+      status = util_ha_applylogdb (database_name, log_path, max_mem_size);
+    }
+
+  er_set_thread_msglog (NULL);
+
+  return status;
+}
+
+/*
  * util_server_request () - run one request of a thin command tool's utility
  *   return: the status the tool gets (the utility's exit status, unless the utility has its own vocabulary);
  *           EXIT_FAILURE for a utility the server does not run
@@ -7326,6 +8141,8 @@ util_server_request (const char *name, const int *iv, const char *const *sv, FIL
     UTIL_OPTION_CHANGEMODE, util_sv_changemode},
     {
     UTIL_OPTION_RKCHECK, util_sv_rkcheck},
+    {
+    UTIL_OPTION_APPLYINFO, util_sv_applyinfo},
     {
     UTIL_OPTION_MEMMON, util_sv_memmon},
     {

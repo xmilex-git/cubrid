@@ -61,13 +61,20 @@ struct sl_info
   unsigned int last_inserted_sql_id;
 };
 
-SL_INFO sl_Info;
+#if defined (SERVER_MODE)
+/* a server runs a log applier for every HA peer, each on a thread of its own with its own SQL log */
+#define SL_RUN thread_local
+#else /* SERVER_MODE */
+#define SL_RUN
+#endif /* !SERVER_MODE */
 
-static FILE *log_fp;
-static FILE *catalog_fp;
-static unsigned int sql_log_max_cnt = 0;
-static char sql_log_base_path[PATH_MAX];
-static char sql_catalog_path[PATH_MAX];
+SL_RUN SL_INFO sl_Info;
+
+static SL_RUN FILE *log_fp;
+static SL_RUN FILE *catalog_fp;
+static SL_RUN unsigned int sql_log_max_cnt = 0;
+static SL_RUN char sql_log_base_path[PATH_MAX];
+static SL_RUN char sql_catalog_path[PATH_MAX];
 
 static int sl_write_sql (string_buffer & query, string_buffer * select);
 static void sl_print_insert_att_names (string_buffer & strbuf, OBJ_TEMPASSIGN ** assignments, int num_assignments);
@@ -169,6 +176,26 @@ sl_read_catalog (void)
   fclose (read_catalog_fp);
   return NO_ERROR;
 }
+
+#if defined (SERVER_MODE)
+/*
+ * sl_final () - the applier of this thread ends: close its SQL log files, which the end of the process closed
+ */
+void
+sl_final (void)
+{
+  if (log_fp != NULL)
+    {
+      fclose (log_fp);
+      log_fp = NULL;
+    }
+  if (catalog_fp != NULL)
+    {
+      fclose (catalog_fp);
+      catalog_fp = NULL;
+    }
+}
+#endif /* SERVER_MODE */
 
 int
 sl_init (const char *db_name, const char *repl_log_path)

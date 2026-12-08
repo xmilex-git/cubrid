@@ -183,7 +183,13 @@ enum css_server_request
   SERVER_CHANGE_HA_MODE = 11,
   SERVER_DEREGISTER_HA_PROCESS = 12,
   SERVER_GET_EOF = 13,
-  SERVER_START_FOLD_CLIENT = 14	/* the descriptor that follows is a remote adoption channel */
+  SERVER_START_FOLD_CLIENT = 14,	/* the descriptor that follows is a remote adoption channel */
+  /* an HA thread group of the server (a log receiver or a log applier): cub_master asks for its start and its
+   * stop with the group's arguments (HB_MAX_SZ_PROC_ARGS bytes), the server tells its start and its end
+   * (HBP_GROUP_NOTICE) */
+  SERVER_START_HA_GROUP = 15,
+  SERVER_STOP_HA_GROUP = 16,
+  SERVER_HA_GROUP_NOTICE = 17
 };
 typedef enum css_server_request CSS_SERVER_REQUEST;
 

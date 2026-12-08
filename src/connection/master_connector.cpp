@@ -49,6 +49,8 @@
 #include <fcntl.h>
 #include <poll.h>
 #include <chrono>
+#include <deque>
+#include <mutex>
 #include <string>
 #include <type_traits>
 
@@ -86,6 +88,29 @@ namespace cubconn::master
   /* Master connector uses Main_entry_p (TT_MASTER) instead of claiming a separate entry. */
   /* It is still registered here for consistency with other connection components.	  */
   REGISTER_CONNECTION (master_connector, 0);
+
+  /* The notices of this server's HA thread groups for cub_master. A group's thread queues one; the connector's
+   * thread, woken through its eventfd, sends them between cub_master's requests. */
+  static std::mutex ha_notice_mutex;
+  static std::deque<hbp_group_notice> ha_notices;
+  static int ha_notice_wake_fd = -1;
+
+  void post_ha_group_notice (int kind, const char *args)
+  {
+    hbp_group_notice notice;
+    const std::uint64_t one = 1;
+
+    std::memset (&notice, 0, sizeof (notice));
+    notice.started = htonl (kind);
+    strncpy_bufsize (notice.args, args);
+
+    std::lock_guard<std::mutex> guard (ha_notice_mutex);
+    ha_notices.push_back (notice);
+    if (ha_notice_wake_fd != -1)
+      {
+	(void) ::write (ha_notice_wake_fd, &one, sizeof (one));
+      }
+  }
 
   connector::connector () :
     m_stop (false),
@@ -143,10 +168,18 @@ namespace cubconn::master
       }
     /* epoll holds ctx as its user data. release it in the destructor. */
     m_eventfd_context = ctx;
+
+    std::lock_guard<std::mutex> guard (ha_notice_mutex);
+    ha_notice_wake_fd = m_eventfd;
   }
 
   connector::~connector ()
   {
+    {
+      std::lock_guard<std::mutex> guard (ha_notice_mutex);
+      ha_notice_wake_fd = -1;
+      ha_notices.clear ();
+    }
     this->close_unixsocket ();
 
     if (m_eventfd_context != nullptr)
@@ -1177,6 +1210,12 @@ namespace cubconn::master
 	NEXT_STATE (ctx, RecvHAMode);
 	break;
 
+      case SERVER_START_HA_GROUP:
+      case SERVER_STOP_HA_GROUP:
+	ctx->m_pending_ha_group_start = (request == SERVER_START_HA_GROUP);
+	NEXT_STATE (ctx, RecvHAGroup);
+	break;
+
       case SERVER_GET_EOF:
 	if (!this->prepare_heartbeat_log_eof (ctx))
 	  {
@@ -1237,6 +1276,68 @@ namespace cubconn::master
     return result::Ok;
   }
 
+  /* cub_master asks for the start or the stop of an HA thread group: its arguments follow the request */
+  inline result connector::ha_group_request (context *ctx) noexcept
+  {
+    struct group_args
+    {
+      char args[HB_MAX_SZ_PROC_ARGS];
+    };
+    const group_args *buf;
+    result status;
+    char args[HB_MAX_SZ_PROC_ARGS];
+
+    std::tie (status, buf) = buffered_socket::read_fixed_size<group_args> (ctx->m_conn->fd, ctx->m_recvbuf);
+    if (status != result::Ok)
+      {
+	er_log_conn (__FILE__, __LINE__, "master::connector->ha_group_request: read_fixed_size returned %d", status);
+	return status;
+      }
+
+    std::memcpy (args, buf->args, sizeof (args));
+    args[sizeof (args) - 1] = '\0';
+    ctx->m_recvbuf.mark_consumed ();
+
+    if (ctx->m_pending_ha_group_start)
+      {
+	css_ha_group_start (args);
+      }
+    else
+      {
+	css_ha_group_stop (args);
+      }
+
+    NEXT_STATE (ctx, RecvRequestType);
+    return result::Ok;
+  }
+
+  /* send one queued notice of an HA thread group, when cub_master's connection is between two requests */
+  inline void connector::send_ha_group_notice () noexcept
+  {
+    hbp_group_notice notice;
+    context *const ctx = &m_context;
+
+    if (m_master_state != master_state::ESTABLISHED || ctx->m_state != state::RecvRequestType
+	|| ctx->has_data_to_send ())
+      {
+	return;
+      }
+    {
+      std::lock_guard<std::mutex> guard (ha_notice_mutex);
+      if (ha_notices.empty ())
+	{
+	  return;
+	}
+      notice = ha_notices.front ();
+      ha_notices.pop_front ();
+    }
+    if (this->prepare_heartbeat_send_request_with_data (ctx, SERVER_HA_GROUP_NOTICE,
+	reinterpret_cast<std::byte *> (&notice), sizeof (notice)))
+      {
+	NEXT_STATE (ctx, SendHBToMaster);
+      }
+  }
+
   inline bool connector::handle_master_reception (context *ctx) noexcept
   {
     result status = result::Ok;
@@ -1265,6 +1366,11 @@ namespace cubconn::master
       case state::RecvHAMode:
 	status = this->change_ha_mode (ctx);
 	/* next state have already been set in change_ha_mode. */
+	break;
+
+      case state::RecvHAGroup:
+	status = this->ha_group_request (ctx);
+	/* next state have already been set in ha_group_request. */
 	break;
 
       case state::SendInHandshake:
@@ -1334,7 +1440,8 @@ namespace cubconn::master
     assert (ctx->m_state != state::RecvInHandshake &&
 	    ctx->m_state != state::RecvRequestType &&
 	    ctx->m_state != state::RecvNewClient &&
-	    ctx->m_state != state::RecvHAMode);
+	    ctx->m_state != state::RecvHAMode &&
+	    ctx->m_state != state::RecvHAGroup);
     assert (ctx && ctx->m_conn);
 
     if (!ctx->has_data_to_send ())
@@ -1628,8 +1735,16 @@ namespace cubconn::master
 	      {
 		if (ctx->m_conn->fd == m_eventfd)
 		  {
-		    /* finalize */
-		    return !m_start_failed;
+		    std::uint64_t count;
+
+		    if (m_stop)
+		      {
+			/* finalize */
+			return !m_start_failed;
+		      }
+		    /* a notice of an HA thread group was queued: it goes out below */
+		    (void) ::read (m_eventfd, &count, sizeof (count));
+		    continue;
 		  }
 		if (ctx->has_data_to_send ())
 		  {
@@ -1658,6 +1773,8 @@ namespace cubconn::master
 		  }
 	      }
 	  }
+
+	this->send_ha_group_notice ();
 
 	/* checked after the events so that a response which has already arrived (e.g. after this process was
 	 * suspended for a while) is handled rather than discarded */

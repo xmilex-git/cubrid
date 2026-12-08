@@ -103,6 +103,17 @@ extern int css_change_ha_server_state (THREAD_ENTRY * thread_p, HA_SERVER_STATE 
 				       bool heartbeat);
 extern int css_notify_ha_log_applier_state (THREAD_ENTRY * thread_p, HA_LOG_APPLIER_STATE state);
 
+/* the HA thread groups of this server: a log receiver and a log applier for every HA peer */
+extern void css_ha_group_start (const char *args);
+extern void css_ha_group_stop (const char *args);
+extern void css_ha_group_stop_all (void);
+/* for the thread of a group: its stop request, a sleep the stop ends, and what the stop has to reach */
+extern bool css_ha_group_stop_requested (void);
+extern bool css_ha_group_sleep (int msecs);
+extern void css_ha_group_no_restart (void);
+extern void css_ha_group_set_peer_fd (int fd);
+extern void css_ha_group_set_tran_index (int tran_index);
+
 extern void css_push_external_task (CSS_CONN_ENTRY * conn, cubthread::entry_task * task);
 extern void css_push_server_task (CSS_CONN_ENTRY & conn_ref, cubthread::task_submission_options options);
 extern void css_get_thread_stats (UINT64 * stats_out);

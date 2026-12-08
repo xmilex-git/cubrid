@@ -327,6 +327,18 @@ static bool fileio_synchronize_sys_volume (THREAD_ENTRY * thread_p, FILEIO_SYSTE
 					   APPLY_ARG * arg);
 static bool fileio_synchronize_volume (THREAD_ENTRY * thread_p, FILEIO_VOLUME_INFO * vol_info_p, APPLY_ARG * arg);
 static int fileio_cache (VOLID volid, const char *vlabel, int vdes, FILEIO_LOCKF_TYPE lockf_type);
+#if defined(SERVER_MODE)
+/* A log receiver's thread mounts the copy log of its peer, whose volume numbers are those of the server's own
+ * log: its descriptors stay out of the volume cache, as they did in the copylogdb process, so the server's lookup
+ * of its log by volume number never meets a copy log. */
+static thread_local bool fileio_Thread_keeps_own_volumes = false;
+/* The log appliers of a server are threads of one process, which the file lock of the owner record
+ * ($CUBRID/var/APPLYLOGDB/<db>) does not keep apart: the record is read, checked and written under this mutex,
+ * so the applier of one peer at a time holds the database. */
+/* *INDENT-OFF* */
+static std::mutex fileio_La_dbname_mutex;
+/* *INDENT-ON* */
+#endif /* SERVER_MODE */
 static void fileio_decache (THREAD_ENTRY * thread_p, int vdes);
 static VOLID fileio_get_volume_id (int vdes);
 static bool fileio_is_volume_label_equal (THREAD_ENTRY * thread_p, FILEIO_VOLUME_INFO * vol_info_p, APPLY_ARG * arg);
@@ -1292,6 +1304,11 @@ fileio_lock_la_dbname (int *lockf_vdes, char *db_name, char *log_path)
   char lock_dir[PATH_MAX], lock_path[PATH_MAX];
   char tmp_db_name[DB_MAX_IDENTIFIER_LENGTH], tmp_log_path[PATH_MAX];
   char format_string[PATH_MAX];
+#if defined(SERVER_MODE)
+  /* *INDENT-OFF* */
+  std::lock_guard<std::mutex> owner_guard (fileio_La_dbname_mutex);
+  /* *INDENT-ON* */
+#endif /* SERVER_MODE */
 
   envvar_vardir_file (lock_dir, sizeof (lock_dir), "APPLYLOGDB");
   if (snprintf (lock_path, sizeof (lock_path) - 1, "%s/%s", lock_dir, db_name) < 0)
@@ -1434,6 +1451,11 @@ fileio_unlock_la_dbname (int *lockf_vdes, char *db_name, bool clear_owner)
   off_t end_offset;
   FILE *fp = NULL;
   char lock_dir[PATH_MAX], lock_path[PATH_MAX];
+#if defined(SERVER_MODE)
+  /* *INDENT-OFF* */
+  std::lock_guard<std::mutex> owner_guard (fileio_La_dbname_mutex);
+  /* *INDENT-ON* */
+#endif /* SERVER_MODE */
 
   envvar_vardir_file (lock_dir, sizeof (lock_dir), "APPLYLOGDB");
   if (snprintf (lock_path, sizeof (lock_path) - 1, "%s/%s", lock_dir, db_name) < 0)
@@ -2778,6 +2800,17 @@ start:
 #endif /* WINDOWS */
 }
 
+#if defined(SERVER_MODE)
+/*
+ * fileio_set_thread_keeps_own_volumes () - the volumes this thread mounts from now on stay out of the volume cache
+ */
+void
+fileio_set_thread_keeps_own_volumes (bool keeps)
+{
+  fileio_Thread_keeps_own_volumes = keeps;
+}
+#endif /* SERVER_MODE */
+
 /*
  * fileio_dismount () - Dismount the volume associated with the given volume
  *                  descriptor
@@ -2799,10 +2832,17 @@ fileio_dismount (THREAD_ENTRY * thread_p, int vol_fd)
    */
   vlabel = fileio_get_volume_label_by_fd (vol_fd, PEEK);
 
+#if defined(SERVER_MODE)
+  if (fileio_Thread_keeps_own_volumes)
+    {
+      (void) fileio_synchronize (thread_p, vol_fd, vlabel, true);
+    }
+  else
+#endif /* SERVER_MODE */
 #if !defined(CS_MODE)
-  (void) dwb_synchronize (thread_p, vol_fd, vlabel);
+    (void) dwb_synchronize (thread_p, vol_fd, vlabel);
 #else
-  (void) fileio_synchronize (thread_p, vol_fd, vlabel, true);
+    (void) fileio_synchronize (thread_p, vol_fd, vlabel, true);
 #endif
 
 #if !defined(WINDOWS)
@@ -5564,6 +5604,13 @@ fileio_cache (VOLID vol_id, const char *vol_label_p, int vol_fd, FILEIO_LOCKF_TY
   FILEIO_VOLUME_INFO *vol_info_p;
   FILEIO_SYSTEM_VOLUME_INFO *sys_vol_info_p;
   int i, j, rv;
+
+#if defined(SERVER_MODE)
+  if (fileio_Thread_keeps_own_volumes)
+    {
+      return vol_fd;
+    }
+#endif /* SERVER_MODE */
 
   FILEIO_CHECK_AND_INITIALIZE_VOLUME_HEADER_CACHE (NULL_VOLDES);
 

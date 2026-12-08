@@ -1326,6 +1326,9 @@ util_is_thin (int utility_index)
     case TRANLIST:
     case MEMMON:
     case RKCHECK:
+    case COPYLOGDB:
+    case APPLYLOGDB:
+    case APPLYINFO:
       return true;
     default:
       return false;

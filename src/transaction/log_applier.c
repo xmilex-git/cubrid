@@ -65,6 +65,11 @@
 #include "memory_hash.h"
 #include "schema_manager.h"
 #include "log_applier_sql_log.h"
+#if defined (SERVER_MODE)
+#include "connection_support.hpp"
+#include "quick_fit.h"
+#include "server_support.h"
+#endif /* SERVER_MODE */
 #include "util_func.h"
 #include "dbtype.h"
 #ifdef UNSTABLE_TDE_FOR_REPLICATION_LOG
@@ -150,6 +155,10 @@
     LA_LOG_READ_ALIGN(result, (offset), (pageid), (log_pgptr));   \
   } while(0)
 
+#if defined (SERVER_MODE)
+/* a log applier is a thread of the server: a stop request of its HA thread group ends its sleep */
+#define LA_SLEEP(sec, usec) (void) css_ha_group_sleep ((sec) * 1000 + (usec) / 1000)
+#else /* SERVER_MODE */
 #define LA_SLEEP(sec, usec) \
  do { \
    struct timeval sleep_time_val; \
@@ -157,6 +166,7 @@
    sleep_time_val.tv_usec = (usec); \
    select (0, 0, 0, 0, &sleep_time_val); \
  } while(0)
+#endif /* !SERVER_MODE */
 
 /* move the data inside the record (identical to HEAP_MOVE_INSIDE_RECORD) */
 #define LA_MOVE_INSIDE_RECORD(rec, dest_offset, src_offset) \
@@ -453,6 +463,68 @@ struct la_ha_apply_info
   DB_DATETIME start_time;
 };
 
+#define LA_OOS_CACHE_HASH_SIZE  1024
+
+#if defined (SERVER_MODE)
+/* A server runs a log applier for every HA peer: what the applylogdb process kept in file variables is the run
+ * structure of the applier this thread runs. */
+// *INDENT-OFF*
+struct la_run
+{
+  LA_INFO info;
+  LA_RECDES_POOL recdes_pool;
+  /* the OOS sql.log value cache and the OOS items of the heap row being assembled (see !SERVER_MODE below) */
+  LA_OOS_CACHE_ENTRY *oos_cache_head = NULL;
+  LA_OOS_CACHE_ENTRY *oos_cache_tail = NULL;
+  MHT_TABLE *oos_cache_hash = NULL;
+  TRANID oos_current_tranid = NULL_TRANID;
+  std::vector<bool> oos_row_reused;
+  bool oos_row_reused_lost = false;
+  bool need_shutdown = false;
+  bool shutdown_by_signal = false;	/* stopped by its HA thread group */
+  char slave_db_name[DB_MAX_IDENTIFIER_LENGTH + 1];
+  char peer_host[CUB_MAXHOSTNAMELEN + 1];
+  bool enable_sql_logging = false;
+};
+static thread_local __attribute__ ((tls_model ("initial-exec"))) la_run *la_Run = NULL;
+// *INDENT-ON*
+
+/* a run that has opened nothing: la_shutdown () closes what a run has open */
+static void
+la_run_no_files (la_run * run)
+{
+  run->info.arv_log.log_vdes = NULL_VOLDES;
+  run->info.act_log.log_vdes = NULL_VOLDES;
+  run->info.log_path_lockf_vdes = NULL_VOLDES;
+  run->info.db_lockf_vdes = NULL_VOLDES;
+}
+
+/* every read of the flag takes the stop request of the applier's HA thread group in */
+static bool &
+la_need_shutdown_ref (void)
+{
+  if (!la_Run->need_shutdown && css_ha_group_stop_requested ())
+    {
+      la_Run->need_shutdown = true;
+      la_Run->shutdown_by_signal = true;
+    }
+  return la_Run->need_shutdown;
+}
+
+#define la_Info (la_Run->info)
+#define la_recdes_pool (la_Run->recdes_pool)
+#define la_oos_cache_head (la_Run->oos_cache_head)
+#define la_oos_cache_tail (la_Run->oos_cache_tail)
+#define la_oos_cache_hash (la_Run->oos_cache_hash)
+#define la_oos_current_tranid (la_Run->oos_current_tranid)
+#define la_oos_row_reused (la_Run->oos_row_reused)
+#define la_oos_row_reused_lost (la_Run->oos_row_reused_lost)
+#define la_applier_need_shutdown (la_need_shutdown_ref ())
+#define la_applier_shutdown_by_signal (la_Run->shutdown_by_signal)
+#define la_slave_db_name (la_Run->slave_db_name)
+#define la_peer_host (la_Run->peer_host)
+#define la_enable_sql_logging (la_Run->enable_sql_logging)
+#else /* SERVER_MODE */
 /* Global variable for LA */
 LA_INFO la_Info;
 
@@ -466,7 +538,6 @@ LA_RECDES_POOL la_recdes_pool;
  * applylogdb migration plan.  Cache miss is treated as an invariant
  * violation: la_resolve_oos_value_for_sql_log returns ER_FAILED so the
  * operator sees a loud error rather than a silently synthesized placeholder. */
-#define LA_OOS_CACHE_HASH_SIZE  1024
 
 /* TODO(CBRD-26618): when parallel applylogdb is introduced, migrate these
  * globals to per-LA_APPLY (or per-worker) state.  The tranid filter alone is
@@ -492,8 +563,10 @@ static char la_slave_db_name[DB_MAX_IDENTIFIER_LENGTH + 1];
 static char la_peer_host[CUB_MAXHOSTNAMELEN + 1];
 
 static bool la_enable_sql_logging = false;
+#endif /* !SERVER_MODE */
 
-#if defined (WINDOWS)
+#if defined (SERVER_MODE)
+#elif defined (WINDOWS)
 static void la_shutdown_by_signal (void);
 #else /* !WINDOWS */
 static void la_shutdown_by_signal (int);
@@ -674,6 +747,7 @@ static THREAD_RET_T THREAD_CALLING_CONVENTION la_process_dk_request (void *arg);
  *        set the "need_shutdown" flag as true, then each threads would
  *        process "shutdown"
  */
+#if !defined (SERVER_MODE)
 static void
 #if defined (WINDOWS)
 la_shutdown_by_signal (void)
@@ -684,11 +758,17 @@ la_shutdown_by_signal (int ignore)
   la_applier_need_shutdown = true;
   la_applier_shutdown_by_signal = true;
 }
+#endif /* !SERVER_MODE */
 
 bool
 la_force_shutdown (void)
 {
+#if defined (SERVER_MODE)
+  /* asked by the group's thread between two runs of the applier */
+  return css_ha_group_stop_requested ();
+#else /* SERVER_MODE */
   return (la_applier_need_shutdown || la_applier_shutdown_by_signal) ? true : false;
+#endif /* !SERVER_MODE */
 }
 
 static void
@@ -7268,6 +7348,13 @@ la_apply_repl_log (int tranid, int rectype, LOG_LSA * commit_lsa, int *total_row
     }
 
   error = la_lock_dbname (&la_Info.db_lockf_vdes, la_slave_db_name, la_Info.log_path);
+#if defined (SERVER_MODE)
+  if (error != NO_ERROR)
+    {
+      /* a stop ended the wait for the owner record: without the record nothing of the transaction is applied */
+      return error;
+    }
+#endif /* SERVER_MODE */
   assert_release (error == NO_ERROR);
 
   string_buffer sb;
@@ -7360,6 +7447,13 @@ la_apply_repl_log (int tranid, int rectype, LOG_LSA * commit_lsa, int *total_row
 
 	      assert (er_errid () != NO_ERROR);
 	      errid = er_errid ();
+
+	      if (la_applier_need_shutdown == true)
+		{
+		  /* A stop request interrupts the session's transaction. The item did not fail for good: nothing
+		   * of its transaction is committed, and it is applied again after the restart. */
+		  goto end;
+		}
 
 	      sb.clear ();
 	      db_sprint_value (la_get_item_pk_value (item), sb);
@@ -7782,6 +7876,11 @@ la_log_record_process (LOG_RECORD_HEADER * lrec, LOG_LSA * final, LOG_PAGE * pg_
 		  la_applier_need_shutdown = true;
 		  return error;
 		}
+	      else if (error != NO_ERROR && la_applier_need_shutdown == true)
+		{
+		  /* stopped in the middle of the transaction: it is not committed */
+		  return error;
+		}
 
 	      if (!LSA_ISNULL (&lsa_apply))
 		{
@@ -8180,8 +8279,20 @@ la_check_mem_size (void)
       return NO_ERROR;
     }
 
+#if defined (SERVER_MODE)
+  /* The applier is a session of the server: the limit is on what that session holds, its workspace and the
+   * applier's log page cache and record pool. The process's size is the server's, and "twice the size at the
+   * start" was a rule about the process. */
+  vsize = (unsigned long) ((db_workspace_heap_size ()
+			    + (size_t) la_Info.cache_buffer_size
+			    * SIZEOF_LA_CACHE_LOG_BUFFER (la_Info.act_log.db_logpagesize)
+			    + (size_t) la_recdes_pool.num_recdes * la_recdes_pool.db_page_size) / ONE_K);
+  max_vsize = (unsigned long) la_Info.max_mem_size * ONE_K;
+#else /* SERVER_MODE */
   vsize = la_get_mem_size ();
-#if defined(AIX)
+#endif /* !SERVER_MODE */
+#if defined (SERVER_MODE)
+#elif defined(AIX)
   max_vsize = MAX ((unsigned long) (la_Info.max_mem_size * ONE_K), (la_Info.start_vsize * 60));
 #else
   max_vsize = MAX ((unsigned long) (la_Info.max_mem_size * ONE_K), (la_Info.start_vsize * 2));
@@ -8434,6 +8545,14 @@ la_lock_dbname (int *lockf_vdes, char *db_name, char *log_path)
 	}
 
       LA_SLEEP (3, 0);
+#if defined (SERVER_MODE)
+      /* the owner record is another peer's applier's: a stop of this applier ends the wait for it */
+      if (la_applier_need_shutdown)
+	{
+	  er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, ER_INTERRUPTED, 0);
+	  return ER_INTERRUPTED;
+	}
+#endif /* SERVER_MODE */
     }
 
   assert_release ((*lockf_vdes) != NULL_VOLDES);
@@ -8502,16 +8621,19 @@ la_init (const char *log_path, const int max_mem_size)
 
   la_Info.max_mem_size = max_mem_size;
   /* check vsize when it started */
+#if !defined (SERVER_MODE)
   if (!start_vsize)
     {
       start_vsize = la_get_mem_size ();
     }
+#endif /* !SERVER_MODE */
   la_Info.start_vsize = start_vsize;
   la_Info.start_time = time (NULL);
 
   la_Info.last_time_archive_deleted = la_Info.start_time;
 
   la_Info.db_lockf_vdes = NULL_VOLDES;
+  la_Info.log_path_lockf_vdes = NULL_VOLDES;
 
   la_Info.num_unflushed = 0;
   la_Info.pending_oos_flush = false;
@@ -8663,6 +8785,19 @@ la_shutdown (void)
 
   return;
 }
+
+#if defined (SERVER_MODE)
+/* What applyinfo prints goes to the tool the server runs it for. */
+static thread_local FILE *la_Applyinfo_out = NULL;
+
+void
+la_set_applyinfo_out (FILE * out)
+{
+  la_Applyinfo_out = out;
+}
+
+#define printf(...) fprintf (la_Applyinfo_out != NULL ? la_Applyinfo_out : stdout, __VA_ARGS__)
+#endif /* SERVER_MODE */
 
 /*
  * la_print_log_header () -
@@ -8884,6 +9019,36 @@ check_applied_info_end:
  *   copied_eof_lsa(in/out): inforamtion for delayed log count
  *   copied_append_lsa(in/out): current append location
  */
+#if defined (SERVER_MODE)
+static int la_get_copied_log_info_in_run (const char *database_name, const char *log_path, INT64 page_num,
+					  bool verbose, LOG_LSA * copied_eof_lsa, LOG_LSA * copied_append_lsa);
+
+/* the copied log is read with a run of its own, which is closed here: the process ended there */
+int
+la_get_copied_log_info (const char *database_name, const char *log_path, INT64 page_num, bool verbose,
+			LOG_LSA * copied_eof_lsa, LOG_LSA * copied_append_lsa)
+{
+  /* *INDENT-OFF* */
+  la_run run {};
+  /* *INDENT-ON* */
+  int error;
+
+  la_run_no_files (&run);
+  la_Run = &run;
+  error = la_get_copied_log_info_in_run (database_name, log_path, page_num, verbose, copied_eof_lsa, copied_append_lsa);
+  if (la_Info.log_data != NULL)
+    {
+      free_and_init (la_Info.log_data);
+    }
+  la_shutdown ();
+  la_Run = NULL;
+
+  return error;
+}
+
+#define la_get_copied_log_info la_get_copied_log_info_in_run
+#endif /* SERVER_MODE */
+
 int
 la_get_copied_log_info (const char *database_name, const char *log_path, INT64 page_num, bool verbose,
 			LOG_LSA * copied_eof_lsa, LOG_LSA * copied_append_lsa)
@@ -9031,6 +9196,10 @@ check_copied_log_page_info_end:
   return NO_ERROR;
 }
 
+#if defined (SERVER_MODE)
+#undef la_get_copied_log_info
+#endif /* SERVER_MODE */
+
 void
 la_print_delay_info (LOG_LSA working_lsa, LOG_LSA target_lsa, float process_rate)
 {
@@ -9055,6 +9224,10 @@ la_print_delay_info (LOG_LSA working_lsa, LOG_LSA target_lsa, float process_rate
       printf ("%-30s : %ld second(s)\n", "Estimated Delay", estimated_delay);
     }
 }
+
+#if defined (SERVER_MODE)
+#undef printf
+#endif /* SERVER_MODE */
 
 /*
  * la_remove_archive_logs() -
@@ -9649,6 +9822,31 @@ la_init_delay_history (int *delay_history)
  *            . catch the request
  *            . if shutdown request --> process
  */
+#if defined (SERVER_MODE)
+static int la_apply_log_file_in_run (const char *database_name, const char *log_path, const int max_mem_size);
+
+int
+la_apply_log_file (const char *database_name, const char *log_path, const int max_mem_size)
+{
+  /* *INDENT-OFF* */
+  la_run run {};	/* zeroed, as the process's globals were */
+  /* *INDENT-ON* */
+  int error;
+
+  la_run_no_files (&run);
+  la_Run = &run;
+  error = la_apply_log_file_in_run (database_name, log_path, max_mem_size);
+  /* a return before the main loop left what it had opened: the process ended there, the server goes on */
+  la_shutdown ();
+  sl_final ();
+  la_Run = NULL;
+
+  return error;
+}
+
+#define la_apply_log_file la_apply_log_file_in_run
+#endif /* SERVER_MODE */
+
 int
 la_apply_log_file (const char *database_name, const char *log_path, const int max_mem_size)
 {
@@ -9674,10 +9872,13 @@ la_apply_log_file (const char *database_name, const char *log_path, const int ma
   assert (database_name != NULL);
   assert (log_path != NULL);
 
+#if !defined (SERVER_MODE)
   la_applier_need_shutdown = false;
+#endif /* !SERVER_MODE */
 
   /* signal processing */
-#if defined(WINDOWS)
+#if defined (SERVER_MODE)
+#elif defined(WINDOWS)
   (void) os_set_signal_handler (SIGABRT, la_shutdown_by_signal);
   (void) os_set_signal_handler (SIGINT, la_shutdown_by_signal);
   (void) os_set_signal_handler (SIGTERM, la_shutdown_by_signal);
@@ -10116,6 +10317,16 @@ la_apply_log_file (const char *database_name, const char *log_path, const int ma
 	      error = la_log_record_process (lrec, &la_Info.final_lsa, pg_ptr);
 	      if (error != NO_ERROR)
 		{
+#if defined (SERVER_MODE)
+		  if (css_ha_group_stop_requested ())
+		    {
+		      /* A stop request interrupts the session's transaction, and the transaction it interrupted is
+		       * dropped from the apply list unapplied. Nothing is committed after that: the catalog must not
+		       * pass a transaction that is applied again after the restart. */
+		      la_shutdown ();
+		      return error;
+		    }
+#endif /* SERVER_MODE */
 		  if (ER_IS_SERVER_DOWN_ERROR (error))
 		    {
 		      la_shutdown ();
@@ -10249,15 +10460,19 @@ la_apply_log_file (const char *database_name, const char *log_path, const int ma
       LA_SLEEP (10, 0);
     }
 
+#if defined (SERVER_MODE)
+  /* the stop request interrupted the session's transaction: what the shutdown still writes must go through */
+  (void) db_set_interrupt (0);
+#endif /* SERVER_MODE */
   la_shutdown ();
 
-#if !defined(WINDOWS)
+#if !defined(WINDOWS) && !defined (SERVER_MODE)
   if (hb_Proc_shutdown == true)
     {
       er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, ER_HB_PROCESS_EVENT, 2,
 	      "Disconnected with the cub_master and will shut itself down", "");
     }
-#endif /* ! WINDOWS */
+#endif /* !WINDOWS && !SERVER_MODE */
 
   if (la_applier_shutdown_by_signal == true)
     {
@@ -10321,12 +10536,17 @@ la_delay_replica (time_t eot_time)
 	      er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, ER_HA_GENERIC_ERROR, 1, buffer);
 
 	      /* applylogdb waits indefinitely */
+#if defined (SERVER_MODE)
+	      while (!css_ha_group_sleep (60 * 1000))
+		;
+#else /* SERVER_MODE */
 	      select (0, NULL, NULL, NULL, NULL);
+#endif /* !SERVER_MODE */
 	    }
 	}
       else if (replica_delay > 0)
 	{
-	  while ((time (NULL) - eot_time) < replica_delay)
+	  while ((time (NULL) - eot_time) < replica_delay && !la_force_shutdown ())
 	    {
 	      LA_SLEEP (0, 100 * 1000);
 	    }

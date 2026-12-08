@@ -200,6 +200,13 @@ extern "C"
 #define CAS_CSQL_SUB_UTILITY                    7	/* a thin command tool's request: name, 8 ints, 3 strings */
 #define CAS_CSQL_UTILITY_INT_ARGS               8
 #define CAS_CSQL_UTILITY_STR_ARGS               3
+/* The log receiver of an HA peer (client type LOG_COPIER) asks for log pages: one argument, its first page request
+ * (CAS_CSQL_LOGWR_REQUEST_SIZE bytes: the first page id as 8 bytes, the mode, the receiver's last error). The
+ * session's socket then carries the exchange itself: the server sends { GET_NEXT_LOG_PAGES, size } and the pages or
+ * { END_CALLBACK, error }, the receiver answers every batch of pages with its next page request. The connection
+ * ends with the exchange. */
+#define CAS_CSQL_SUB_LOGWR                      8
+#define CAS_CSQL_LOGWR_REQUEST_SIZE             16
 /* CAS_FC_CSQL_REQUEST reply chunk tags: ordered stdout/stderr interleaving */
 #define CAS_CSQL_CHUNK_END                      0
 #define CAS_CSQL_CHUNK_OUT                      1

@@ -243,6 +243,11 @@ namespace cubconn
 	  /* an admin utility runs in every HA state; the registration refuses it while the server goes to standby */
 	  return NULL;
 	}
+      if (client_type == DB_CLIENT_TYPE_LOG_COPIER)
+	{
+	  /* a peer's log receiver copies the log of a server in any HA state, a server in maintenance too */
+	  return NULL;
+	}
       if (BOOT_REPLICA_ONLY_BROKER_CLIENT_TYPE (client_type) && !is_replica_server)
 	{
 	  return "a replica-only broker needs a replica server";
@@ -1087,6 +1092,101 @@ retire:
 	  ssl_client = false;
 	}
       close (params.client_fd);
+    }
+
+    /*
+     * internal_session_run () - run body as the in-process client of a session that has no socket
+     *   return: what body returned, or the error the session could not begin with
+     *   client_type(in): the session's client type (a log applier)
+     *   program_name(in): the name the transaction table shows
+     *   body(in): the client's work, called once the client is registered
+     *
+     * The session is what driver_session_run () gives a driver, without the connection: the DBA of this host,
+     * registered with no password as the applylogdb process was. The client is unregistered before the return.
+     */
+    int
+    internal_session_run (int client_type, const char *program_name, const char *db_name, int (*body) (void *),
+			  void *arg)
+    {
+      cubthread::entry *entry_p = thread_get_thread_entry_info ();
+      client_session_context *ctx = new client_session_context ();
+      CSS_CONN_ENTRY *conn = NULL;
+      const int saved_on_server = db_on_server;
+      bool registered = false;
+      bool adopted = false;
+      int err = ER_FAILED;
+
+      csc_activate (ctx);
+
+      if (css_increment_num_conn ((BOOT_CLIENT_TYPE) client_type) != NO_ERROR)
+	{
+	  er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, ER_CSS_CLIENTS_EXCEEDED, 1, NUM_NORMAL_TRANS);
+	  err = ER_CSS_CLIENTS_EXCEEDED;
+	  goto retire;
+	}
+      conn = css_make_conn (INVALID_SOCKET);
+      if (conn == NULL)
+	{
+	  css_decrement_num_conn ((BOOT_CLIENT_TYPE) client_type);
+	  goto retire;
+	}
+      /* css_free_conn decrements the counter by the conn's client type */
+      conn->client_type = (BOOT_CLIENT_TYPE) client_type;
+      conn->fold_peer_near = true;
+      css_insert_into_active_conn_list (conn);
+      entry_p->conn_entry = conn;
+
+      /* this thread now acts as the in-process client */
+      db_on_server = 0;
+
+      AU_DISABLE_PASSWORDS ();
+      err = db_restart_ex (program_name, db_name, "DBA", NULL, NULL, client_type);
+      if (err != NO_ERROR)
+	{
+	  goto retire;
+	}
+      registered = true;
+      if (session_adopt_client_context (entry_p, ctx) != NO_ERROR)
+	{
+	  err = ER_FAILED;
+	  goto retire;
+	}
+      adopted = true;
+
+      err = (*body) (arg);
+
+retire:
+      if (registered)
+	{
+	  (void) db_abort_transaction ();
+	  db_set_keep_session (false);
+	  (void) db_end_session ();
+	}
+      if (conn != NULL && conn->session_p != NULL)
+	{
+	  db_on_server++;
+	  session_destroy_attached_sessions (entry_p, conn->session_p, conn->client_id);
+	  db_on_server--;
+	}
+      if (registered)
+	{
+	  (void) boot_unregister_client (tm_Tran_index);
+	  tm_Tran_index = NULL_TRAN_INDEX;
+	}
+      if (conn != NULL)
+	{
+	  entry_p->conn_entry = NULL;
+	  css_prepare_shutdown_conn (conn);
+	  css_free_conn (conn);
+	}
+      csc_deactivate ();
+      if (!adopted)
+	{
+	  csc_retire_and_delete (ctx);
+	}
+      db_on_server = saved_on_server;
+
+      return err;
     }
   }				/* namespace adoption */
 }				/* namespace cubconn */

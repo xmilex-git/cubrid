@@ -326,6 +326,9 @@ extern int repl_log_get_append_lsa (LOG_LSA * lsa);
 extern int repl_set_info (REPL_INFO * repl_info);
 
 extern int logwr_get_log_pages (LOGWR_CONTEXT * ctx_ptr);
+#if defined(SERVER_MODE)
+extern int logwr_serve_log_pages (int fd, const char *request);
+#endif /* SERVER_MODE */
 
 extern int log_supplement_statement (int ddl_type, int objtype, OID * classoid, OID * objoid, const char *stmt_text);
 

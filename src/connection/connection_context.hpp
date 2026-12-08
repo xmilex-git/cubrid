@@ -71,6 +71,8 @@ namespace cubconn::master
 
     RecvHAMode,
 
+    RecvHAGroup,
+
     /* send to clients */
     SendReplyToClient,
 
@@ -90,6 +92,7 @@ namespace cubconn::master
     bool m_has_error;
     int m_pending_client_type;
     bool m_pending_fold { false };	/* the descriptor that follows is a remote adoption channel */
+    bool m_pending_ha_group_start { false };	/* the arguments that follow start an HA thread group (else stop it) */
 
     context ();
     ~context ();

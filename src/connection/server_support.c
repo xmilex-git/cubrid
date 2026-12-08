@@ -828,6 +828,8 @@ shutdown:
   /* adopted sessions unregister their transactions in their teardown; stop
    * them while the server infrastructure is still fully up */
   cubconn::adoption::stop ();
+  /* the log appliers are sessions too, and the server that lost its cub_master stops its HA thread groups */
+  css_ha_group_stop_all ();
 
   /*
    * start to shutdown server
@@ -1781,6 +1783,353 @@ css_check_ha_log_applier_working (void)
       return true;
     }
   return false;
+}
+
+/*
+ * HA thread groups: the log receiver and the log applier this server runs for an HA peer, what the copylogdb and
+ * applylogdb processes were. cub_master asks for a group's start and stop on the connection this server
+ * registered with, and is told when the group began and when it ended.
+ */
+typedef struct css_ha_group CSS_HA_GROUP;
+struct css_ha_group
+{
+  CSS_HA_GROUP *next;
+  int type;			/* HB_PTYPE_COPYLOGDB or HB_PTYPE_APPLYLOGDB */
+  char args[HB_MAX_SZ_PROC_ARGS];	/* cub_master's name of the group */
+  char log_path[PATH_MAX];	/* the copy log of the peer: one group of a type for a peer */
+  pthread_mutex_t mutex;	/* the members below */
+  pthread_cond_t cond;		/* a sleep of the group's thread waits here */
+  bool stop;
+  bool no_restart;		/* it ends on an error a new start would meet again */
+  int peer_fd;			/* the receiver's socket to its peer's server */
+  int tran_index;		/* the applier session's transaction */
+};
+
+static pthread_mutex_t css_Ha_group_mutex = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t css_Ha_group_cond = PTHREAD_COND_INITIALIZER;	/* a group left the table */
+static CSS_HA_GROUP *css_Ha_groups = NULL;
+static bool css_Ha_groups_stopping = false;
+static thread_local CSS_HA_GROUP *css_Ha_group = NULL;	/* the group this thread runs */
+
+/*
+ * css_ha_group_parse () - the type and the copy log path in a group's arguments
+ *   return: false when the arguments name no group
+ *
+ * The arguments are what cub_master keeps for the entry: "cub_admin copylogdb -L <path> -m <mode> <db>@<host>",
+ * "cub_admin applylogdb -L <path> --max-mem-size=<n> <db>@localhost".
+ */
+static bool
+css_ha_group_parse (const char *args, int *type, char *log_path)
+{
+  char buf[HB_MAX_SZ_PROC_ARGS];
+  char *tok, *save;
+  int i;
+
+  strncpy_bufsize (buf, args);
+  *type = HB_PTYPE_MAX;
+  log_path[0] = '\0';
+  for (i = 0, tok = strtok_r (buf, " \t\n", &save); tok != NULL; i++, tok = strtok_r (NULL, " \t\n", &save))
+    {
+      if (i == 1)
+	{
+	  if (strcmp (tok, UTIL_COPYLOGDB) == 0)
+	    {
+	      *type = HB_PTYPE_COPYLOGDB;
+	    }
+	  else if (strcmp (tok, UTIL_APPLYLOGDB) == 0)
+	    {
+	      *type = HB_PTYPE_APPLYLOGDB;
+	    }
+	}
+      else if (strcmp (tok, "-L") == 0 && (tok = strtok_r (NULL, " \t\n", &save)) != NULL)
+	{
+	  strncpy (log_path, tok, PATH_MAX - 1);
+	  log_path[PATH_MAX - 1] = '\0';
+	}
+    }
+  return *type != HB_PTYPE_MAX && log_path[0] != '\0';
+}
+
+/* tell a group to stop: the flag its loops read, its sleep, its receive from the peer, its lock wait */
+static void
+css_ha_group_request_stop (CSS_HA_GROUP * group)
+{
+  int tran_index;
+
+  pthread_mutex_lock (&group->mutex);
+  group->stop = true;
+  pthread_cond_broadcast (&group->cond);
+  if (group->peer_fd >= 0)
+    {
+      (void) shutdown (group->peer_fd, SHUT_RDWR);
+    }
+  tran_index = group->tran_index;
+  pthread_mutex_unlock (&group->mutex);
+
+  if (tran_index != NULL_TRAN_INDEX)
+    {
+      (void) logtb_set_tran_index_interrupt (thread_get_thread_entry_info (), tran_index, true);
+    }
+}
+
+static void *
+css_ha_group_thread (void *arg)
+{
+  CSS_HA_GROUP *group = (CSS_HA_GROUP *) arg;
+  CSS_HA_GROUP **p;
+  cubthread::entry * entry_p = cubthread::get_manager ()->claim_entry ();
+
+  if (entry_p != NULL)
+    {
+      /* a foreign thread registers with the thread manager as a driver session's thread does */
+      entry_p->register_id ();
+      entry_p->type = TT_SERVER;
+      entry_p->tran_index = -1;
+      entry_p->m_status = cubthread::entry::status::TS_RUN;
+      entry_p->shutdown = false;
+      entry_p->get_error_context ().register_thread_local ();
+
+      css_Ha_group = group;
+      (void) util_server_ha_group (group->type, group->args);
+      css_Ha_group = NULL;
+
+      entry_p->tran_index = NULL_TRAN_INDEX;
+      entry_p->m_status = cubthread::entry::status::TS_DEAD;
+      entry_p->private_lru_index = -1;
+      entry_p->m_is_private_lru_enabled = false;
+      entry_p->get_error_context ().deregister_thread_local ();
+      entry_p->unregister_id ();
+      cubthread::get_manager ()->retire_entry (*entry_p);
+    }
+
+  /* the group leaves the table only now, after an applier's session unregistered, and its end is told after
+   * that: a group started for the same peer must not meet this one's state */
+  pthread_mutex_lock (&css_Ha_group_mutex);
+  for (p = &css_Ha_groups; *p != group; p = &(*p)->next)
+    ;
+  *p = group->next;
+  if (!css_Ha_groups_stopping)
+    {
+      /* a server that stops says nothing more: cub_master takes its groups as gone with its connection */
+      cubconn::master::post_ha_group_notice (group->no_restart ? HB_GROUP_ENDED_FOR_GOOD : HB_GROUP_ENDED, group->args);
+    }
+  pthread_cond_broadcast (&css_Ha_group_cond);
+  pthread_mutex_unlock (&css_Ha_group_mutex);
+
+  pthread_mutex_destroy (&group->mutex);
+  pthread_cond_destroy (&group->cond);
+  free (group);
+  return NULL;
+}
+
+/*
+ * css_ha_group_start () - cub_master asks for an HA thread group
+ *   args(in): the group's arguments
+ *
+ * The answer is the notice that the group began, or that it ended when it cannot begin: while a group of that
+ * type for that peer still exists, a second one is refused.
+ */
+void
+css_ha_group_start (const char *args)
+{
+  CSS_HA_GROUP *group = NULL, *g;
+  int type;
+  char log_path[PATH_MAX];
+  pthread_t tid;
+  pthread_attr_t attr;
+  bool started = false;
+
+  if (css_ha_group_parse (args, &type, log_path))
+    {
+      group = (CSS_HA_GROUP *) malloc (sizeof (CSS_HA_GROUP));
+    }
+
+  pthread_mutex_lock (&css_Ha_group_mutex);
+  for (g = css_Ha_groups; g != NULL && group != NULL; g = g->next)
+    {
+      if (g->type == type && strcmp (g->log_path, log_path) == 0)
+	{
+	  break;
+	}
+    }
+  if (group != NULL && g == NULL && !css_Ha_groups_stopping)
+    {
+      group->type = type;
+      strncpy_bufsize (group->args, args);
+      strcpy (group->log_path, log_path);
+      pthread_mutex_init (&group->mutex, NULL);
+      pthread_cond_init (&group->cond, NULL);
+      group->stop = false;
+      group->no_restart = false;
+      group->peer_fd = -1;
+      group->tran_index = NULL_TRAN_INDEX;
+      group->next = css_Ha_groups;
+      css_Ha_groups = group;
+
+      pthread_attr_init (&attr);
+      pthread_attr_setdetachstate (&attr, PTHREAD_CREATE_DETACHED);
+      if (pthread_create (&tid, &attr, css_ha_group_thread, group) == 0)
+	{
+	  started = true;
+	}
+      else
+	{
+	  css_Ha_groups = group->next;
+	  pthread_mutex_destroy (&group->mutex);
+	  pthread_cond_destroy (&group->cond);
+	}
+      pthread_attr_destroy (&attr);
+    }
+  if (!css_Ha_groups_stopping)
+    {
+      cubconn::master::post_ha_group_notice (started ? HB_GROUP_STARTED : HB_GROUP_ENDED, args);
+    }
+  pthread_mutex_unlock (&css_Ha_group_mutex);
+
+  if (!started && group != NULL)
+    {
+      free (group);
+    }
+}
+
+/*
+ * css_ha_group_stop () - cub_master asks an HA thread group to stop
+ *   args(in): the group's arguments
+ */
+void
+css_ha_group_stop (const char *args)
+{
+  CSS_HA_GROUP *g;
+
+  pthread_mutex_lock (&css_Ha_group_mutex);
+  for (g = css_Ha_groups; g != NULL; g = g->next)
+    {
+      if (strcmp (g->args, args) == 0)
+	{
+	  css_ha_group_request_stop (g);
+	}
+    }
+  pthread_mutex_unlock (&css_Ha_group_mutex);
+}
+
+/*
+ * css_ha_group_stop_all () - the server stops (or lost its cub_master): every HA thread group stops, and no other
+ *                            starts
+ *
+ * Waits for the groups to end, as long as cub_master waits for a deregistered one.
+ */
+void
+css_ha_group_stop_all (void)
+{
+  CSS_HA_GROUP *g;
+  struct timespec until;
+
+  clock_gettime (CLOCK_REALTIME, &until);
+  until.tv_sec += (prm_get_integer_value (PRM_ID_HA_MAX_PROCESS_DEREG_CONFIRM)
+		   * prm_get_integer_value (PRM_ID_HA_PROCESS_DEREG_CONFIRM_INTERVAL_IN_MSECS)) / 1000;
+
+  pthread_mutex_lock (&css_Ha_group_mutex);
+  css_Ha_groups_stopping = true;
+  for (g = css_Ha_groups; g != NULL; g = g->next)
+    {
+      css_ha_group_request_stop (g);
+    }
+  while (css_Ha_groups != NULL)
+    {
+      if (pthread_cond_timedwait (&css_Ha_group_cond, &css_Ha_group_mutex, &until) == ETIMEDOUT)
+	{
+	  break;
+	}
+    }
+  pthread_mutex_unlock (&css_Ha_group_mutex);
+}
+
+bool
+css_ha_group_stop_requested (void)
+{
+  CSS_HA_GROUP *group = css_Ha_group;
+  bool stop;
+
+  if (group == NULL)
+    {
+      return false;
+    }
+  pthread_mutex_lock (&group->mutex);
+  stop = group->stop;
+  pthread_mutex_unlock (&group->mutex);
+  return stop;
+}
+
+/*
+ * css_ha_group_sleep () - the sleep of a group's thread, which a stop request ends
+ *   return: true when the group is to stop
+ */
+bool
+css_ha_group_sleep (int msecs)
+{
+  CSS_HA_GROUP *group = css_Ha_group;
+  struct timespec until;
+  bool stop;
+
+  if (group == NULL)
+    {
+      usleep (msecs * 1000);
+      return false;
+    }
+  clock_gettime (CLOCK_REALTIME, &until);
+  until.tv_sec += msecs / 1000;
+  until.tv_nsec += (msecs % 1000) * 1000000L;
+  if (until.tv_nsec >= 1000000000L)
+    {
+      until.tv_sec++;
+      until.tv_nsec -= 1000000000L;
+    }
+  pthread_mutex_lock (&group->mutex);
+  while (!group->stop && pthread_cond_timedwait (&group->cond, &group->mutex, &until) != ETIMEDOUT)
+    ;
+  stop = group->stop;
+  pthread_mutex_unlock (&group->mutex);
+  return stop;
+}
+
+/* the group's thread met an error a new start would meet again: cub_master is told not to start it again */
+void
+css_ha_group_no_restart (void)
+{
+  CSS_HA_GROUP *group = css_Ha_group;
+
+  if (group != NULL)
+    {
+      group->no_restart = true;
+    }
+}
+
+/* the receiver's socket to its peer, -1 before it is closed: a stop request shuts it down */
+void
+css_ha_group_set_peer_fd (int fd)
+{
+  CSS_HA_GROUP *group = css_Ha_group;
+
+  if (group != NULL)
+    {
+      pthread_mutex_lock (&group->mutex);
+      group->peer_fd = fd;
+      pthread_mutex_unlock (&group->mutex);
+    }
+}
+
+/* the transaction of the applier's session, NULL_TRAN_INDEX before it ends: a stop request interrupts it */
+void
+css_ha_group_set_tran_index (int tran_index)
+{
+  CSS_HA_GROUP *group = css_Ha_group;
+
+  if (group != NULL)
+    {
+      pthread_mutex_lock (&group->mutex);
+      group->tran_index = tran_index;
+      pthread_mutex_unlock (&group->mutex);
+    }
 }
 
 // *INDENT-OFF*

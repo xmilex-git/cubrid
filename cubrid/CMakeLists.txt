@@ -505,6 +505,8 @@ set(TRANSACTION_SOURCES
   ${TRANSACTION_DIR}/log_recovery_redo_parallel.cpp
   ${TRANSACTION_DIR}/log_system_tran.cpp
   ${TRANSACTION_DIR}/log_tran_table.c
+  ${TRANSACTION_DIR}/log_applier.c
+  ${TRANSACTION_DIR}/log_applier_sql_log.c
   ${TRANSACTION_DIR}/log_writer.c
   ${TRANSACTION_DIR}/mvcc.c
   ${TRANSACTION_DIR}/mvcc_active_tran.cpp

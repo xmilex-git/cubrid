@@ -284,6 +284,9 @@ extern "C"
 #endif
 
   extern const char *er_get_msglog_filename (void);
+#if defined (SERVER_MODE)
+  extern void er_set_thread_msglog (const char *msglog_filename);
+#endif				/* SERVER_MODE */
   extern int er_init (const char *msglog_filename, int exit_ask);
 #if defined (CS_MODE) && defined (MULTI_CONN_TO_A_SERVER)
   extern void er_init_sub_client_context (void);

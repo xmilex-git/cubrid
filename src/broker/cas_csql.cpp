@@ -54,6 +54,7 @@
 #include "error_manager.h"
 #include "language_support.h"
 #include "log_impl.h"
+#include "network_interface_cl.h"
 #include "object_representation.h"
 #include "system_parameter.h"
 #include "thread_entry.hpp"
@@ -776,6 +777,32 @@ fn_csql_request (SOCKET sock_fd, int argc, void **argv, T_NET_BUF *net_buf, T_RE
 	      fclose (util_log_fp);
 	      util_log_fp = NULL;
 	    }
+	}
+      else if (sub_code == CAS_CSQL_SUB_LOGWR)
+	{
+	  /* the log receiver of an HA peer: from here the socket carries log pages and its page requests, and the
+	   * connection ends with them */
+	  char *request = NULL;
+	  int sz = 0;
+
+	  if (argc != 2 || db_get_client_type () != DB_CLIENT_TYPE_LOG_COPIER)
+	    {
+	      goto arg_error;
+	    }
+	  net_arg_get_str (&request, &sz, argv[1]);
+	  if (request == NULL || sz != CAS_CSQL_LOGWR_REQUEST_SIZE)
+	    {
+	      goto arg_error;
+	    }
+	  {
+	    /* a receiver that hangs up interrupts the wait for the log flush */
+	    csql_hangup_watch watch (sock_fd, LOG_FIND_THREAD_TRAN_INDEX (thread_get_thread_entry_info ()));
+	    (void) logwr_serve_log_pages (sock_fd, request);
+	  }
+	  fclose (out_fp);
+	  fclose (err_fp);
+	  fclose (stdout_fp);
+	  return FN_CLOSE_CONN;
 	}
       else if (sub_code == CAS_CSQL_SUB_DB_CODESET)
 	{

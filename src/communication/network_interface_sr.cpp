@@ -28,6 +28,9 @@
 #include <stdio.h>
 #include <string.h>
 #include <assert.h>
+#include <errno.h>
+#include <poll.h>
+#include <sys/socket.h>
 
 #include "filesys.hpp"
 #include "filesys_temp.hpp"
@@ -9330,6 +9333,105 @@ xio_send_user_prompt_to_client (THREAD_ENTRY *thread_p, FILEIO_REMOTE_PROMPT_TYP
   return NO_ERROR;
 }
 
+/* the socket of the session whose thread serves a peer's log receiver (xlog_serve_log_pages); -1 on any other
+ * thread, whose log writer client is on its connection entry */
+static thread_local int xlog_Session_fd = -1;
+
+static bool
+xlog_session_write (const char *buf, int size)
+{
+  while (size > 0)
+    {
+      ssize_t n = send (xlog_Session_fd, buf, size, MSG_NOSIGNAL);
+
+      if (n < 0 && errno == EINTR)
+	{
+	  continue;
+	}
+      if (n <= 0)
+	{
+	  return false;
+	}
+      buf += n;
+      size -= (int) n;
+    }
+  return true;
+}
+
+/*
+ * xlog_session_read () - read the receiver's next page request from the session's socket
+ *   return: NO_ERROR, ER_NET_DATA_RECEIVE_TIMEDOUT, ER_FAILED (the receiver is gone, or an interrupt)
+ *   timeout(in): seconds, negative for no limit
+ */
+static int
+xlog_session_read (THREAD_ENTRY *thread_p, char *buf, int size, int timeout)
+{
+  bool continue_checking = true;
+  int waited = 0;
+
+  while (size > 0)
+    {
+      struct pollfd pfd = { xlog_Session_fd, POLLIN, 0 };
+      int n = poll (&pfd, 1, 1000);
+
+      if (n == 0 || (n < 0 && errno == EINTR))
+	{
+	  if (logtb_is_interrupted (thread_p, false, &continue_checking))
+	    {
+	      er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, ER_INTERRUPTED, 0);
+	      return ER_FAILED;
+	    }
+	  if (n == 0 && timeout >= 0 && ++waited >= timeout)
+	    {
+	      er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, ER_NET_DATA_RECEIVE_TIMEDOUT, 0);
+	      return ER_NET_DATA_RECEIVE_TIMEDOUT;
+	    }
+	  continue;
+	}
+      ssize_t got = n < 0 ? -1 : recv (xlog_Session_fd, buf, size, 0);
+      if (got < 0 && errno == EINTR)
+	{
+	  continue;
+	}
+      if (got <= 0)
+	{
+	  er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, ER_NET_SERVER_DATA_RECEIVE, 0);
+	  return ER_FAILED;
+	}
+      buf += got;
+      size -= (int) got;
+    }
+  return NO_ERROR;
+}
+
+/*
+ * xlog_serve_log_pages () - a session's thread serves the log receiver on its socket until the exchange ends
+ *   return: the error the exchange ended with
+ *   fd(in): the session's socket
+ *
+ * What slogwr_get_log_pages () does for a log writer client on a connection entry.
+ */
+int
+xlog_serve_log_pages (THREAD_ENTRY *thread_p, int fd, LOG_PAGEID first_pageid, LOGWR_MODE mode)
+{
+  OR_ALIGNED_BUF (OR_INT_SIZE * 2) a_reply;
+  char *reply = OR_ALIGNED_BUF_START (a_reply);
+  char *ptr;
+  int error;
+
+  xlog_Session_fd = fd;
+  error = xlogwr_get_log_pages (thread_p, first_pageid, mode);
+  if (error != ER_NET_DATA_RECEIVE_TIMEDOUT)
+    {
+      ptr = or_pack_int (reply, (int) END_CALLBACK);
+      ptr = or_pack_int (ptr, error);
+      (void) xlog_session_write (reply, OR_ALIGNED_BUF_SIZE (a_reply));
+    }
+  xlog_Session_fd = -1;
+
+  return error;
+}
+
 /*
  * xlog_send_log_pages_to_client -
  *
@@ -9343,6 +9445,14 @@ xlog_send_log_pages_to_client (THREAD_ENTRY *thread_p, char *logpg_area, int are
   char *reply = OR_ALIGNED_BUF_START (a_reply);
   unsigned int rid, rc;
   char *ptr;
+
+  if (xlog_Session_fd >= 0)
+    {
+      ptr = or_pack_int (reply, (int) GET_NEXT_LOG_PAGES);
+      ptr = or_pack_int (ptr, (int) area_size);
+      return (xlog_session_write (reply, OR_ALIGNED_BUF_SIZE (a_reply))
+	      && xlog_session_write (logpg_area, area_size)) ? NO_ERROR : ER_FAILED;
+    }
 
   rid = css_get_comm_request_id (thread_p);
 
@@ -9383,24 +9493,40 @@ xlog_get_page_request_with_reply (THREAD_ENTRY *thread_p, LOG_PAGEID *fpageid_pt
   char *ptr;
   int error;
   int remote_error;
+  OR_ALIGNED_BUF (OR_INT64_SIZE + OR_INT_SIZE * 2) a_request;
 
-  /* Obtain success message from the client, without blocking the server. */
-  error = xs_receive_data_from_client_with_timeout (thread_p, &reply, &reply_size, timeout);
-  if (error != NO_ERROR)
+  if (xlog_Session_fd >= 0)
     {
-      if (reply)
+      reply = OR_ALIGNED_BUF_START (a_request);
+      error = xlog_session_read (thread_p, reply, OR_ALIGNED_BUF_SIZE (a_request), timeout);
+      if (error != NO_ERROR)
 	{
-	  thread_p->release_packet (reply);
+	  return error;
 	}
+    }
+  else
+    {
+      /* Obtain success message from the client, without blocking the server. */
+      error = xs_receive_data_from_client_with_timeout (thread_p, &reply, &reply_size, timeout);
+      if (error != NO_ERROR)
+	{
+	  if (reply)
+	    {
+	      thread_p->release_packet (reply);
+	    }
 
-      return error;
+	  return error;
+	}
     }
 
   assert (reply != NULL);
   ptr = or_unpack_int64 (reply, &first_pageid);
   ptr = or_unpack_int (ptr, &mode);
   ptr = or_unpack_int (ptr, &remote_error);
-  thread_p->release_packet (reply);
+  if (xlog_Session_fd < 0)
+    {
+      thread_p->release_packet (reply);
+    }
 
   *fpageid_ptr = first_pageid;
   *mode_ptr = (LOGWR_MODE) mode;
