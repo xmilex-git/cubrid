@@ -589,7 +589,8 @@ namespace cubconn
 	      /* an open upload is a statement still running: its next request takes the interrupt */
 	      if (!upload_open && tran_index != NULL_TRAN_INDEX)
 		{
-		  (void) logtb_set_tran_index_interrupt (NULL, tran_index, false);
+		  /* this thread ran the request: a NULL entry would scan every thread entry of the server */
+		  (void) logtb_set_tran_index_interrupt (thread_get_thread_entry_info (), tran_index, false);
 		}
 	    }
 	}
