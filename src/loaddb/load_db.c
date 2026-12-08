@@ -795,17 +795,7 @@ loaddb_load (load_args & args, bool & failed)
 
   if (!args.ignore_class_file.empty ())
     {
-#if defined (SERVER_MODE)
-      /* the tool's path */
-      char path[PATH_MAX];
-      std::string name_typed = args.ignore_class_file;
-
-      args.ignore_class_file = util_server_path (name_typed.c_str (), path);
       int retval = args.parse_ignore_class_file ();
-      args.ignore_class_file = name_typed;
-#else
-      int retval = args.parse_ignore_class_file ();
-#endif
       if (retval < 0)
 	{
 	  if (retval != ER_FILE_UNKNOWN_FILE)
@@ -1058,6 +1048,61 @@ loaddb_thin_intr_handler (int sig_no)
 #endif
 }
 
+static const load_args *loaddb_thin_args = NULL;
+
+/*
+ * loaddb_thin_file - what a path the server of another host names is to this command line: the tool reads for
+ *                    the server only the files its own arguments name, and writes none
+ */
+static CSQL_WIRE_FILE_CLASS
+loaddb_thin_file (const char *path)
+{
+  const load_args & args = *loaddb_thin_args;
+  /* *INDENT-OFF* */
+  const std::string *names[] = {
+    &args.schema_file, &args.index_file, &args.trigger_file, &args.object_file, &args.error_file,
+    &args.ignore_class_file, &args.schema_file_list
+  };
+  /* *INDENT-ON* */
+  char line[PATH_MAX];
+  FILE *list;
+
+  for (size_t i = 0; i < sizeof (names) / sizeof (names[0]); i++)
+    {
+      std::string file_name = *names[i];
+
+      /* the server opens the name without its start line */
+      (void) ldr_get_start_line_no (file_name);
+      if (!file_name.empty () && (file_name == path || *names[i] == path))
+	{
+	  return CSQL_WIRE_FILE_INPUT;
+	}
+    }
+  /* the files the list of schema files names, in its directory (ldr_check_file_list ()) */
+  list = args.schema_file_list.empty ()? NULL : fopen (args.schema_file_list.c_str (), "r");
+  if (list != NULL)
+    {
+      std::string::size_type separator = args.schema_file_list.find_last_of (PATH_SEPARATOR);
+      std::string dir;
+
+      if (separator != std::string::npos && separator > 0)
+	{
+	  dir = args.schema_file_list.substr (0, separator + 1);
+	}
+      while (fgets (line, LINE_MAX, list) != NULL)
+	{
+	  trim (line);
+	  if (line[0] != '\0' && dir + line == path)
+	    {
+	      fclose (list);
+	      return CSQL_WIRE_FILE_INPUT;
+	    }
+	}
+      fclose (list);
+    }
+  return CSQL_WIRE_FILE_OTHER;
+}
+
 /*
  * loaddb_thin - loaddb as a thin command tool: the server loads (loaddb_server_request ())
  *    return: the utility's exit status
@@ -1092,6 +1137,8 @@ loaddb_thin (UTIL_FUNCTION_ARG * arg, load_args & args)
 
   /* what the server logs goes into the log file, what it prints onto the terminal */
   csql_wire_set_utility (arg->command_name, false);
+  loaddb_thin_args = &args;
+  csql_wire_set_file_checker (loaddb_thin_file);
   csql_Output_fp = loaddb_log_file;
   csql_Error_fp = stderr;
   csql_Pager_cmd[0] = '\0';
@@ -1125,7 +1172,7 @@ loaddb_thin (UTIL_FUNCTION_ARG * arg, load_args & args)
     {
       all_names.append (*names[i]).push_back ('\n');
     }
-  /* the server opens the files: a relative path is this directory's */
+  /* a server of this host opens the files: a relative path is this directory's */
   all_names.append (getcwd (cwd, sizeof (cwd)) != NULL ? cwd : "").push_back ('\n');
   str_args[0] = args.volume.c_str ();
   str_args[1] = all_names.c_str ();
@@ -1649,7 +1696,10 @@ load_tool_interrupted (void)
 {
   bool continue_checking = true;
 
-  if (!load_interrupted && logtb_is_interrupted (thread_get_thread_entry_info (), true, &continue_checking))
+  /* a load whose tool is lost (its transaction was killed, it does not answer) is not interrupted by the tool:
+   * it ends as the client's did when the server was gone, with the counts it has */
+  if (!load_interrupted && !csql_tool_lost ()
+      && logtb_is_interrupted (thread_get_thread_entry_info (), true, &continue_checking))
     {
       load_interrupted = true;
       loaddb_interrupt ();
@@ -1679,11 +1729,17 @@ ldr_server_load (load_args * args, int *exit_status, bool * interrupted)
 
   error_code = load_object_file (args, exit_status);
 #if defined (SERVER_MODE)
-  if (error_code == ER_INTERRUPTED)
+  if (error_code == ER_INTERRUPTED && !csql_tool_lost ())
     {
-      /* shortcut: any interrupt of the load's transaction is taken for the tool's, as killtran's is; tell them
-       * apart when the output of a killed loaddb has to stay what it was */
+      /* shortcut: an interrupt of a load whose tool still answers is taken for the tool's, as killtran's is;
+       * tell them apart when the output of a killed local loaddb has to stay what it was */
       load_interrupted = true;
+    }
+  if (csql_tool_lost ())
+    {
+      loaddb_interrupt ();
+      error_code = ER_INTERRUPTED;
+      *exit_status = 3;
     }
 #endif
   if (error_code != NO_ERROR)
@@ -1946,13 +2002,7 @@ load_object_file (load_args * args, int *exit_status)
   /* *INDENT-ON* */
 
   // here we are sure that object_file exists since it was validated by loaddb_internal function
-#if defined (SERVER_MODE)
-  char path[PATH_MAX];
-
-  return split (args->periodic_commit, util_server_path (args->object_file.c_str (), path), c_handler, b_handler);
-#else
   return split (args->periodic_commit, args->object_file, c_handler, b_handler);
-#endif
 }
 
 static T_SCHEMA_FILE_LIST_INFO **

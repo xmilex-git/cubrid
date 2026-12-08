@@ -29,11 +29,14 @@
 
 #include <poll.h>
 #include <sys/eventfd.h>
+#include <sys/socket.h>
+#include <sys/uio.h>
 #include <unistd.h>
 #include <stdio.h>
 #include <string.h>
 #include <stdlib.h>
 
+#include <mutex>
 #include <new>
 #include <string>
 #include <system_error>
@@ -238,6 +241,206 @@ class csql_error_capture_guard
     er_error_observer_t m_previous_observer;
 };
 
+/*
+ * The connection of a request whose utility works on its tool's files: a loaddb or unloaddb of a session that came
+ * through cub_master (ADR 0083 decision 58). The utility's threads share it: a frame and the answer it asks for
+ * belong to the thread that holds the mutex. A send or a wait that the request's interrupt or the tool's end
+ * stops leaves a frame in part or an answer unread: the connection carries no further operation, the request's
+ * last reply tells the tool that it lost its server (CAS_CSQL_CHUNK_LOST) and the session is closed. Nothing
+ * at all follows a frame that went out in part.
+ */
+struct csql_tool_wire
+{
+  SOCKET fd;
+  int tran_index;
+  std::recursive_mutex mutex;
+  bool gave_up = false;		/* an answer was not read, or a frame not sent */
+  bool torn = false;		/* a frame may have gone out in part */
+};
+
+static thread_local csql_tool_wire *csql_Wire = nullptr;
+
+/* wait for the tool's side of the connection; false when the request was interrupted meanwhile (the tool hung up,
+ * a kill, the server stopping): a tool that is stopped does not hold the request */
+static bool
+csql_wire_wait (csql_tool_wire *w, short events)
+{
+  THREAD_ENTRY *thread_p = thread_get_thread_entry_info ();
+  bool continue_checking = true;
+
+  for (;;)
+    {
+      struct pollfd pfd = { w->fd, events, 0 };
+      int n = poll (&pfd, 1, 1000);
+
+      if (n > 0)
+	{
+	  return true;
+	}
+      if ((n < 0 && errno != EINTR) || logtb_is_interrupted_tran (thread_p, false, &continue_checking, w->tran_index))
+	{
+	  return false;
+	}
+    }
+}
+
+/*
+ * csql_wire_send () - send a frame that is not the request's last; the caller holds the wire's mutex
+ *   return: false when the frame did not go out: the connection carries no further frame but the last reply, and
+ *           not that either when a part of this one may have gone out
+ */
+static bool
+csql_wire_send (csql_tool_wire *w, const struct iovec *part, int parts)
+{
+  if (w->gave_up)
+    {
+      return false;
+    }
+  for (int i = 0; i < parts; i++)
+    {
+      for (size_t done = 0; done < part[i].iov_len;)
+	{
+	  ssize_t n = send (w->fd, (const char *) part[i].iov_base + done, part[i].iov_len - done,
+			    MSG_DONTWAIT | MSG_NOSIGNAL);
+
+	  if (n > 0)
+	    {
+	      done += n;
+	    }
+	  else if (errno != EINTR && ((errno != EAGAIN && errno != EWOULDBLOCK) || !csql_wire_wait (w, POLLOUT)))
+	    {
+	      w->gave_up = w->torn = true;
+	      return false;
+	    }
+	}
+    }
+  return true;
+}
+
+static bool
+csql_wire_recv (csql_tool_wire *w, char *buf, size_t size)
+{
+  for (size_t done = 0; done < size;)
+    {
+      ssize_t n = csql_wire_wait (w, POLLIN) ? recv (w->fd, buf + done, size - done, 0) : 0;
+
+      if (n > 0)
+	{
+	  done += n;
+	}
+      else if (n == 0 || errno != EINTR)
+	{
+	  w->gave_up = true;
+	  return false;
+	}
+    }
+  return true;
+}
+
+/* true when the files of the utility this thread runs are its tool's host's */
+bool
+csql_tool_files (void)
+{
+  return csql_Wire != nullptr;
+}
+
+/* true when the connection to that tool was given up: the utility ends as one whose client is gone */
+bool
+csql_tool_lost (void)
+{
+  if (csql_Wire == nullptr)
+    {
+      return false;
+    }
+  std::lock_guard<std::recursive_mutex> hold (csql_Wire->mutex);
+  return csql_Wire->gave_up;
+}
+
+/* a thread the utility starts takes the wire of the thread that starts it */
+void *
+csql_tool_wire_of_thread (void)
+{
+  return csql_Wire;
+}
+
+void
+csql_tool_wire_set (void *wire)
+{
+  csql_Wire = (csql_tool_wire *) wire;
+}
+
+/*
+ * csql_tool_file_op () - have the tool of the request this thread works for do a file operation on its host
+ *   return: the operation's result (a handle, a count), or a negative errno
+ *   op(in): a CAS_CSQL_FILE_*
+ *   data(in): the path, terminated, or the bytes to write
+ *   answer(out): what the operation read, at most answer_size bytes
+ *   answer_got(out): its size
+ *
+ * The frame and its answer are one step under the wire's mutex (ADR 0083 decisions 59, 60).
+ */
+int
+csql_tool_file_op (int op, int handle, int arg1, int arg2, INT64 offset, const void *data, int data_size,
+		   void *answer, int answer_size, int *answer_got)
+{
+  csql_tool_wire *w = csql_Wire;
+  char frame[8 + 9 + 5 + CAS_CSQL_FILE_HEAD_SIZE], *p = frame;
+  char head[8];
+  char more = CAS_CSQL_CHUNK_MORE;
+  const struct iovec parts[3] = { { frame, sizeof (frame) }, { (void *) data, (size_t) data_size }, { &more, 1 } };
+  int size, status;
+  auto put_int = [&p] (int v)
+  {
+    int n = htonl (v);
+    memcpy (p, &n, sizeof (n));
+    p += sizeof (n);
+  };
+
+  *answer_got = 0;
+  if (w == nullptr)
+    {
+      return -EINVAL;
+    }
+  /* csql_send_partial ()'s layout with one chunk; the final frame tells whether a commit is needed */
+  put_int (9 + 5 + CAS_CSQL_FILE_HEAD_SIZE + data_size + 1);
+  *p++ = CAS_INFO_STATUS_ACTIVE;
+  *p++ = CAS_INFO_RESERVED_DEFAULT;
+  *p++ = CAS_INFO_RESERVED_DEFAULT;
+  *p++ = CAS_INFO_RESERVED_DEFAULT;
+  put_int (0);
+  put_int (0);
+  *p++ = 0;
+  *p++ = CAS_CSQL_CHUNK_FILE;
+  put_int (CAS_CSQL_FILE_HEAD_SIZE + data_size);
+  put_int (op);
+  put_int (handle);
+  put_int (arg1);
+  put_int (arg2);
+  put_int ((int) (offset >> 32));
+  put_int ((int) (offset & 0xffffffff));
+  assert (p == frame + sizeof (frame));
+
+  std::lock_guard<std::recursive_mutex> hold (w->mutex);
+  if (!csql_wire_send (w, parts, 3) || !csql_wire_recv (w, head, sizeof (head))
+      || !csql_wire_recv (w, (char *) &status, sizeof (status)))
+    {
+      return -EINTR;
+    }
+  memcpy (&size, head, sizeof (size));
+  size = ntohl (size) - (int) sizeof (status);
+  if (size < 0 || size > answer_size)
+    {
+      w->gave_up = true;	/* not this protocol's answer */
+      return -EPROTO;
+    }
+  if (size > 0 && !csql_wire_recv (w, (char *) answer, size))
+    {
+      return -EINTR;
+    }
+  *answer_got = size;
+  return ntohl (status);
+}
+
 /* a frame of csql_reply_chunks' layout ending in CAS_CSQL_CHUNK_MORE; the final frame carries the status */
 static bool
 csql_send_partial (SOCKET fd, csql_chunk_vec &chunks)
@@ -263,6 +466,18 @@ csql_send_partial (SOCKET fd, csql_chunk_vec &chunks)
   memcpy (&frame[0], &body_size, sizeof (body_size));
   frame[4] = CAS_INFO_STATUS_ACTIVE;
   frame[5] = frame[6] = frame[7] = CAS_INFO_RESERVED_DEFAULT;
+  if (csql_Wire != nullptr)
+    {
+      const struct iovec part = { &frame[0], frame.size () };
+      std::lock_guard<std::recursive_mutex> hold (csql_Wire->mutex);
+
+      if (csql_Wire->gave_up && !csql_Wire->torn)
+	{
+	  return true;		/* the chunks stay for the last reply */
+	}
+      chunks.clear ();
+      return csql_wire_send (csql_Wire, &part, 1);
+    }
   chunks.clear ();
   return net_write_stream (fd, frame.data (), (int) frame.size ()) == 0;
 }
@@ -272,6 +487,11 @@ csql_capture_write (void *cookie, const char *buf, size_t size)
 {
   csql_capture_cookie *cap = (csql_capture_cookie *) cookie;
 
+  /* what a utility says of the operations that fail once its tool is lost was never said to a client */
+  if (cap->tag == CAS_CSQL_CHUNK_ERR && csql_tool_lost ())
+    {
+      return (ssize_t) size;
+    }
   if (size > 0 && !*cap->overflow)
     {
       if (*cap->total + size > CSQL_CAPTURE_FLUSH && !cap->chunks->empty () && !IS_INVALID_SOCKET (cap->fd))
@@ -345,6 +565,16 @@ csql_capture_ask (const char *question, int question_size, char *answer, int ans
   if (cap == nullptr || *cap->overflow || IS_INVALID_SOCKET (cap->fd))
     {
       return false;
+    }
+  /* the question and its answer are one step of the connection */
+  std::unique_lock<std::recursive_mutex> hold;
+  if (csql_Wire != nullptr)
+    {
+      hold = std::unique_lock<std::recursive_mutex> (csql_Wire->mutex);
+      if (csql_Wire->gave_up)
+	{
+	  return false;
+	}
     }
   cap->chunks->emplace_back (CAS_CSQL_CHUNK_PROMPT, std::string (question, question_size));
   if (!csql_send_partial (cap->fd, *cap->chunks))
@@ -545,8 +775,10 @@ fn_csql_request (SOCKET sock_fd, int argc, void **argv, T_NET_BUF *net_buf, T_RE
     {
       csql_Flush_chunks = nullptr;
       csql_Out_cookie = nullptr;
+      csql_Wire = nullptr;
     }
   } flush_target (&chunks);
+  csql_tool_wire wire;
   csql_capture_cookie out_cookie = { &chunks, &captured, &overflow, CAS_CSQL_CHUNK_OUT, 0, sock_fd };
   csql_capture_cookie util_log_cookie = { &chunks, &captured, &overflow, CAS_CSQL_CHUNK_UTIL_LOG, 0, sock_fd };
   csql_capture_cookie err_cookie = { &chunks, &captured, &overflow, CAS_CSQL_CHUNK_ERR, 0, sock_fd };
@@ -746,18 +978,14 @@ fn_csql_request (SOCKET sock_fd, int argc, void **argv, T_NET_BUF *net_buf, T_RE
 	    {
 	      goto arg_error;
 	    }
-	  /* loaddb and unloaddb take any user, and the server opens their files by the tool's paths: those are
-	   * this host's, and only the local socket vouches for the OS user who names them */
+	  /* loaddb and unloaddb take any user and work on the files their tool's command line names. The server
+	   * opens them by the tool's paths only for the local socket, which vouches for the OS user who names
+	   * them; for a session that came through cub_master the tool does the file operations on its own host */
 	  const bool tool_files = strcmp (name, UTIL_OPTION_LOADDB) == 0 || strcmp (name, UTIL_OPTION_UNLOADDB) == 0;
 	  const CSS_CONN_ENTRY *const conn = thread_get_thread_entry_info ()->conn_entry;
-	  if (tool_files && (conn == NULL || conn->fold_remote))
-	    {
-	      fprintf (err_fp, "%s: connecting to a database server on another host is not supported\n", name);
-	      status = EXIT_FAILURE;	/* the utility's exit status */
-	    }
 	  /* a tool logs in as DBA; a connection from another host that declared another user gets what the
 	   * server's request table gave it (CHECK_AUTHORIZATION) */
-	  else if (!tool_files && !au_is_dba_group_member (Au_user))
+	  if (!tool_files && !au_is_dba_group_member (Au_user))
 	    {
 	      er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, ER_AU_DBA_ONLY, 1, name);
 	      fprintf (err_fp, "%s\n", er_msg ());
@@ -773,9 +1001,35 @@ fn_csql_request (SOCKET sock_fd, int argc, void **argv, T_NET_BUF *net_buf, T_RE
 
 	      cas_log_write (0, true, "csql_request utility %s", name);
 	      csql_hangup_watch watch (sock_fd, LOG_FIND_THREAD_TRAN_INDEX (thread_get_thread_entry_info ()));
+	      if (tool_files && (conn == NULL || conn->fold_remote))
+		{
+		  wire.fd = sock_fd;
+		  wire.tran_index = LOG_FIND_THREAD_TRAN_INDEX (thread_get_thread_entry_info ());
+		  csql_Wire = &wire;
+		}
 	      status = util_server_request (name, int_args, str_args, out_fp, stdout_fp, err_fp, util_log_fp);
+	      /* the utility joined its threads: the connection is this thread's alone again */
+	      if (csql_Wire != nullptr && wire.torn)
+		{
+		  /* nothing follows a frame that went out in part: the session ends here, without a reply */
+		  (void) shutdown (sock_fd, SHUT_RDWR);
+		  csql_Wire = nullptr;
+		  goto mem_error;
+		}
+	      csql_Wire = nullptr;
 	      fclose (util_log_fp);
 	      util_log_fp = NULL;
+	      if (tool_files && wire.gave_up && !overflow)
+		{
+		  /* a late answer would be read as the next request: the reply carries what the utility printed,
+		   * tells the tool that it lost its server, and the session ends */
+		  fclose (out_fp);
+		  fclose (err_fp);
+		  fclose (stdout_fp);
+		  chunks.emplace_back (CAS_CSQL_CHUNK_LOST, std::string ());
+		  csql_reply_chunks (net_buf, status, chunks);
+		  return FN_CLOSE_CONN;
+		}
 	    }
 	}
       else if (sub_code == CAS_CSQL_SUB_LOGWR)

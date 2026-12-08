@@ -644,6 +644,31 @@ unloaddb_thin_term_handler (int sig_no)
 }
 
 /*
+ * unloaddb_thin_file - what a path the server of another host names is to this command line: the tool reads the
+ *                      list of classes, writes the names that begin with the output prefix in the output
+ *                      directory, and creates the name of the hash file
+ */
+static CSQL_WIRE_FILE_CLASS
+unloaddb_thin_file (const char *path)
+{
+  std::string outputs = std::string (output_dirname != NULL ? output_dirname : ".") + "/" + output_prefix;
+
+  if (input_filename != NULL && strcmp (path, input_filename) == 0)
+    {
+      return CSQL_WIRE_FILE_INPUT;
+    }
+  if (hash_filename != NULL && strcmp (path, hash_filename) == 0)
+    {
+      return CSQL_WIRE_FILE_WORK;
+    }
+  if (strncmp (path, outputs.c_str (), outputs.size ()) == 0 && strchr (path + outputs.size (), '/') == NULL)
+    {
+      return CSQL_WIRE_FILE_OUTPUT;
+    }
+  return CSQL_WIRE_FILE_OTHER;
+}
+
+/*
  * unloaddb_thin - unloaddb as a thin command tool: the server unloads (unloaddb_server_request ())
  *    return: the utility's exit status
  *    flags(in): UNLD_REQ_* of the arguments, which are checked
@@ -673,6 +698,7 @@ unloaddb_thin (const char *exec_name, const char *user, const char *password, in
     }
 
   csql_wire_set_utility (exec_name, false);
+  csql_wire_set_file_checker (unloaddb_thin_file);
   csql_Output_fp = stdout;
   csql_Error_fp = stderr;
   csql_Pager_cmd[0] = '\0';
@@ -697,7 +723,8 @@ unloaddb_thin (const char *exec_name, const char *user, const char *password, in
     }
   str_args[0] = database_name;
   str_args[1] = all_names.c_str ();
-  /* the server opens the files: a relative path is this directory's, a new file takes this process's umask */
+  /* a server of this host opens the files: a relative path is this directory's, a new file takes this process's
+   * umask */
   mask = umask (0);
   (void) umask (mask);
   tool = std::to_string ((int) mask) + "\n" + (getcwd (cwd, sizeof (cwd)) != NULL ? cwd : "");
@@ -709,7 +736,13 @@ unloaddb_thin (const char *exec_name, const char *user, const char *password, in
   (void) os_set_signal_handler (SIGQUIT, unloaddb_thin_term_handler);
 #endif
   status = csql_wire_utility (int_args, str_args);
-  if (csql_wire_last_error (&msg) != NO_ERROR)
+  error = csql_wire_last_error (&msg);
+  if (error == ER_NET_SERVER_CRASHED)
+    {
+      /* the unload's next request found the server gone */
+      msg = (char *) msgcat_message (MSGCAT_CATALOG_CUBRID, MSGCAT_SET_ERROR, -ER_TM_SERVER_DOWN_UNILATERALLY_ABORTED);
+    }
+  if (error != NO_ERROR)
     {
       PRINT_AND_LOG_ERR_MSG ("%s: %s\n", exec_name, msg != NULL ? msg : "");
       status = 1;

@@ -53,6 +53,88 @@
 ///////////////////// Function declarations /////////////////////
 namespace cubload
 {
+#if defined (SERVER_MODE)
+  /*
+   * A file the command line of a thin loaddb names, read for it in the server: the server's own host's file for a
+   * local tool, the tool's host's for a tool of another host (util_server_fopen ()).
+   */
+  class tool_ifstream : public std::istream
+  {
+    public:
+      tool_ifstream (const std::string &path, std::ios_base::openmode)
+	: std::istream (&m_buf)
+      {
+	m_buf.fp = util_server_fopen (path.c_str (), "r");
+	if (m_buf.fp == NULL)
+	  {
+	    setstate (std::ios_base::failbit);
+	  }
+      }
+
+      ~tool_ifstream ()
+      {
+	close ();
+      }
+
+      void close ()
+      {
+	if (m_buf.fp != NULL)
+	  {
+	    fclose (m_buf.fp);
+	    m_buf.fp = NULL;
+	  }
+      }
+
+    private:
+      struct buf : public std::streambuf
+      {
+	FILE *fp = NULL;
+	char area[64 * 1024];
+
+	int_type underflow () override
+	{
+	  size_t n = fp != NULL ? fread (area, 1, sizeof (area), fp) : 0;
+
+	  setg (area, area, area + n);
+	  return n == 0 ? traits_type::eof () : traits_type::to_int_type (area[0]);
+	}
+
+	pos_type seekoff (off_type off, std::ios_base::seekdir dir, std::ios_base::openmode) override
+	{
+	  /* the file is ahead of the stream by what is still in the area */
+	  off_type ahead = egptr () - gptr ();
+
+	  if (fp == NULL)
+	    {
+	      return pos_type (off_type (-1));
+	    }
+	  if (dir == std::ios_base::cur && off == 0)
+	    {
+	      return pos_type (ftello (fp) - ahead);
+	    }
+	  if (dir == std::ios_base::cur)
+	    {
+	      off -= ahead;
+	    }
+	  setg (area, area, area);
+	  if (fseeko (fp, off, dir == std::ios_base::beg ? SEEK_SET : dir == std::ios_base::cur ? SEEK_CUR : SEEK_END)
+	      != 0)
+	    {
+	      return pos_type (off_type (-1));
+	    }
+	  return pos_type (ftello (fp));
+	}
+
+	pos_type seekpos (pos_type pos, std::ios_base::openmode mode) override
+	{
+	  return seekoff (off_type (pos), std::ios_base::beg, mode);
+	}
+      } m_buf;
+  };
+  typedef tool_ifstream load_ifstream;
+#else
+  typedef std::ifstream load_ifstream;
+#endif
 
   /*
    * A wrapper function for calling batch handler. Used by split function and does some extra checks
@@ -354,7 +436,7 @@ namespace cubload
 	return NO_ERROR;
       }
 
-    std::ifstream file (ignore_class_file, std::fstream::in);
+    load_ifstream file (ignore_class_file, std::fstream::in);
     if (!file)
       {
 	return ER_FILE_UNKNOWN_FILE;
@@ -817,7 +899,7 @@ namespace cubload
    *       scanner gives them in SA mode, see the BINARY_BLOCK rules and read_binary_block () in load_lexer.l.
    */
   static int
-  gathering_binary_record (std::ifstream &object_file, std::streampos file_end, int lineno, bool class_is_ignored,
+  gathering_binary_record (load_ifstream &object_file, std::streampos file_end, int lineno, bool class_is_ignored,
 			   bool compressed, std::size_t format_line_size, bool &binary_mode, int64_t &rows,
 			   std::string &one_row_buffer)
   {
@@ -1102,7 +1184,7 @@ namespace cubload
 	return ER_FILE_UNKNOWN_FILE;
       }
 
-    std::ifstream object_file (object_file_name, std::fstream::in | std::fstream::binary);
+    load_ifstream object_file (object_file_name, std::fstream::in | std::fstream::binary);
     if (!object_file)
       {
 	// file does not exists

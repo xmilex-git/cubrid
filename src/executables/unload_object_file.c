@@ -1809,7 +1809,12 @@ write_object_file (TEXT_BUFFER_BLK * head)
       /* write to disk */
       if (error == NO_ERROR)
 	{
+#if defined (SERVER_MODE)
+	  /* the tool's own host's file when the tool is another host's */
+	  if (tp->count != util_server_write (g_fd_handle, tp->buffer, tp->count))
+#else
 	  if (tp->count != write (g_fd_handle, tp->buffer, tp->count))
+#endif
 	    {
 #if defined(WINDOWS)
 	      _errno = _doserrno;

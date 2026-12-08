@@ -346,6 +346,13 @@ extern "C"
 /* send what the running CAS_FC_CSQL_REQUEST has printed so far to its client (cas_csql.cpp) */
   extern void csql_capture_send_now (void);
   extern bool csql_capture_ask (const char *question, int question_size, char *answer, int answer_size);
+/* the files of a utility whose tool came through cub_master are the tool's host's: the tool does the operations */
+  extern bool csql_tool_files (void);
+  extern bool csql_tool_lost (void);
+  extern void *csql_tool_wire_of_thread (void);
+  extern void csql_tool_wire_set (void *wire);
+  extern int csql_tool_file_op (int op, int handle, int arg1, int arg2, INT64 offset, const void *data,
+				int data_size, void *answer, int answer_size, int *answer_got);
 
 /* Entry points for CAS_FC_CSQL_REQUEST (cas_csql.cpp).  They run the csql
  * pipeline inside the active session bracket with output captured into the

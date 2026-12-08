@@ -225,6 +225,27 @@ extern "C"
 #define CAS_CSQL_CHUNK_PROMPT                   10
 #define CAS_CSQL_PROMPT_KEY                     (-1)	/* one key, read without waiting for the line's end */
 #define CAS_CSQL_PROMPT_ANSWER_MAX              2048
+/* A file operation of a loaddb or unloaddb whose session came through cub_master: the files are its tool's
+ * host's, so the tool does the operation and answers as it answers a prompt (a status int: the result or a negative
+ * errno; then the data). The chunk: the operation, a handle, two arguments, an offset of 8 bytes, then a path or
+ * the bytes to write. Only the tool's own command line names the files it works on. */
+#define CAS_CSQL_CHUNK_FILE                     11
+#define CAS_CSQL_FILE_OPEN                      1	/* a CAS_CSQL_FILE_O_* set, a mode; answers a handle, the size */
+#define CAS_CSQL_FILE_READ                      2	/* a handle, a length, the offset */
+#define CAS_CSQL_FILE_WRITE                     3	/* a handle; at the end of the file */
+#define CAS_CSQL_FILE_CLOSE                     4
+#define CAS_CSQL_FILE_REMOVE                    5
+#define CAS_CSQL_FILE_ACCESS                    6	/* the mode of access () */
+#define CAS_CSQL_FILE_CREATE_CHECK              7	/* create the name and remove it: unloaddb's hash file */
+/* Ends the last reply of a request whose connection the server gave up (its tool did not answer a file operation
+ * in time, or its transaction was killed): the session is closed after this frame. The tool shows what the frame
+ * carries and ends as a client that lost its server. Empty. */
+#define CAS_CSQL_CHUNK_LOST                     12
+#define CAS_CSQL_FILE_O_WRITE                   1
+#define CAS_CSQL_FILE_O_READ                    2
+#define CAS_CSQL_FILE_O_APPEND                  4	/* else a file opened for writing is truncated */
+#define CAS_CSQL_FILE_HEAD_SIZE                 24
+#define CAS_CSQL_FILE_IO_MAX                    (1024 * 1024)
 
 /* CAS_FC_CSQL_REQUEST request flag bits (thin csql <-> server) */
 #define CAS_CSQL_FLAG_AUTO_COMMIT        0x00000001

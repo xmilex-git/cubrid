@@ -1278,6 +1278,20 @@ extract_objects (extract_context & ctxt, const char *output_dirname, int nthread
   /*
    * Create the hash table
    */
+#if defined (SERVER_MODE)
+  /* the hash file of a tool of another host is the server's own temporary file (ADR 0083 decision 63); the tool
+   * creates the name it gave, for the error of a path it cannot create */
+  if (util_server_tool_files () && hash_filename != NULL && hash_filename[0] != '\0')
+    {
+      if (util_server_create_check (hash_filename) != 0)
+	{
+	  perror (msgcat_message (MSGCAT_CATALOG_UTILS, MSGCAT_UTIL_SET_MIGDB, MIGDB_MSG_FH_HASH_FILENAME));
+	  status = 1;
+	  goto end;
+	}
+      hash_filename = NULL;
+    }
+#endif
   obj_table = fh_create ("object hash", est_size, page_size, cached_pages,
 #if defined (SERVER_MODE)
 			 util_server_path (hash_filename, hash_path),
@@ -1714,6 +1728,7 @@ struct unld_server_thread
   char *said;
   size_t said_size;
   bool fatal;			/* ended where the client process would have exited */
+  void *wire;			/* of the session's thread: the writer writes into the files of a tool of another host */
 };
 
 static THREAD_RET_T THREAD_CALLING_CONVENTION unload_writer_thread (void *param);
@@ -1728,6 +1743,7 @@ unload_server_thread (void *param)
   unld_Main = th->main_vars;
   unld_File = th->file_vars;
   unld_Obj = th->obj_vars;
+  csql_tool_wire_set (th->wire);
   if (entry_p == NULL || !util_server_thread_console (&th->said, &th->said_size))
     {
       th->fatal = true;
@@ -1766,6 +1782,7 @@ unload_server_thread (void *param)
     }
 
   (void) util_server_thread_console (NULL, NULL);
+  csql_tool_wire_set (NULL);
   unld_Main = NULL;
   unld_File = NULL;
   unld_Obj = NULL;
@@ -2376,7 +2393,8 @@ process_class (extract_context & ctxt, int cl_no, int nthreads, int data_format)
 #if defined (SERVER_MODE)
 	  /* the last one is the writer's */
 	  /* *INDENT-OFF* */
-	  server_threads[i] = { unld_Main, unld_File, unld_Obj, g_thr_param + i, INVALID_THREAD_ID, NULL, 0, false };
+	  server_threads[i] = { unld_Main, unld_File, unld_Obj, g_thr_param + i, INVALID_THREAD_ID, NULL, 0, false,
+				csql_tool_wire_of_thread () };
 	  /* *INDENT-ON* */
 	  if (pthread_create (&server_threads[i].tid, NULL, unload_server_thread, &server_threads[i]) != 0)
 	    {
@@ -2397,7 +2415,8 @@ process_class (extract_context & ctxt, int cl_no, int nthreads, int data_format)
 
 #if defined (SERVER_MODE)
       /* *INDENT-OFF* */
-      server_threads[nthreads] = { unld_Main, unld_File, unld_Obj, NULL, INVALID_THREAD_ID, NULL, 0, false };
+      server_threads[nthreads] = { unld_Main, unld_File, unld_Obj, NULL, INVALID_THREAD_ID, NULL, 0, false,
+				   csql_tool_wire_of_thread () };
       /* *INDENT-ON* */
       if (pthread_create (&server_threads[nthreads].tid, NULL, unload_server_thread, &server_threads[nthreads]) != 0)
 	{
@@ -2514,7 +2533,11 @@ process_class (extract_context & ctxt, int cl_no, int nthreads, int data_format)
       memcpy (section_end, &end_of_records, sizeof (end_of_records));
       section_end[sizeof (end_of_records)] = '\n';
 
+#if defined (SERVER_MODE)
+      if (util_server_write (g_fd_handle, section_end, sizeof (section_end)) != (ssize_t) sizeof (section_end))
+#else
       if (write (g_fd_handle, section_end, sizeof (section_end)) != (ssize_t) sizeof (section_end))
+#endif
 	{
 	  if (error == NO_ERROR)
 	    {
@@ -3273,7 +3296,11 @@ close_object_file ()
 
   if (g_fd_handle != INVALID_FILE_NO)
     {
+#if defined (SERVER_MODE)
+      util_server_close (g_fd_handle);
+#else
       close (g_fd_handle);
+#endif
       g_fd_handle = INVALID_FILE_NO;
     }
 }
@@ -3425,8 +3452,10 @@ init_thread_param (const char *output_dirname, int nthreads)
   char dir_path[PATH_MAX];
 
   output_dirname = util_server_path (output_dirname, dir_path);
+  /* a directory of another host is not looked at here */
+  if (!util_server_tool_files ())
 #endif
-  if (stat (output_dirname, &stbuf) != -1)
+    if (stat (output_dirname, &stbuf) != -1)
     {
       _blksize = stbuf.st_blksize;
     }

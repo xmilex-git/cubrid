@@ -73,6 +73,17 @@ extern "C"
 					   const char *prompt, const char *failure_prompt,
 					   const char *secondary_prompt, char *answer);
   extern void csql_wire_set_prompt_handler (CSQL_WIRE_PROMPT_HANDLER handler);
+/* The server of another host has the tool do the file operations of its utility (CAS_CSQL_CHUNK_FILE). The tool
+ * does one only on a file its own command line names: the checker tells what the path the server names is. */
+  typedef enum
+  {
+    CSQL_WIRE_FILE_OTHER,	/* not the command line's: refused */
+    CSQL_WIRE_FILE_INPUT,	/* named for reading: read, never written or removed */
+    CSQL_WIRE_FILE_OUTPUT,	/* an output of the utility */
+    CSQL_WIRE_FILE_WORK		/* a work file the server keeps itself: the name is created and removed, no more */
+  } CSQL_WIRE_FILE_CLASS;
+  typedef CSQL_WIRE_FILE_CLASS (*CSQL_WIRE_FILE_CHECKER) (const char *path);
+  extern void csql_wire_set_file_checker (CSQL_WIRE_FILE_CHECKER checker);
 
 /* silent commit ('C') / abort ('A') for the exit paths.  Returns 0 on
  * success, 1 on a transaction error, negative on a wire error. */

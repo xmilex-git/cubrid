@@ -7714,12 +7714,186 @@ util_server_set_tool (int mask, const char *cwd)
 const char *
 util_server_path (const char *path, char *buf)
 {
-  if (path == NULL || path[0] == PATH_SEPARATOR || util_Sv_cwd[0] == '\0'
+  /* a tool of another host does the operation itself, by the path as its command line names it */
+  if (path == NULL || path[0] == PATH_SEPARATOR || util_Sv_cwd[0] == '\0' || csql_tool_files ()
       || snprintf (buf, PATH_MAX, "%s%c%s", util_Sv_cwd, PATH_SEPARATOR, path) >= PATH_MAX)
     {
       return path;
     }
   return buf;
+}
+
+/*
+ * The files of a tool whose session came through cub_master are its own host's (ADR 0083 decision 58): the tool
+ * does each operation there and answers (csql_tool_file_op ()). A descriptor of such a file is the tool's handle
+ * with UTIL_TOOL_FD set, a stream reads and writes through util_tool_file_*.
+ */
+#define UTIL_TOOL_FD 0x40000000
+
+struct util_tool_file
+{
+  int handle;
+  off64_t pos;
+  off64_t size;			/* of a file opened for reading, else -1 */
+};
+
+static int
+util_tool_op (int op, int handle, int arg1, int arg2, off64_t offset, const void *data, size_t data_size,
+	      void *answer, size_t answer_size)
+{
+  int got = 0;
+  int n = csql_tool_file_op (op, handle, arg1, arg2, offset, data, (int) data_size, answer, (int) answer_size, &got);
+
+  /* a tool is not trusted to answer what it was asked */
+  if (n >= 0 && got != (op == CAS_CSQL_FILE_READ ? n : (int) answer_size))
+    {
+      n = -EPROTO;
+    }
+  if (n < 0)
+    {
+      errno = -n;
+      return -1;
+    }
+  return n;
+}
+
+static int
+util_tool_path_op (int op, int arg1, int arg2, const char *path, off64_t * size)
+{
+  unsigned int answer[2];	/* an open answers the file's size */
+  int n = util_tool_op (op, 0, arg1, arg2, 0, path, strlen (path) + 1, answer,
+			op == CAS_CSQL_FILE_OPEN ? sizeof (answer) : 0);
+
+  if (n >= 0 && size != NULL)
+    {
+      *size = ((off64_t) ntohl (answer[0]) << 32) | ntohl (answer[1]);
+    }
+  if (n >= UTIL_TOOL_FD)
+    {
+      errno = EPROTO;
+      return -1;
+    }
+  return n;
+}
+
+static ssize_t
+util_tool_write (int handle, const char *buf, size_t size)
+{
+  size_t done, piece;
+
+  for (done = 0; done < size; done += piece)
+    {
+      piece = MIN (size - done, (size_t) CAS_CSQL_FILE_IO_MAX);
+      int n = util_tool_op (CAS_CSQL_FILE_WRITE, handle, 0, 0, 0, buf + done, piece, NULL, 0);
+
+      if (n != (int) piece)
+	{
+	  if (n >= 0)
+	    {
+	      errno = EPROTO;
+	    }
+	  return -1;
+	}
+    }
+  return (ssize_t) size;
+}
+
+static ssize_t
+util_tool_file_read (void *cookie, char *buf, size_t size)
+{
+  util_tool_file *f = (util_tool_file *) cookie;
+  int n;
+
+  size = MIN (size, (size_t) CAS_CSQL_FILE_IO_MAX);
+  n = util_tool_op (CAS_CSQL_FILE_READ, f->handle, (int) size, 0, f->pos, NULL, 0, buf, size);
+  if (n > 0)
+    {
+      f->pos += n;
+    }
+  return n;
+}
+
+static ssize_t
+util_tool_file_write (void *cookie, const char *buf, size_t size)
+{
+  util_tool_file *f = (util_tool_file *) cookie;
+
+  /* a stream's write function returns 0 for an error */
+  if (util_tool_write (f->handle, buf, size) < 0)
+    {
+      return 0;
+    }
+  f->pos += size;
+  return (ssize_t) size;
+}
+
+static int
+util_tool_file_seek (void *cookie, off64_t * offset, int whence)
+{
+  util_tool_file *f = (util_tool_file *) cookie;
+
+  if (f->size < 0)
+    {
+      /* where the next write goes is all a file being written tells (ftell ()) */
+      if (whence == SEEK_CUR && *offset == 0)
+	{
+	  *offset = f->pos;
+	  return 0;
+	}
+      errno = ESPIPE;		/* shortcut: a file being written is only appended to, upgrade when a utility seeks in one */
+      return -1;
+    }
+  f->pos = *offset + (whence == SEEK_SET ? 0 : whence == SEEK_CUR ? f->pos : f->size);
+  *offset = f->pos;
+  return 0;
+}
+
+static int
+util_tool_file_close (void *cookie)
+{
+  util_tool_file *f = (util_tool_file *) cookie;
+  int n = util_tool_op (CAS_CSQL_FILE_CLOSE, f->handle, 0, 0, 0, NULL, 0, NULL, 0);
+
+  free (f);
+  return n;
+}
+
+static FILE *
+util_tool_fopen (const char *path, const char *mode)
+{
+  cookie_io_functions_t io = { util_tool_file_read, util_tool_file_write, util_tool_file_seek, util_tool_file_close };
+  util_tool_file *f = (util_tool_file *) malloc (sizeof (util_tool_file));
+  FILE *fp;
+  int flags = mode[0] == 'r' ? CAS_CSQL_FILE_O_READ
+    : CAS_CSQL_FILE_O_WRITE | (mode[0] == 'a' ? CAS_CSQL_FILE_O_APPEND : 0)
+    | (strchr (mode, '+') != NULL ? CAS_CSQL_FILE_O_READ : 0);
+
+  if (f == NULL)
+    {
+      return NULL;
+    }
+  f->pos = 0;
+  f->size = -1;
+  f->handle = util_tool_path_op (CAS_CSQL_FILE_OPEN, flags, 0666, path, &f->size);
+  if (f->handle < 0)
+    {
+      free (f);
+      return NULL;
+    }
+  if (mode[0] != 'r')
+    {
+      f->pos = mode[0] == 'a' ? f->size : 0;
+      f->size = -1;
+    }
+  fp = fopencookie (f, mode[0] == 'r' ? "r" : "w", io);
+  if (fp == NULL)
+    {
+      (void) util_tool_file_close (f);
+      return NULL;
+    }
+  /* a round trip for each buffer */
+  (void) setvbuf (fp, NULL, _IOFBF, CAS_CSQL_FILE_IO_MAX);
+  return fp;
 }
 
 /*
@@ -7729,7 +7903,8 @@ util_server_path (const char *path, char *buf)
  *   flags(in), mode(in): as for open ()
  *
  * The server opens the file (ADR 0083 decision 23). A file created here gets the mode the tool's umask allows,
- * whatever the server's umask is.
+ * whatever the server's umask is. Write to the descriptor with util_server_write () and close it with
+ * util_server_close (): it is the tool's when the tool is another host's.
  */
 int
 util_server_open (const char *path, int flags, mode_t mode)
@@ -7737,6 +7912,13 @@ util_server_open (const char *path, int flags, mode_t mode)
   char buf[PATH_MAX];
   int fd;
 
+  if (csql_tool_files ())
+    {
+      /* shortcut: a new file for writing is all a utility opens this way, upgrade with the flags it needs */
+      assert (flags == (O_WRONLY | O_CREAT | O_TRUNC));
+      fd = util_tool_path_op (CAS_CSQL_FILE_OPEN, CAS_CSQL_FILE_O_WRITE, (int) mode, path, NULL);
+      return fd < 0 ? -1 : fd | UTIL_TOOL_FD;
+    }
   path = util_server_path (path, buf);
   if ((flags & O_CREAT) != 0 && util_Sv_umask >= 0)
     {
@@ -7766,6 +7948,10 @@ util_server_fopen (const char *path, const char *mode)
   FILE *fp;
   int fd, flags;
 
+  if (csql_tool_files ())
+    {
+      return util_tool_fopen (path, mode);
+    }
   if (mode[0] == 'r')
     {
       return fopen (util_server_path (path, buf), mode);
@@ -7784,12 +7970,37 @@ util_server_fopen (const char *path, const char *mode)
   return fp;
 }
 
+/* write () and close () for a descriptor of util_server_open () */
+ssize_t
+util_server_write (int fd, const void *buf, size_t size)
+{
+  if (fd >= UTIL_TOOL_FD)
+    {
+      return util_tool_write (fd & ~UTIL_TOOL_FD, (const char *) buf, size);
+    }
+  return write (fd, buf, size);
+}
+
+int
+util_server_close (int fd)
+{
+  if (fd >= UTIL_TOOL_FD)
+    {
+      return util_tool_op (CAS_CSQL_FILE_CLOSE, fd & ~UTIL_TOOL_FD, 0, 0, 0, NULL, 0, NULL, 0);
+    }
+  return close (fd);
+}
+
 /* remove () and access () for a path of the tool's command line */
 int
 util_server_remove (const char *path)
 {
   char buf[PATH_MAX];
 
+  if (csql_tool_files ())
+    {
+      return util_tool_path_op (CAS_CSQL_FILE_REMOVE, 0, 0, path, NULL);
+    }
   return remove (util_server_path (path, buf));
 }
 
@@ -7798,7 +8009,32 @@ util_server_access (const char *path, int mode)
 {
   char buf[PATH_MAX];
 
+  if (csql_tool_files ())
+    {
+      return util_tool_path_op (CAS_CSQL_FILE_ACCESS, mode, 0, path, NULL);
+    }
   return access (util_server_path (path, buf), mode);
+}
+
+/*
+ * util_server_tool_files () - true when the files of this thread's utility are its tool's host's, where the
+ *                             server opens nothing and keeps its own work files (ADR 0083 decision 63)
+ */
+bool
+util_server_tool_files (void)
+{
+  return csql_tool_files ();
+}
+
+/*
+ * util_server_create_check () - have the tool create the name of a work file and remove it, for the error a
+ *                               path it cannot create gave
+ *   return: 0, or -1 with errno
+ */
+int
+util_server_create_check (const char *path)
+{
+  return util_tool_path_op (CAS_CSQL_FILE_CREATE_CHECK, 0, 0, path, NULL);
 }
 
 /*

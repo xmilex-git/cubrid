@@ -23,6 +23,7 @@
 
 #include <arpa/inet.h>
 #include <errno.h>
+#include <fcntl.h>
 #include <ifaddrs.h>
 #include <netdb.h>
 #include <netinet/in.h>
@@ -30,6 +31,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/socket.h>
+#include <sys/stat.h>
 #include <sys/un.h>
 #include <unistd.h>
 
@@ -96,6 +98,9 @@ static bool wire_Interactive = false;
 static char wire_Utility[64];
 static bool wire_Utility_trust_os_user = false;
 static CSQL_WIRE_PROMPT_HANDLER wire_Prompt_handler = NULL;
+/* the files this tool has open for the server of another host; they end with the request */
+static CSQL_WIRE_FILE_CHECKER wire_File_checker = NULL;
+static int wire_File_fd[16] = { -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1 };
 
 /* SIGINT cancel plumbing (PR 7837): the signal handler may only call
  * async-signal-safe functions, so it records the active request generation
@@ -254,9 +259,157 @@ wire_set_error (int code, const char *msg)
 static void
 wire_clear_active_request (void)
 {
+  size_t i;
+
   pthread_mutex_lock (&wire_Cancel_mutex);
   wire_Active_gen = 0;
   pthread_mutex_unlock (&wire_Cancel_mutex);
+  /* a request that was given up closed nothing */
+  for (i = 0; i < sizeof (wire_File_fd) / sizeof (wire_File_fd[0]); i++)
+    {
+      if (wire_File_fd[i] >= 0)
+	{
+	  close (wire_File_fd[i]);
+	  wire_File_fd[i] = -1;
+	}
+    }
+}
+
+/*
+ * wire_file_op () - do a file operation the server of another host asks for, on this host
+ *   return: the result (a handle, a count), or a negative errno
+ *   body(in): the chunk past its head; a terminated path for the operations that take one
+ *   answer(out): what was read, CAS_CSQL_FILE_IO_MAX bytes
+ *   answer_size(out):
+ *
+ * The server's word is not enough to touch a file: the path must be one the command line names, and a file it
+ * names for reading is only read.
+ */
+static int
+wire_file_op (int op, int handle, int arg1, int arg2, off_t offset, const char *body, int body_size, char *answer,
+	      int *answer_size)
+{
+  const int slots = (int) (sizeof (wire_File_fd) / sizeof (wire_File_fd[0]));
+  CSQL_WIRE_FILE_CLASS cls = CSQL_WIRE_FILE_OTHER;
+  struct stat st;
+  ssize_t n;
+  int fd, flags, done;
+
+  *answer_size = 0;
+  switch (op)
+    {
+    case CAS_CSQL_FILE_OPEN:
+    case CAS_CSQL_FILE_REMOVE:
+    case CAS_CSQL_FILE_ACCESS:
+    case CAS_CSQL_FILE_CREATE_CHECK:
+      if (body_size <= 0 || body[body_size - 1] != '\0')
+	{
+	  return -EINVAL;
+	}
+      if (wire_File_checker != NULL)
+	{
+	  cls = (*wire_File_checker) (body);
+	}
+      if (op == CAS_CSQL_FILE_CREATE_CHECK)
+	{
+	  if (cls != CSQL_WIRE_FILE_WORK)
+	    {
+	      return -EACCES;
+	    }
+	  fd = open (body, O_RDWR | O_CREAT | O_TRUNC, 0600);
+	  if (fd < 0)
+	    {
+	      return -errno;
+	    }
+	  close (fd);
+	  (void) unlink (body);
+	  return 0;
+	}
+      if (cls != CSQL_WIRE_FILE_OUTPUT && (cls != CSQL_WIRE_FILE_INPUT || op == CAS_CSQL_FILE_REMOVE
+					   || (op == CAS_CSQL_FILE_OPEN && arg1 != CAS_CSQL_FILE_O_READ)))
+	{
+	  return -EACCES;
+	}
+      if (op == CAS_CSQL_FILE_REMOVE)
+	{
+	  return remove (body) == 0 ? 0 : -errno;
+	}
+      if (op == CAS_CSQL_FILE_ACCESS)
+	{
+	  return access (body, arg1) == 0 ? 0 : -errno;
+	}
+      for (handle = 0; handle < slots && wire_File_fd[handle] >= 0; handle++)
+	;
+      if (handle == slots)
+	{
+	  return -EMFILE;
+	}
+      flags = O_RDONLY;
+      if ((arg1 & CAS_CSQL_FILE_O_WRITE) != 0)
+	{
+	  flags = ((arg1 & CAS_CSQL_FILE_O_READ) != 0 ? O_RDWR : O_WRONLY) | O_CREAT
+	    | ((arg1 & CAS_CSQL_FILE_O_APPEND) != 0 ? O_APPEND : O_TRUNC);
+	}
+      /* a new file takes this process's umask */
+      fd = open (body, flags, (mode_t) (arg2 & 0777));
+      if (fd < 0)
+	{
+	  return -errno;
+	}
+      wire_File_fd[handle] = fd;
+      wire_put_be32 (answer, fstat (fd, &st) == 0 ? (unsigned int) ((unsigned long long) st.st_size >> 32) : 0);
+      wire_put_be32 (answer + 4, fstat (fd, &st) == 0 ? (unsigned int) (st.st_size & 0xffffffff) : 0);
+      *answer_size = 8;
+      return handle;
+
+    case CAS_CSQL_FILE_READ:
+    case CAS_CSQL_FILE_WRITE:
+    case CAS_CSQL_FILE_CLOSE:
+      if (handle < 0 || handle >= slots || wire_File_fd[handle] < 0)
+	{
+	  return -EBADF;
+	}
+      fd = wire_File_fd[handle];
+      if (op == CAS_CSQL_FILE_CLOSE)
+	{
+	  wire_File_fd[handle] = -1;
+	  return close (fd) == 0 ? 0 : -errno;
+	}
+      if (op == CAS_CSQL_FILE_READ)
+	{
+	  if (arg1 < 0 || arg1 > CAS_CSQL_FILE_IO_MAX)
+	    {
+	      return -EINVAL;
+	    }
+	  do
+	    {
+	      n = pread (fd, answer, (size_t) arg1, offset);
+	    }
+	  while (n < 0 && errno == EINTR);
+	  if (n < 0)
+	    {
+	      return -errno;
+	    }
+	  *answer_size = (int) n;
+	  return (int) n;
+	}
+      for (done = 0; done < body_size; done += (int) n)
+	{
+	  n = write (fd, body + done, (size_t) (body_size - done));
+	  if (n < 0 && errno == EINTR)
+	    {
+	      n = 0;
+	    }
+	  else if (n <= 0)
+	    {
+	      return n < 0 ? -errno : -EIO;
+	    }
+	}
+      return body_size;
+
+    default:
+      return -EINVAL;
+    }
 }
 
 static void
@@ -874,15 +1027,6 @@ csql_wire_connect (const char *db_name, const char *user_name, const char *passw
 	}
       err = wire_connect_local (db, user_name, passwd, client_type);
     }
-  else if (strcmp (wire_Utility, UTIL_OPTION_LOADDB) == 0 || strcmp (wire_Utility, UTIL_OPTION_UNLOADDB) == 0)
-    {
-      /* the server opens these tools' files by their paths, which are its own host's */
-      char msg[WIRE_ERR_MSG_MAX];
-
-      snprintf (msg, sizeof (msg), "connecting to a database server on another host (%s) is not supported", host);
-      wire_set_error (ER_FAILED, msg);
-      return ER_FAILED;
-    }
   else if (wire_Utility[0] != '\0' || env == NULL)
     {
       /* another host: through its cub_master, as the legacy client went. A thin command tool never goes through
@@ -1000,6 +1144,12 @@ csql_wire_set_utility (const char *name, bool trust_os_user)
 {
   wire_copy (wire_Utility, sizeof (wire_Utility), name);
   wire_Utility_trust_os_user = trust_os_user;
+}
+
+void
+csql_wire_set_file_checker (CSQL_WIRE_FILE_CHECKER checker)
+{
+  wire_File_checker = checker;
 }
 
 void
@@ -1303,6 +1453,7 @@ next_frame:
   size_t ulength = (size_t) length;
   bool saw_end = false;
   bool saw_more = false;
+  bool lost = false;		/* the server gave the request up: this reply is the session's last */
   bool framing_error = false;
   while (pos < ulength)
     {
@@ -1320,7 +1471,8 @@ next_frame:
 	}
       if (tag != CAS_CSQL_CHUNK_OUT && tag != CAS_CSQL_CHUNK_ERR && tag != CAS_CSQL_CHUNK_LOG
 	  && tag != CAS_CSQL_CHUNK_STDOUT && tag != CAS_CSQL_CHUNK_USER && tag != CAS_CSQL_CHUNK_CODESET
-	  && tag != CAS_CSQL_CHUNK_FLUSH && tag != CAS_CSQL_CHUNK_UTIL_LOG && tag != CAS_CSQL_CHUNK_PROMPT)
+	  && tag != CAS_CSQL_CHUNK_FLUSH && tag != CAS_CSQL_CHUNK_UTIL_LOG && tag != CAS_CSQL_CHUNK_PROMPT
+	  && tag != CAS_CSQL_CHUNK_FILE && tag != CAS_CSQL_CHUNK_LOST)
 	{
 	  framing_error = true;
 	  break;
@@ -1435,6 +1587,43 @@ next_frame:
 	  pos += (size_t) clen;
 	  continue;
 	}
+      if (tag == CAS_CSQL_CHUNK_FILE)
+	{
+	  /* the server waits for the answer: a status, then what was read */
+	  char *answer;
+	  char frame[12];
+	  int answer_size = 0, file_status;
+
+	  if (clen < CAS_CSQL_FILE_HEAD_SIZE || (answer = (char *) malloc (CAS_CSQL_FILE_IO_MAX)) == NULL)
+	    {
+	      framing_error = true;
+	      break;
+	    }
+	  file_status = wire_file_op ((int) wire_get_be32 (reply + pos), (int) wire_get_be32 (reply + pos + 4),
+				      (int) wire_get_be32 (reply + pos + 8), (int) wire_get_be32 (reply + pos + 12),
+				      (off_t) (((unsigned long long) wire_get_be32 (reply + pos + 16) << 32)
+					       | wire_get_be32 (reply + pos + 20)),
+				      reply + pos + CAS_CSQL_FILE_HEAD_SIZE, clen - CAS_CSQL_FILE_HEAD_SIZE, answer,
+				      &answer_size);
+	  wire_put_be32 (frame, (unsigned int) (4 + answer_size));
+	  memset (frame + 4, 0xff, 4);
+	  wire_put_be32 (frame + 8, (unsigned int) file_status);
+	  /* an answer the server no longer takes (it gave the request up) is not an error here: its last reply,
+	   * or the end of the connection, is read next */
+	  if (wire_write_exact (wire_Fd, frame, sizeof (frame)) == NO_ERROR)
+	    {
+	      (void) wire_write_exact (wire_Fd, answer, (size_t) answer_size);
+	    }
+	  free (answer);
+	  pos += (size_t) clen;
+	  continue;
+	}
+      if (tag == CAS_CSQL_CHUNK_LOST)
+	{
+	  lost = true;
+	  pos += (size_t) clen;
+	  continue;
+	}
       if (tag == CAS_CSQL_CHUNK_FLUSH)
 	{
 	  /* the fat client flushed its stdout here (plan dumps), which places a later error in 2>&1 */
@@ -1522,6 +1711,14 @@ next_frame:
   if (framing_error || !saw_end)
     {
       wire_set_error (ER_FAILED, "malformed reply framing");
+      wire_close_fd ();
+      return ER_FAILED;
+    }
+  if (lost)
+    {
+      /* what the server still printed is shown; then as a reply that never came */
+      wire_set_error (ER_NET_SERVER_CRASHED,
+		      msgcat_message (MSGCAT_CATALOG_CUBRID, MSGCAT_SET_ERROR, -ER_NET_SERVER_CRASHED));
       wire_close_fd ();
       return ER_FAILED;
     }

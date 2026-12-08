@@ -2068,6 +2068,10 @@ extern "C"
   extern FILE *util_server_fopen (const char *path, const char *mode);
   extern int util_server_remove (const char *path);
   extern int util_server_access (const char *path, int mode);
+  extern ssize_t util_server_write (int fd, const void *buf, size_t size);
+  extern int util_server_close (int fd);
+  extern bool util_server_tool_files (void);
+  extern int util_server_create_check (const char *path);
   extern int util_server_prompt (int kind, const char *prompt, char *response, const char *failure_prompt,
 				 int range_low, int range_high, const char *secondary_prompt, int reprompt_value);
   extern int util_server_pager_rows (void);
