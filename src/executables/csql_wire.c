@@ -49,6 +49,7 @@
 #include "error_manager.h"
 #include "message_catalog.h"
 #include "system_parameter.h"
+#include "tcp.h"
 #include "util_func.h"
 #include "utility.h"
 
@@ -741,33 +742,32 @@ wire_master_reachable (const char *host)
   return reachable;
 }
 
+/* a TCP connection to another host, given up after connection_timeout seconds as css_common_connect () of the
+ * legacy client did; -1 when it is not made */
+static int
+wire_tcp_open (const char *host, int port)
+{
+  int timeout = prm_get_integer_value (PRM_ID_TCP_CONNECTION_TIMEOUT);
+  int fd = (timeout > 0 ? css_tcp_client_open_with_timeout (host, port, timeout * 1000)
+	    : css_tcp_client_open_with_retry (host, port, true));
+
+  if (fd >= 0)
+    {
+      /* the timed open leaves the socket non-blocking; this transport reads and writes blocking */
+      (void) fcntl (fd, F_SETFL, fcntl (fd, F_GETFL) & ~O_NONBLOCK);
+    }
+  return fd;
+}
+
 static int
 wire_connect_broker (const char *host, int port, const char *db, const char *user, const char *passwd)
 {
-  struct addrinfo hints, *res = NULL;
-  char port_str[16];
-
-  memset (&hints, 0, sizeof (hints));
-  hints.ai_family = AF_INET;
-  hints.ai_socktype = SOCK_STREAM;
-  snprintf (port_str, sizeof (port_str), "%d", port);
-  if (getaddrinfo (host, port_str, &hints, &res) != 0 || res == NULL)
+  int fd = wire_tcp_open (host, port);
+  if (fd < 0)
     {
-      wire_set_error (ER_FAILED, "cannot resolve broker host");
-      return ER_FAILED;
-    }
-  int fd = socket (res->ai_family, res->ai_socktype, res->ai_protocol);
-  if (fd < 0 || connect (fd, res->ai_addr, res->ai_addrlen) != 0)
-    {
-      if (fd >= 0)
-	{
-	  close (fd);
-	}
-      freeaddrinfo (res);
       wire_set_error (ER_FAILED, "cannot connect to the broker");
       return ER_FAILED;
     }
-  freeaddrinfo (res);
 
   char header[cubconn::adoption::DRIVER_HEADER_SIZE];
   wire_build_driver_header (header, passwd);
@@ -827,8 +827,6 @@ wire_connect_broker (const char *host, int port, const char *db, const char *use
 static int
 wire_master_open (const char *host, const char *db, int client_type)
 {
-  struct addrinfo hints, *res = NULL;
-  char port_str[16];
   char arg[64 + sizeof (int)];
   NET_HEADER magic, command, data;
   int be_header = htonl ((int) sizeof (NET_HEADER));
@@ -840,25 +838,11 @@ wire_master_open (const char *host, const char *db, int client_type)
     {
       return -1;
     }
-  memset (&hints, 0, sizeof (hints));
-  hints.ai_family = AF_INET;
-  hints.ai_socktype = SOCK_STREAM;
-  snprintf (port_str, sizeof (port_str), "%d", prm_get_master_port_id ());
-  if (getaddrinfo (host, port_str, &hints, &res) != 0 || res == NULL)
+  fd = wire_tcp_open (host, prm_get_master_port_id ());
+  if (fd < 0)
     {
       return -1;
     }
-  fd = socket (res->ai_family, res->ai_socktype, res->ai_protocol);
-  if (fd < 0 || connect (fd, res->ai_addr, res->ai_addrlen) != 0)
-    {
-      if (fd >= 0)
-	{
-	  close (fd);
-	}
-      freeaddrinfo (res);
-      return -1;
-    }
-  freeaddrinfo (res);
 
   /* css_send_magic () and css_send_request () of the legacy client, on a bare socket: every part goes with
    * its length in front, and the request's argument is the server name and the client type */
@@ -897,8 +881,9 @@ wire_connect_master (const char *host, const char *db, const char *user, const c
 	    host);
   if (fd < 0)
     {
+      /* boot_client_initialize_css () of the legacy client set this error and returned the connection's own */
       wire_set_error (ER_BO_CONNECT_FAILED, msg);
-      return ER_BO_CONNECT_FAILED;
+      return errno == ETIMEDOUT ? ERR_CSS_TCP_CONNECT_TIMEDOUT : ERR_CSS_TCP_CANNOT_CONNECT_TO_MASTER;
     }
 
   /* the frame waits in the socket until the server reads it as the channel's first */
