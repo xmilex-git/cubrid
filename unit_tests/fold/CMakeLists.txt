@@ -273,3 +273,7 @@ foreach(test HostThatCannotBeReached ServerThatDoesNotAnswer MasterThatDoesNotAn
   string(TOLOWER ${test} lower)
   fold_item(test_fold_connect_limit_${lower} test_fold_connect_limit 60 "FoldConnectLimit.${test}")
 endforeach()
+
+# A broker's wait for the server to take a handed-over connection: test_fold_broker_wait.cpp.
+fold_binary(test_fold_broker_wait CCI)
+fold_item(test_fold_broker_wait test_fold_broker_wait 60 "FoldBrokerWait.*")
