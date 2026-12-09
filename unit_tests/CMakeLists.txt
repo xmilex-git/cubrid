@@ -51,6 +51,7 @@ option (UNIT_TEST_BTREE_SORT_MERGE "Unit testing: merge run sorter")
 option (UNIT_TEST_CONNECTION "Unit testing: connection placement")
 option (UNIT_TEST_WORKER_POOL_ELASTIC "Unit testing: elastic worker pool capacity policy")
 option (UNIT_TEST_SYSTEM_CATALOG "Unit testing: catalog file records")
+option (UNIT_TEST_FOLD "Unit testing: driver and tool sessions that run in the server")
 
 message("  unit_tests/...")
 
@@ -183,6 +184,11 @@ if (UNIT_TESTS OR UNIT_TEST_LOADDB)
   add_subdirectory(monitor)
 endif(UNIT_TESTS OR UNIT_TEST_LOADDB)
 ]]
+
+if (UNIT_TESTS OR UNIT_TEST_FOLD)
+  message("    fold")
+  add_subdirectory(fold)
+endif(UNIT_TESTS OR UNIT_TEST_FOLD)
 
 #[[
 TODO compilation fails

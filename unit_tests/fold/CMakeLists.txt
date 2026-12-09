@@ -1,0 +1,97 @@
+#
+#  Copyright 2016 CUBRID Corporation
+#
+#   Licensed under the Apache License, Version 2.0 (the "License");
+#   you may not use this file except in compliance with the License.
+#   You may obtain a copy of the License at
+#
+#       http://www.apache.org/licenses/LICENSE-2.0
+#
+#   Unless required by applicable law or agreed to in writing, software
+#   distributed under the License is distributed on an "AS IS" BASIS,
+#   WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+#   See the License for the specific language governing permissions and
+#   limitations under the License.
+#
+#
+
+
+project(test_fold_project)
+
+# Tests of the sessions that run inside the server: what a driver, a csql or a command tool sees.
+# Every ctest item runs one test binary against a CUBRID root of its own (fold_test_env.hpp) and
+# holds one of the port slots below, so `ctest -j` runs as many items at once as there are slots.
+#   FOLD_TEST_PORT_BASE    cubrid_port_id of slot 0; slot n uses base + n
+#   FOLD_TEST_BROKER_BASE  first broker port of slot 0; slot n uses base + 100 * n (100 ports each)
+#   FOLD_TEST_PORT_SLOTS   number of slots
+#   FOLD_TEST_RUN_DIR      where the roots are made; keep it short (unix socket paths hold 108 bytes)
+set(FOLD_TEST_PORT_BASE 41500 CACHE STRING "cubrid_port_id of the first port slot of unit_tests/fold")
+set(FOLD_TEST_BROKER_BASE 42000 CACHE STRING "first broker port of the first port slot of unit_tests/fold")
+set(FOLD_TEST_PORT_SLOTS 4 CACHE STRING "number of port slots of unit_tests/fold")
+set(FOLD_TEST_RUN_DIR "${CMAKE_BINARY_DIR}/ft" CACHE PATH "directory of the CUBRID roots of unit_tests/fold")
+
+if(NOT TARGET GTest::gtest)
+  include(FetchContent)
+  FetchContent_Declare(
+    googletest
+    URL https://github.com/google/googletest/archive/52eb8108c5bdec04579160ae17225d66034bd723.zip
+  )
+  FetchContent_MakeAvailable(googletest)
+endif()
+
+function(fold_check_test_timeouts)
+  get_property(fold_tests DIRECTORY PROPERTY TESTS)
+  foreach(fold_test IN LISTS fold_tests)
+    get_test_property(${fold_test} TIMEOUT fold_timeout)
+    if(NOT fold_timeout MATCHES "^[0-9]+$" OR fold_timeout LESS_EQUAL 0)
+      message(FATAL_ERROR "Test ${fold_test} in ${CMAKE_CURRENT_SOURCE_DIR} must have a positive TIMEOUT")
+    endif()
+  endforeach()
+endfunction()
+cmake_language(DEFER CALL fold_check_test_timeouts)
+
+# fold_binary(<name>): a test binary that drives the installed programs; it links no engine library.
+function(fold_binary name)
+  add_executable(${name} ${name}.cpp)
+  target_link_libraries(${name} PRIVATE GTest::gtest stdc++fs util)
+  target_compile_features(${name} PRIVATE cxx_std_17)
+endfunction()
+
+# fold_item(<item> <binary> <timeout> <gtest filter>): one ctest item, and <item>_mc, the same tests on a
+# server with use_system_malloc=yes under glibc's MALLOC_CHECK_=3 MALLOC_PERTURB_=165.
+set(FOLD_TEST_ITEM_COUNT 0 CACHE INTERNAL "")
+function(fold_item item binary timeout filter)
+  foreach(variant "" "_mc")
+    math(EXPR slot "${FOLD_TEST_ITEM_COUNT} % ${FOLD_TEST_PORT_SLOTS}")
+    math(EXPR port "${FOLD_TEST_PORT_BASE} + ${slot}")
+    math(EXPR broker_port "${FOLD_TEST_BROKER_BASE} + 100 * ${slot}")
+    math(EXPR next "${FOLD_TEST_ITEM_COUNT} + 1")
+    set(FOLD_TEST_ITEM_COUNT ${next} CACHE INTERNAL "")
+    set(memcheck 0)
+    if(variant STREQUAL "_mc")
+      set(memcheck 1)
+    endif()
+    add_test(NAME ${item}${variant} COMMAND ${binary} "--gtest_filter=${filter}")
+    set_tests_properties(${item}${variant} PROPERTIES
+      TIMEOUT ${timeout}
+      RESOURCE_LOCK fold_port_slot_${slot}
+      LABELS "fold"
+      ENVIRONMENT "CUBRID=$ENV{CUBRID};FOLD_TEST_PORT=${port};FOLD_TEST_BROKER_PORT=${broker_port};FOLD_TEST_MEMCHECK=${memcheck};FOLD_TEST_RUN_DIR=${FOLD_TEST_RUN_DIR}"
+    )
+  endforeach()
+endfunction()
+
+# What the session of a csql does after a merge of the main line: test_fold_csql_session.cpp
+fold_binary(test_fold_csql_session)
+fold_item(test_fold_csql_admin_write_on_standby test_fold_csql_session 120 "FoldCsqlSession.AdminWritesOnStandby")
+fold_item(test_fold_csql_sensitivity_label test_fold_csql_session 120 "FoldCsqlSession.SensitivityLabelGrade*")
+fold_item(test_fold_csql_schema_undo test_fold_csql_session 120 "FoldCsqlSession.PreparedStatementAcrossSchemaUndo")
+
+# The thin csql (local socket and database@host through a broker): test_fold_thin_csql.cpp
+fold_binary(test_fold_thin_csql)
+fold_item(test_fold_thin_csql_local test_fold_thin_csql 120 "FoldThinCsql.LocalStatementsRun:FoldThinCsql.LocalSessionIsListedWithoutLogSlot:FoldThinCsql.SessionCommandsRun:FoldThinCsql.ErrorLineNumberCountsSessionCommandLines:FoldThinCsql.ResultLargerThanOneFrame")
+fold_item(test_fold_thin_csql_interrupt test_fold_thin_csql 180 "FoldThinCsql.Interrupt*")
+fold_item(test_fold_thin_csql_wire test_fold_thin_csql 120 "FoldThinCsql.LocalSocketRefusesOtherClientType:FoldThinCsql.LocalCancelNeedsTheSessionId:FoldThinCsql.ShellCommandIsRefusedByTheServer:FoldThinCsql.BrokerCancelNeedsTheSessionId:FoldThinCsql.BrokerSessionCannotClaimSysadm")
+fold_item(test_fold_thin_csql_remote test_fold_thin_csql 180 "FoldThinCsql.Remote*")
+fold_item(test_fold_thin_csql_admin test_fold_thin_csql 120 "FoldThinCsql.ReadOnlyBlocksWrite:FoldThinCsql.SysadmCheckpointAndKilltran:FoldThinCsql.SpacedbIsAdmitted:FoldThinCsql.TranlistIsAdmitted:FoldThinCsql.InteractivePasswordPrompt")
+fold_item(test_fold_thin_csql_hangup test_fold_thin_csql 180 "FoldThinCsql.KilledClientsTransactionEnds:FoldThinCsql.ServerStopsWithRunningLocalSession")

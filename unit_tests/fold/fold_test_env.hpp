@@ -1,0 +1,544 @@
+/*
+ * Copyright 2008 Search Solution Corporation
+ * Copyright 2016 CUBRID Corporation
+ *
+ *  Licensed under the Apache License, Version 2.0 (the "License");
+ *  you may not use this file except in compliance with the License.
+ *  You may obtain a copy of the License at
+ *
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ *
+ *  Unless required by applicable law or agreed to in writing, software
+ *  distributed under the License is distributed on an "AS IS" BASIS,
+ *  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ *  See the License for the specific language governing permissions and
+ *  limitations under the License.
+ *
+ */
+
+/*
+ * fold_test_env.hpp - a CUBRID root of its own for one test binary of unit_tests/fold
+ *
+ * The tests run the installed binaries ($CUBRID/bin) against a root directory that only this
+ * process uses: conf/, var/, log/, tmp/ and databases/ are real directories, everything else is
+ * a symbolic link into the install. So two test binaries never share a configuration file, a
+ * socket directory or a database, and the install is not written. The ports come from the ctest
+ * item (FOLD_TEST_PORT, FOLD_TEST_BROKER_PORT), which holds a RESOURCE_LOCK on them.
+ */
+
+#ifndef _FOLD_TEST_ENV_HPP_
+#define _FOLD_TEST_ENV_HPP_
+
+#include "gtest/gtest.h"
+
+#include <cerrno>
+#include <csignal>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <filesystem>
+#include <fstream>
+#include <iterator>
+#include <fcntl.h>
+#include <map>
+#include <pty.h>
+#include <poll.h>
+#include <regex>
+#include <sstream>
+#include <string>
+#include <chrono>
+#include <sys/wait.h>
+#include <unistd.h>
+#include <vector>
+
+namespace fold_test
+{
+  namespace fs = std::filesystem;
+
+  struct result
+  {
+    int status = -1;		// exit status; 128 + signal when a signal ended the child
+    std::string output;		// stdout and stderr, in the order written
+  };
+
+  inline std::string env_or (const char *name, const std::string &fallback)
+  {
+    const char *value = getenv (name);
+    return (value != nullptr && value[0] != '\0') ? value : fallback;
+  }
+
+  inline std::string read_file (const fs::path &path)
+  {
+    std::ifstream stream (path, std::ios::binary);
+    return {std::istreambuf_iterator<char> (stream), std::istreambuf_iterator<char> ()};
+  }
+
+  inline std::vector<std::string> lines (const std::string &text)
+  {
+    std::vector<std::string> all;
+    std::istringstream stream (text);
+    for (std::string line; std::getline (stream, line);)
+      {
+	all.push_back (line);
+      }
+    return all;
+  }
+
+  // The lines of `text` that match `pattern` as a whole (std::regex has no multi-line anchors before C++17).
+  inline std::vector<std::string> matching_lines (const std::string &text, const std::string &pattern)
+  {
+    const std::regex re (pattern);
+    std::vector<std::string> found;
+    for (const auto &line : lines (text))
+      {
+	if (std::regex_match (line, re))
+	  {
+	    found.push_back (line);
+	  }
+      }
+    return found;
+  }
+
+  class root
+  {
+    public:
+      // What the fold harness's session configuration carried on top of the defaults.
+      static constexpr const char *SESSION_PARAMETERS =
+	      "session_state_timeout=60\nupdate_use_attribute_references=yes\ntest_mode=yes\n";
+
+      fs::path dir;
+      fs::path install;
+      std::string db;
+      int port = 0;
+      int broker_port = 0;
+      bool memcheck = false;
+
+      // Builds the root and creates the database. extra_conf: lines added to [common].
+      void create (const std::string &name, const std::string &extra_conf = SESSION_PARAMETERS)
+      {
+	install = env_or ("CUBRID", "");
+	ASSERT_FALSE (install.empty ()) << "CUBRID is not set";
+	ASSERT_TRUE (fs::exists (install / "bin" / "cub_server")) << install;
+	port = std::stoi (env_or ("FOLD_TEST_PORT", "0"));
+	broker_port = std::stoi (env_or ("FOLD_TEST_BROKER_PORT", "0"));
+	ASSERT_GT (port, 0) << "FOLD_TEST_PORT is not set: run through ctest";
+	memcheck = env_or ("FOLD_TEST_MEMCHECK", "0") == "1";
+	db = name;
+
+	// one root per port: the ctest item holds the port, so no other process uses this directory
+	dir = fs::path (env_or ("FOLD_TEST_RUN_DIR", "")) / (name + "-" + std::to_string (port));
+	// a unix socket path holds 108 bytes, and the socket files live under tmp/ and var/CUBRID_SOCK/
+	ASSERT_LT (dir.string ().size (), 60u) << "FOLD_TEST_RUN_DIR is too long: " << dir;
+	destroy_processes ();
+	fs::remove_all (dir);
+	for (const char *own : {"conf", "var", "log", "tmp", "databases"})
+	  {
+	    fs::create_directories (dir / own);
+	  }
+	for (const auto &entry : fs::directory_iterator (install))
+	  {
+	    const auto base = entry.path ().filename ();
+	    if (!fs::exists (dir / base))
+	      {
+		fs::create_symlink (entry.path (), dir / base);
+	      }
+	  }
+	for (const auto &entry : fs::directory_iterator (install / "conf"))
+	  {
+	    if (entry.is_regular_file ())
+	      {
+		fs::copy_file (entry.path (), dir / "conf" / entry.path ().filename ());
+	      }
+	  }
+	std::ofstream conf (dir / "conf" / "cubrid.conf");
+	conf << "[service]\nservice=server\n[common]\ndata_buffer_size=512M\nlog_buffer_size=64M\n"
+	     "sort_buffer_size=2M\nmax_clients=100\ndb_volume_size=64M\nlog_volume_size=64M\n"
+	     "log_max_archives=0\ndouble_write_buffer_size=0\ncubrid_port_id=" << port << "\n"
+	     << (memcheck ? "use_system_malloc=yes\n" : "") << extra_conf;
+	conf.close ();
+	ASSERT_TRUE (conf);
+
+	fs::create_directories (dir / "databases" / db);
+	const auto made = run ({"cubrid", "createdb", "-F", (dir / "databases" / db).string (),
+				"-L", (dir / "databases" / db).string (), db, "en_US.utf8"}, "", 120,
+			       dir / "databases");
+	ASSERT_EQ (made.status, 0) << made.output;
+      }
+
+      void start_server ()
+      {
+	const auto started = run ({"cubrid", "server", "start", db}, "", 120);
+	ASSERT_EQ (started.status, 0) << started.output;
+	ASSERT_GT (server_pid (), 0) << started.output;
+      }
+
+      // The server must have lived until here: a test that crashed it fails even when its own
+      // statements looked right.
+      void stop_server ()
+      {
+	EXPECT_GT (server_pid (), 0) << "the server is gone before its stop";
+	const auto stopped = run ({"cubrid", "server", "stop", db}, "", 120);
+	EXPECT_EQ (stopped.status, 0) << stopped.output;
+      }
+
+      void destroy ()
+      {
+	destroy_processes ();
+	if (!::testing::Test::HasFailure () && env_or ("FOLD_TEST_KEEP", "0") != "1")
+	  {
+	    std::error_code ignored;
+	    fs::remove_all (dir, ignored);
+	  }
+      }
+
+      pid_t server_pid () const
+      {
+	return find_process ("cub_server");
+      }
+
+      typedef std::map<std::string, std::string> environment;
+
+      // Runs an installed program with this root as its CUBRID. Arguments go as argv, never
+      // through a shell. The child is killed after `seconds`.
+      result run (const std::vector<std::string> &args, const std::string &input = "", int seconds = 60,
+		  const fs::path &cwd = fs::path (), const environment &extra = {}) const
+      {
+	std::string out;
+	const pid_t pid = spawn (args, out, input, seconds, cwd, extra);
+	result r;
+	if (pid > 0)
+	  {
+	    r.status = wait (pid);
+	    r.output = read_file (out);
+	  }
+	return r;
+      }
+
+      // Starts the program and returns at once; `out` is the file its output goes to.
+      pid_t spawn (std::vector<std::string> args, std::string &out, const std::string &input = "",
+		   int seconds = 60, const fs::path &cwd = fs::path (), const environment &extra = {}) const
+      {
+	static int sequence = 0;
+	const auto stem = dir / "tmp" / ("run" + std::to_string (++sequence));
+	const std::string in = stem.string () + ".in";
+	out = stem.string () + ".out";
+	std::ofstream (in) << input;
+	std::vector<char *> argv;
+	for (auto &arg : args)
+	  {
+	    argv.push_back (arg.data ());
+	  }
+	argv.push_back (nullptr);
+	fflush (nullptr);
+	const pid_t pid = fork ();
+	if (pid == 0)
+	  {
+	    if (!enter (cwd, extra)
+		|| freopen (in.c_str (), "r", stdin) == nullptr
+		|| freopen (out.c_str (), "w", stdout) == nullptr
+		|| dup2 (STDOUT_FILENO, STDERR_FILENO) < 0)
+	      {
+		_exit (126);
+	      }
+	    alarm (seconds);
+	    execvp (argv[0], argv.data ());
+	    _exit (127);
+	  }
+	if (pid < 0)
+	  {
+	    ADD_FAILURE () << "fork failed: " << errno;
+	  }
+	return pid;
+      }
+
+      // The exit status of a spawned program; 128 + signal when a signal ended it.
+      static int wait (pid_t pid)
+      {
+	int status = 0;
+	pid_t waited;
+	do
+	  {
+	    waited = waitpid (pid, &status, 0);
+	  }
+	while (waited < 0 && errno == EINTR);
+	return WIFEXITED (status) ? WEXITSTATUS (status) : 128 + WTERMSIG (status);
+      }
+
+      // In a forked child: the environment and directory of a program of this root.
+      bool enter (const fs::path &cwd = fs::path (), const environment &extra = {}) const
+      {
+	const std::string path = (install / "bin").string () + ":" + env_or ("PATH", "/usr/bin:/bin");
+	if (chdir ((cwd.empty () ? dir : cwd).c_str ()) != 0
+	    || setenv ("CUBRID", dir.c_str (), 1) != 0
+	    || setenv ("CUBRID_DATABASES", (dir / "databases").c_str (), 1) != 0
+	    || setenv ("CUBRID_TMP", (dir / "tmp").c_str (), 1) != 0
+	    || setenv ("PATH", path.c_str (), 1) != 0
+	    || setenv ("LC_ALL", "C", 1) != 0
+	    || (memcheck && (setenv ("MALLOC_CHECK_", "3", 1) != 0 || setenv ("MALLOC_PERTURB_", "165", 1) != 0)))
+	  {
+	    return false;
+	  }
+	for (const auto &variable : extra)
+	  {
+	    if (setenv (variable.first.c_str (), variable.second.c_str (), 1) != 0)
+	      {
+		return false;
+	      }
+	  }
+	return true;
+      }
+
+      // Brokers of this root. `sections` are the [%NAME] sections; the shared memory keys of the
+      // broker master and of the n-th section are broker_port + 90 and broker_port + 91 + n, so a
+      // section writes APPL_SERVER_SHM_ID = broker_port + 91 + n itself.
+      void start_broker (const std::string &sections)
+      {
+	std::ofstream conf (dir / "conf" / "cubrid_broker.conf");
+	conf << "[broker]\nMASTER_SHM_ID=" << broker_port + 90 << "\nADMIN_LOG_FILE=log/broker/cubrid_broker.log\n"
+	     << sections;
+	conf.close ();
+	ASSERT_TRUE (conf);
+	const auto started = run ({"cubrid", "broker", "start"});
+	ASSERT_EQ (started.status, 0) << started.output;
+	m_broker = true;
+      }
+
+      void stop_broker ()
+      {
+	if (m_broker)
+	  {
+	    const auto stopped = run ({"cubrid", "broker", "stop"});
+	    EXPECT_EQ (stopped.status, 0) << stopped.output;
+	    m_broker = false;
+	  }
+      }
+
+      // A section of a broker that hands every driver connection to the server (a session there).
+      std::string broker_section (const std::string &name, int index, const std::string &more = "") const
+      {
+	std::ostringstream text;
+	text << "[%" << name << "]\nSERVICE=ON\nBROKER_PORT=" << broker_port + index
+	     << "\nMIN_NUM_APPL_SERVER=4\nMAX_NUM_APPL_SERVER=8\nAPPL_SERVER_SHM_ID=" << broker_port + 91 + index
+	     << "\nLOG_DIR=log/broker/sql_log\nERROR_LOG_DIR=log/broker/error_log\nSQL_LOG=OFF\n"
+	     "SESSION_TIMEOUT=300\nKEEP_CONNECTION=ON\nDIRECT_HANDOFF=ON\n" << more;
+	return text.str ();
+      }
+
+      // csql with the given options, the statements on its standard input.
+      result csql (const std::vector<std::string> &options, const std::string &statements,
+		   const std::string &user = "dba") const
+      {
+	std::vector<std::string> args = {"csql", "-u", user};
+	args.insert (args.end (), options.begin (), options.end ());
+	args.push_back (db);
+	return run (args, statements);
+      }
+
+    private:
+      bool m_broker = false;
+
+      // A process of this root: its environment names the root as CUBRID.
+      pid_t find_process (const std::string &program) const
+      {
+	const std::string mark = "CUBRID=" + dir.string ();
+	for (const auto &entry : fs::directory_iterator ("/proc"))
+	  {
+	    const std::string name = entry.path ().filename ().string ();
+	    if (name.find_first_not_of ("0123456789") != std::string::npos)
+	      {
+		continue;
+	      }
+	    if (read_file (entry.path () / "comm").rfind (program, 0) != 0)
+	      {
+		continue;
+	      }
+	    const std::string environment = read_file (entry.path () / "environ");
+	    for (size_t at = 0; at < environment.size (); at += strlen (environment.c_str () + at) + 1)
+	      {
+		if (mark == environment.c_str () + at)
+		  {
+		    return (pid_t) std::stoi (name);
+		  }
+	      }
+	  }
+	return 0;
+      }
+
+      // What a failed or killed run of this root left behind, the master last.
+      void destroy_processes () const
+      {
+	if (dir.empty ())
+	  {
+	    return;
+	  }
+	for (const char *program : {"cub_broker", "cub_cas", "cub_server", "cub_pl", "cub_master"})
+	  {
+	    pid_t pid;
+	    for (int tries = 0; tries < 100 && (pid = find_process (program)) > 0; tries++)
+	      {
+		kill (pid, SIGKILL);
+		usleep (100 * 1000);
+	      }
+	  }
+      }
+  };
+
+  // One root, database and running server for every test of the binary.
+  class server_environment : public ::testing::Environment
+  {
+    public:
+      static root &instance ()
+      {
+	static root r;
+	return r;
+      }
+
+      // broker_sections: given the root, the [%NAME] sections of the brokers to start ("" for none).
+      explicit server_environment (std::string name, std::string extra_conf = root::SESSION_PARAMETERS,
+				   std::string (*broker_sections) (const root &) = nullptr)
+	: m_name (std::move (name)), m_extra_conf (std::move (extra_conf)), m_broker_sections (broker_sections)
+      {
+      }
+
+      void SetUp () override
+      {
+	ASSERT_NO_FATAL_FAILURE (instance ().create (m_name, m_extra_conf));
+	ASSERT_NO_FATAL_FAILURE (instance ().start_server ());
+	if (m_broker_sections != nullptr)
+	  {
+	    ASSERT_NO_FATAL_FAILURE (instance ().start_broker (m_broker_sections (instance ())));
+	  }
+      }
+
+      void TearDown () override
+      {
+	if (instance ().port > 0 && !instance ().dir.empty ())
+	  {
+	    instance ().stop_broker ();
+	    instance ().stop_server ();
+	    instance ().destroy ();
+	  }
+      }
+
+    private:
+      std::string m_name;
+      std::string m_extra_conf;
+      std::string (*m_broker_sections) (const root &);
+  };
+
+  // A program on a terminal of its own: what a user at an interactive csql types and sees.
+  class terminal
+  {
+    public:
+      pid_t pid = -1;
+
+      terminal (const root &r, std::vector<std::string> args, const root::environment &extra = {})
+      {
+	std::vector<char *> argv;
+	for (auto &arg : args)
+	  {
+	    argv.push_back (arg.data ());
+	  }
+	argv.push_back (nullptr);
+	fflush (nullptr);
+	pid = forkpty (&m_fd, nullptr, nullptr, nullptr);
+	if (pid == 0)
+	  {
+	    if (!r.enter (fs::path (), extra))
+	      {
+		_exit (126);
+	      }
+	    alarm (120);
+	    execvp (argv[0], argv.data ());
+	    _exit (127);
+	  }
+      }
+
+      ~terminal ()
+      {
+	if (pid > 0)
+	  {
+	    type (";exit\n");
+	    for (int i = 0; i < 30 && waitpid (pid, nullptr, WNOHANG) == 0; i++)
+	      {
+		usleep (100 * 1000);
+	      }
+	    kill (pid, SIGKILL);
+	    waitpid (pid, nullptr, 0);
+	  }
+	if (m_fd >= 0)
+	  {
+	    close (m_fd);
+	  }
+      }
+
+      void type (const std::string &text)
+      {
+	if (write (m_fd, text.data (), text.size ()) < 0)
+	  {
+	    ADD_FAILURE () << "write to the terminal failed: " << errno;
+	  }
+      }
+
+      void interrupt ()
+      {
+	kill (pid, SIGINT);
+      }
+
+      // Reads until `needle` shows up or `seconds` pass (or `bytes` came, when given). `seen` gets everything read.
+      bool read_until (const std::string &needle, double seconds, std::string &seen, size_t bytes = 0)
+      {
+	const auto deadline = std::chrono::steady_clock::now () + std::chrono::duration<double> (seconds);
+	seen.clear ();
+	while (std::chrono::steady_clock::now () < deadline)
+	  {
+	    struct pollfd p = {m_fd, POLLIN, 0};
+	    if (poll (&p, 1, 100) > 0)
+	      {
+		char buffer[65536];
+		const ssize_t n = read (m_fd, buffer, sizeof (buffer));
+		if (n <= 0)
+		  {
+		    break;
+		  }
+		seen.append (buffer, (size_t) n);
+		if ((bytes > 0 && seen.size () > bytes) || (bytes == 0 && seen.find (needle) != std::string::npos))
+		  {
+		    return true;
+		  }
+	      }
+	  }
+	return false;
+      }
+
+    private:
+      int m_fd = -1;
+  };
+
+  // main () of a test binary: a skipped test (a fixture that failed) is a failure, never a pass.
+  inline int run_all (int argc, char **argv, ::testing::Environment *environment)
+  {
+    ::testing::InitGoogleTest (&argc, argv);
+    ::testing::AddGlobalTestEnvironment (environment);
+    const int failed = RUN_ALL_TESTS ();
+    const auto *unit = ::testing::UnitTest::GetInstance ();
+    if (unit->skipped_test_count () > 0 || unit->successful_test_count () == 0)
+      {
+	fprintf (stderr, "%d tests skipped, %d passed: not a pass\n", unit->skipped_test_count (),
+		 unit->successful_test_count ());
+	return 1;
+      }
+    return failed;
+  }
+
+  inline std::string lower (std::string text)
+  {
+    for (auto &c : text)
+      {
+	c = (char) tolower ((unsigned char) c);
+      }
+    return text;
+  }
+}
+
+#endif // _FOLD_TEST_ENV_HPP_
