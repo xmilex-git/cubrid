@@ -77,7 +77,9 @@ namespace cubconn
       IDLE_HINT = 16,		/* async; no body: a session of this broker is idle, YIELD_TRY may find it */
       SESSION_CONFIG_REPLY = 18,	/* body: session_change_reply */
       CANCEL_REPLY = 20,	/* body: cancel_reply_body */
-      ADMISSION = 21		/* async; body: admission_body (after HELLO_ACK, and when the HA state changes) */
+      ADMISSION = 21,		/* async; body: admission_body (after HELLO_ACK, and when the HA state changes) */
+      /* server -> the sender of a DIRECT_CONNECT */
+      DIRECT_ACCEPT = 22	/* no body: the connection is taken; the session's connect reply follows */
     };
 
     struct msg_header

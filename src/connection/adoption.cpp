@@ -1509,6 +1509,10 @@ namespace cubconn
 	  (void) setsockopt (ch.fd, SOL_SOCKET, SO_SNDTIMEO, &no_limit, sizeof (no_limit));
 	}
 
+      /* the peer waits connection_timeout for this, as a client waited for SERVER_CONNECTED, and as long as it
+       * takes for the session's connect reply; sent before the session may write to the descriptor */
+      (void) send_message (ch, msg_op::DIRECT_ACCEPT, NULL, 0);
+
       /* Lock order ch.send_mutex -> m.registry_mutex (same as handle_resync):
        * re-check m.stopping and transfer fd ownership atomically so stop()
        * sees the fd in either channels or registry, never neither or both. */

@@ -544,6 +544,54 @@ wire_read_connect_reply (int fd, int length)
   return NO_ERROR;
 }
 
+/*
+ * wire_set_limit () - bound every wait on the socket by connection_timeout, or by nothing
+ */
+static void
+wire_set_limit (int fd, bool on)
+{
+  int timeout = on ? prm_get_integer_value (PRM_ID_TCP_CONNECTION_TIMEOUT) : 0;
+  struct timeval limit = { timeout > 0 ? timeout : 0, 0 };
+
+  (void) setsockopt (fd, SOL_SOCKET, SO_RCVTIMEO, &limit, sizeof (limit));
+  (void) setsockopt (fd, SOL_SOCKET, SO_SNDTIMEO, &limit, sizeof (limit));
+}
+
+/*
+ * wire_wait_first_frame () - wait for the peer's first frame as long as the legacy client waited for
+ *                            SERVER_CONNECTED, and take it off the socket when it is the server's DIRECT_ACCEPT
+ *   return: false when no frame came within connection_timeout, or cub_master answered that it has no such server
+ *
+ * Note: the session's connect reply, which follows a DIRECT_ACCEPT, has no limit: a busy server's login is waited
+ *       for. cub_master's own answer (css_reject_client_request ()) is a data packet, whose first words are the
+ *       size of a NET_HEADER and DATA_TYPE.
+ */
+static bool
+wire_wait_first_frame (int fd)
+{
+  unsigned int head[3];
+  ssize_t n;
+
+  wire_set_limit (fd, true);
+  do
+    {
+      n = recv (fd, head, sizeof (head), MSG_PEEK | MSG_WAITALL);
+    }
+  while (n < 0 && errno == EINTR);
+  wire_set_limit (fd, false);
+
+  if (n != (ssize_t) sizeof (head) || (ntohl (head[0]) == sizeof (NET_HEADER) && ntohl (head[1]) == DATA_TYPE))
+    {
+      return false;
+    }
+  if (head[0] == cubconn::adoption::PROTO_MAGIC
+      && head[1] == (unsigned int) cubconn::adoption::msg_op::DIRECT_ACCEPT)
+    {
+      (void) wire_read_exact (fd, head, sizeof (head));
+    }
+  return true;
+}
+
 /* the connect reply length word doubles as the discriminator: a local
  * DIRECT_CONNECT refusal arrives as an adoption HANDOFF_REJECT frame whose
  * first bytes are the "ADOP" magic in host order */
@@ -638,6 +686,8 @@ wire_connect_local (const char *db, const char *user, const char *passwd, int cl
   memset (&addr, 0, sizeof (addr));
   addr.sun_family = AF_UNIX;
   wire_copy (addr.sun_path, sizeof (addr.sun_path), path);
+  /* a server that does not take its connections fills the socket's queue, and connect () waits for a place */
+  wire_set_limit (fd, true);
   if (connect (fd, (struct sockaddr *) &addr, sizeof (addr)) != 0)
     {
       char msg[WIRE_ERR_MSG_MAX];
@@ -664,6 +714,15 @@ wire_connect_local (const char *db, const char *user, const char *passwd, int cl
       close (fd);
       wire_set_error (ER_FAILED, "cannot send direct connect frame");
       return ER_FAILED;
+    }
+  if (!wire_wait_first_frame (fd))
+    {
+      char msg[WIRE_ERR_MSG_MAX];
+      close (fd);
+      snprintf (msg, sizeof (msg),
+		msgcat_message (MSGCAT_CATALOG_CUBRID, MSGCAT_SET_ERROR, -ER_BO_CONNECT_FAILED), db, "localhost");
+      wire_set_error (ER_BO_CONNECT_FAILED, msg);
+      return ER_BO_CONNECT_FAILED;
     }
 
   int err = wire_finish_connect (fd, db, "localhost");
@@ -874,7 +933,6 @@ static int
 wire_connect_master (const char *host, const char *db, const char *user, const char *passwd, int client_type)
 {
   char msg[WIRE_ERR_MSG_MAX];
-  int peek[2];
   int fd = wire_master_open (host, db, client_type);
 
   snprintf (msg, sizeof (msg), msgcat_message (MSGCAT_CATALOG_CUBRID, MSGCAT_SET_ERROR, -ER_BO_CONNECT_FAILED), db,
@@ -904,10 +962,7 @@ wire_connect_master (const char *host, const char *db, const char *user, const c
       return ER_BO_CONNECT_FAILED;
     }
 
-  /* cub_master answers itself when it has no such server (css_reject_client_request ()): a data packet, whose
-   * first words are the size of a NET_HEADER and DATA_TYPE. A connect reply's second word is its cas_info. */
-  if (recv (fd, peek, sizeof (peek), MSG_PEEK | MSG_WAITALL) != (ssize_t) sizeof (peek)
-      || (ntohl (peek[0]) == (int) sizeof (NET_HEADER) && ntohl (peek[1]) == DATA_TYPE))
+  if (!wire_wait_first_frame (fd))
     {
       close (fd);
       wire_set_error (ER_BO_CONNECT_FAILED, msg);

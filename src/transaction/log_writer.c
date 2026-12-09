@@ -1715,7 +1715,7 @@ logwr_peer_connect (void)
       return ER_NET_CANT_CONNECT_SERVER;
     }
   (void) fcntl (logwr_Peer_fd, F_SETFL, fcntl (logwr_Peer_fd, F_GETFL, 0) & ~O_NONBLOCK);
-  /* the peer answers the connection within the limit a client's connection has; the log itself has none */
+  /* the peer takes the connection within the limit a client's connection has; its login and the log have none */
   (void) setsockopt (logwr_Peer_fd, SOL_SOCKET, SO_RCVTIMEO, &limit, sizeof (limit));
   css_ha_group_set_peer_fd (logwr_Peer_fd);
 
@@ -1754,11 +1754,18 @@ logwr_peer_connect (void)
 	&& logwr_peer_write (&header, sizeof (header)) && logwr_peer_write (&body, sizeof (body)));
 
   /* cub_master answers itself when it has no such server: a data packet, whose first words are the size of a
-   * NET_HEADER and DATA_TYPE. The server refuses with a frame of its own protocol or an error reply; a session's
-   * connect reply is a length, the session's status and CAS_CONNECTION_REPLY_SIZE bytes. */
+   * NET_HEADER and DATA_TYPE. The server refuses with a frame of its own protocol or an error reply; it takes
+   * the connection with a DIRECT_ACCEPT frame, and the session's connect reply after it is a length, the
+   * session's status and CAS_CONNECTION_REPLY_SIZE bytes. */
   ok = (ok && recv (logwr_Peer_fd, peek, sizeof (peek), MSG_PEEK | MSG_WAITALL) == (ssize_t) sizeof (peek)
 	&& !(ntohl (peek[0]) == (int) sizeof (NET_HEADER) && ntohl (peek[1]) == DATA_TYPE)
-	&& logwr_peer_read (&length, sizeof (length)) && ntohl (length) == CAS_CONNECTION_REPLY_SIZE
+	&& logwr_peer_read (&header, sizeof (header)) && header.magic == cubconn::adoption::PROTO_MAGIC
+	&& header.op == (unsigned int) cubconn::adoption::msg_op::DIRECT_ACCEPT);
+  /* the limit ends with the DIRECT_ACCEPT, as a client's ended with SERVER_CONNECTED: a busy peer's login is
+   * waited for */
+  limit.tv_sec = 0;
+  (void) setsockopt (logwr_Peer_fd, SOL_SOCKET, SO_RCVTIMEO, &limit, sizeof (limit));
+  ok = (ok && logwr_peer_read (&length, sizeof (length)) && ntohl (length) == CAS_CONNECTION_REPLY_SIZE
 	&& logwr_peer_read (peek, CAS_INFO_SIZE) && logwr_peer_read (reply, sizeof (reply)));
   if (!ok)
     {
@@ -1766,8 +1773,6 @@ logwr_peer_connect (void)
       er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, ER_NET_CANT_CONNECT_SERVER, 2, logwr_Gl.db_name, host);
       return ER_NET_CANT_CONNECT_SERVER;
     }
-  limit.tv_sec = 0;
-  (void) setsockopt (logwr_Peer_fd, SOL_SOCKET, SO_RCVTIMEO, &limit, sizeof (limit));
 
   return NO_ERROR;
 }
