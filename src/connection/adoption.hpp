@@ -63,6 +63,7 @@ namespace cubconn
       RESET = 8,		/* cubrid broker reset: every AUTO session of this broker yields; no body */
       SESSION_CONFIG = 17,	/* the broker's conf changed: every session of the broker takes it; body: session_config */
       SESSION_STATUS = 23,	/* 'cubrid broker status': the rows of the broker's sessions; body: session_status_body */
+      SESSION_LOG = 25,		/* one session's SQL_LOG mode; body: session_log_body; answered by SESSION_CONFIG_REPLY */
       /* a local same-uid thin csql or thin command tool adopts its own control socket; body: direct_connect_body */
       DIRECT_CONNECT = 19,	/* also the first frame of a remote channel (a socket cub_master handed over) */
 
@@ -111,6 +112,7 @@ namespace cubconn
     static const std::size_t DRIVER_BROKER_INFO_SIZE = 8;	/* BROKER_INFO_SIZE */
 
     static const std::size_t CONFIG_PATH_MAX = 1024;
+    static const std::size_t CONFIG_SQL_LOG_LIST_MAX = 256;	/* SQL_LOG_LIST_MAX */
 
     /* what the broker's conf gives a session: the values a CAS read from its broker's shared memory.  The
      * broker sends them with the handoff and again when broker_changer changes one.  seq orders the copies of
@@ -119,6 +121,9 @@ namespace cubconn
     struct session_config
     {
       std::uint64_t seq;
+      /* the seq of the first copy taken after SQL_LOG, SQL_LOG_USER or SQL_LOG_CLIENT_IP last changed, or after
+       * the broker started: a session's own mode (session_log_body) with a larger seq stands above them */
+      std::uint64_t sql_log_seq;
       std::int32_t sql_log_mode;
       std::int32_t slow_log_mode;
       std::int32_t sql_log_max_size;
@@ -145,6 +150,24 @@ namespace cubconn
       char slow_log_dir[CONFIG_PATH_MAX];
       char err_log_dir[CONFIG_PATH_MAX];
       char access_log_file[CONFIG_PATH_MAX];
+      char sql_log_user[CONFIG_SQL_LOG_LIST_MAX];	/* SQL_LOG is for the sessions of these users, empty: every user */
+      char sql_log_client_ip[CONFIG_SQL_LOG_LIST_MAX];	/* and of these client addresses, empty: every address */
+    };
+
+    /* broker_changer <broker> <N> SQL_LOG <mode>: the seq is one of the broker's conf seqs, log_index the N of the
+     * session's <broker>_<N>.sql.log */
+    struct session_log_body
+    {
+      std::uint64_t seq;
+      std::int32_t log_index;
+      std::int32_t sql_log_mode;
+    };
+
+    /* a session's own SQL_LOG mode, seq 0 when it was given none */
+    struct session_log_own
+    {
+      std::uint64_t seq;
+      std::int32_t sql_log_mode;
     };
 
     struct session_change_reply
@@ -342,8 +365,9 @@ namespace cubconn
     /* The session's thread enters: it has the token's entry for its own calls below.  False when the entry
      * is gone (the server stops). */
     bool registry_session_begin (std::uint32_t token);
-    /* true when the session's broker changed its conf since the session last took it: config is the new one */
-    bool registry_take_config (session_config &config);
+    /* true when the session's broker changed its conf, or the session's own SQL_LOG mode, since the session
+     * last took them: config and own are the ones of now */
+    bool registry_take_config (session_config &config, session_log_own &own);
 
     /* 'cubrid broker status': one row per driver session, as the session's thread last published it */
     /* the session's thread, after its connect reply and after every request: row is its statistics of now,

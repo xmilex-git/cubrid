@@ -131,6 +131,8 @@
                                           + CGW_LINK_STRING_FORMAT_LEN           \
 
 
+#define SQL_LOG_LIST_MAX 256
+
 enum t_sql_log_mode_value
 {
   SQL_LOG_MODE_NONE = 0,
@@ -224,6 +226,8 @@ struct t_broker_info
   int err_code;
   int os_err_code;
   int sql_log_max_size;
+  char sql_log_user[SQL_LOG_LIST_MAX];	/* SQL_LOG_USER: SQL_LOG is for these users' sessions, empty: every user */
+  char sql_log_client_ip[SQL_LOG_LIST_MAX];	/* SQL_LOG_CLIENT_IP: and for these client addresses */
   int long_query_time;		/* msec */
   int long_transaction_time;	/* msec */
 #if defined (WINDOWS)

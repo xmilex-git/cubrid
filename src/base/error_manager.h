@@ -345,6 +345,8 @@ extern "C"
   extern void er_set_ignore_uninit (bool ignore);
 #endif
   extern void er_print_crash_callstack (int sig);
+  /* hook writes to fd, the crash callstack file, before the callstack; it runs in a signal handler */
+  extern void er_set_crash_dump_hook (void (*hook) (int fd));
 
 #ifdef __cplusplus
 }

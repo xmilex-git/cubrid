@@ -41,7 +41,17 @@
 #define BRD_CONTROL_CONFIG 1	/* the conf in shared memory changed: give it to the sessions */
 #define BRD_CONTROL_RESET 2	/* cubrid broker reset */
 #define BRD_CONTROL_STATUS 3	/* cubrid broker status: the rows of the broker's sessions */
+#define BRD_CONTROL_SESSION_LOG 4	/* one session's SQL_LOG mode; followed by BRD_CONTROL_SESSION_LOG_BODY */
 #define BRD_CONTROL_SOCKET_FORMAT "%sbr_session_%x"	/* the socket directory, the broker's appl shm key */
+
+/* broker_changer <broker> <N> SQL_LOG <mode>, N of the session's <broker>_<N>.sql.log; the answer is the sessions
+ * that took it: 0 or 1 */
+typedef struct brd_control_session_log_body BRD_CONTROL_SESSION_LOG_BODY;
+struct brd_control_session_log_body
+{
+  int log_index;
+  int sql_log_mode;
+};
 
 #ifdef __cplusplus
 extern "C"

@@ -58,7 +58,15 @@ extern "C"
 /* cas_server_support.cpp: the environment the folded speaker expects */
 extern void cas_server_speaker_boot_init (const char *db_name);
 extern void cas_server_session_slot_begin (int client_type, int client_version, const char *driver_info,
-					   const char *broker, const cubconn::adoption::session_config * config);
+					   const char *broker, const char *client_ip,
+					   const cubconn::adoption::session_config * config);
+/* the user the session's db_info names: SQL_LOG_USER is decided, and the crash handler writes it */
+extern void cas_server_session_user (const char *db_user);
+/* what the crash handler writes of the session: its id and transaction, and the statement it compiles or
+ * executes from cas_server_crash_sql_begin to cas_server_crash_sql_end */
+extern void cas_server_crash_slot_session (unsigned int session_id, int tran_index);
+extern void cas_server_crash_sql_begin (const char *sql, int sql_size, const char *bind, int bind_size);
+extern void cas_server_crash_sql_end (void);
 /* the session takes the configuration its broker sent since it last took one, if any */
 extern void cas_server_session_config_take (void);
 /* takes the session's index among its broker's SQL, slow and DDL log files; -1 when it cannot */

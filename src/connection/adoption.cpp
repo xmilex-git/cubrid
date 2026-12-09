@@ -164,6 +164,7 @@ namespace cubconn
       /* what the channel threads share with the session's thread */
       std::mutex control_mutex;
       session_config config;	/* the broker's conf for the session, as last sent */
+      session_log_own log_own = { 0, 0 };	/* the session's own SQL_LOG mode, as last sent */
       /* a writer of config sets it after the write; the session clears it before it reads config */
       std::atomic<bool> config_changed { false };
       session_stat_row stats {};	/* the session's row as its thread last published it */
@@ -882,7 +883,7 @@ namespace cubconn
     }
 
     bool
-    registry_take_config (session_config &config)
+    registry_take_config (session_config &config, session_log_own &own)
     {
       /* the flag is cleared before config is read: a change written after this read sets it again */
       if (current_session == nullptr || !current_session->config_changed.exchange (false))
@@ -891,6 +892,7 @@ namespace cubconn
 	}
       std::lock_guard<std::mutex> guard (current_session->control_mutex);
       config = current_session->config;
+      own = current_session->log_own;
       return true;
     }
 
@@ -1815,6 +1817,52 @@ namespace cubconn
       free (buffer);
     }
 
+    /* SESSION_LOG: broker_changer gave one session of the broker a SQL_LOG mode of its own.  The broker does not
+     * know which server holds the session that writes <broker>_<N>.sql.log, so every server it reaches gets the
+     * message; the one that has the session gives it the mode, which the session takes at its next request
+     * boundary, unless it has a later one. */
+    static void
+    handle_session_log (manager &m, channel &ch, const session_log_body &body)
+    {
+      session_change_reply reply = { 0 };
+      if (body.log_index > 0)
+	{
+	  std::lock_guard<std::mutex> guard (m.registry_mutex);
+	  for (const auto &pair : m.registry)
+	    {
+	      session_binding &binding = *pair.second.binding;
+	      if (std::strncmp (pair.second.broker_name, ch.broker_name, BROKER_NAME_MAX) != 0)
+		{
+		  continue;
+		}
+	      {
+		std::lock_guard<std::mutex> binding_guard (binding.mutex);
+		if (binding.closing)
+		  {
+		    continue;
+		  }
+	      }
+	      {
+		std::lock_guard<std::mutex> control_guard (binding.control_mutex);
+		/* the row is published after the login, and the index stays the session's until it ends */
+		if (!binding.stats_published || binding.stats.log_index != body.log_index)
+		  {
+		    continue;
+		  }
+		reply.affected++;
+		if (body.seq <= binding.log_own.seq)
+		  {
+		    continue;	/* the session has this one or a later one */
+		  }
+		binding.log_own.seq = body.seq;
+		binding.log_own.sql_log_mode = body.sql_log_mode;
+	      }
+	      binding.config_changed.store (true);
+	    }
+	}
+      (void) send_message (ch, msg_op::SESSION_CONFIG_REPLY, &reply, sizeof (reply));
+    }
+
     static void
     handle_resync (manager &m, channel &ch)
     {
@@ -2014,6 +2062,14 @@ namespace cubconn
 		  session_config config;
 		  std::memcpy (&config, payload, sizeof (config));
 		  handle_session_config (*m, *ch, config);
+		}
+	      break;
+	    case msg_op::SESSION_LOG:
+	      if (header.length == sizeof (session_log_body))
+		{
+		  session_log_body body;
+		  std::memcpy (&body, payload, sizeof (body));
+		  handle_session_log (*m, *ch, body);
 		}
 	      break;
 	    default:

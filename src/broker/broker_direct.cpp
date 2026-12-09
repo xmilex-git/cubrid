@@ -284,6 +284,10 @@ namespace brd
      * order the copies by it (adoption.hpp), whatever order the messages that carry them arrive in */
     std::mutex config_mutex;
     std::uint64_t config_seq = 0;
+    /* the seq of the first copy that saw the SQL_LOG setting of now, and the shared memory's change count it
+     * saw (config_mutex): a session's own SQL_LOG mode stands until a copy with a later one reaches it */
+    std::uint64_t sql_log_seq = 0;
+    int sql_log_seen = 0;
 
     /* job queue plumbing owned by broker.c */
     T_MAX_HEAP_NODE *job_queue = NULL;
@@ -1106,7 +1110,15 @@ namespace brd
 
     std::memset (&config, 0, sizeof (config));
     config.seq = ++m.config_seq;
+    if (shm->sql_log_change_count != m.sql_log_seen)
+      {
+	m.sql_log_seen = shm->sql_log_change_count;
+	m.sql_log_seq = config.seq;
+      }
+    config.sql_log_seq = m.sql_log_seq;
     config.sql_log_mode = shm->sql_log_mode;
+    snprintf (config.sql_log_user, sizeof (config.sql_log_user), "%s", shm->sql_log_user);
+    snprintf (config.sql_log_client_ip, sizeof (config.sql_log_client_ip), "%s", shm->sql_log_client_ip);
     config.slow_log_mode = shm->slow_log_mode;
     config.sql_log_max_size = shm->sql_log_max_size;
     config.access_log = shm->access_log;
@@ -1204,7 +1216,7 @@ namespace brd
    * and the servers whose sessions outlived this broker's restart and to which no client was routed since.
    * Returns the sessions reached, or -1 when a server did not answer. */
   static int
-  control_broadcast (manager &m, std::uint32_t op)
+  control_broadcast (manager &m, std::uint32_t op, const BRD_CONTROL_SESSION_LOG_BODY *session_log)
   {
     bool incomplete = false;
     int affected = 0;
@@ -1224,7 +1236,27 @@ namespace brd
     }
 
     adopt::session_config config;
-    config_snapshot (m, config);
+    adopt::session_log_body log_body;
+    const void *body = &config;
+    std::size_t body_size = sizeof (config);
+    adopt::msg_op body_op = adopt::msg_op::SESSION_CONFIG;
+    if (op == BRD_CONTROL_SESSION_LOG)
+      {
+	std::memset (&log_body, 0, sizeof (log_body));
+	{
+	  std::lock_guard<std::mutex> guard (m.config_mutex);
+	  log_body.seq = ++m.config_seq;
+	}
+	log_body.log_index = session_log->log_index;
+	log_body.sql_log_mode = session_log->sql_log_mode;
+	body = &log_body;
+	body_size = sizeof (log_body);
+	body_op = adopt::msg_op::SESSION_LOG;
+      }
+    else if (op == BRD_CONTROL_CONFIG)
+      {
+	config_snapshot (m, config);
+      }
     for (const auto &ch : targets)
       {
 	if (op == BRD_CONTROL_RESET)
@@ -1237,8 +1269,7 @@ namespace brd
 	  }
 	adopt::msg_header header;
 	adopt::session_change_reply reply = { 0 };
-	if (channel_request (*ch, adopt::msg_op::SESSION_CONFIG, &config, sizeof (config), NULL, 0, -1, &header,
-			     &reply, sizeof (reply)) != 0
+	if (channel_request (*ch, body_op, body, body_size, NULL, 0, -1, &header, &reply, sizeof (reply)) != 0
 	    || (adopt::msg_op) header.op != adopt::msg_op::SESSION_CONFIG_REPLY || header.length != sizeof (reply))
 	  {
 	    incomplete = true;
@@ -1330,6 +1361,7 @@ namespace brd
 	socklen_t size = sizeof (peer);
 	struct timeval timeout = { 5, 0 };
 	std::uint32_t op = 0;
+	BRD_CONTROL_SESSION_LOG_BODY session_log;
 	(void) setsockopt (fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof (timeout));
 	(void) setsockopt (fd, SOL_SOCKET, SO_SNDTIMEO, &timeout, sizeof (timeout));
 	/* the socket file is 0600; the peer check keeps another user out when the directory is shared */
@@ -1338,7 +1370,7 @@ namespace brd
 	  {
 	    if (op == BRD_CONTROL_CONFIG || op == BRD_CONTROL_RESET)
 	      {
-		std::int32_t result = control_broadcast (*m, op);
+		std::int32_t result = control_broadcast (*m, op, NULL);
 		(void) send_all (fd, &result, sizeof (result));
 	      }
 	    else if (op == BRD_CONTROL_STATUS)
@@ -1357,6 +1389,11 @@ namespace brd
 		  {
 		    /* no answer: the monitor shows the broker without its sessions */
 		  }
+	      }
+	    else if (op == BRD_CONTROL_SESSION_LOG && recv_all (fd, &session_log, sizeof (session_log)) == 0)
+	      {
+		std::int32_t result = control_broadcast (*m, op, &session_log);
+		(void) send_all (fd, &result, sizeof (result));
 	      }
 	  }
 	close (fd);
@@ -1427,6 +1464,9 @@ brd_init (const char *broker_name, int max_slots, T_SHM_APPL_SERVER *shm_appl, i
 
     gettimeofday (&now, NULL);
     m->config_seq = (std::uint64_t) now.tv_sec * 1000000 + (std::uint64_t) now.tv_usec;
+    /* the conf of a started broker is its file's: above every session's own SQL_LOG mode the old process gave */
+    m->sql_log_seq = ++m->config_seq;
+    m->sql_log_seen = shm_appl->sql_log_change_count;
   }
   m->job_queue = job_queue;
   m->job_queue_size = job_queue_size;

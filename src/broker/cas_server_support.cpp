@@ -36,6 +36,8 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+#include <algorithm>
+#include <atomic>
 #include <cassert>
 #include <cctype>
 #include <cerrno>
@@ -51,6 +53,7 @@
 #include "broker_shm.h"		/* uw_sem_* declarations */
 #include "broker_util.h"	/* trim */
 #include "cas_common.h"
+#include "cas_common_function.h"	/* cas_common_bind_value_crash_dump */
 #include "cas_common_main.h"	/* cas_shutdown_signo */
 #include "cas_common_vars.h"
 #include "cas_dispatch.h"	/* the server-support API declarations */
@@ -73,6 +76,39 @@ static T_SHM_APPL_SERVER cas_Shm_stub;
 volatile sig_atomic_t cas_shutdown_signo = 0;
 static thread_local T_APPL_SERVER_INFO cas_As_slot;
 static thread_local int cas_Log_lease_fd = -1;
+/* which sessions write the SQL log: the session's user (empty until its db_info is read), its client address,
+ * and the SQL_LOG mode broker_changer gave this session alone (seq 0: none) */
+static thread_local char cas_Log_user[SRV_CON_DBUSER_SIZE + 1];
+static thread_local char cas_Log_client_ip[16];
+static thread_local cubconn::adoption::session_log_own cas_Log_own;
+
+/* The statement a session executes, for the crash handler.  A session's thread owns one node of a list that
+ * only grows: a node is never freed and its next never changes, so a handler in any thread walks the list
+ * with no lock.  The owner publishes a statement as a pointer and a length, the length last, and takes the
+ * length away before the memory is freed; the handler copies the bytes with a system call, which fails on
+ * memory that is gone where a read through the pointer would fault. */
+struct alignas (64) cas_crash_slot
+{
+  cas_crash_slot *next;
+  std::atomic<int> in_use;
+  std::atomic<unsigned int> session_id;
+  std::atomic<int> tran_index;
+  std::atomic<int> log_index;	/* N of the session's <broker>_<N>.sql.log, 0 when it has none */
+  char db_user[SRV_CON_DBUSER_SIZE + 1];
+  char client_ip[16];
+  char broker_name[BROKER_NAME_LEN];
+  std::atomic<const char *> sql;
+  std::atomic<int> sql_size;
+  std::atomic<const char *> bind;	/* the request's bytes from its first bind argument on */
+  std::atomic<int> bind_size;
+};
+static std::atomic<cas_crash_slot *> cas_Crash_slots { nullptr };
+static thread_local cas_crash_slot *cas_Crash_slot = nullptr;
+static const int CAS_CRASH_COPY_MAX = 16 * 1024;	/* of a statement, and of a request's bind values */
+
+static void cas_server_crash_sql_dump (int fd);
+static void cas_server_crash_slot_begin (const char *broker);
+static void cas_server_crash_slot_end (void);
 
 void
 cas_server_speaker_boot_init (const char *db_name)
@@ -104,6 +140,63 @@ cas_server_speaker_boot_init (const char *db_name)
   sigemptyset (&act.sa_mask);
   act.sa_flags = SA_SIGINFO | SA_RESTART;
   (void) sigaction (SIGUSR2, &act, NULL);
+
+  er_set_crash_dump_hook (cas_server_crash_sql_dump);
+}
+
+/* true when list, comma separated, is empty or has name; a list entry that ends in '*' names every name that
+ * starts with what stands before it (a client address by its leading octets) */
+static bool
+cas_server_sql_log_list_has (const char *list, const char *name)
+{
+  if (list[0] == '\0')
+    {
+      return true;
+    }
+  for (const char *entry = list; *entry != '\0';)
+    {
+      const char *end = std::strchr (entry, ',');
+      std::size_t length = end != NULL ? (std::size_t) (end - entry) : std::strlen (entry);
+
+      while (length > 0 && std::isspace ((unsigned char) entry[0]))
+	{
+	  entry++, length--;
+	}
+      while (length > 0 && std::isspace ((unsigned char) entry[length - 1]))
+	{
+	  length--;
+	}
+      if (length > 0 && entry[length - 1] == '*'
+	  ? strncasecmp (entry, name, length - 1) == 0
+	  : (length > 0 && std::strlen (name) == length && strncasecmp (entry, name, length) == 0))
+	{
+	  return true;
+	}
+      if (end == NULL)
+	{
+	  break;
+	}
+      entry = end + 1;
+    }
+  return false;
+}
+
+/* the SQL_LOG mode this session works with: its own when broker_changer gave it one after the broker's SQL_LOG
+ * setting last changed, else the broker's when the setting names its user and its address, else none */
+static int
+cas_server_sql_log_mode (const cubconn::adoption::session_config *config)
+{
+  if (cas_Log_own.seq > config->sql_log_seq)
+    {
+      return cas_Log_own.sql_log_mode;
+    }
+  if ((config->sql_log_user[0] != '\0'
+       && (cas_Log_user[0] == '\0' || !cas_server_sql_log_list_has (config->sql_log_user, cas_Log_user)))
+      || !cas_server_sql_log_list_has (config->sql_log_client_ip, cas_Log_client_ip))
+    {
+      return SQL_LOG_MODE_NONE;
+    }
+  return config->sql_log_mode;
 }
 
 /* the session takes the configuration its broker sent: at its start, and at a request boundary after
@@ -112,11 +205,12 @@ static void
 cas_server_session_config_apply (const cubconn::adoption::session_config *config, bool at_start)
 {
   T_APPL_SERVER_INFO *slot = &cas_As_slot;
+  const int sql_log_mode = cas_server_sql_log_mode (config);
 
   if (!at_start)
     {
       /* as broker_changer told every CAS: the logs are opened again at the mode and directory of now */
-      if (slot->cur_sql_log_mode != config->sql_log_mode
+      if (slot->cur_sql_log_mode != sql_log_mode
 	  || std::strcmp (cas_session_cfg.log_dir, config->log_dir) != 0)
 	{
 	  slot->cas_log_reset = CAS_LOG_RESET_REOPEN;
@@ -133,7 +227,7 @@ cas_server_session_config_apply (const cubconn::adoption::session_config *config
     }
 
   cas_session_cfg = *config;
-  slot->cur_sql_log_mode = (char) config->sql_log_mode;
+  slot->cur_sql_log_mode = (char) sql_log_mode;
   slot->cur_slow_log_mode = (char) config->slow_log_mode;
   slot->cur_statement_pooling = config->statement_pooling ? ON : OFF;
   slot->cci_default_autocommit = (char) config->cci_default_autocommit;
@@ -146,18 +240,44 @@ cas_server_session_config_take (void)
 {
   cubconn::adoption::session_config config;
 
-  if (cubconn::adoption::registry_take_config (config))
+  if (cubconn::adoption::registry_take_config (config, cas_Log_own))
     {
       cas_server_session_config_apply (&config, false);
+    }
+}
+
+/* the session read its db_info: SQL_LOG_USER is decided from here on, and the crash handler names the user */
+void
+cas_server_session_user (const char *db_user)
+{
+  T_APPL_SERVER_INFO *slot = &cas_As_slot;
+
+  snprintf (cas_Log_user, sizeof (cas_Log_user), "%s", db_user);
+  if (cas_Crash_slot != nullptr)
+    {
+      std::memcpy (cas_Crash_slot->db_user, cas_Log_user, sizeof (cas_Log_user));
+    }
+  const int sql_log_mode = cas_server_sql_log_mode (&cas_session_cfg);
+  if (slot->cur_sql_log_mode != sql_log_mode)
+    {
+      slot->cur_sql_log_mode = (char) sql_log_mode;
+      if (shm_as_index >= 0)
+	{
+	  cas_log_open (broker_name);
+	}
     }
 }
 
 /* per adopted session: point the CAS globals at this thread's slot */
 void
 cas_server_session_slot_begin (int client_type, int client_version, const char *driver_info, const char *broker,
-			       const cubconn::adoption::session_config *config)
+			       const char *client_ip, const cubconn::adoption::session_config *config)
 {
   T_APPL_SERVER_INFO *slot = &cas_As_slot;
+
+  cas_Log_user[0] = '\0';
+  snprintf (cas_Log_client_ip, sizeof (cas_Log_client_ip), "%s", client_ip);
+  cas_Log_own = { 0, 0 };
 
   std::memset (slot, 0, sizeof (*slot));
   CON_STATUS_LOCK_INIT (slot);
@@ -179,6 +299,7 @@ cas_server_session_slot_begin (int client_type, int client_version, const char *
   snprintf (broker_name, sizeof (broker_name), "%s", broker);
   shm_as_index = 0;
   cas_server_session_config_apply (config, true);
+  cas_server_crash_slot_begin (broker);
 
   /* per-connection CAS globals that cas_common_main.c's session setup used
    * to (re)initialize */
@@ -253,6 +374,7 @@ cas_server_session_slot_end (void)
 {
   if (as_info == &cas_As_slot)
     {
+      cas_server_crash_slot_end ();
       cas_log_timer_final ();
       CON_STATUS_LOCK_DESTROY (&cas_As_slot);
       as_info = NULL;
@@ -263,6 +385,232 @@ cas_server_session_slot_end (void)
 	}
       shm_as_index = 0;
     }
+}
+
+/* ------------------------------------------------------------------ */
+/* the statements in execution, for the crash handler                 */
+/* ------------------------------------------------------------------ */
+
+static void
+cas_server_crash_slot_begin (const char *broker)
+{
+  cas_crash_slot *slot;
+
+  assert (cas_Crash_slot == nullptr);
+  for (slot = cas_Crash_slots.load (std::memory_order_acquire); slot != nullptr; slot = slot->next)
+    {
+      int unused = 0;
+      if (slot->in_use.load (std::memory_order_relaxed) == 0
+	  && slot->in_use.compare_exchange_strong (unused, 1, std::memory_order_acq_rel))
+	{
+	  break;
+	}
+    }
+  if (slot == nullptr)
+    {
+      void *memory = NULL;
+
+      if (posix_memalign (&memory, alignof (cas_crash_slot), sizeof (cas_crash_slot)) != 0)
+	{
+	  return;		/* the session's statements are not in a crash record */
+	}
+      slot = placement_new ((cas_crash_slot *) memory);
+      slot->in_use.store (1, std::memory_order_relaxed);
+      slot->next = cas_Crash_slots.load (std::memory_order_relaxed);
+      while (!cas_Crash_slots.compare_exchange_weak (slot->next, slot, std::memory_order_acq_rel))
+	{
+	}
+    }
+  slot->sql_size.store (0, std::memory_order_relaxed);
+  slot->bind_size.store (0, std::memory_order_relaxed);
+  slot->session_id.store (0, std::memory_order_relaxed);
+  slot->tran_index.store (-1, std::memory_order_relaxed);
+  slot->log_index.store (0, std::memory_order_relaxed);
+  slot->db_user[0] = '\0';
+  std::memcpy (slot->client_ip, cas_Log_client_ip, sizeof (slot->client_ip));
+  snprintf (slot->broker_name, sizeof (slot->broker_name), "%s", broker);
+  cas_Crash_slot = slot;
+}
+
+static void
+cas_server_crash_slot_end (void)
+{
+  if (cas_Crash_slot != nullptr)
+    {
+      cas_server_crash_sql_end ();
+      cas_Crash_slot->in_use.store (0, std::memory_order_release);
+      cas_Crash_slot = nullptr;
+    }
+}
+
+/* the session logged in: its id, its transaction and the number of its SQL log file */
+void
+cas_server_crash_slot_session (unsigned int session_id, int tran_index)
+{
+  if (cas_Crash_slot != nullptr)
+    {
+      cas_Crash_slot->session_id.store (session_id, std::memory_order_relaxed);
+      cas_Crash_slot->tran_index.store (tran_index, std::memory_order_relaxed);
+      cas_Crash_slot->log_index.store (shm_as_index + 1, std::memory_order_relaxed);
+    }
+}
+
+/* The session starts to compile or execute sql; bind is the request's bytes from its first bind argument on,
+ * NULL when it has none.  Both stay allocated until cas_server_crash_sql_end. */
+void
+cas_server_crash_sql_begin (const char *sql, int sql_size, const char *bind, int bind_size)
+{
+  cas_crash_slot *slot = cas_Crash_slot;
+
+  if (slot == nullptr || sql == NULL || sql_size <= 0)
+    {
+      return;
+    }
+  slot->sql_size.store (0, std::memory_order_relaxed);
+  slot->bind_size.store (0, std::memory_order_relaxed);
+  slot->sql.store (sql, std::memory_order_relaxed);
+  slot->bind.store (bind, std::memory_order_relaxed);
+  slot->bind_size.store (bind != NULL && bind_size > 0 ? bind_size : 0, std::memory_order_relaxed);
+  slot->sql_size.store (sql_size, std::memory_order_release);
+}
+
+/* before the statement's text or the request's buffer is freed or used again */
+void
+cas_server_crash_sql_end (void)
+{
+  cas_crash_slot *slot = cas_Crash_slot;
+
+  if (slot != nullptr)
+    {
+      slot->sql_size.store (0, std::memory_order_release);
+      slot->bind_size.store (0, std::memory_order_relaxed);
+    }
+}
+
+static void
+cas_server_crash_write (int fd, const char *text, std::size_t size)
+{
+  while (size > 0)
+    {
+      ssize_t n = write (fd, text, size);
+      if (n <= 0)
+	{
+	  return;
+	}
+      text += n;
+      size -= (std::size_t) n;
+    }
+}
+
+/* copies size bytes at address, which another thread may have freed, into buffer through a pipe: write fails
+ * on memory that is gone where a read through the pointer would fault.  The bytes copied, -1 when none could
+ * be read. */
+static int
+cas_server_crash_copy (const int *pipe_fd, char *buffer, const char *address, int size)
+{
+  int copied = 0;
+
+  while (copied < size)
+    {
+      /* a pipe holds a page at least */
+      ssize_t written = write (pipe_fd[1], address + copied, (std::size_t) std::min (size - copied, 4096));
+      if (written <= 0)
+	{
+	  break;
+	}
+      ssize_t taken = read (pipe_fd[0], buffer + copied, (std::size_t) written);
+      if (taken != written)
+	{
+	  break;
+	}
+      copied += (int) taken;
+    }
+  return copied > 0 || size == 0 ? copied : -1;
+}
+
+/* er_print_crash_callstack's hook: the statements the sessions were executing, into the crash callstack file.
+ * It runs in the signal handler of the thread that crashed while the other threads run on: it reads the
+ * nodes, which are never freed, and copies what they point to with a system call.  A session that went on to
+ * its next request meanwhile may be written with a cut or mixed statement; the thread that crashed is not
+ * such a one. */
+static void
+cas_server_crash_sql_dump (int fd)
+{
+  static char copy[CAS_CRASH_COPY_MAX];	/* one handler writes at a time; a signal stack has no room for it */
+  char line[256];
+  int count = 0;
+  int pipe_fd[2];
+
+  if (pipe (pipe_fd) != 0)
+    {
+      return;
+    }
+
+  for (cas_crash_slot *slot = cas_Crash_slots.load (std::memory_order_acquire); slot != nullptr; slot = slot->next)
+    {
+      if (slot->in_use.load (std::memory_order_acquire) == 0)
+	{
+	  continue;
+	}
+      const int sql_size = slot->sql_size.load (std::memory_order_acquire);
+      if (sql_size <= 0)
+	{
+	  continue;
+	}
+      const char *sql = slot->sql.load (std::memory_order_relaxed);
+      const char *bind = slot->bind.load (std::memory_order_relaxed);
+      const int bind_size = slot->bind_size.load (std::memory_order_relaxed);
+
+      if (count++ == 0)
+	{
+	  static const char title[] = "SQL in execution :\n";
+	  cas_server_crash_write (fd, title, sizeof (title) - 1);
+	}
+      int n = snprintf (line, sizeof (line), "session %u tran %d user %.*s client %.15s broker %.*s id %d sql (%d bytes)\n",
+			slot->session_id.load (std::memory_order_relaxed),
+			slot->tran_index.load (std::memory_order_relaxed), (int) sizeof (slot->db_user) - 1,
+			slot->db_user, slot->client_ip, (int) sizeof (slot->broker_name) - 1, slot->broker_name,
+			slot->log_index.load (std::memory_order_relaxed), sql_size);
+      cas_server_crash_write (fd, line, (std::size_t) std::min (n, (int) sizeof (line) - 1));
+
+      int copied = cas_server_crash_copy (pipe_fd, copy, sql, std::min (sql_size, CAS_CRASH_COPY_MAX));
+      if (copied < 0)
+	{
+	  static const char gone[] = "(the statement could not be read)";
+	  cas_server_crash_write (fd, gone, sizeof (gone) - 1);
+	}
+      else
+	{
+	  cas_server_crash_write (fd, copy, (std::size_t) copied);
+	  if (copied < sql_size)
+	    {
+	      static const char cut[] = " ...(cut)";
+	      cas_server_crash_write (fd, cut, sizeof (cut) - 1);
+	    }
+	}
+      cas_server_crash_write (fd, "\n", 1);
+
+      if (bind_size > 0)
+	{
+	  copied = cas_server_crash_copy (pipe_fd, copy, bind, std::min (bind_size, CAS_CRASH_COPY_MAX));
+	  if (copied > 0)
+	    {
+	      cas_common_bind_value_crash_dump (fd, copy, copied);
+	    }
+	  if (copied < bind_size)
+	    {
+	      n = snprintf (line, sizeof (line), " (bind values: %d of %d bytes read)\n", copied < 0 ? 0 : copied,
+			    bind_size);
+	      cas_server_crash_write (fd, line, (std::size_t) n);
+	    }
+	}
+    }
+  if (count > 0)
+    {
+      cas_server_crash_write (fd, "\n", 1);
+    }
+  close (pipe_fd[0]);
+  close (pipe_fd[1]);
 }
 
 /* ------------------------------------------------------------------ */

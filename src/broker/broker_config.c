@@ -258,6 +258,8 @@ const char *broker_keywords[] = {
   "SLOW_LOG_DIR",
   "SQL_LOG",
   "SQL_LOG_MAX_SIZE",
+  "SQL_LOG_USER",
+  "SQL_LOG_CLIENT_IP",
   "SERVICE",
   "SSL",
   "DIRECT_HANDOFF",
@@ -881,6 +883,22 @@ broker_config_read_internal (const char *conf_file, T_BROKER_INFO * br_info, int
 	  errcode = PARAM_BAD_VALUE;
 	  goto conf_error;
 	}
+
+      INI_GETSTR_CHK (s, ini, sec_name, "SQL_LOG_USER", DEFAULT_EMPTY_STRING, &lineno);
+      if (strlen (s) >= SQL_LOG_LIST_MAX)
+	{
+	  errcode = PARAM_BAD_VALUE;
+	  goto conf_error;
+	}
+      strcpy (br_info[num_brs].sql_log_user, s);
+
+      INI_GETSTR_CHK (s, ini, sec_name, "SQL_LOG_CLIENT_IP", DEFAULT_EMPTY_STRING, &lineno);
+      if (strlen (s) >= SQL_LOG_LIST_MAX)
+	{
+	  errcode = PARAM_BAD_VALUE;
+	  goto conf_error;
+	}
+      strcpy (br_info[num_brs].sql_log_client_ip, s);
 
       INI_GETSTR_CHK (s, ini, sec_name, "SLOW_LOG", "ON", &lineno);
       br_info[num_brs].slow_log_mode = conf_get_value_table_on_off (s);
@@ -1736,6 +1754,8 @@ broker_config_dump (FILE * fp, const T_BROKER_INFO * br_info, int num_broker, in
 	{
 	  fprintf (fp, "SQL_LOG\t\t\t=%s\n", tmp_str);
 	}
+      fprintf (fp, "SQL_LOG_USER\t\t=%s\n", br_info[i].sql_log_user);
+      fprintf (fp, "SQL_LOG_CLIENT_IP\t=%s\n", br_info[i].sql_log_client_ip);
       tmp_str = get_conf_string (br_info[i].slow_log_mode, tbl_on_off);
       if (tmp_str)
 	{

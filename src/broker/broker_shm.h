@@ -626,6 +626,11 @@ struct t_shm_appl_server
   int max_string_length;
   int job_queue_size;
   int sql_log_max_size;
+  char sql_log_user[SQL_LOG_LIST_MAX];
+  char sql_log_client_ip[SQL_LOG_LIST_MAX];
+  /* counts broker_changer's changes of SQL_LOG, SQL_LOG_USER and SQL_LOG_CLIENT_IP: the broker's next copy of
+   * the conf for its sessions is the first of a new SQL_LOG setting (broker_direct.cpp config_snapshot) */
+  int sql_log_change_count;
   int long_query_time;		/* msec */
   int long_transaction_time;	/* msec */
   int max_prepared_stmt_count;

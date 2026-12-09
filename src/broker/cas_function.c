@@ -54,6 +54,9 @@
 #include "cas_function.h"
 #include "cas_execute.h"
 #include "cas_common_execute.h"
+#if defined (SERVER_MODE)
+#include "cas_dispatch.h"
+#endif
 #include "query_replace.h"
 #if defined (SERVER_MODE)
 #include "adoption.hpp"
@@ -69,6 +72,15 @@
 /* ========================================================================
  * Forward Function Declarations
  * ======================================================================== */
+#if defined (SERVER_MODE)
+static bool crash_sql_may_hold_password (const char *text, int size);
+static void crash_sql_begin (const char *sql, int sql_size, void **argv, int first, int end);
+#define CRASH_SQL_BEGIN(sql, sql_size, argv, first, end) crash_sql_begin (sql, sql_size, argv, first, end)
+#define CRASH_SQL_END() cas_server_crash_sql_end ()
+#else
+#define CRASH_SQL_BEGIN(sql, sql_size, argv, first, end)
+#define CRASH_SQL_END()
+#endif
 static FN_RETURN fn_prepare_internal (SOCKET sock_fd, int argc, void **argv, T_NET_BUF * net_buf, T_REQ_INFO * req_info,
 				      int *ret_srv_h_id);
 static FN_RETURN fn_execute_internal (SOCKET sock_fd, int argc, void **argv, T_NET_BUF * net_buf, T_REQ_INFO * req_info,
@@ -239,6 +251,53 @@ fn_prepare (SOCKET sock_fd, int argc, void **argv, T_NET_BUF * net_buf, T_REQ_IN
 }
 
 
+#if defined (SERVER_MODE)
+/*
+ * crash_sql_may_hold_password () - true when a statement not parsed yet may give a password (CREATE or ALTER
+ *                                  USER or SERVER, a dblink url): the crash handler is not shown such a text
+ */
+static bool
+crash_sql_may_hold_password (const char *text, int size)
+{
+  int i;
+
+  for (i = 0; i + 6 <= size; i++)
+    {
+      if ((text[i] == 'p' || text[i] == 'P') && i + 8 <= size && strncasecmp (text + i, "password", 8) == 0)
+	{
+	  return true;
+	}
+      if ((text[i] == 'd' || text[i] == 'D') && strncasecmp (text + i, "dblink", 6) == 0)
+	{
+	  return true;
+	}
+    }
+  return false;
+}
+
+/*
+ * crash_sql_begin () - show the crash handler the statement this request compiles or executes, with the request's
+ *                      bytes from argument first up to argument end: its bind values, or nothing when first >= end
+ */
+static void
+crash_sql_begin (const char *sql, int sql_size, void **argv, int first, int end)
+{
+  const char *bind = NULL;
+  int bind_size = 0;
+
+  if (first < end)
+    {
+      int last_size;
+
+      /* the arguments of a request lie one after another, each a size and that many bytes */
+      net_arg_get_size (&last_size, argv[end - 1]);
+      bind = (const char *) argv[first];
+      bind_size = (int) ((const char *) argv[end - 1] + NET_SIZE_INT + MAX (last_size, 0) - bind);
+    }
+  cas_server_crash_sql_begin (sql, sql_size, bind, bind_size);
+}
+#endif /* SERVER_MODE */
+
 static FN_RETURN
 fn_prepare_internal (SOCKET sock_fd, int argc, void **argv, T_NET_BUF * net_buf, T_REQ_INFO * req_info,
 		     int *ret_srv_h_id)
@@ -370,8 +429,15 @@ fn_prepare_internal (SOCKET sock_fd, int argc, void **argv, T_NET_BUF * net_buf,
 #endif
     }
 
+#if defined (SERVER_MODE)
+  if (!crash_sql_may_hold_password (effective_sql, effective_size - 1))
+    {
+      CRASH_SQL_BEGIN (effective_sql, effective_size - 1, argv, 0, 0);
+    }
+#endif
   srv_h_id = ux_prepare (effective_sql, flag, auto_commit_mode, net_buf, req_info, query_seq_num_current_value (),
 			 replace_rule_idx);
+  CRASH_SQL_END ();
 
   /* the replacement query failed to prepare or its BIND_MAP was invalid: fall back to the
    * original query so the client never sees the error.  whether the rule is also disabled
@@ -430,8 +496,15 @@ fn_prepare_internal (SOCKET sock_fd, int argc, void **argv, T_NET_BUF * net_buf,
 	  errors_in_transaction--;
 	}
 
+#if defined (SERVER_MODE)
+      if (!crash_sql_may_hold_password (effective_sql, effective_size - 1))
+	{
+	  CRASH_SQL_BEGIN (effective_sql, effective_size - 1, argv, 0, 0);
+	}
+#endif
       srv_h_id =
 	ux_prepare (effective_sql, flag, auto_commit_mode, net_buf, req_info, query_seq_num_current_value (), -1);
+      CRASH_SQL_END ();
     }
   else if (replace_rule_idx >= 0 && srv_h_id >= 0)
     {
@@ -807,9 +880,16 @@ fn_execute_internal (SOCKET sock_fd, int argc, void **argv, T_NET_BUF * net_buf,
 
     if (ret_code >= 0)
       {
+	/* a statement whose password the parser marked is not shown to the crash handler */
+	if (srv_handle->sql_stmt != NULL
+	    && (srv_handle->session == NULL || ((DB_SESSION *) srv_handle->session)->parser->hide_pwd_info.used == 0))
+	  {
+	    CRASH_SQL_BEGIN (srv_handle->sql_stmt, (int) strlen (srv_handle->sql_stmt), argv, bind_value_index, argc);
+	  }
 	ret_code =
 	  (*ux_exec_func) (srv_handle, flag, max_col_size, max_row, exec_bind_argc, exec_bind_argv, net_buf,
 			   req_info, clt_cache_time_ptr, &client_cache_reusable);
+	CRASH_SQL_END ();
       }
   }
 
@@ -1852,7 +1932,23 @@ fn_execute_batch (SOCKET sock_fd, int argc, void **argv, T_NET_BUF * net_buf, T_
   set_query_timeout (NULL, query_timeout);
 
   cas_log_write (0, true, "execute_batch %d", argc - arg_index);
+#if defined (SERVER_MODE)
+  if (arg_index < argc)
+    {
+      /* the statements as the request carries them: each after its size */
+      int last_size, batch_size;
+      const char *batch = (const char *) argv[arg_index] + NET_SIZE_INT;
+
+      net_arg_get_size (&last_size, argv[argc - 1]);
+      batch_size = (int) ((const char *) argv[argc - 1] + NET_SIZE_INT + MAX (last_size, 0) - batch);
+      if (!crash_sql_may_hold_password (batch, batch_size))
+	{
+	  CRASH_SQL_BEGIN (batch, batch_size, argv, 0, 0);
+	}
+    }
+#endif
   ux_execute_batch (argc - arg_index, argv + arg_index, net_buf, req_info, auto_commit_mode);
+  CRASH_SQL_END ();
 
   cas_log_write (0, true, "execute_batch end");
 
@@ -1952,7 +2048,13 @@ fn_execute_array (SOCKET sock_fd, int argc, void **argv, T_NET_BUF * net_buf, T_
 
   gettimeofday (&exec_begin, NULL);
 
+  if (srv_handle->sql_stmt != NULL
+      && (srv_handle->session == NULL || ((DB_SESSION *) srv_handle->session)->parser->hide_pwd_info.used == 0))
+    {
+      CRASH_SQL_BEGIN (srv_handle->sql_stmt, (int) strlen (srv_handle->sql_stmt), argv, arg_index, argc - 1);
+    }
   ret_code = ux_execute_array (srv_handle, argc - arg_index, argv + arg_index, net_buf, req_info);
+  CRASH_SQL_END ();
 
   gettimeofday (&exec_end, NULL);
   ut_timeval_diff (&exec_begin, &exec_end, &elapsed_sec, &elapsed_msec);

@@ -610,7 +610,7 @@ namespace cubconn
       (void) registry_session_begin (params.token);
       cas_server_session_slot_begin (params.driver_header[SRV_CON_MSG_IDX_CLIENT_TYPE],
 				     CAS_MAKE_PROTO_VER (params.driver_header), params.driver_header,
-				     params.broker_name.c_str (), &params.config);
+				     params.broker_name.c_str (), client_ip_str, &params.config);
       std::memcpy (as_info->cas_clt_ip, client_ip, sizeof (as_info->cas_clt_ip));
       as_info->cas_clt_port = params.client_port;
       if (params.direct)
@@ -652,6 +652,7 @@ namespace cubconn
 			    NULL);
 	  goto retire;
 	}
+      cas_server_session_user (info.db_user);
       is_utility = (params.direct && BOOT_THIN_UTILITY_CLIENT_TYPE (params.client_type)
 		    && std::strncmp (info.url, UTIL_CONNECT_URL_PREFIX, std::strlen (UTIL_CONNECT_URL_PREFIX)) == 0);
       if (info.is_health_check)
@@ -896,6 +897,7 @@ namespace cubconn
       registry_set_tran_index (params.token, tm_Tran_index, db_get_session_id (),
 			       DOES_CLIENT_UNDERSTAND_THE_PROTOCOL (CAS_MAKE_PROTO_VER (params.driver_header),
 				   PROTOCOL_V13));
+      cas_server_crash_slot_session (db_get_session_id (), tm_Tran_index);
 
       /* the new-connection defaults capture ux_database_connect performs
        * (cas_execute.c:493): isolation/lock-timeout baselines + sys params */

@@ -3421,6 +3421,14 @@ namespace cuberr
 } // namespace cuberr
 /* *INDENT-ON* */
 
+static void (*er_Crash_dump_hook) (int fd) = NULL;
+
+void
+er_set_crash_dump_hook (void (*hook) (int fd))
+{
+  er_Crash_dump_hook = hook;
+}
+
 #if !defined(WINDOWS)
 void
 er_print_crash_callstack (int sig)
@@ -3528,6 +3536,12 @@ er_print_crash_callstack (int sig)
       args += strlen (args) + 1;
     }
   fprintf (fp, "\n\n");
+
+  if (er_Crash_dump_hook != NULL)
+    {
+      fflush (fp);
+      (*er_Crash_dump_hook) (fileno (fp));
+    }
 
   if (!fname_table)
     {
