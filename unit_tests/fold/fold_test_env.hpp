@@ -112,6 +112,7 @@ namespace fold_test
       int port = 0;
       int broker_port = 0;
       bool memcheck = false;
+      std::map<std::string, std::string> server_extra;	// added to the environment of the server
 
       // Builds the root and creates the database. extra_conf: lines added to [common].
       void create (const std::string &name, const std::string &extra_conf = SESSION_PARAMETERS)
@@ -167,7 +168,7 @@ namespace fold_test
 
       void start_server ()
       {
-	const auto started = run ({"cubrid", "server", "start", db}, "", 120);
+	const auto started = run ({"cubrid", "server", "start", db}, "", 120, fs::path (), server_extra);
 	ASSERT_EQ (started.status, 0) << started.output;
 	ASSERT_GT (server_pid (), 0) << started.output;
       }

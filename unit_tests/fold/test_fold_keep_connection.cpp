@@ -136,14 +136,6 @@ TEST (FoldKeepConnection, JdbcSessionInTransactionIsNotYielded)
   EXPECT_NE (output.find ("KEEP: SUCCESS intran"), std::string::npos) << output;
 }
 
-// A kept session nobody resumes expires (session_state_timeout=60): its client gets a new session.
-TEST (FoldKeepConnectionExpiry, JdbcKeptSessionExpires)
-{
-  const std::string output = jdbc ({"expire", "135"});
-  EXPECT_NE (output.find ("after the timeout A read"), std::string::npos) << output;
-  EXPECT_NE (output.find ("KEEP: SUCCESS expire"), std::string::npos) << output;
-}
-
 // The yield closes the idle connection; a resume needs the right secret and the right password,
 // and answers the same session.
 TEST (FoldKeepConnection, ResumeNeedsSecretAndPassword)

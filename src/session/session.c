@@ -73,6 +73,25 @@
 // XXX: SHOULD BE THE LAST INCLUDE HEADER
 #include "memory_wrapper.hpp"
 
+#if defined (CUBRID_UNIT_TEST_ENABLED)
+/* A unit test cannot wait for the least session_state_timeout (60 seconds) and the control daemon's period: the
+ * environment of its server gives both in seconds. */
+static int
+bridge_session_seconds (const char *name, int normal)
+{
+  const char *value = getenv (name);
+
+  return (value != NULL && atoi (value) > 0) ? atoi (value) : normal;
+}
+
+#define SESSION_STATE_TIMEOUT_SECONDS() \
+  bridge_session_seconds ("CUBRID_UNIT_TEST_SESSION_STATE_TIMEOUT", prm_get_integer_value (PRM_ID_SESSION_STATE_TIMEOUT))
+#define SESSION_CONTROL_PERIOD_SECONDS() bridge_session_seconds ("CUBRID_UNIT_TEST_SESSION_CONTROL_PERIOD", 60)
+#else
+#define SESSION_STATE_TIMEOUT_SECONDS() prm_get_integer_value (PRM_ID_SESSION_STATE_TIMEOUT)
+#define SESSION_CONTROL_PERIOD_SECONDS() 60
+#endif
+
 #if !defined(SERVER_MODE)
 #define pthread_mutex_init(a, b)
 #define pthread_mutex_destroy(a)
@@ -653,7 +672,7 @@ session_control_daemon_init ()
 {
   assert (session_Control_daemon == NULL);
 
-  cubthread::looper looper = cubthread::looper (std::chrono::seconds (60));
+  cubthread::looper looper = cubthread::looper (std::chrono::seconds (SESSION_CONTROL_PERIOD_SECONDS ()));
   cubthread::entry_callable_task *daemon_task =
     new cubthread::entry_callable_task (std::bind (session_control_daemon_execute, std::placeholders::_1));
 
@@ -1172,7 +1191,7 @@ session_check_timeout (SESSION_STATE * session_p, SESSION_INFO * active_sessions
 
   (*remove) = false;
 
-  if ((curr_time - session_p->active_time) >= prm_get_integer_value (PRM_ID_SESSION_STATE_TIMEOUT))
+  if ((curr_time - session_p->active_time) >= SESSION_STATE_TIMEOUT_SECONDS ())
     {
 #if defined (SERVER_MODE)
       int i;
