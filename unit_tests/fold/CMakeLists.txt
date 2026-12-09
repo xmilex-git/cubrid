@@ -292,3 +292,9 @@ foreach(test WaiterWakesAtEndOfNextRequest NextStatementWaitsWholeLockTimeout Wa
   string(TOLOWER ${test} lower)
   fold_item(test_fold_request_boundary_${lower} test_fold_request_boundary 60 "FoldRequestBoundary.${test}")
 endforeach()
+
+# 'cubrid broker status' rows of a DIRECT_HANDOFF broker's sessions: test_fold_broker_status.cpp.
+fold_binary(test_fold_broker_status CCI)
+fold_item(test_fold_broker_status_rows test_fold_broker_status 60 "FoldBrokerStatus.SessionsAreShownAsRows")
+fold_item(test_fold_broker_status_full_server test_fold_broker_status 60 "FoldBrokerStatus.SessionsOfFullServerAreListed"
+  "FOLD_TEST_MAX_CLIENTS=10")
