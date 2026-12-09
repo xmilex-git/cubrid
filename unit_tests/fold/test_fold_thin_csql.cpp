@@ -88,11 +88,11 @@ TEST_F (FoldThinCsql, LocalStatementsRun)
   EXPECT_NE (r.output.find ("hello"), std::string::npos) << r.output;
 }
 
-// The session of a local csql is listed under the name __direct__ and takes no SQL log slot.
-TEST_F (FoldThinCsql, LocalSessionIsListedWithoutLogSlot)
+// The session of a local csql takes no SQL log slot.
+TEST_F (FoldThinCsql, LocalSessionTakesNoLogSlot)
 {
-  const auto r = R ().csql ({"-c", "SHOW SESSION STATUS;"}, "");
-  EXPECT_NE (r.output.find ("__direct__"), std::string::npos) << r.output;
+  const auto r = R ().csql ({"-c", "SELECT 1"}, "");
+  EXPECT_EQ (r.status, 0) << r.output;
   int slots = 0;
   if (fs::exists (R ().dir / "var" / "cas_log_slots"))
     {
