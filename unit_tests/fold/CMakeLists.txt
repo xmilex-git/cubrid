@@ -178,3 +178,11 @@ else()
   fold_item(test_fold_stream_without_kinds test_fold_stream 60 "FoldStreamWithoutKinds.*")
   fold_item(test_fold_stream_read_only_server test_fold_stream 60 "FoldStreamReadOnlyServer.WithoutKindsChunkIsRefusedByWriteCheck")
 endif()
+
+# Statements of a driver session compiled and executed inside the server, by stage of the client half that the
+# statement goes through (authorization, parser, request boundary, workspace, parameters, grants, routines,
+# nesting limit): test_fold_wire.cpp
+fold_binary(test_fold_wire CCI)
+foreach(stage s0 a1 a2 a3 a4 a5 a6 a7 a8)
+  fold_item(test_fold_wire_${stage} test_fold_wire 60 "Cases/FoldWire.Statement/${stage}_*")
+endforeach()
