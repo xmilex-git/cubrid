@@ -109,7 +109,7 @@ step 2 Enter s1 s1
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 3 LockFree - s1
+step 3 Plain - s1
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -139,7 +139,7 @@ step 3 LockFree - s1
   mine.s1=FALSE
   mine.s2=FALSE
   mine.s3=FALSE
-  owner=s1
+  owner=none
   passed=FALSE
   pc.s1=run
   pc.s2=idle
@@ -192,7 +192,7 @@ step 4 LeaveTake s1 s1
   mine.s1=TRUE
   mine.s2=FALSE
   mine.s3=FALSE
-  owner=s1
+  owner=none
   passed=FALSE
   pc.s1=leaving
   pc.s2=idle
@@ -245,7 +245,7 @@ step 5 LeaveRel s1 s1
   mine.s1=FALSE
   mine.s2=FALSE
   mine.s3=FALSE
-  owner=s1
+  owner=none
   passed=FALSE
   pc.s1=idle
   pc.s2=idle

@@ -957,7 +957,7 @@ step 18 WakeLock s3 s3
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 19 LeaveTake s3 s3
+step 19 Expand - s2
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -966,12 +966,12 @@ step 19 LeaveTake s3 s3
   fin.s1=TRUE
   fin.s2=FALSE
   fin.s3=TRUE
-  fly=
-  grown=FALSE
+  fly=s2:1
+  grown=TRUE
   hand=0
   has.s1=FALSE
   has.s2=FALSE
-  has.s3=FALSE
+  has.s3=TRUE
   held0.s1=FALSE
   held0.s2=FALSE
   held0.s3=FALSE
@@ -986,31 +986,31 @@ step 19 LeaveTake s3 s3
   lres.s3=none
   mine.s1=FALSE
   mine.s2=FALSE
-  mine.s3=TRUE
+  mine.s3=FALSE
   owner=s2
   passed=FALSE
   pc.s1=idle
   pc.s2=reqwait
-  pc.s3=leaving
+  pc.s3=run
   poke=
   reg=s2,s3
   requeued=FALSE
   rq.s1=0
-  rq.s2=1
+  rq.s2=0
   rq.s3=0
   rs.s1=none
   rs.s2=susp
   rs.s3=none
   snap=
-  stall=0
-  total=1
+  stall=1
+  total=2
   wflag.s1=FALSE
   wflag.s2=FALSE
   wflag.s3=FALSE
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 20 Expand - s2
+step 20 LeaveTake s3 s3
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE

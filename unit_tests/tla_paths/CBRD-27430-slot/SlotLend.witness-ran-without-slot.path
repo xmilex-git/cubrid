@@ -56,7 +56,7 @@ step 1 Init -
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 2 Enter s1 s1
+step 2 Enter s2 s2
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -68,8 +68,8 @@ step 2 Enter s1 s1
   fly=
   grown=FALSE
   hand=0
-  has.s1=TRUE
-  has.s2=FALSE
+  has.s1=FALSE
+  has.s2=TRUE
   has.s3=FALSE
   held0.s1=FALSE
   held0.s2=FALSE
@@ -88,11 +88,11 @@ step 2 Enter s1 s1
   mine.s3=FALSE
   owner=none
   passed=FALSE
-  pc.s1=run
-  pc.s2=idle
+  pc.s1=idle
+  pc.s2=run
   pc.s3=idle
   poke=
-  reg=s1
+  reg=s2
   requeued=FALSE
   rq.s1=0
   rq.s2=0
@@ -109,7 +109,7 @@ step 2 Enter s1 s1
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 3 Enter s2 s2
+step 3 Enter s1 s1
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -121,8 +121,8 @@ step 3 Enter s2 s2
   fly=
   grown=FALSE
   hand=0
-  has.s1=TRUE
-  has.s2=FALSE
+  has.s1=FALSE
+  has.s2=TRUE
   has.s3=FALSE
   held0.s1=FALSE
   held0.s2=FALSE
@@ -141,17 +141,17 @@ step 3 Enter s2 s2
   mine.s3=FALSE
   owner=none
   passed=FALSE
-  pc.s1=run
-  pc.s2=reqwait
+  pc.s1=reqwait
+  pc.s2=run
   pc.s3=idle
   poke=
   reg=s1,s2
   requeued=FALSE
-  rq.s1=0
-  rq.s2=1
+  rq.s1=1
+  rq.s2=0
   rq.s3=0
-  rs.s1=none
-  rs.s2=susp
+  rs.s1=susp
+  rs.s2=none
   rs.s3=none
   snap=
   stall=0
@@ -162,7 +162,7 @@ step 3 Enter s2 s2
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 4 Interrupt - s2
+step 4 Interrupt - s1
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -174,8 +174,8 @@ step 4 Interrupt - s2
   fly=
   grown=FALSE
   hand=0
-  has.s1=TRUE
-  has.s2=FALSE
+  has.s1=FALSE
+  has.s2=TRUE
   has.s3=FALSE
   held0.s1=FALSE
   held0.s2=FALSE
@@ -194,17 +194,17 @@ step 4 Interrupt - s2
   mine.s3=FALSE
   owner=none
   passed=FALSE
-  pc.s1=run
-  pc.s2=reqwait
+  pc.s1=reqwait
+  pc.s2=run
   pc.s3=idle
   poke=
   reg=s1,s2
   requeued=FALSE
-  rq.s1=0
-  rq.s2=1
+  rq.s1=1
+  rq.s2=0
   rq.s3=0
-  rs.s1=none
-  rs.s2=intr
+  rs.s1=intr
+  rs.s2=none
   rs.s3=none
   snap=
   stall=0
@@ -215,7 +215,7 @@ step 4 Interrupt - s2
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 5 WakeIntr s2 s2
+step 5 WakeIntr s1 s1
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -227,8 +227,8 @@ step 5 WakeIntr s2 s2
   fly=
   grown=FALSE
   hand=0
-  has.s1=TRUE
-  has.s2=FALSE
+  has.s1=FALSE
+  has.s2=TRUE
   has.s3=FALSE
   held0.s1=FALSE
   held0.s2=FALSE
@@ -236,8 +236,8 @@ step 5 WakeIntr s2 s2
   left.s1=1
   left.s2=1
   left.s3=1
-  lost.s1=FALSE
-  lost.s2=TRUE
+  lost.s1=TRUE
+  lost.s2=FALSE
   lost.s3=FALSE
   lres.s1=none
   lres.s2=none
