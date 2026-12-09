@@ -67,10 +67,19 @@ namespace fold_test
     return (value != nullptr && value[0] != '\0') ? value : fallback;
   }
 
+  // The file's bytes; what could be read of a file that goes away meanwhile (an entry of /proc).
   inline std::string read_file (const fs::path &path)
   {
-    std::ifstream stream (path, std::ios::binary);
-    return {std::istreambuf_iterator<char> (stream), std::istreambuf_iterator<char> ()};
+    std::string bytes;
+    try
+      {
+	std::ifstream stream (path, std::ios::binary);
+	bytes.assign (std::istreambuf_iterator<char> (stream), std::istreambuf_iterator<char> ());
+      }
+    catch (const std::exception &)
+      {
+      }
+    return bytes;
   }
 
   inline std::vector<std::string> lines (const std::string &text)

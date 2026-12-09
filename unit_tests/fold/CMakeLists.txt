@@ -208,12 +208,12 @@ fold_item(test_fold_util_lookup_server_down test_fold_util_lookup 60 "FoldUtilLo
 # the golden output of a case holds for a database that only its own test has worked on.
 fold_binary(test_fold_util_work)
 foreach(test Checkdb Vacuumdb Cleanfiledb Addvoldb Tde TdeKeyGenerationsAtOnce Checksumdb Backupdb BackupdbToPipe
-    BackupdbAsksBeforeRemovingBackup BackupdbInterrupted BackupdbToolDies BackupdbWhileAnotherRuns
+    BackupdbAsksBeforeRemovingBackup BackupdbIntoDirectoryOfEarlierBackups DbaPasswordOnWorkedDatabase BackupdbInterrupted BackupdbToolDies BackupdbWhileAnotherRuns
     DatabaseNameErrorsAndClientServerOnly DbaPassword ServerDownAndStandalone)
   string(TOLOWER ${test} lower)
   fold_item(test_fold_util_work_${lower} test_fold_util_work 60 "FoldUtilWork.${test}")
 endforeach()
-foreach(test Options PromptHoldsTheRequest SummaryIsPagedOnTerminal)
+foreach(test Options PromptHoldsTheRequest SummaryIsPagedOnTerminal SummaryOnTerminalWhoseInputEnds)
   string(TOLOWER ${test} lower)
   fold_item(test_fold_util_work_flashback_${lower} test_fold_util_work 60 "FoldUtilWorkFlashback.${test}")
 endforeach()

@@ -32,6 +32,7 @@ using namespace fold_test;
 namespace
 {
   const char *SUITE = "util_work";
+  const char *STATE_SUITE = "util_work_after";	// cases on a database other tools have worked on
 
   root &R ()
   {
@@ -379,6 +380,37 @@ TEST_F (FoldUtilWorkFlashback, SummaryIsPagedOnTerminal)
   on_terminal ("fb22", {"cubrid", "flashback", DB (), "dba.t1"}, "x" + trids[0] + "\n");
 }
 
+// The same keys through script(1) fed by a pipe, which ends the terminal's input two seconds after
+// the keys: the prompt then reads the end of input where the test above lets it time out.
+TEST_F (FoldUtilWorkFlashback, SummaryOnTerminalWhoseInputEnds)
+{
+  for (int a = 11; a <= 16; a++)
+    {
+      sql ("INSERT INTO t1 VALUES (" + std::to_string (a) + ", 'k')");
+    }
+  sleep (2);
+  const auto through_script = [] (const std::string &name, const std::string &keys)
+  {
+    fs::create_directories (R ().dir / "tmp" / "cwd");
+    const auto ran = R ().run ({"bash", "-c", "{ sleep 2; printf \"$1\"; sleep 2; } | script -qec \"$2\" /dev/null",
+				"bash", keys, "cubrid flashback " + DB () + " dba.t1"}, "", 55, R ().dir / "tmp" / "cwd");
+    std::string text;
+    for (char ch : ran.output)
+      {
+	if (ch != '\r')
+	  {
+	    text += ch;
+	  }
+      }
+    golden::replace_all (text, "\x1b[2K", "<ERASE>");
+    golden::compare (STATE_SUITE, name + ".tty", golden::normalize (R (), text));
+    golden::compare (STATE_SUITE, name + ".rc", std::to_string (ran.status) + "\n");
+  };
+  through_script ("fb20", "x-1\\n");
+  through_script ("fb21", "q-1\\n");
+  through_script ("fb22", "x" + trids[0] + "\\n");
+}
+
 TEST_F (FoldUtilWork, Checksumdb)
 {
   const fs::path report = R ().dir / "log" / "checksumdb_report.log";
@@ -418,7 +450,25 @@ TEST_F (FoldUtilWork, Checksumdb)
 		  "SELECT class_name, COUNT(*) FROM db_ha_checksum GROUP BY class_name ORDER BY 1", DB ()});
 }
 
+namespace
+{
+  root::split_result tool_after (const std::string &name, std::vector<std::string> args, const std::string &input = "")
+  {
+    return golden::tool (R (), STATE_SUITE, name, args, input, false, 55);
+  }
+
+  void backups_of_every_kind ();
+}
+
 TEST_F (FoldUtilWork, Backupdb)
+{
+  backups_of_every_kind ();
+}
+
+namespace
+{
+// Full and incremental backups into several directories, with the options of a backup.
+void backups_of_every_kind ()
 {
   for (const char *d : {"bk1", "bk3", "bk4", "bk5", "bk6"})
     {
@@ -452,6 +502,22 @@ TEST_F (FoldUtilWork, Backupdb)
   volumes ("bk12");
   tool ("bk15", {"cubrid", "backupdb", "-C", "-o", out ("nodir/x"), "-D", out ("bk6"), DB ()});
   files ("bk15", out ("bk6"));
+}
+}
+
+// After backups of every kind (the last full one went elsewhere), a backup into the directory of the
+// first one: what the tool asks and removes there.
+TEST_F (FoldUtilWork, BackupdbIntoDirectoryOfEarlierBackups)
+{
+  backups_of_every_kind ();
+  tool_after ("bk20", {"cubrid", "backupdb", "-C", "--no-check", "-D", out ("bk1"), DB ()}, "n\n");
+  golden::directory (R (), STATE_SUITE, "bk20", out ("bk1"));
+  tool_after ("bk21", {"cubrid", "backupdb", "-C", "--no-check", "-D", out ("bk1"), DB ()}, "y\n");
+  golden::directory (R (), STATE_SUITE, "bk21", out ("bk1"));
+  tool_after ("bk22", {"cubrid", "backupdb", "-C", "--no-check", "-D", out ("bk1"), DB ()}, "maybe\nyes\n");
+  golden::directory (R (), STATE_SUITE, "bk22", out ("bk1"));
+  tool_after ("bk23", {"cubrid", "backupdb", "-C", "--no-check", "-D", out ("bk1"), DB ()});
+  golden::directory (R (), STATE_SUITE, "bk23", out ("bk1"));
 }
 
 // A backup into a named pipe is a stream; a destination that is a pipe cannot keep archives (-k).
@@ -591,6 +657,35 @@ TEST_F (FoldUtilWork, DbaPassword)
   tool ("pw-flashback-none", {"cubrid", "flashback", DB (), "dba.t1"}, "-1\n");
   tool ("pw-flashback-good", {"cubrid", "flashback", "--dba-password=u1pw", DB (), "dba.t1"}, "-1\n");
   tool ("pw-flashback-bad", {"cubrid", "flashback", "--dba-password=wrong", DB (), "dba.t1"}, "-1\n");
+  sql ("ALTER USER dba PASSWORD ''", "u1pw");
+}
+
+// The same with a password on a database that has a backup in the directory and checksum tables.
+TEST_F (FoldUtilWork, DbaPasswordOnWorkedDatabase)
+{
+  fs::create_directories (out ("bk6"));
+  ASSERT_EQ (R ().run ({"cubrid", "backupdb", "-C", "--no-check", "-D", out ("bk6"), DB ()}).status, 0);
+  ASSERT_EQ (R ().run ({"cubrid", "checksumdb", DB ()}).status, 0);
+  ASSERT_EQ (R ().run ({"cubrid", "checksumdb", "-n", "dba.mysum", DB ()}).status, 0);
+  sql ("ALTER USER dba PASSWORD 'u1pw'");
+  const std::vector<std::vector<std::string>> tools =
+  {
+    {"backupdb", "-C", "--no-check", "-D", out ("bk6")}, {"checksumdb", "-r"}
+  };
+  for (const auto &t : tools)
+    {
+      for (const char *kind : {"none", "good", "bad"})
+	{
+	  std::vector<std::string> args = {"cubrid"};
+	  args.insert (args.end (), t.begin (), t.end ());
+	  if (std::string (kind) != "none")
+	    {
+	      args.push_back (std::string ("--dba-password=") + (std::string (kind) == "good" ? "u1pw" : "wrong"));
+	    }
+	  args.push_back (DB ());
+	  tool_after ("pw-" + t[0] + "-" + kind, args);
+	}
+    }
   sql ("ALTER USER dba PASSWORD ''", "u1pw");
 }
 
