@@ -288,8 +288,11 @@ TEST_F (FoldUtilLookup, RunningToolAndItsDeath)
   ASSERT_GT (dump, 0);
   ASSERT_TRUE (wait_for ([&out] { return !read_file (out).empty (); }, 10));
   const std::string maps = read_file ("/proc/" + std::to_string (dump) + "/maps");
-  EXPECT_EQ (maps.find ("libcubridcs"), std::string::npos);
-  EXPECT_NE (maps.find ("libcubridsa"), std::string::npos);
+  if (env_or ("FOLD_TEST_GOLDEN_BASELINE", "").empty ())	// on a main line install the tool is the client library's
+    {
+      EXPECT_EQ (maps.find ("libcubridcs"), std::string::npos);
+      EXPECT_NE (maps.find ("libcubridsa"), std::string::npos);
+    }
   tool ("admin2", {"cubrid", "lockdb", "-o", "/dev/null", R ().db});
   const std::string before = transactions ();
   kill (dump, SIGKILL);

@@ -59,6 +59,9 @@ namespace fold_test
       replace_all (text, r.install.string (), "INST");
       replace_all (text, host, "HOST");
       static const std::regex address ("0x[0-9a-fA-F]+");
+      static const std::regex date ("(Mon|Tue|Wed|Thu|Fri|Sat|Sun) (Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) +[0-9]+ "
+				    "[0-9:]+ [0-9]+");
+      static const std::regex key ("Key: [0-9a-f]{64}");
       static const std::regex timestamp ("^\t(Mon|Tue|Wed|Thu|Fri|Sat|Sun) .*");
       static const std::regex number ("[0-9]+(\\.[0-9]+)?");
       static const std::regex blanks ("[ \t]+");
@@ -69,6 +72,8 @@ namespace fold_test
 	{
 	  line = std::regex_replace (line, address, "ADDR");
 	  line = std::regex_replace (line, timestamp, "\tTIMESTAMP");
+	  line = std::regex_replace (line, date, "TIMESTAMP");
+	  line = std::regex_replace (line, key, "Key: HEX");
 	  line = std::regex_replace (line, number, "N");
 	  line = std::regex_replace (line, blanks, " ");
 	  line = std::regex_replace (line, dashes, "---");
@@ -90,9 +95,71 @@ namespace fold_test
       return out;
     }
 
+    // The lines of `text` that `other` lacks, each as "<prefix> <line>" (lines compared as a multiset).
+    inline std::vector<std::string> lines_missing_in (const std::string &text, const std::string &other,
+						      const std::string &prefix)
+    {
+      std::map<std::string, int> counts;
+      for (const auto &line : lines (other))
+	{
+	  counts[line]++;
+	}
+      std::vector<std::string> missing;
+      for (const auto &line : lines (text))
+	{
+	  if (counts[line]-- <= 0)
+	    {
+	      missing.push_back (prefix + " " + line);
+	    }
+	}
+      return missing;
+    }
+
+    // Compares `normalized` with golden/<suite>/<name>. Three other modes, by the environment:
+    //   FOLD_TEST_GOLDEN_WRITE=1        writes the golden file (the output of this build is the new expectation)
+    //   FOLD_TEST_GOLDEN_BASELINE=write the binary runs on an install of the main line, before the tools moved into
+    //                                   the server: the lines by which its output differs from the golden files are
+    //                                   written to golden/<suite>.baseline-diff ("<name> < line": the golden file
+    //                                   alone has it, "<name> > line": the main line alone)
+    //   FOLD_TEST_GOLDEN_BASELINE=check the same run must differ from the golden files by exactly those lines
+    // So golden/<suite>.baseline-diff is the list of what the move changed for a user of the tool, and a run on a
+    // main line install shows that it changed nothing else.
     inline void compare (const std::string &suite, const std::string &name, const std::string &normalized)
     {
-      const fs::path file = fs::path (env_or ("FOLD_TEST_SOURCE_DIR", "")) / "golden" / suite / name;
+      const fs::path base = fs::path (env_or ("FOLD_TEST_SOURCE_DIR", "")) / "golden";
+      const fs::path file = base / suite / name;
+      const std::string kept = fs::exists (file) ? read_file (file) : std::string ();
+      const std::string baseline = env_or ("FOLD_TEST_GOLDEN_BASELINE", "");
+      if (!baseline.empty ())
+	{
+	  const fs::path list = base / (suite + ".baseline-diff");
+	  std::vector<std::string> differs = lines_missing_in (kept, normalized, name + " <");
+	  const auto more = lines_missing_in (normalized, kept, name + " >");
+	  differs.insert (differs.end (), more.begin (), more.end ());
+	  if (baseline == "write")
+	    {
+	      static bool truncated = false;
+	      std::ofstream out (list, truncated ? std::ios::app : std::ios::trunc);
+	      truncated = true;
+	      for (const auto &line : differs)
+		{
+		  out << line << "\n";
+		}
+	      return;
+	    }
+	  std::vector<std::string> allowed;
+	  for (const auto &line : lines (read_file (list)))
+	    {
+	      if (line.rfind (name + " ", 0) == 0)
+		{
+		  allowed.push_back (line);
+		}
+	    }
+	  std::sort (allowed.begin (), allowed.end ());
+	  std::sort (differs.begin (), differs.end ());
+	  EXPECT_EQ (differs, allowed) << list;
+	  return;
+	}
       if (env_or ("FOLD_TEST_GOLDEN_WRITE", "0") == "1")
 	{
 	  fs::create_directories (file.parent_path ());
@@ -106,7 +173,7 @@ namespace fold_test
 	    }
 	  return;
 	}
-      EXPECT_EQ (normalized, fs::exists (file) ? read_file (file) : std::string ()) << file;
+      EXPECT_EQ (normalized, kept) << file;
     }
 
     // Runs the tool and compares what it printed and its exit status. `sorted`: the tool prints in an order
@@ -120,6 +187,26 @@ namespace fold_test
       compare (suite, name + ".err", normalize (r, ran.err, sorted));
       compare (suite, name + ".rc", std::to_string (ran.status) + "\n");
       return ran;
+    }
+
+    // The names in a directory, on one line.
+    inline void directory (const root &r, const std::string &suite, const std::string &name, const fs::path &dir)
+    {
+      std::vector<std::string> names;
+      if (fs::exists (dir))
+	{
+	  for (const auto &entry : fs::directory_iterator (dir))
+	    {
+	      names.push_back (entry.path ().filename ().string ());
+	    }
+	}
+      std::sort (names.begin (), names.end ());
+      std::string all;
+      for (const auto &n : names)
+	{
+	  all += n + " ";
+	}
+      compare (suite, name + ".files", normalize (r, all));
     }
 
     // The file a tool wrote with -o.

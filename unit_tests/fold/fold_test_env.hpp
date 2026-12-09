@@ -289,6 +289,47 @@ namespace fold_test
 	return pid;
       }
 
+      // As spawn with the outputs apart, but the program's standard input is a pipe this process holds:
+      // the program waits at its prompt until `write_fd` is written or closed.
+      pid_t spawn_piped (std::vector<std::string> args, std::string &out, int &write_fd, int seconds = 60) const
+      {
+	static int sequence = 0;
+	out = (dir / "tmp" / ("piped" + std::to_string (++sequence) + ".out")).string ();
+	fs::create_directories (dir / "tmp" / "cwd");
+	std::vector<char *> argv;
+	for (auto &arg : args)
+	  {
+	    argv.push_back (arg.data ());
+	  }
+	argv.push_back (nullptr);
+	int fds[2];
+	if (pipe (fds) != 0)
+	  {
+	    ADD_FAILURE () << "pipe failed: " << errno;
+	    return -1;
+	  }
+	fflush (nullptr);
+	const pid_t pid = fork ();
+	if (pid == 0)
+	  {
+	    close (fds[1]);
+	    if (!enter (dir / "tmp" / "cwd") || dup2 (fds[0], STDIN_FILENO) < 0
+		|| freopen (out.c_str (), "w", stdout) == nullptr
+		|| freopen ((out + ".err").c_str (), "w", stderr) == nullptr)
+	      {
+		_exit (126);
+	      }
+	    close (fds[0]);
+	    alarm (seconds);
+	    execvp (argv[0], argv.data ());
+	    _exit (127);
+	  }
+	close (fds[0]);
+	write_fd = fds[1];
+	fcntl (write_fd, F_SETFD, FD_CLOEXEC);
+	return pid;
+      }
+
       // The exit status of a spawned program; 128 + signal when a signal ended it.
       static int wait (pid_t pid)
       {
@@ -550,6 +591,26 @@ namespace fold_test
       void interrupt ()
       {
 	kill (pid, SIGINT);
+      }
+
+      // Reads until the program ends (or `seconds` pass) and returns its exit status; `all` gets what it printed.
+      int finish (double seconds, std::string &all)
+      {
+	std::string seen;
+	read_until ("", seconds, seen, (size_t) -1);
+	all = seen;
+	int status = 0;
+	for (int i = 0; i < 50 && waitpid (pid, &status, WNOHANG) == 0; i++)
+	  {
+	    usleep (100 * 1000);
+	  }
+	if (waitpid (pid, &status, WNOHANG) == 0)
+	  {
+	    kill (pid, SIGKILL);
+	    waitpid (pid, &status, 0);
+	  }
+	pid = -1;
+	return WIFEXITED (status) ? WEXITSTATUS (status) : 128 + WTERMSIG (status);
       }
 
       // Reads until `needle` shows up or `seconds` pass (or `bytes` came, when given). `seen` gets everything read.
