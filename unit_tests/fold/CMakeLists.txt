@@ -266,3 +266,10 @@ fold_item(test_fold_util_remote_loaddbstoppedandkilledhere test_fold_util_load 6
 # A client of another host that names paths of the server's host: test_fold_remote_client.cpp, golden/remote_client/.
 fold_binary(test_fold_remote_client)
 fold_item(test_fold_remote_client test_fold_remote_client 60 "FoldRemoteClient.*")
+
+# A tool's connect is bounded by connection_timeout: test_fold_connect_limit.cpp.
+fold_binary(test_fold_connect_limit)
+foreach(test HostThatCannotBeReached ServerThatDoesNotAnswer MasterThatDoesNotAnswer)
+  string(TOLOWER ${test} lower)
+  fold_item(test_fold_connect_limit_${lower} test_fold_connect_limit 60 "FoldConnectLimit.${test}")
+endforeach()

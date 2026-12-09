@@ -218,6 +218,11 @@ namespace fold_test
 	return find_process ("cub_server");
       }
 
+      pid_t master_pid () const
+      {
+	return find_process ("cub_master");
+      }
+
       typedef std::map<std::string, std::string> environment;
 
       // Runs an installed program with this root as its CUBRID. Arguments go as argv, never
