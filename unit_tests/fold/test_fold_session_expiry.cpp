@@ -45,8 +45,13 @@ TEST (FoldSessionExpiry, JdbcKeptSessionExpires)
 int
 main (int argc, char **argv)
 {
-  server_environment::instance ().server_extra = {{"CUBRID_UNIT_TEST_SESSION_STATE_TIMEOUT", "3"},
-    {"CUBRID_UNIT_TEST_SESSION_CONTROL_PERIOD", "1"}
-  };
+  // FOLD_TEST_REAL_SESSION_TIMEOUT=1 leaves the server its 60 seconds: the test must then fail (the control
+  // that the shortened times change how long the test takes, not what it judges).
+  if (env_or ("FOLD_TEST_REAL_SESSION_TIMEOUT", "0") != "1")
+    {
+      server_environment::instance ().server_extra = {{"CUBRID_UNIT_TEST_SESSION_STATE_TIMEOUT", "3"},
+	{"CUBRID_UNIT_TEST_SESSION_CONTROL_PERIOD", "1"}
+      };
+    }
   return fold_test::run_all (argc, argv, new server_environment ("fexpire", root::SESSION_PARAMETERS, brokers));
 }

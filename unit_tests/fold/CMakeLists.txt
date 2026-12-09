@@ -158,3 +158,7 @@ fold_item(test_fold_keep_connection_server_stop test_fold_keep_connection 180 "F
 # daemon period are shortened through the environment a unit test build reads)
 fold_binary(test_fold_session_expiry)
 fold_item(test_fold_session_expiry test_fold_session_expiry 120 "FoldSessionExpiry.*")
+
+# A session thread's entry after the session ended: test_fold_thread_entry.cpp
+fold_binary(test_fold_thread_entry CCI)
+fold_item(test_fold_thread_entry test_fold_thread_entry 180 "FoldThreadEntry.*")

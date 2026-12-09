@@ -194,7 +194,9 @@ namespace fold_test
       void destroy ()
       {
 	destroy_processes ();
-	if (!::testing::Test::HasFailure () && env_or ("FOLD_TEST_KEEP", "0") != "1")
+	// a failed run keeps its root (the outputs of its programs are in tmp/)
+	if (::testing::UnitTest::GetInstance ()->failed_test_count () == 0 && !::testing::Test::HasFailure ()
+	    && env_or ("FOLD_TEST_KEEP", "0") != "1")
 	  {
 	    std::error_code ignored;
 	    fs::remove_all (dir, ignored);
