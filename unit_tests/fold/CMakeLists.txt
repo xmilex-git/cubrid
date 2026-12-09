@@ -138,3 +138,11 @@ fold_binary(test_fold_statement_cache)
 fold_item(test_fold_statement_cache_lookups test_fold_statement_cache 240 "FoldStatementCache.RepeatedPrepareSkipsPlanCacheLookups")
 fold_item(test_fold_statement_cache_ddl test_fold_statement_cache 240 "FoldStatementCache.OtherSessionsDdlIsSeenByNextPrepare:FoldStatementCache.TwoSessionsPrepareSameTextAroundDdl")
 fold_item(test_fold_statement_cache_resume test_fold_statement_cache 240 "FoldStatementCache.KeptCompilationsSurviveResume")
+
+# A broker hands a driver's connection to the server: test_fold_handoff.cpp (Statement.cancel is the JDBC
+# driver's: java/Handoff.java)
+fold_binary(test_fold_handoff CCI)
+fold_item(test_fold_handoff_wire test_fold_handoff 120 "FoldHandoff.ConnectReplyOfHandedOverSession:FoldHandoff.BrokerAnswersHealthCheck:FoldHandoff.CancelNeedsTheSessionsToken:FoldHandoff.SessionAnswersRequest")
+fold_item(test_fold_handoff_jdbc test_fold_handoff 180 "FoldHandoff.JdbcStatementsCancelAndReconnect")
+fold_item(test_fold_handoff_broker_restart test_fold_handoff 180 "FoldHandoffRestart.SurvivorOfBrokerRestartHoldsItsSlot")
+fold_item(test_fold_handoff_server_restart test_fold_handoff 180 "FoldHandoffRestart.ServerRestartFreesDeadSessionsSlot:FoldHandoffRestart.ServerStopsWithOpenSession")
