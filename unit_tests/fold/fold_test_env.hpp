@@ -333,9 +333,9 @@ namespace fold_test
 	return text.str ();
       }
 
-      // The first line a Java client of unit_tests/fold/java prints (what the JDBC driver did):
+      // Everything a Java client of unit_tests/fold/java prints (what the JDBC driver did):
       // <class>.java is compiled against the install's JDBC driver and run with `args`.
-      std::string java (const std::string &klass, const std::vector<std::string> &args, int seconds = 120) const
+      std::string java_output (const std::string &klass, const std::vector<std::string> &args, int seconds = 300) const
       {
 	const fs::path source = fs::path (env_or ("FOLD_TEST_SOURCE_DIR", "")) / "java" / (klass + ".java");
 	const std::string jar = (install / "jdbc" / "cubrid_jdbc.jar").string ();
@@ -352,7 +352,13 @@ namespace fold_test
 	command.insert (command.end (), args.begin (), args.end ());
 	const auto ran = run (command, "", seconds);
 	EXPECT_EQ (ran.status, 0) << ran.output;
-	const auto all = lines (ran.output);
+	return ran.output;
+      }
+
+      // Its first line.
+      std::string java (const std::string &klass, const std::vector<std::string> &args, int seconds = 120) const
+      {
+	const auto all = lines (java_output (klass, args, seconds));
 	return all.empty () ? "" : all[0];
       }
 

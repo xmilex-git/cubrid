@@ -124,3 +124,10 @@ fold_item(test_fold_alt_hosts_server_down test_fold_alt_hosts 240 "FoldAltHostsS
 fold_binary(test_fold_lob_gate CCI)
 fold_item(test_fold_lob_gate_brokers test_fold_lob_gate 120 "FoldLobGate.*")
 fold_item(test_fold_lob_gate_read_only_server test_fold_lob_gate 120 "FoldLobGateReadOnlyServer.*")
+
+# A JDBC client's session after a yield and a resume, routines inside statements: test_fold_kept_session.cpp
+# (the reconnect is the JDBC driver's: java/KeptSession.java)
+fold_binary(test_fold_kept_session)
+fold_item(test_fold_kept_session_settings test_fold_kept_session 240 "FoldKeptSession.TransactionSettingsSurviveResume:FoldKeptSession.ClientParametersSurviveResume")
+fold_item(test_fold_kept_session_login test_fold_kept_session 240 "FoldKeptSession.*Login*")
+fold_item(test_fold_kept_session_routine test_fold_kept_session 240 "FoldKeptSession.Routine*")
