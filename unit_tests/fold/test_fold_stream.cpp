@@ -217,9 +217,9 @@ namespace
       }
 
       // A driver's out-of-band cancel of this session.
-      int cancel ()
+      int cancel (uint32_t as_session = 0)
       {
-	return wire::broker_cancel (m_port, m_token, m_socket.local_port (), session_id);
+	return wire::broker_cancel (m_port, m_token, m_socket.local_port (), as_session != 0 ? as_session : session_id);
       }
 
       // Whether the peer closes the connection inside `seconds` (a yield).
@@ -506,6 +506,85 @@ TEST (FoldStreamSessions, CancelIsNotKeptForNextUpload)
   usleep (150 * 1000);
   a = c.init (KIND_ECHO_UP, upload_cfg (), FINAL, "after-late-cancel");
   EXPECT_TRUE (a.code == 0 && a.count == 17) << a.code;
+  NO_THROW_END
+}
+
+// A cancel with an open upload: END is interrupted as a chunk is, and the session is outside a transaction.
+TEST (FoldStreamCancel, EndOfCancelledUploadIsInterrupted)
+{
+  NO_THROW_BEGIN
+  stream_client c;
+  c.end_tran ();
+  EXPECT_EQ (c.init (KIND_ECHO_UP, upload_cfg (), 0, "part1").code, 0);
+  EXPECT_EQ (c.cancel (), 0);
+  usleep (200 * 1000);
+  answer a = c.end ();
+  EXPECT_EQ (a.code, ER_INTERRUPTED);
+  EXPECT_TRUE (!a.in_tran && !a.upload_open);
+  a = c.init (KIND_ECHO_UP, upload_cfg (), FINAL, "again");
+  EXPECT_TRUE (a.code == 0 && a.count == 5 && a.in_tran) << a.code;
+  NO_THROW_END
+}
+
+// A request refused because an upload is open does not take the cancel: the next chunk does.
+TEST (FoldStreamCancel, RefusedRequestLeavesCancelToNextChunk)
+{
+  NO_THROW_BEGIN
+  stream_client c;
+  c.end_tran ();
+  EXPECT_EQ (c.init (KIND_ECHO_UP, upload_cfg (), 0, "part1").code, 0);
+  EXPECT_EQ (c.cancel (), 0);
+  usleep (200 * 1000);
+  answer a = c.get_db_version ();
+  EXPECT_EQ (a.code, ER_STREAM_INVALID_USE);
+  EXPECT_TRUE (a.in_tran && a.upload_open);
+  a = c.send_data ("part2");
+  EXPECT_EQ (a.code, ER_INTERRUPTED);
+  EXPECT_TRUE (!a.in_tran && !a.upload_open);
+  NO_THROW_END
+}
+
+// A cancel between the reads of an open download does not end it.
+TEST (FoldStreamCancel, OpenDownloadIsNotEndedByCancel)
+{
+  NO_THROW_BEGIN
+  stream_client c;
+  c.end_tran ();
+  answer open = c.read_open (KIND_ECHO_DOWN, download_cfg (100, 3), 10);
+  ASSERT_EQ (open.code, 0);
+  EXPECT_EQ (c.cancel (), 0);
+  usleep (200 * 1000);
+  answer a = c.read (open.handle, 10);
+  EXPECT_TRUE (a.code == 0 && a.data.size () == 10 && a.in_tran) << a.code;
+  a = c.release (open.handle);
+  EXPECT_TRUE (a.code == 0 && a.in_tran);
+  NO_THROW_END
+}
+
+// An idle session outside a transaction accepts a cancel, and its next upload runs.
+TEST (FoldStreamCancel, IdleSessionOutsideTransactionAcceptsCancel)
+{
+  NO_THROW_BEGIN
+  stream_client c;
+  c.end_tran ();
+  EXPECT_EQ (c.cancel (), 0);
+  usleep (200 * 1000);
+  answer a = c.init (KIND_ECHO_UP, upload_cfg (), FINAL, "idle");
+  EXPECT_TRUE (a.code == 0 && a.count == 4) << a.code;
+  NO_THROW_END
+}
+
+// A cancel that names another session id is refused (-1019) and the upload goes on.
+TEST (FoldStreamCancel, CancelWithAnotherSessionIdIsRefused)
+{
+  NO_THROW_BEGIN
+  stream_client c;
+  c.end_tran ();
+  EXPECT_EQ (c.init (KIND_ECHO_UP, upload_cfg (), 0, "part1").code, 0);
+  EXPECT_EQ (c.cancel (c.session_id + 1), -1019);
+  usleep (200 * 1000);
+  answer a = c.send_data ("part2");
+  EXPECT_TRUE (a.code == 0 && a.in_tran && a.upload_open) << a.code;
   NO_THROW_END
 }
 
