@@ -162,3 +162,17 @@ fold_item(test_fold_session_expiry test_fold_session_expiry 120 "FoldSessionExpi
 # A session thread's entry after the session ended: test_fold_thread_entry.cpp
 fold_binary(test_fold_thread_entry CCI)
 fold_item(test_fold_thread_entry test_fold_thread_entry 180 "FoldThreadEntry.*")
+
+# The byte-stream requests of a driver session: test_fold_stream.cpp. The echo stream kinds exist in a debug
+# build only (OptDebug, Debug); another build runs the items that need none.
+fold_binary(test_fold_stream)
+if(CMAKE_BUILD_TYPE MATCHES "Debug")
+  fold_item(test_fold_stream_upload test_fold_stream 120 "FoldStreamUpload.*")
+  fold_item(test_fold_stream_download test_fold_stream 120 "FoldStreamDownload.*")
+  fold_item(test_fold_stream_sessions test_fold_stream 120 "FoldStreamSessions.*")
+  fold_item(test_fold_stream_kept_session test_fold_stream 120 "FoldStreamKeptSession.*")
+  fold_item(test_fold_stream_read_only_server test_fold_stream 120 "FoldStreamReadOnlyServer.UploadIsRefusedDownloadIsServed")
+else()
+  fold_item(test_fold_stream_without_kinds test_fold_stream 120 "FoldStreamWithoutKinds.*")
+  fold_item(test_fold_stream_read_only_server test_fold_stream 120 "FoldStreamReadOnlyServer.WithoutKindsChunkIsRefusedByWriteCheck")
+endif()
