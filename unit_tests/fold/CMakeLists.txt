@@ -131,3 +131,10 @@ fold_binary(test_fold_kept_session)
 fold_item(test_fold_kept_session_settings test_fold_kept_session 240 "FoldKeptSession.TransactionSettingsSurviveResume:FoldKeptSession.ClientParametersSurviveResume")
 fold_item(test_fold_kept_session_login test_fold_kept_session 240 "FoldKeptSession.*Login*")
 fold_item(test_fold_kept_session_routine test_fold_kept_session 240 "FoldKeptSession.Routine*")
+
+# The statement cache of a driver session: test_fold_statement_cache.cpp (the JDBC driver prepares and closes:
+# java/StatementCache.java)
+fold_binary(test_fold_statement_cache)
+fold_item(test_fold_statement_cache_lookups test_fold_statement_cache 240 "FoldStatementCache.RepeatedPrepareSkipsPlanCacheLookups")
+fold_item(test_fold_statement_cache_ddl test_fold_statement_cache 240 "FoldStatementCache.OtherSessionsDdlIsSeenByNextPrepare:FoldStatementCache.TwoSessionsPrepareSameTextAroundDdl")
+fold_item(test_fold_statement_cache_resume test_fold_statement_cache 240 "FoldStatementCache.KeptCompilationsSurviveResume")
