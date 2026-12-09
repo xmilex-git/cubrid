@@ -50,11 +50,16 @@ function(fold_check_test_timeouts)
 endfunction()
 cmake_language(DEFER CALL fold_check_test_timeouts)
 
-# fold_binary(<name>): a test binary that drives the installed programs; it links no engine library.
+# fold_binary(<name> [CCI]): a test binary that drives the installed programs; it links no engine library.
+# CCI: it also connects to brokers as a driver (fold_test_cci.hpp).
 function(fold_binary name)
   add_executable(${name} ${name}.cpp)
   target_link_libraries(${name} PRIVATE GTest::gtest stdc++fs util)
   target_compile_features(${name} PRIVATE cxx_std_17)
+  if("${ARGN}" STREQUAL "CCI")
+    target_link_libraries(${name} PRIVATE cascci)
+    target_include_directories(${name} PRIVATE ${CMAKE_SOURCE_DIR}/cubrid-cci/src/cci)
+  endif()
 endfunction()
 
 # fold_item(<item> <binary> <timeout> <gtest filter>): one ctest item, and <item>_mc, the same tests on a
@@ -95,3 +100,9 @@ fold_item(test_fold_thin_csql_wire test_fold_thin_csql 120 "FoldThinCsql.LocalSo
 fold_item(test_fold_thin_csql_remote test_fold_thin_csql 180 "FoldThinCsql.Remote*")
 fold_item(test_fold_thin_csql_admin test_fold_thin_csql 120 "FoldThinCsql.ReadOnlyBlocksWrite:FoldThinCsql.SysadmCheckpointAndKilltran:FoldThinCsql.SpacedbIsAdmitted:FoldThinCsql.TranlistIsAdmitted:FoldThinCsql.InteractivePasswordPrompt")
 fold_item(test_fold_thin_csql_hangup test_fold_thin_csql 180 "FoldThinCsql.KilledClientsTransactionEnds:FoldThinCsql.ServerStopsWithRunningLocalSession")
+
+# Logins of driver sessions and of a csql: test_fold_login.cpp
+fold_binary(test_fold_login CCI)
+fold_item(test_fold_login_accepted test_fold_login 120 "FoldLogin.UserWithPassword:FoldLogin.UserWithoutPassword:FoldLogin.Dba:FoldLogin.CsqlWithRightPassword")
+fold_item(test_fold_login_refused test_fold_login 120 "FoldLogin.*IsRefused:FoldLogin.RefusedLoginsLeaveNoTransaction")
+fold_item(test_fold_login_switch_user test_fold_login 120 "FoldLogin.SwitchUser*:FoldLogin.DbaSwitchesWithoutPassword")
