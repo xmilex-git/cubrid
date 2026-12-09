@@ -258,3 +258,7 @@ endforeach()
 # A thin command tool is taken only from the server's OS user: test_fold_tool_user.cpp.
 fold_binary(test_fold_tool_user)
 fold_item(test_fold_tool_user test_fold_tool_user 60 "FoldToolUser.*")
+fold_item(test_fold_util_remote_unloaddbstoppedandkilledhere test_fold_util_load 60
+  "FoldUtilUnloadBig.RemoteUnloaddbStoppedAndKilledHere" "FOLD_TEST_REMOTE=1")
+fold_item(test_fold_util_remote_loaddbstoppedandkilledhere test_fold_util_load 60
+  "FoldUtilLoad.RemoteLoaddbStoppedAndKilledHere" "FOLD_TEST_REMOTE=1")

@@ -1182,6 +1182,77 @@ TEST_F (FoldUtilUnload, RemoteToolFilesThatCannotBeUsed)
   fact ("x.database-directory", std::to_string (strangers));
 }
 
+namespace
+{
+  // The transaction index of a utility's session, as tranlist shows it here; empty when there is none.
+  std::string transaction_of (const std::string &utility)
+  {
+    for (const auto &line : lines (R ().run ({"cubrid", "tranlist", "-s", DB ()}).output))
+      {
+	if (line.find (utility) != std::string::npos)
+	  {
+	    const size_t from = line.find_first_not_of (' ');
+	    return line.substr (from, line.find ('(') - from);
+	  }
+      }
+    return "";
+  }
+
+  // The tool of another host is stopped (SIGSTOP) in the middle of its work, and its transaction is killed here:
+  // the server's side ends without the tool, and the tool, continued, is told.
+  void stopped_tool_is_killed (const std::string &name, pid_t tool_pid, const std::string &file, const std::string &utility)
+  {
+    kill (tool_pid, SIGSTOP);
+    sleep (2);
+    const std::string index = transaction_of (utility);
+    fact (name + ".tranlist", index.empty () ? "no" : "yes");
+    tool (name + "k", {"cubrid", "killtran", "-i", index.empty () ? "9999" : index, "-f", DB ()});
+    sleep (5);
+    who_is_connected (name + "-stopped");
+    kill (tool_pid, SIGCONT);
+    compare_run (name, file, root::wait (tool_pid));
+    sleep (2);
+    who_is_connected (name + "-after");
+  }
+}
+
+TEST_F (FoldUtilUnloadBig, RemoteUnloaddbStoppedAndKilledHere)
+{
+  ASSERT_TRUE (REMOTE) << "an item of the remote run (FOLD_TEST_REMOTE=1)";
+  fs::create_directories (P ("x/stop"));
+  const fs::path objects = fs::path (P ("x/stop")) / (T () + "_objects");
+  std::string file;
+  const pid_t unloading = start ({"cub_admin", "unloaddb", "-C", "-O", P ("x/stop"), "-d", T ()}, file);
+  ASSERT_GT (unloading, 0);
+  midway (objects);
+  kill (unloading, SIGSTOP);
+  sleep (2);
+  const auto size = fs::file_size (objects);
+  sleep (2);
+  fact ("x1.objects-while-stopped", size == fs::file_size (objects) ? "still" : "grows");
+  stopped_tool_is_killed ("x1", unloading, file, "unloaddb");
+  fact ("x1.objects", part_or_whole (objects));
+}
+
+TEST_F (FoldUtilLoad, RemoteLoaddbStoppedAndKilledHere)
+{
+  ASSERT_TRUE (REMOTE) << "an item of the remote run (FOLD_TEST_REMOTE=1)";
+  sql ("CREATE TABLE lt8 (a INT, b INT)");
+  std::string huge = "%class [lt8] ([a] [b])\n";
+  huge.reserve (48 * 1000 * 1000);
+  for (int i = 1; i <= 3000000; i++)
+    {
+      const std::string n = std::to_string (i);
+      huge += n + " " + n + "\n";
+    }
+  put ("ld/obj-huge", huge);
+  std::string file;
+  const pid_t loading = start ({"cub_admin", "loaddb", "-C", "-u", "dba", "-c", "1000", "-d", L ("obj-huge"), T ()}, file);
+  ASSERT_GT (loading, 0);
+  sleep (3);
+  stopped_tool_is_killed ("x2", loading, file, "loaddb");
+}
+
 // The server stopped: the tools say so; standalone runs work on the files as before.
 TEST_F (FoldUtilUnload, ServerDownAndStandalone)
 {
