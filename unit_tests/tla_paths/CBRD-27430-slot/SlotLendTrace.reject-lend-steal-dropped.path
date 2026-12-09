@@ -2487,7 +2487,61 @@ step 46 Enter s1 s1
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 47 Hidden - s1
+step 47 Hidden -
+  aged.s1=FALSE
+  aged.s2=FALSE
+  aged.s3=FALSE
+  avail=0
+  faults=1
+  fin.s1=FALSE
+  fin.s2=FALSE
+  fin.s3=FALSE
+  fly=
+  grown=FALSE
+  hand=0
+  has.s1=TRUE
+  has.s2=FALSE
+  has.s3=FALSE
+  held0.s1=FALSE
+  held0.s2=FALSE
+  held0.s3=FALSE
+  i=34
+  left.s1=1
+  left.s2=1
+  left.s3=1
+  lost.s1=FALSE
+  lost.s2=FALSE
+  lost.s3=FALSE
+  lres.s1=none
+  lres.s2=none
+  lres.s3=none
+  mine.s1=FALSE
+  mine.s2=FALSE
+  mine.s3=FALSE
+  owner=none
+  passed=FALSE
+  pc.s1=run
+  pc.s2=idle
+  pc.s3=idle
+  poke=
+  reg=s1
+  requeued=FALSE
+  rq.s1=0
+  rq.s2=0
+  rq.s3=0
+  rs.s1=none
+  rs.s2=none
+  rs.s3=none
+  snap=s1
+  stall=0
+  total=1
+  wflag.s1=FALSE
+  wflag.s2=FALSE
+  wflag.s3=FALSE
+  wq.s1=0
+  wq.s2=0
+  wq.s3=0
+step 48 Hidden - s1
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -2532,7 +2586,7 @@ step 47 Hidden - s1
   rs.s1=none
   rs.s2=none
   rs.s3=none
-  snap=
+  snap=s1
   stall=0
   total=1
   wflag.s1=FALSE
@@ -2541,7 +2595,7 @@ step 47 Hidden - s1
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 48 LeaveTake s1 s1
+step 49 LeaveTake s1 s1
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -2586,7 +2640,7 @@ step 48 LeaveTake s1 s1
   rs.s1=none
   rs.s2=none
   rs.s3=none
-  snap=
+  snap=s1
   stall=0
   total=1
   wflag.s1=FALSE
@@ -2595,7 +2649,7 @@ step 48 LeaveTake s1 s1
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 49 LeaveRel s1 s1
+step 50 LeaveRel s1 s1
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -2640,7 +2694,7 @@ step 49 LeaveRel s1 s1
   rs.s1=none
   rs.s2=none
   rs.s3=none
-  snap=
+  snap=s1
   stall=0
   total=1
   wflag.s1=FALSE
@@ -2649,7 +2703,7 @@ step 49 LeaveRel s1 s1
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 50 Enter s1 s1
+step 51 Enter s1 s1
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -2694,7 +2748,7 @@ step 50 Enter s1 s1
   rs.s1=none
   rs.s2=none
   rs.s3=none
-  snap=
+  snap=s1
   stall=0
   total=1
   wflag.s1=FALSE
@@ -2703,7 +2757,7 @@ step 50 Enter s1 s1
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 51 Hidden - s1
+step 52 Hidden - s1
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -2748,7 +2802,7 @@ step 51 Hidden - s1
   rs.s1=none
   rs.s2=none
   rs.s3=none
-  snap=
+  snap=s1
   stall=0
   total=1
   wflag.s1=FALSE
@@ -2757,7 +2811,7 @@ step 51 Hidden - s1
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 52 LeaveTake s1 s1
+step 53 LeaveTake s1 s1
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -2802,7 +2856,7 @@ step 52 LeaveTake s1 s1
   rs.s1=none
   rs.s2=none
   rs.s3=none
-  snap=
+  snap=s1
   stall=0
   total=1
   wflag.s1=FALSE
@@ -2811,7 +2865,7 @@ step 52 LeaveTake s1 s1
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 53 LeaveRel s1 s1
+step 54 LeaveRel s1 s1
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -2856,7 +2910,7 @@ step 53 LeaveRel s1 s1
   rs.s1=none
   rs.s2=none
   rs.s3=none
-  snap=
+  snap=s1
   stall=0
   total=1
   wflag.s1=FALSE
@@ -2865,7 +2919,7 @@ step 53 LeaveRel s1 s1
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 54 Enter s1 s1
+step 55 Enter s1 s1
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -2910,7 +2964,7 @@ step 54 Enter s1 s1
   rs.s1=none
   rs.s2=none
   rs.s3=none
-  snap=
+  snap=s1
   stall=0
   total=1
   wflag.s1=FALSE
@@ -2919,7 +2973,7 @@ step 54 Enter s1 s1
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 55 Hidden - s1
+step 56 Hidden - s1
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -2950,7 +3004,7 @@ step 55 Hidden - s1
   mine.s1=FALSE
   mine.s2=FALSE
   mine.s3=FALSE
-  owner=none
+  owner=s1
   passed=FALSE
   pc.s1=run
   pc.s2=idle
@@ -2964,7 +3018,7 @@ step 55 Hidden - s1
   rs.s1=none
   rs.s2=none
   rs.s3=none
-  snap=
+  snap=s1
   stall=0
   total=1
   wflag.s1=FALSE
@@ -2973,7 +3027,7 @@ step 55 Hidden - s1
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 56 LeaveTake s1 s1
+step 57 LeaveTake s1 s1
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -3004,7 +3058,7 @@ step 56 LeaveTake s1 s1
   mine.s1=TRUE
   mine.s2=FALSE
   mine.s3=FALSE
-  owner=none
+  owner=s1
   passed=FALSE
   pc.s1=leaving
   pc.s2=idle
@@ -3018,7 +3072,7 @@ step 56 LeaveTake s1 s1
   rs.s1=none
   rs.s2=none
   rs.s3=none
-  snap=
+  snap=s1
   stall=0
   total=1
   wflag.s1=FALSE
@@ -3027,7 +3081,7 @@ step 56 LeaveTake s1 s1
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 57 LeaveRel s1 s1
+step 58 LeaveRel s1 s1
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -3058,7 +3112,7 @@ step 57 LeaveRel s1 s1
   mine.s1=FALSE
   mine.s2=FALSE
   mine.s3=FALSE
-  owner=none
+  owner=s1
   passed=FALSE
   pc.s1=idle
   pc.s2=idle
@@ -3072,7 +3126,7 @@ step 57 LeaveRel s1 s1
   rs.s1=none
   rs.s2=none
   rs.s3=none
-  snap=
+  snap=s1
   stall=0
   total=1
   wflag.s1=FALSE
@@ -3081,7 +3135,7 @@ step 57 LeaveRel s1 s1
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 58 Enter s1 s1
+step 59 Enter s1 s1
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -3112,7 +3166,7 @@ step 58 Enter s1 s1
   mine.s1=FALSE
   mine.s2=FALSE
   mine.s3=FALSE
-  owner=none
+  owner=s1
   passed=FALSE
   pc.s1=run
   pc.s2=idle
@@ -3126,7 +3180,7 @@ step 58 Enter s1 s1
   rs.s1=none
   rs.s2=none
   rs.s3=none
-  snap=
+  snap=s1
   stall=0
   total=1
   wflag.s1=FALSE
@@ -3135,7 +3189,7 @@ step 58 Enter s1 s1
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 59 Hidden - s1
+step 60 Hidden - s1
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -3166,7 +3220,7 @@ step 59 Hidden - s1
   mine.s1=FALSE
   mine.s2=FALSE
   mine.s3=FALSE
-  owner=none
+  owner=s1
   passed=FALSE
   pc.s1=run
   pc.s2=idle
@@ -3180,7 +3234,7 @@ step 59 Hidden - s1
   rs.s1=none
   rs.s2=none
   rs.s3=none
-  snap=
+  snap=s1
   stall=0
   total=1
   wflag.s1=FALSE
@@ -3189,7 +3243,7 @@ step 59 Hidden - s1
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 60 LeaveTake s1 s1
+step 61 LeaveTake s1 s1
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -3220,7 +3274,7 @@ step 60 LeaveTake s1 s1
   mine.s1=TRUE
   mine.s2=FALSE
   mine.s3=FALSE
-  owner=none
+  owner=s1
   passed=FALSE
   pc.s1=leaving
   pc.s2=idle
@@ -3234,7 +3288,7 @@ step 60 LeaveTake s1 s1
   rs.s1=none
   rs.s2=none
   rs.s3=none
-  snap=
+  snap=s1
   stall=0
   total=1
   wflag.s1=FALSE
@@ -3243,7 +3297,7 @@ step 60 LeaveTake s1 s1
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 61 LeaveRel s1 s1
+step 62 LeaveRel s1 s1
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -3274,7 +3328,7 @@ step 61 LeaveRel s1 s1
   mine.s1=FALSE
   mine.s2=FALSE
   mine.s3=FALSE
-  owner=none
+  owner=s1
   passed=FALSE
   pc.s1=idle
   pc.s2=idle
@@ -3288,7 +3342,7 @@ step 61 LeaveRel s1 s1
   rs.s1=none
   rs.s2=none
   rs.s3=none
-  snap=
+  snap=s1
   stall=0
   total=1
   wflag.s1=FALSE
@@ -3297,7 +3351,7 @@ step 61 LeaveRel s1 s1
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 62 Enter s1 s1
+step 63 Enter s1 s1
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -3328,7 +3382,7 @@ step 62 Enter s1 s1
   mine.s1=FALSE
   mine.s2=FALSE
   mine.s3=FALSE
-  owner=none
+  owner=s1
   passed=FALSE
   pc.s1=run
   pc.s2=idle
@@ -3342,7 +3396,7 @@ step 62 Enter s1 s1
   rs.s1=none
   rs.s2=none
   rs.s3=none
-  snap=
+  snap=s1
   stall=0
   total=1
   wflag.s1=FALSE
@@ -3351,7 +3405,7 @@ step 62 Enter s1 s1
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 63 Hidden - s1
+step 64 Hidden - s1
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -3382,7 +3436,7 @@ step 63 Hidden - s1
   mine.s1=FALSE
   mine.s2=FALSE
   mine.s3=FALSE
-  owner=none
+  owner=s1
   passed=FALSE
   pc.s1=run
   pc.s2=idle
@@ -3396,7 +3450,7 @@ step 63 Hidden - s1
   rs.s1=none
   rs.s2=none
   rs.s3=none
-  snap=
+  snap=s1
   stall=0
   total=1
   wflag.s1=FALSE
@@ -3405,7 +3459,7 @@ step 63 Hidden - s1
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 64 LeaveTake s1 s1
+step 65 LeaveTake s1 s1
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -3436,7 +3490,7 @@ step 64 LeaveTake s1 s1
   mine.s1=TRUE
   mine.s2=FALSE
   mine.s3=FALSE
-  owner=none
+  owner=s1
   passed=FALSE
   pc.s1=leaving
   pc.s2=idle
@@ -3450,7 +3504,7 @@ step 64 LeaveTake s1 s1
   rs.s1=none
   rs.s2=none
   rs.s3=none
-  snap=
+  snap=s1
   stall=0
   total=1
   wflag.s1=FALSE
@@ -3459,7 +3513,7 @@ step 64 LeaveTake s1 s1
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 65 LeaveRel s1 s1
+step 66 LeaveRel s1 s1
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -3490,7 +3544,7 @@ step 65 LeaveRel s1 s1
   mine.s1=FALSE
   mine.s2=FALSE
   mine.s3=FALSE
-  owner=none
+  owner=s1
   passed=FALSE
   pc.s1=idle
   pc.s2=idle
@@ -3504,7 +3558,7 @@ step 65 LeaveRel s1 s1
   rs.s1=none
   rs.s2=none
   rs.s3=none
-  snap=
+  snap=s1
   stall=0
   total=1
   wflag.s1=FALSE
@@ -3513,7 +3567,7 @@ step 65 LeaveRel s1 s1
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 66 Enter s1 s1
+step 67 Enter s1 s1
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -3544,7 +3598,7 @@ step 66 Enter s1 s1
   mine.s1=FALSE
   mine.s2=FALSE
   mine.s3=FALSE
-  owner=none
+  owner=s1
   passed=FALSE
   pc.s1=run
   pc.s2=idle
@@ -3558,7 +3612,7 @@ step 66 Enter s1 s1
   rs.s1=none
   rs.s2=none
   rs.s3=none
-  snap=
+  snap=s1
   stall=0
   total=1
   wflag.s1=FALSE
@@ -3567,7 +3621,7 @@ step 66 Enter s1 s1
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 67 Hidden - s1
+step 68 Hidden - s1
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -3598,7 +3652,7 @@ step 67 Hidden - s1
   mine.s1=FALSE
   mine.s2=FALSE
   mine.s3=FALSE
-  owner=none
+  owner=s1
   passed=FALSE
   pc.s1=run
   pc.s2=idle
@@ -3612,7 +3666,7 @@ step 67 Hidden - s1
   rs.s1=none
   rs.s2=none
   rs.s3=none
-  snap=
+  snap=s1
   stall=0
   total=1
   wflag.s1=FALSE
@@ -3621,7 +3675,7 @@ step 67 Hidden - s1
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 68 LeaveTake s1 s1
+step 69 LeaveTake s1 s1
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -3652,7 +3706,7 @@ step 68 LeaveTake s1 s1
   mine.s1=TRUE
   mine.s2=FALSE
   mine.s3=FALSE
-  owner=none
+  owner=s1
   passed=FALSE
   pc.s1=leaving
   pc.s2=idle
@@ -3666,7 +3720,7 @@ step 68 LeaveTake s1 s1
   rs.s1=none
   rs.s2=none
   rs.s3=none
-  snap=
+  snap=s1
   stall=0
   total=1
   wflag.s1=FALSE
@@ -3675,7 +3729,7 @@ step 68 LeaveTake s1 s1
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 69 LeaveRel s1 s1
+step 70 LeaveRel s1 s1
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -3706,7 +3760,7 @@ step 69 LeaveRel s1 s1
   mine.s1=FALSE
   mine.s2=FALSE
   mine.s3=FALSE
-  owner=none
+  owner=s1
   passed=FALSE
   pc.s1=idle
   pc.s2=idle
@@ -3720,7 +3774,7 @@ step 69 LeaveRel s1 s1
   rs.s1=none
   rs.s2=none
   rs.s3=none
-  snap=
+  snap=s1
   stall=0
   total=1
   wflag.s1=FALSE
@@ -3729,7 +3783,7 @@ step 69 LeaveRel s1 s1
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 70 Enter s1 s1
+step 71 Enter s1 s1
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -3760,7 +3814,7 @@ step 70 Enter s1 s1
   mine.s1=FALSE
   mine.s2=FALSE
   mine.s3=FALSE
-  owner=none
+  owner=s1
   passed=FALSE
   pc.s1=run
   pc.s2=idle
@@ -3774,7 +3828,7 @@ step 70 Enter s1 s1
   rs.s1=none
   rs.s2=none
   rs.s3=none
-  snap=
+  snap=s1
   stall=0
   total=1
   wflag.s1=FALSE
@@ -3783,7 +3837,7 @@ step 70 Enter s1 s1
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 71 Hidden - s1
+step 72 Hidden - s1
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -3802,7 +3856,7 @@ step 71 Hidden - s1
   held0.s2=FALSE
   held0.s3=FALSE
   i=52
-  left.s1=1
+  left.s1=0
   left.s2=1
   left.s3=1
   lost.s1=FALSE
@@ -3828,7 +3882,7 @@ step 71 Hidden - s1
   rs.s1=none
   rs.s2=none
   rs.s3=none
-  snap=
+  snap=s1
   stall=0
   total=1
   wflag.s1=FALSE
@@ -3837,7 +3891,7 @@ step 71 Hidden - s1
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 72 LeaveTake s1 s1
+step 73 LeaveTake s1 s1
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -3856,7 +3910,7 @@ step 72 LeaveTake s1 s1
   held0.s2=FALSE
   held0.s3=FALSE
   i=53
-  left.s1=1
+  left.s1=0
   left.s2=1
   left.s3=1
   lost.s1=FALSE
@@ -3882,7 +3936,7 @@ step 72 LeaveTake s1 s1
   rs.s1=none
   rs.s2=none
   rs.s3=none
-  snap=
+  snap=s1
   stall=0
   total=1
   wflag.s1=FALSE
@@ -3891,7 +3945,61 @@ step 72 LeaveTake s1 s1
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 73 LeaveRel s1 s1
+step 74 LeaveRel s1 s1
+  aged.s1=FALSE
+  aged.s2=FALSE
+  aged.s3=FALSE
+  avail=1
+  faults=1
+  fin.s1=TRUE
+  fin.s2=FALSE
+  fin.s3=FALSE
+  fly=
+  grown=FALSE
+  hand=0
+  has.s1=FALSE
+  has.s2=FALSE
+  has.s3=FALSE
+  held0.s1=FALSE
+  held0.s2=FALSE
+  held0.s3=FALSE
+  i=54
+  left.s1=0
+  left.s2=1
+  left.s3=1
+  lost.s1=FALSE
+  lost.s2=FALSE
+  lost.s3=FALSE
+  lres.s1=none
+  lres.s2=none
+  lres.s3=none
+  mine.s1=FALSE
+  mine.s2=FALSE
+  mine.s3=FALSE
+  owner=none
+  passed=FALSE
+  pc.s1=idle
+  pc.s2=idle
+  pc.s3=idle
+  poke=
+  reg=
+  requeued=FALSE
+  rq.s1=0
+  rq.s2=0
+  rq.s3=0
+  rs.s1=none
+  rs.s2=none
+  rs.s3=none
+  snap=s1
+  stall=0
+  total=1
+  wflag.s1=FALSE
+  wflag.s2=FALSE
+  wflag.s3=FALSE
+  wq.s1=0
+  wq.s2=0
+  wq.s3=0
+step 75 Hidden - s1
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -3936,7 +4044,7 @@ step 73 LeaveRel s1 s1
   rs.s1=none
   rs.s2=none
   rs.s3=none
-  snap=
+  snap=s1
   stall=0
   total=1
   wflag.s1=FALSE
@@ -3945,7 +4053,7 @@ step 73 LeaveRel s1 s1
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 74 Enter s1 s1
+step 76 Enter s1 s1
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -3990,7 +4098,7 @@ step 74 Enter s1 s1
   rs.s1=none
   rs.s2=none
   rs.s3=none
-  snap=
+  snap=s1
   stall=0
   total=1
   wflag.s1=FALSE
@@ -3999,7 +4107,7 @@ step 74 Enter s1 s1
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 75 Hidden - s1
+step 77 Hidden - s1
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -4044,7 +4152,7 @@ step 75 Hidden - s1
   rs.s1=none
   rs.s2=none
   rs.s3=none
-  snap=
+  snap=s1
   stall=0
   total=1
   wflag.s1=FALSE
@@ -4053,7 +4161,7 @@ step 75 Hidden - s1
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 76 LeaveTake s1 s1
+step 78 LeaveTake s1 s1
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -4098,7 +4206,7 @@ step 76 LeaveTake s1 s1
   rs.s1=none
   rs.s2=none
   rs.s3=none
-  snap=
+  snap=s1
   stall=0
   total=1
   wflag.s1=FALSE
@@ -4107,7 +4215,7 @@ step 76 LeaveTake s1 s1
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 77 LeaveRel s1 s1
+step 79 LeaveRel s1 s1
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -4152,7 +4260,7 @@ step 77 LeaveRel s1 s1
   rs.s1=none
   rs.s2=none
   rs.s3=none
-  snap=
+  snap=s1
   stall=0
   total=1
   wflag.s1=FALSE
@@ -4161,7 +4269,7 @@ step 77 LeaveRel s1 s1
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 78 Enter s1 s1
+step 80 Enter s1 s1
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -4206,7 +4314,7 @@ step 78 Enter s1 s1
   rs.s1=none
   rs.s2=none
   rs.s3=none
-  snap=
+  snap=s1
   stall=0
   total=1
   wflag.s1=FALSE
@@ -4215,7 +4323,7 @@ step 78 Enter s1 s1
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 79 Hidden - s1
+step 81 Hidden - s1
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -4260,7 +4368,7 @@ step 79 Hidden - s1
   rs.s1=none
   rs.s2=none
   rs.s3=none
-  snap=
+  snap=s1
   stall=0
   total=1
   wflag.s1=FALSE
@@ -4269,7 +4377,7 @@ step 79 Hidden - s1
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 80 LeaveTake s1 s1
+step 82 LeaveTake s1 s1
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -4314,7 +4422,7 @@ step 80 LeaveTake s1 s1
   rs.s1=none
   rs.s2=none
   rs.s3=none
-  snap=
+  snap=s1
   stall=0
   total=1
   wflag.s1=FALSE
@@ -4323,7 +4431,61 @@ step 80 LeaveTake s1 s1
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 81 LeaveRel s1 s1
+step 83 LeaveRel s1 s1
+  aged.s1=FALSE
+  aged.s2=FALSE
+  aged.s3=FALSE
+  avail=1
+  faults=1
+  fin.s1=TRUE
+  fin.s2=FALSE
+  fin.s3=FALSE
+  fly=
+  grown=FALSE
+  hand=0
+  has.s1=FALSE
+  has.s2=FALSE
+  has.s3=FALSE
+  held0.s1=FALSE
+  held0.s2=FALSE
+  held0.s3=FALSE
+  i=60
+  left.s1=1
+  left.s2=1
+  left.s3=1
+  lost.s1=FALSE
+  lost.s2=FALSE
+  lost.s3=FALSE
+  lres.s1=none
+  lres.s2=none
+  lres.s3=none
+  mine.s1=FALSE
+  mine.s2=FALSE
+  mine.s3=FALSE
+  owner=none
+  passed=FALSE
+  pc.s1=idle
+  pc.s2=idle
+  pc.s3=idle
+  poke=
+  reg=
+  requeued=FALSE
+  rq.s1=0
+  rq.s2=0
+  rq.s3=0
+  rs.s1=none
+  rs.s2=none
+  rs.s3=none
+  snap=s1
+  stall=0
+  total=1
+  wflag.s1=FALSE
+  wflag.s2=FALSE
+  wflag.s3=FALSE
+  wq.s1=0
+  wq.s2=0
+  wq.s3=0
+step 84 Hidden -
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -4377,7 +4539,7 @@ step 81 LeaveRel s1 s1
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 82 Enter s1 s1
+step 85 Enter s1 s1
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -4431,7 +4593,7 @@ step 82 Enter s1 s1
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 83 Hidden - s1
+step 86 Hidden - s1
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -4485,7 +4647,7 @@ step 83 Hidden - s1
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 84 LeaveTake s1 s1
+step 87 LeaveTake s1 s1
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -4539,7 +4701,7 @@ step 84 LeaveTake s1 s1
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 85 LeaveRel s1 s1
+step 88 LeaveRel s1 s1
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -4593,7 +4755,7 @@ step 85 LeaveRel s1 s1
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 86 Enter s1 s1
+step 89 Enter s1 s1
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -4647,7 +4809,7 @@ step 86 Enter s1 s1
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 87 Hidden - s1
+step 90 Hidden - s1
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -4701,7 +4863,7 @@ step 87 Hidden - s1
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 88 LeaveTake s1 s1
+step 91 LeaveTake s1 s1
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -4755,7 +4917,7 @@ step 88 LeaveTake s1 s1
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 89 LeaveRel s1 s1
+step 92 LeaveRel s1 s1
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -4809,7 +4971,7 @@ step 89 LeaveRel s1 s1
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 90 Enter s1 s1
+step 93 Enter s1 s1
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -4863,7 +5025,7 @@ step 90 Enter s1 s1
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 91 Hidden - s1
+step 94 Hidden - s1
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -4917,7 +5079,7 @@ step 91 Hidden - s1
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 92 LeaveTake s1 s1
+step 95 LeaveTake s1 s1
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -4971,7 +5133,7 @@ step 92 LeaveTake s1 s1
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 93 LeaveRel s1 s1
+step 96 LeaveRel s1 s1
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -5025,7 +5187,7 @@ step 93 LeaveRel s1 s1
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 94 Enter s1 s1
+step 97 Enter s1 s1
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -5079,7 +5241,7 @@ step 94 Enter s1 s1
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 95 Hidden - s1
+step 98 Hidden - s1
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -5110,7 +5272,7 @@ step 95 Hidden - s1
   mine.s1=FALSE
   mine.s2=FALSE
   mine.s3=FALSE
-  owner=s1
+  owner=none
   passed=FALSE
   pc.s1=run
   pc.s2=idle
@@ -5133,7 +5295,7 @@ step 95 Hidden - s1
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 96 LeaveTake s1 s1
+step 99 LeaveTake s1 s1
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -5164,7 +5326,7 @@ step 96 LeaveTake s1 s1
   mine.s1=TRUE
   mine.s2=FALSE
   mine.s3=FALSE
-  owner=s1
+  owner=none
   passed=FALSE
   pc.s1=leaving
   pc.s2=idle
@@ -5187,7 +5349,7 @@ step 96 LeaveTake s1 s1
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 97 LeaveRel s1 s1
+step 100 LeaveRel s1 s1
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -5218,7 +5380,7 @@ step 97 LeaveRel s1 s1
   mine.s1=FALSE
   mine.s2=FALSE
   mine.s3=FALSE
-  owner=s1
+  owner=none
   passed=FALSE
   pc.s1=idle
   pc.s2=idle
@@ -5241,7 +5403,7 @@ step 97 LeaveRel s1 s1
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 98 Enter s1 s1
+step 101 Enter s1 s1
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -5272,7 +5434,7 @@ step 98 Enter s1 s1
   mine.s1=FALSE
   mine.s2=FALSE
   mine.s3=FALSE
-  owner=s1
+  owner=none
   passed=FALSE
   pc.s1=run
   pc.s2=idle
@@ -5295,7 +5457,7 @@ step 98 Enter s1 s1
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 99 Hidden - s1
+step 102 Hidden - s1
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -5326,7 +5488,7 @@ step 99 Hidden - s1
   mine.s1=FALSE
   mine.s2=FALSE
   mine.s3=FALSE
-  owner=s1
+  owner=none
   passed=FALSE
   pc.s1=run
   pc.s2=idle
@@ -5349,7 +5511,7 @@ step 99 Hidden - s1
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 100 LeaveTake s1 s1
+step 103 LeaveTake s1 s1
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -5380,7 +5542,7 @@ step 100 LeaveTake s1 s1
   mine.s1=TRUE
   mine.s2=FALSE
   mine.s3=FALSE
-  owner=s1
+  owner=none
   passed=FALSE
   pc.s1=leaving
   pc.s2=idle
@@ -5403,7 +5565,7 @@ step 100 LeaveTake s1 s1
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 101 LeaveRel s1 s1
+step 104 LeaveRel s1 s1
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -5434,7 +5596,7 @@ step 101 LeaveRel s1 s1
   mine.s1=FALSE
   mine.s2=FALSE
   mine.s3=FALSE
-  owner=s1
+  owner=none
   passed=FALSE
   pc.s1=idle
   pc.s2=idle
@@ -5457,7 +5619,7 @@ step 101 LeaveRel s1 s1
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 102 Enter s1 s1
+step 105 Enter s1 s1
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -5488,7 +5650,7 @@ step 102 Enter s1 s1
   mine.s1=FALSE
   mine.s2=FALSE
   mine.s3=FALSE
-  owner=s1
+  owner=none
   passed=FALSE
   pc.s1=run
   pc.s2=idle
@@ -5511,7 +5673,7 @@ step 102 Enter s1 s1
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 103 Hidden - s1
+step 106 Hidden - s1
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -5542,7 +5704,7 @@ step 103 Hidden - s1
   mine.s1=FALSE
   mine.s2=FALSE
   mine.s3=FALSE
-  owner=s1
+  owner=none
   passed=FALSE
   pc.s1=run
   pc.s2=idle
@@ -5565,7 +5727,7 @@ step 103 Hidden - s1
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 104 LeaveTake s1 s1
+step 107 LeaveTake s1 s1
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -5596,7 +5758,7 @@ step 104 LeaveTake s1 s1
   mine.s1=TRUE
   mine.s2=FALSE
   mine.s3=FALSE
-  owner=s1
+  owner=none
   passed=FALSE
   pc.s1=leaving
   pc.s2=idle
@@ -5619,7 +5781,7 @@ step 104 LeaveTake s1 s1
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 105 LeaveRel s1 s1
+step 108 LeaveRel s1 s1
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -5650,7 +5812,7 @@ step 105 LeaveRel s1 s1
   mine.s1=FALSE
   mine.s2=FALSE
   mine.s3=FALSE
-  owner=s1
+  owner=none
   passed=FALSE
   pc.s1=idle
   pc.s2=idle
@@ -5673,7 +5835,7 @@ step 105 LeaveRel s1 s1
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 106 Enter s1 s1
+step 109 Enter s1 s1
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -5704,7 +5866,7 @@ step 106 Enter s1 s1
   mine.s1=FALSE
   mine.s2=FALSE
   mine.s3=FALSE
-  owner=s1
+  owner=none
   passed=FALSE
   pc.s1=run
   pc.s2=idle
@@ -5727,7 +5889,7 @@ step 106 Enter s1 s1
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 107 Hidden - s1
+step 110 Hidden - s1
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -5781,7 +5943,7 @@ step 107 Hidden - s1
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 108 LeaveTake s1 s1
+step 111 LeaveTake s1 s1
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -5835,7 +5997,7 @@ step 108 LeaveTake s1 s1
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 109 LeaveRel s1 s1
+step 112 LeaveRel s1 s1
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -5889,7 +6051,7 @@ step 109 LeaveRel s1 s1
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 110 Enter s1 s1
+step 113 Enter s1 s1
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -5943,7 +6105,7 @@ step 110 Enter s1 s1
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 111 Hidden - s1
+step 114 Hidden - s1
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -5997,7 +6159,7 @@ step 111 Hidden - s1
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 112 LeaveTake s1 s1
+step 115 LeaveTake s1 s1
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -6051,7 +6213,7 @@ step 112 LeaveTake s1 s1
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 113 LeaveRel s1 s1
+step 116 LeaveRel s1 s1
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -6105,7 +6267,7 @@ step 113 LeaveRel s1 s1
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 114 Enter s1 s1
+step 117 Enter s1 s1
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -6159,7 +6321,7 @@ step 114 Enter s1 s1
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 115 Hidden - s1
+step 118 Hidden - s1
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -6213,7 +6375,7 @@ step 115 Hidden - s1
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 116 LeaveTake s1 s1
+step 119 LeaveTake s1 s1
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -6267,7 +6429,7 @@ step 116 LeaveTake s1 s1
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 117 LeaveRel s1 s1
+step 120 LeaveRel s1 s1
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -6321,7 +6483,7 @@ step 117 LeaveRel s1 s1
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 118 Enter s1 s1
+step 121 Enter s1 s1
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -6375,7 +6537,7 @@ step 118 Enter s1 s1
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 119 Hidden - s1
+step 122 Hidden - s1
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -6429,7 +6591,7 @@ step 119 Hidden - s1
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 120 LeaveTake s1 s1
+step 123 LeaveTake s1 s1
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -6483,7 +6645,7 @@ step 120 LeaveTake s1 s1
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 121 LeaveRel s1 s1
+step 124 LeaveRel s1 s1
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -6537,7 +6699,7 @@ step 121 LeaveRel s1 s1
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 122 Enter s1 s1
+step 125 Enter s1 s1
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -6591,7 +6753,7 @@ step 122 Enter s1 s1
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 123 Hidden - s1
+step 126 Hidden - s1
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -6610,7 +6772,7 @@ step 123 Hidden - s1
   held0.s2=FALSE
   held0.s3=FALSE
   i=91
-  left.s1=0
+  left.s1=1
   left.s2=1
   left.s3=1
   lost.s1=FALSE
@@ -6622,7 +6784,7 @@ step 123 Hidden - s1
   mine.s1=FALSE
   mine.s2=FALSE
   mine.s3=FALSE
-  owner=none
+  owner=s1
   passed=FALSE
   pc.s1=run
   pc.s2=idle
@@ -6645,7 +6807,7 @@ step 123 Hidden - s1
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 124 LeaveTake s1 s1
+step 127 LeaveTake s1 s1
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -6664,7 +6826,7 @@ step 124 LeaveTake s1 s1
   held0.s2=FALSE
   held0.s3=FALSE
   i=92
-  left.s1=0
+  left.s1=1
   left.s2=1
   left.s3=1
   lost.s1=FALSE
@@ -6676,7 +6838,7 @@ step 124 LeaveTake s1 s1
   mine.s1=TRUE
   mine.s2=FALSE
   mine.s3=FALSE
-  owner=none
+  owner=s1
   passed=FALSE
   pc.s1=leaving
   pc.s2=idle
@@ -6699,61 +6861,7 @@ step 124 LeaveTake s1 s1
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 125 LeaveRel s1 s1
-  aged.s1=FALSE
-  aged.s2=FALSE
-  aged.s3=FALSE
-  avail=1
-  faults=1
-  fin.s1=TRUE
-  fin.s2=FALSE
-  fin.s3=FALSE
-  fly=
-  grown=FALSE
-  hand=0
-  has.s1=FALSE
-  has.s2=FALSE
-  has.s3=FALSE
-  held0.s1=FALSE
-  held0.s2=FALSE
-  held0.s3=FALSE
-  i=93
-  left.s1=0
-  left.s2=1
-  left.s3=1
-  lost.s1=FALSE
-  lost.s2=FALSE
-  lost.s3=FALSE
-  lres.s1=none
-  lres.s2=none
-  lres.s3=none
-  mine.s1=FALSE
-  mine.s2=FALSE
-  mine.s3=FALSE
-  owner=none
-  passed=FALSE
-  pc.s1=idle
-  pc.s2=idle
-  pc.s3=idle
-  poke=
-  reg=
-  requeued=FALSE
-  rq.s1=0
-  rq.s2=0
-  rq.s3=0
-  rs.s1=none
-  rs.s2=none
-  rs.s3=none
-  snap=
-  stall=0
-  total=1
-  wflag.s1=FALSE
-  wflag.s2=FALSE
-  wflag.s3=FALSE
-  wq.s1=0
-  wq.s2=0
-  wq.s3=0
-step 126 Hidden - s1
+step 128 LeaveRel s1 s1
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -6784,7 +6892,7 @@ step 126 Hidden - s1
   mine.s1=FALSE
   mine.s2=FALSE
   mine.s3=FALSE
-  owner=none
+  owner=s1
   passed=FALSE
   pc.s1=idle
   pc.s2=idle
@@ -6807,7 +6915,7 @@ step 126 Hidden - s1
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 127 Enter s1 s1
+step 129 Enter s1 s1
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -6838,7 +6946,7 @@ step 127 Enter s1 s1
   mine.s1=FALSE
   mine.s2=FALSE
   mine.s3=FALSE
-  owner=none
+  owner=s1
   passed=FALSE
   pc.s1=run
   pc.s2=idle
@@ -6861,7 +6969,7 @@ step 127 Enter s1 s1
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 128 Hidden - s1
+step 130 Hidden - s1
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -6892,7 +7000,7 @@ step 128 Hidden - s1
   mine.s1=FALSE
   mine.s2=FALSE
   mine.s3=FALSE
-  owner=none
+  owner=s1
   passed=FALSE
   pc.s1=run
   pc.s2=idle
@@ -6915,7 +7023,7 @@ step 128 Hidden - s1
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 129 LeaveTake s1 s1
+step 131 LeaveTake s1 s1
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -6946,7 +7054,7 @@ step 129 LeaveTake s1 s1
   mine.s1=TRUE
   mine.s2=FALSE
   mine.s3=FALSE
-  owner=none
+  owner=s1
   passed=FALSE
   pc.s1=leaving
   pc.s2=idle
@@ -6969,7 +7077,7 @@ step 129 LeaveTake s1 s1
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 130 LeaveRel s1 s1
+step 132 LeaveRel s1 s1
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -7000,7 +7108,7 @@ step 130 LeaveRel s1 s1
   mine.s1=FALSE
   mine.s2=FALSE
   mine.s3=FALSE
-  owner=none
+  owner=s1
   passed=FALSE
   pc.s1=idle
   pc.s2=idle
@@ -7023,7 +7131,7 @@ step 130 LeaveRel s1 s1
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 131 Enter s1 s1
+step 133 Enter s1 s1
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -7054,7 +7162,7 @@ step 131 Enter s1 s1
   mine.s1=FALSE
   mine.s2=FALSE
   mine.s3=FALSE
-  owner=none
+  owner=s1
   passed=FALSE
   pc.s1=run
   pc.s2=idle
@@ -7077,7 +7185,7 @@ step 131 Enter s1 s1
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 132 Hidden - s1
+step 134 Hidden - s1
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -7108,7 +7216,7 @@ step 132 Hidden - s1
   mine.s1=FALSE
   mine.s2=FALSE
   mine.s3=FALSE
-  owner=none
+  owner=s1
   passed=FALSE
   pc.s1=run
   pc.s2=idle
@@ -7131,7 +7239,7 @@ step 132 Hidden - s1
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 133 LeaveTake s1 s1
+step 135 LeaveTake s1 s1
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -7162,7 +7270,7 @@ step 133 LeaveTake s1 s1
   mine.s1=TRUE
   mine.s2=FALSE
   mine.s3=FALSE
-  owner=none
+  owner=s1
   passed=FALSE
   pc.s1=leaving
   pc.s2=idle
@@ -7185,7 +7293,7 @@ step 133 LeaveTake s1 s1
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 134 LeaveRel s1 s1
+step 136 LeaveRel s1 s1
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -7216,7 +7324,7 @@ step 134 LeaveRel s1 s1
   mine.s1=FALSE
   mine.s2=FALSE
   mine.s3=FALSE
-  owner=none
+  owner=s1
   passed=FALSE
   pc.s1=idle
   pc.s2=idle
@@ -7239,7 +7347,7 @@ step 134 LeaveRel s1 s1
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 135 Enter s1 s1
+step 137 Enter s1 s1
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -7270,7 +7378,7 @@ step 135 Enter s1 s1
   mine.s1=FALSE
   mine.s2=FALSE
   mine.s3=FALSE
-  owner=none
+  owner=s1
   passed=FALSE
   pc.s1=run
   pc.s2=idle
@@ -7293,7 +7401,7 @@ step 135 Enter s1 s1
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 136 Hidden - s1
+step 138 Hidden - s1
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -7324,7 +7432,7 @@ step 136 Hidden - s1
   mine.s1=FALSE
   mine.s2=FALSE
   mine.s3=FALSE
-  owner=none
+  owner=s1
   passed=FALSE
   pc.s1=run
   pc.s2=idle
@@ -7347,7 +7455,7 @@ step 136 Hidden - s1
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 137 LeaveTake s1 s1
+step 139 LeaveTake s1 s1
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -7378,7 +7486,7 @@ step 137 LeaveTake s1 s1
   mine.s1=TRUE
   mine.s2=FALSE
   mine.s3=FALSE
-  owner=none
+  owner=s1
   passed=FALSE
   pc.s1=leaving
   pc.s2=idle
@@ -7401,7 +7509,7 @@ step 137 LeaveTake s1 s1
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 138 LeaveRel s1 s1
+step 140 LeaveRel s1 s1
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -7432,7 +7540,7 @@ step 138 LeaveRel s1 s1
   mine.s1=FALSE
   mine.s2=FALSE
   mine.s3=FALSE
-  owner=none
+  owner=s1
   passed=FALSE
   pc.s1=idle
   pc.s2=idle
@@ -7455,7 +7563,7 @@ step 138 LeaveRel s1 s1
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 139 Enter s1 s1
+step 141 Enter s1 s1
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -7486,7 +7594,7 @@ step 139 Enter s1 s1
   mine.s1=FALSE
   mine.s2=FALSE
   mine.s3=FALSE
-  owner=none
+  owner=s1
   passed=FALSE
   pc.s1=run
   pc.s2=idle
@@ -7509,7 +7617,7 @@ step 139 Enter s1 s1
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 140 Hidden - s1
+step 142 Hidden - s1
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -7563,7 +7671,7 @@ step 140 Hidden - s1
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 141 LeaveTake s1 s1
+step 143 LeaveTake s1 s1
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -7617,7 +7725,7 @@ step 141 LeaveTake s1 s1
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 142 LeaveRel s1 s1
+step 144 LeaveRel s1 s1
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -7671,7 +7779,7 @@ step 142 LeaveRel s1 s1
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 143 Enter s1 s1
+step 145 Enter s1 s1
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -7725,7 +7833,7 @@ step 143 Enter s1 s1
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 144 Hidden - s1
+step 146 Hidden - s1
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -7779,7 +7887,7 @@ step 144 Hidden - s1
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 145 LeaveTake s1 s1
+step 147 LeaveTake s1 s1
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -7833,7 +7941,7 @@ step 145 LeaveTake s1 s1
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 146 LeaveRel s1 s1
+step 148 LeaveRel s1 s1
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -7887,7 +7995,7 @@ step 146 LeaveRel s1 s1
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 147 Enter s1 s1
+step 149 Enter s1 s1
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -7941,7 +8049,7 @@ step 147 Enter s1 s1
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 148 Hidden - s1
+step 150 Hidden - s1
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -7995,7 +8103,7 @@ step 148 Hidden - s1
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 149 LeaveTake s1 s1
+step 151 LeaveTake s1 s1
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -8049,7 +8157,7 @@ step 149 LeaveTake s1 s1
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 150 LeaveRel s1 s1
+step 152 LeaveRel s1 s1
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -8103,7 +8211,7 @@ step 150 LeaveRel s1 s1
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 151 Enter s1 s1
+step 153 Enter s1 s1
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -8157,7 +8265,7 @@ step 151 Enter s1 s1
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 152 Hidden - s1
+step 154 Hidden - s1
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -8211,7 +8319,7 @@ step 152 Hidden - s1
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 153 LeaveTake s1 s1
+step 155 LeaveTake s1 s1
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -8265,7 +8373,7 @@ step 153 LeaveTake s1 s1
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 154 LeaveRel s1 s1
+step 156 LeaveRel s1 s1
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -8319,7 +8427,7 @@ step 154 LeaveRel s1 s1
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 155 Enter s1 s1
+step 157 Enter s1 s1
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -8373,7 +8481,7 @@ step 155 Enter s1 s1
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 156 Hidden - s1
+step 158 Hidden - s1
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -8427,7 +8535,7 @@ step 156 Hidden - s1
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 157 LeaveTake s1 s1
+step 159 LeaveTake s1 s1
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -8481,7 +8589,7 @@ step 157 LeaveTake s1 s1
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 158 LeaveRel s1 s1
+step 160 LeaveRel s1 s1
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -8535,7 +8643,7 @@ step 158 LeaveRel s1 s1
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 159 Enter s1 s1
+step 161 Enter s1 s1
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -8589,7 +8697,7 @@ step 159 Enter s1 s1
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 160 Hidden - s1
+step 162 Hidden - s1
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -8643,7 +8751,7 @@ step 160 Hidden - s1
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 161 LeaveTake s1 s1
+step 163 LeaveTake s1 s1
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -8697,7 +8805,7 @@ step 161 LeaveTake s1 s1
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 162 LeaveRel s1 s1
+step 164 LeaveRel s1 s1
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -8751,7 +8859,7 @@ step 162 LeaveRel s1 s1
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 163 Enter s1 s1
+step 165 Enter s1 s1
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -8805,7 +8913,7 @@ step 163 Enter s1 s1
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 164 Hidden - s1
+step 166 Hidden - s1
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -8859,7 +8967,7 @@ step 164 Hidden - s1
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 165 LeaveTake s1 s1
+step 167 LeaveTake s1 s1
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -8913,7 +9021,7 @@ step 165 LeaveTake s1 s1
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 166 LeaveRel s1 s1
+step 168 LeaveRel s1 s1
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -8967,7 +9075,7 @@ step 166 LeaveRel s1 s1
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 167 Enter s1 s1
+step 169 Enter s1 s1
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -9021,7 +9129,7 @@ step 167 Enter s1 s1
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 168 Hidden - s1
+step 170 Hidden - s1
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -9075,7 +9183,7 @@ step 168 Hidden - s1
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 169 LeaveTake s1 s1
+step 171 LeaveTake s1 s1
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -9129,7 +9237,7 @@ step 169 LeaveTake s1 s1
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 170 LeaveRel s1 s1
+step 172 LeaveRel s1 s1
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -9183,7 +9291,7 @@ step 170 LeaveRel s1 s1
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 171 Enter s1 s1
+step 173 Enter s1 s1
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -9237,7 +9345,7 @@ step 171 Enter s1 s1
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 172 Hidden - s1
+step 174 Hidden - s1
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -9291,7 +9399,7 @@ step 172 Hidden - s1
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 173 LeaveTake s1 s1
+step 175 LeaveTake s1 s1
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -9345,7 +9453,7 @@ step 173 LeaveTake s1 s1
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 174 LeaveRel s1 s1
+step 176 LeaveRel s1 s1
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -9399,7 +9507,7 @@ step 174 LeaveRel s1 s1
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 175 Enter s1 s1
+step 177 Enter s1 s1
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -9453,7 +9561,7 @@ step 175 Enter s1 s1
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 176 Hidden - s1
+step 178 Hidden - s1
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -9507,7 +9615,7 @@ step 176 Hidden - s1
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 177 LeaveTake s1 s1
+step 179 LeaveTake s1 s1
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -9561,7 +9669,7 @@ step 177 LeaveTake s1 s1
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 178 LeaveRel s1 s1
+step 180 LeaveRel s1 s1
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -9615,7 +9723,7 @@ step 178 LeaveRel s1 s1
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 179 Enter s1 s1
+step 181 Enter s1 s1
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -9669,7 +9777,7 @@ step 179 Enter s1 s1
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 180 Hidden - s1
+step 182 Hidden - s1
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -9723,7 +9831,7 @@ step 180 Hidden - s1
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 181 LeaveTake s1 s1
+step 183 LeaveTake s1 s1
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -9777,7 +9885,7 @@ step 181 LeaveTake s1 s1
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 182 LeaveRel s1 s1
+step 184 LeaveRel s1 s1
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -9831,7 +9939,7 @@ step 182 LeaveRel s1 s1
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 183 Enter s1 s1
+step 185 Enter s1 s1
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -9885,7 +9993,7 @@ step 183 Enter s1 s1
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 184 Hidden - s1
+step 186 Hidden - s1
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -9939,7 +10047,7 @@ step 184 Hidden - s1
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 185 LeaveTake s1 s1
+step 187 LeaveTake s1 s1
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -9993,7 +10101,7 @@ step 185 LeaveTake s1 s1
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 186 LeaveRel s1 s1
+step 188 LeaveRel s1 s1
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -10047,7 +10155,7 @@ step 186 LeaveRel s1 s1
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 187 Enter s2 s2
+step 189 Enter s2 s2
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -10101,7 +10209,7 @@ step 187 Enter s2 s2
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 188 Hidden - s2
+step 190 Hidden - s2
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -10155,7 +10263,7 @@ step 188 Hidden - s2
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 189 LeaveTake s2 s2
+step 191 LeaveTake s2 s2
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -10209,7 +10317,7 @@ step 189 LeaveTake s2 s2
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 190 LeaveRel s2 s2
+step 192 LeaveRel s2 s2
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -10263,7 +10371,7 @@ step 190 LeaveRel s2 s2
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 191 Enter s2 s2
+step 193 Enter s2 s2
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -10317,7 +10425,7 @@ step 191 Enter s2 s2
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 192 Hidden - s2
+step 194 Hidden - s2
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -10371,7 +10479,7 @@ step 192 Hidden - s2
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 193 LeaveTake s2 s2
+step 195 LeaveTake s2 s2
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -10425,7 +10533,7 @@ step 193 LeaveTake s2 s2
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 194 LeaveRel s2 s2
+step 196 LeaveRel s2 s2
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -10479,7 +10587,7 @@ step 194 LeaveRel s2 s2
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 195 Enter s2 s2
+step 197 Enter s2 s2
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -10533,7 +10641,7 @@ step 195 Enter s2 s2
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 196 Hidden - s2
+step 198 Hidden - s2
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -10587,7 +10695,7 @@ step 196 Hidden - s2
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 197 LeaveTake s2 s2
+step 199 LeaveTake s2 s2
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -10641,7 +10749,7 @@ step 197 LeaveTake s2 s2
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 198 LeaveRel s2 s2
+step 200 LeaveRel s2 s2
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -10695,7 +10803,7 @@ step 198 LeaveRel s2 s2
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 199 Enter s2 s2
+step 201 Enter s2 s2
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -10749,7 +10857,7 @@ step 199 Enter s2 s2
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 200 Hidden - s2
+step 202 Hidden - s2
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -10803,7 +10911,7 @@ step 200 Hidden - s2
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 201 LeaveTake s2 s2
+step 203 LeaveTake s2 s2
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -10857,7 +10965,7 @@ step 201 LeaveTake s2 s2
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 202 LeaveRel s2 s2
+step 204 LeaveRel s2 s2
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -10911,7 +11019,7 @@ step 202 LeaveRel s2 s2
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 203 Enter s2 s2
+step 205 Enter s2 s2
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -10965,7 +11073,7 @@ step 203 Enter s2 s2
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 204 Hidden - s2
+step 206 Hidden - s2
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -11019,7 +11127,7 @@ step 204 Hidden - s2
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 205 LeaveTake s2 s2
+step 207 LeaveTake s2 s2
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -11073,7 +11181,7 @@ step 205 LeaveTake s2 s2
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 206 LeaveRel s2 s2
+step 208 LeaveRel s2 s2
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -11127,7 +11235,7 @@ step 206 LeaveRel s2 s2
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 207 Enter s2 s2
+step 209 Enter s2 s2
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -11181,7 +11289,7 @@ step 207 Enter s2 s2
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 208 Hidden - s2
+step 210 Hidden - s2
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -11235,7 +11343,7 @@ step 208 Hidden - s2
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 209 LeaveTake s2 s2
+step 211 LeaveTake s2 s2
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -11289,7 +11397,7 @@ step 209 LeaveTake s2 s2
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 210 LeaveRel s2 s2
+step 212 LeaveRel s2 s2
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -11343,7 +11451,7 @@ step 210 LeaveRel s2 s2
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 211 Enter s2 s2
+step 213 Enter s2 s2
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -11397,7 +11505,7 @@ step 211 Enter s2 s2
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 212 Hidden - s2
+step 214 Hidden - s2
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -11451,7 +11559,7 @@ step 212 Hidden - s2
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 213 LeaveTake s2 s2
+step 215 LeaveTake s2 s2
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -11505,7 +11613,7 @@ step 213 LeaveTake s2 s2
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 214 LeaveRel s2 s2
+step 216 LeaveRel s2 s2
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -11559,7 +11667,7 @@ step 214 LeaveRel s2 s2
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 215 Enter s2 s2
+step 217 Enter s2 s2
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -11613,7 +11721,7 @@ step 215 Enter s2 s2
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 216 Hidden - s2
+step 218 Hidden - s2
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -11667,7 +11775,7 @@ step 216 Hidden - s2
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 217 LeaveTake s2 s2
+step 219 LeaveTake s2 s2
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -11721,7 +11829,7 @@ step 217 LeaveTake s2 s2
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 218 LeaveRel s2 s2
+step 220 LeaveRel s2 s2
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -11775,7 +11883,7 @@ step 218 LeaveRel s2 s2
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 219 Enter s2 s2
+step 221 Enter s2 s2
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -11829,7 +11937,7 @@ step 219 Enter s2 s2
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 220 Hidden - s2
+step 222 Hidden - s2
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -11883,7 +11991,7 @@ step 220 Hidden - s2
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 221 LeaveTake s2 s2
+step 223 LeaveTake s2 s2
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -11937,7 +12045,7 @@ step 221 LeaveTake s2 s2
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 222 LeaveRel s2 s2
+step 224 LeaveRel s2 s2
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -11991,7 +12099,7 @@ step 222 LeaveRel s2 s2
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 223 Enter s2 s2
+step 225 Enter s2 s2
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -12045,7 +12153,7 @@ step 223 Enter s2 s2
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 224 Hidden - s2
+step 226 Hidden - s2
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -12099,7 +12207,7 @@ step 224 Hidden - s2
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 225 LeaveTake s2 s2
+step 227 LeaveTake s2 s2
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -12153,7 +12261,7 @@ step 225 LeaveTake s2 s2
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 226 LeaveRel s2 s2
+step 228 LeaveRel s2 s2
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -12207,7 +12315,7 @@ step 226 LeaveRel s2 s2
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 227 Enter s2 s2
+step 229 Enter s2 s2
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -12261,7 +12369,7 @@ step 227 Enter s2 s2
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 228 Hidden - s2
+step 230 Hidden - s2
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -12315,7 +12423,7 @@ step 228 Hidden - s2
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 229 LeaveTake s2 s2
+step 231 LeaveTake s2 s2
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -12369,7 +12477,7 @@ step 229 LeaveTake s2 s2
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 230 LeaveRel s2 s2
+step 232 LeaveRel s2 s2
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -12423,7 +12531,7 @@ step 230 LeaveRel s2 s2
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 231 Enter s2 s2
+step 233 Enter s2 s2
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -12477,7 +12585,7 @@ step 231 Enter s2 s2
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 232 Hidden - s2
+step 234 Hidden - s2
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -12531,7 +12639,7 @@ step 232 Hidden - s2
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 233 LeaveTake s2 s2
+step 235 LeaveTake s2 s2
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -12585,7 +12693,7 @@ step 233 LeaveTake s2 s2
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 234 LeaveRel s2 s2
+step 236 LeaveRel s2 s2
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -12639,7 +12747,7 @@ step 234 LeaveRel s2 s2
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 235 Enter s2 s2
+step 237 Enter s2 s2
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -12693,7 +12801,7 @@ step 235 Enter s2 s2
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 236 Hidden - s2
+step 238 Hidden - s2
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -12747,7 +12855,7 @@ step 236 Hidden - s2
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 237 LeaveTake s2 s2
+step 239 LeaveTake s2 s2
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -12801,7 +12909,7 @@ step 237 LeaveTake s2 s2
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 238 LeaveRel s2 s2
+step 240 LeaveRel s2 s2
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -12855,7 +12963,7 @@ step 238 LeaveRel s2 s2
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 239 Enter s2 s2
+step 241 Enter s2 s2
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -12909,7 +13017,7 @@ step 239 Enter s2 s2
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 240 Hidden - s2
+step 242 Hidden - s2
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -12963,7 +13071,7 @@ step 240 Hidden - s2
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 241 LeaveTake s2 s2
+step 243 LeaveTake s2 s2
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -13017,7 +13125,7 @@ step 241 LeaveTake s2 s2
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 242 LeaveRel s2 s2
+step 244 LeaveRel s2 s2
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -13071,7 +13179,7 @@ step 242 LeaveRel s2 s2
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 243 Enter s2 s2
+step 245 Enter s2 s2
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -13125,7 +13233,7 @@ step 243 Enter s2 s2
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 244 Hidden - s2
+step 246 Hidden - s2
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -13179,7 +13287,7 @@ step 244 Hidden - s2
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 245 LeaveTake s2 s2
+step 247 LeaveTake s2 s2
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -13233,7 +13341,7 @@ step 245 LeaveTake s2 s2
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 246 LeaveRel s2 s2
+step 248 LeaveRel s2 s2
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -13287,7 +13395,7 @@ step 246 LeaveRel s2 s2
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 247 Enter s2 s2
+step 249 Enter s2 s2
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -13341,7 +13449,7 @@ step 247 Enter s2 s2
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 248 Hidden - s2
+step 250 Hidden - s2
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -13395,7 +13503,7 @@ step 248 Hidden - s2
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 249 LeaveTake s2 s2
+step 251 LeaveTake s2 s2
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -13449,7 +13557,7 @@ step 249 LeaveTake s2 s2
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 250 LeaveRel s2 s2
+step 252 LeaveRel s2 s2
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -13503,7 +13611,7 @@ step 250 LeaveRel s2 s2
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 251 Enter s2 s2
+step 253 Enter s2 s2
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -13557,7 +13665,7 @@ step 251 Enter s2 s2
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 252 Hidden - s2
+step 254 Hidden - s2
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -13611,7 +13719,7 @@ step 252 Hidden - s2
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 253 LeaveTake s2 s2
+step 255 LeaveTake s2 s2
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -13665,7 +13773,7 @@ step 253 LeaveTake s2 s2
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 254 LeaveRel s2 s2
+step 256 LeaveRel s2 s2
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -13719,7 +13827,7 @@ step 254 LeaveRel s2 s2
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 255 Enter s2 s2
+step 257 Enter s2 s2
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -13773,7 +13881,7 @@ step 255 Enter s2 s2
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 256 Hidden - s2
+step 258 Hidden - s2
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -13827,7 +13935,7 @@ step 256 Hidden - s2
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 257 LeaveTake s2 s2
+step 259 LeaveTake s2 s2
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -13881,7 +13989,7 @@ step 257 LeaveTake s2 s2
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 258 LeaveRel s2 s2
+step 260 LeaveRel s2 s2
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -13935,7 +14043,7 @@ step 258 LeaveRel s2 s2
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 259 Enter s2 s2
+step 261 Enter s2 s2
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -13989,7 +14097,7 @@ step 259 Enter s2 s2
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 260 Hidden - s2
+step 262 Hidden - s2
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -14043,7 +14151,7 @@ step 260 Hidden - s2
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 261 LeaveTake s2 s2
+step 263 LeaveTake s2 s2
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -14097,7 +14205,7 @@ step 261 LeaveTake s2 s2
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 262 LeaveRel s2 s2
+step 264 LeaveRel s2 s2
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -14151,7 +14259,7 @@ step 262 LeaveRel s2 s2
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 263 Enter s2 s2
+step 265 Enter s2 s2
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -14205,7 +14313,7 @@ step 263 Enter s2 s2
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 264 Hidden - s2
+step 266 Hidden - s2
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -14259,7 +14367,7 @@ step 264 Hidden - s2
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 265 LeaveTake s2 s2
+step 267 LeaveTake s2 s2
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -14313,7 +14421,7 @@ step 265 LeaveTake s2 s2
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 266 LeaveRel s2 s2
+step 268 LeaveRel s2 s2
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -14367,7 +14475,7 @@ step 266 LeaveRel s2 s2
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 267 Enter s2 s2
+step 269 Enter s2 s2
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -14421,7 +14529,7 @@ step 267 Enter s2 s2
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 268 Hidden - s2
+step 270 Hidden - s2
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -14475,7 +14583,7 @@ step 268 Hidden - s2
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 269 LeaveTake s2 s2
+step 271 LeaveTake s2 s2
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -14529,7 +14637,7 @@ step 269 LeaveTake s2 s2
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 270 LeaveRel s2 s2
+step 272 LeaveRel s2 s2
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -14583,7 +14691,7 @@ step 270 LeaveRel s2 s2
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 271 Enter s2 s2
+step 273 Enter s2 s2
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -14637,7 +14745,7 @@ step 271 Enter s2 s2
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 272 Hidden - s2
+step 274 Hidden - s2
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -14691,7 +14799,7 @@ step 272 Hidden - s2
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 273 LeaveTake s2 s2
+step 275 LeaveTake s2 s2
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -14745,7 +14853,7 @@ step 273 LeaveTake s2 s2
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 274 LeaveRel s2 s2
+step 276 LeaveRel s2 s2
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -14799,7 +14907,7 @@ step 274 LeaveRel s2 s2
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 275 Enter s2 s2
+step 277 Enter s2 s2
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -14853,7 +14961,7 @@ step 275 Enter s2 s2
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 276 Hidden - s2
+step 278 Hidden - s2
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -14907,7 +15015,7 @@ step 276 Hidden - s2
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 277 LeaveTake s2 s2
+step 279 LeaveTake s2 s2
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -14961,7 +15069,7 @@ step 277 LeaveTake s2 s2
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 278 LeaveRel s2 s2
+step 280 LeaveRel s2 s2
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -15015,7 +15123,7 @@ step 278 LeaveRel s2 s2
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 279 Enter s2 s2
+step 281 Enter s2 s2
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -15069,7 +15177,7 @@ step 279 Enter s2 s2
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 280 Hidden - s2
+step 282 Hidden - s2
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -15123,7 +15231,7 @@ step 280 Hidden - s2
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 281 LeaveTake s2 s2
+step 283 LeaveTake s2 s2
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -15177,7 +15285,7 @@ step 281 LeaveTake s2 s2
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 282 LeaveRel s2 s2
+step 284 LeaveRel s2 s2
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -15231,7 +15339,7 @@ step 282 LeaveRel s2 s2
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 283 Enter s2 s2
+step 285 Enter s2 s2
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -15285,7 +15393,7 @@ step 283 Enter s2 s2
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 284 Hidden - s2
+step 286 Hidden - s2
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -15339,7 +15447,7 @@ step 284 Hidden - s2
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 285 LeaveTake s2 s2
+step 287 LeaveTake s2 s2
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -15393,7 +15501,7 @@ step 285 LeaveTake s2 s2
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 286 LeaveRel s2 s2
+step 288 LeaveRel s2 s2
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -15447,7 +15555,7 @@ step 286 LeaveRel s2 s2
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 287 Enter s2 s2
+step 289 Enter s2 s2
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -15501,7 +15609,7 @@ step 287 Enter s2 s2
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 288 Hidden - s2
+step 290 Hidden - s2
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -15555,7 +15663,7 @@ step 288 Hidden - s2
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 289 LeaveTake s2 s2
+step 291 LeaveTake s2 s2
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -15609,7 +15717,7 @@ step 289 LeaveTake s2 s2
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 290 LeaveRel s2 s2
+step 292 LeaveRel s2 s2
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -15663,7 +15771,7 @@ step 290 LeaveRel s2 s2
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 291 Enter s2 s2
+step 293 Enter s2 s2
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -15717,7 +15825,7 @@ step 291 Enter s2 s2
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 292 Hidden - s2
+step 294 Hidden - s2
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -15771,7 +15879,7 @@ step 292 Hidden - s2
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 293 LeaveTake s2 s2
+step 295 LeaveTake s2 s2
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -15825,7 +15933,7 @@ step 293 LeaveTake s2 s2
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 294 LeaveRel s2 s2
+step 296 LeaveRel s2 s2
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -15879,7 +15987,7 @@ step 294 LeaveRel s2 s2
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 295 Enter s2 s2
+step 297 Enter s2 s2
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -15933,7 +16041,7 @@ step 295 Enter s2 s2
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 296 Hidden - s2
+step 298 Hidden - s2
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -15987,7 +16095,7 @@ step 296 Hidden - s2
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 297 LeaveTake s2 s2
+step 299 LeaveTake s2 s2
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -16041,7 +16149,7 @@ step 297 LeaveTake s2 s2
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 298 LeaveRel s2 s2
+step 300 LeaveRel s2 s2
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -16095,7 +16203,7 @@ step 298 LeaveRel s2 s2
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 299 Enter s2 s2
+step 301 Enter s2 s2
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -16149,7 +16257,7 @@ step 299 Enter s2 s2
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 300 Hidden - s2
+step 302 Hidden - s2
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -16203,7 +16311,7 @@ step 300 Hidden - s2
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 301 LeaveTake s2 s2
+step 303 LeaveTake s2 s2
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -16257,7 +16365,7 @@ step 301 LeaveTake s2 s2
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 302 LeaveRel s2 s2
+step 304 LeaveRel s2 s2
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -16311,7 +16419,7 @@ step 302 LeaveRel s2 s2
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 303 Enter s2 s2
+step 305 Enter s2 s2
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -16365,7 +16473,7 @@ step 303 Enter s2 s2
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 304 Hidden - s2
+step 306 Hidden - s2
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -16419,7 +16527,7 @@ step 304 Hidden - s2
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 305 LeaveTake s2 s2
+step 307 LeaveTake s2 s2
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -16473,7 +16581,7 @@ step 305 LeaveTake s2 s2
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 306 LeaveRel s2 s2
+step 308 LeaveRel s2 s2
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -16527,7 +16635,7 @@ step 306 LeaveRel s2 s2
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 307 Enter s2 s2
+step 309 Enter s2 s2
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -16581,7 +16689,7 @@ step 307 Enter s2 s2
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 308 Hidden - s2
+step 310 Hidden - s2
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -16635,7 +16743,7 @@ step 308 Hidden - s2
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 309 LeaveTake s2 s2
+step 311 LeaveTake s2 s2
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -16689,7 +16797,7 @@ step 309 LeaveTake s2 s2
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 310 LeaveRel s2 s2
+step 312 LeaveRel s2 s2
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -16743,7 +16851,7 @@ step 310 LeaveRel s2 s2
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 311 Enter s2 s2
+step 313 Enter s2 s2
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -16797,7 +16905,7 @@ step 311 Enter s2 s2
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 312 Hidden - s2
+step 314 Hidden - s2
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -16851,7 +16959,7 @@ step 312 Hidden - s2
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 313 LeaveTake s2 s2
+step 315 LeaveTake s2 s2
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -16905,7 +17013,7 @@ step 313 LeaveTake s2 s2
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 314 LeaveRel s2 s2
+step 316 LeaveRel s2 s2
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -16959,7 +17067,7 @@ step 314 LeaveRel s2 s2
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 315 Enter s2 s2
+step 317 Enter s2 s2
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -17013,7 +17121,7 @@ step 315 Enter s2 s2
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 316 Hidden - s2
+step 318 Hidden - s2
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -17067,7 +17175,7 @@ step 316 Hidden - s2
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 317 LeaveTake s2 s2
+step 319 LeaveTake s2 s2
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -17121,7 +17229,7 @@ step 317 LeaveTake s2 s2
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 318 LeaveRel s2 s2
+step 320 LeaveRel s2 s2
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -17175,7 +17283,7 @@ step 318 LeaveRel s2 s2
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 319 Enter s2 s2
+step 321 Enter s2 s2
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -17229,7 +17337,7 @@ step 319 Enter s2 s2
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 320 Hidden - s2
+step 322 Hidden - s2
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -17283,61 +17391,7 @@ step 320 Hidden - s2
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 321 Hidden -
-  aged.s1=FALSE
-  aged.s2=FALSE
-  aged.s3=FALSE
-  avail=0
-  faults=1
-  fin.s1=TRUE
-  fin.s2=TRUE
-  fin.s3=FALSE
-  fly=
-  grown=FALSE
-  hand=0
-  has.s1=FALSE
-  has.s2=TRUE
-  has.s3=FALSE
-  held0.s1=FALSE
-  held0.s2=FALSE
-  held0.s3=FALSE
-  i=238
-  left.s1=1
-  left.s2=1
-  left.s3=1
-  lost.s1=FALSE
-  lost.s2=FALSE
-  lost.s3=FALSE
-  lres.s1=none
-  lres.s2=none
-  lres.s3=none
-  mine.s1=FALSE
-  mine.s2=FALSE
-  mine.s3=FALSE
-  owner=s1
-  passed=FALSE
-  pc.s1=idle
-  pc.s2=run
-  pc.s3=idle
-  poke=
-  reg=s2
-  requeued=FALSE
-  rq.s1=0
-  rq.s2=0
-  rq.s3=0
-  rs.s1=none
-  rs.s2=none
-  rs.s3=none
-  snap=s2
-  stall=0
-  total=1
-  wflag.s1=FALSE
-  wflag.s2=FALSE
-  wflag.s3=FALSE
-  wq.s1=0
-  wq.s2=0
-  wq.s3=0
-step 322 LeaveTake s2 s2
+step 323 LeaveTake s2 s2
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -17382,7 +17436,7 @@ step 322 LeaveTake s2 s2
   rs.s1=none
   rs.s2=none
   rs.s3=none
-  snap=s2
+  snap=
   stall=0
   total=1
   wflag.s1=FALSE
@@ -17391,7 +17445,7 @@ step 322 LeaveTake s2 s2
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 323 LeaveRel s2 s2
+step 324 LeaveRel s2 s2
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -17436,7 +17490,7 @@ step 323 LeaveRel s2 s2
   rs.s1=none
   rs.s2=none
   rs.s3=none
-  snap=s2
+  snap=
   stall=0
   total=1
   wflag.s1=FALSE
@@ -17445,7 +17499,7 @@ step 323 LeaveRel s2 s2
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 324 Enter s2 s2
+step 325 Enter s2 s2
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -17490,7 +17544,7 @@ step 324 Enter s2 s2
   rs.s1=none
   rs.s2=none
   rs.s3=none
-  snap=s2
+  snap=
   stall=0
   total=1
   wflag.s1=FALSE
@@ -17499,7 +17553,7 @@ step 324 Enter s2 s2
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 325 Hidden - s2
+step 326 Hidden - s2
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -17544,7 +17598,7 @@ step 325 Hidden - s2
   rs.s1=none
   rs.s2=none
   rs.s3=none
-  snap=s2
+  snap=
   stall=0
   total=1
   wflag.s1=FALSE
@@ -17553,7 +17607,7 @@ step 325 Hidden - s2
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 326 LeaveTake s2 s2
+step 327 LeaveTake s2 s2
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -17598,7 +17652,7 @@ step 326 LeaveTake s2 s2
   rs.s1=none
   rs.s2=none
   rs.s3=none
-  snap=s2
+  snap=
   stall=0
   total=1
   wflag.s1=FALSE
@@ -17607,7 +17661,7 @@ step 326 LeaveTake s2 s2
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 327 LeaveRel s2 s2
+step 328 LeaveRel s2 s2
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -17652,7 +17706,7 @@ step 327 LeaveRel s2 s2
   rs.s1=none
   rs.s2=none
   rs.s3=none
-  snap=s2
+  snap=
   stall=0
   total=1
   wflag.s1=FALSE
@@ -17661,7 +17715,7 @@ step 327 LeaveRel s2 s2
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 328 Enter s2 s2
+step 329 Enter s2 s2
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -17706,7 +17760,7 @@ step 328 Enter s2 s2
   rs.s1=none
   rs.s2=none
   rs.s3=none
-  snap=s2
+  snap=
   stall=0
   total=1
   wflag.s1=FALSE
@@ -17715,7 +17769,7 @@ step 328 Enter s2 s2
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 329 Hidden - s2
+step 330 Hidden - s2
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -17760,7 +17814,7 @@ step 329 Hidden - s2
   rs.s1=none
   rs.s2=none
   rs.s3=none
-  snap=s2
+  snap=
   stall=0
   total=1
   wflag.s1=FALSE
@@ -17769,7 +17823,7 @@ step 329 Hidden - s2
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 330 LeaveTake s2 s2
+step 331 LeaveTake s2 s2
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -17814,7 +17868,7 @@ step 330 LeaveTake s2 s2
   rs.s1=none
   rs.s2=none
   rs.s3=none
-  snap=s2
+  snap=
   stall=0
   total=1
   wflag.s1=FALSE
@@ -17823,7 +17877,7 @@ step 330 LeaveTake s2 s2
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 331 LeaveRel s2 s2
+step 332 LeaveRel s2 s2
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -17868,7 +17922,7 @@ step 331 LeaveRel s2 s2
   rs.s1=none
   rs.s2=none
   rs.s3=none
-  snap=s2
+  snap=
   stall=0
   total=1
   wflag.s1=FALSE
@@ -17877,7 +17931,7 @@ step 331 LeaveRel s2 s2
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 332 Enter s2 s2
+step 333 Enter s2 s2
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -17922,7 +17976,7 @@ step 332 Enter s2 s2
   rs.s1=none
   rs.s2=none
   rs.s3=none
-  snap=s2
+  snap=
   stall=0
   total=1
   wflag.s1=FALSE
@@ -17931,7 +17985,61 @@ step 332 Enter s2 s2
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 333 LockWait s2 s2
+step 334 LockWait s2 s2
+  aged.s1=FALSE
+  aged.s2=FALSE
+  aged.s3=FALSE
+  avail=0
+  faults=1
+  fin.s1=TRUE
+  fin.s2=FALSE
+  fin.s3=FALSE
+  fly=
+  grown=FALSE
+  hand=0
+  has.s1=FALSE
+  has.s2=TRUE
+  has.s3=FALSE
+  held0.s1=FALSE
+  held0.s2=TRUE
+  held0.s3=FALSE
+  i=248
+  left.s1=1
+  left.s2=1
+  left.s3=1
+  lost.s1=FALSE
+  lost.s2=FALSE
+  lost.s3=FALSE
+  lres.s1=none
+  lres.s2=wait
+  lres.s3=none
+  mine.s1=FALSE
+  mine.s2=FALSE
+  mine.s3=FALSE
+  owner=s1
+  passed=FALSE
+  pc.s1=idle
+  pc.s2=lockwait
+  pc.s3=idle
+  poke=
+  reg=s2
+  requeued=FALSE
+  rq.s1=0
+  rq.s2=0
+  rq.s3=0
+  rs.s1=none
+  rs.s2=none
+  rs.s3=none
+  snap=
+  stall=0
+  total=1
+  wflag.s1=FALSE
+  wflag.s2=TRUE
+  wflag.s3=FALSE
+  wq.s1=0
+  wq.s2=0
+  wq.s3=0
+step 335 Hidden -
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -17985,7 +18093,7 @@ step 333 LockWait s2 s2
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 335 PopHand d
+step 337 PopHand d
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -18039,7 +18147,7 @@ step 335 PopHand d
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 336 Enter s3 s3
+step 338 Enter s3 s3
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -18093,7 +18201,7 @@ step 336 Enter s3 s3
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 337 Hidden - s3
+step 339 Hidden - s3
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -18147,7 +18255,7 @@ step 337 Hidden - s3
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 338 LeaveTake s3 s3
+step 340 LeaveTake s3 s3
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -18201,7 +18309,7 @@ step 338 LeaveTake s3 s3
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 339 LeaveRel s3 s3
+step 341 LeaveRel s3 s3
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -18255,7 +18363,7 @@ step 339 LeaveRel s3 s3
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 340 Enter s3 s3
+step 342 Enter s3 s3
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -18309,7 +18417,7 @@ step 340 Enter s3 s3
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 341 Hidden - s3
+step 343 Hidden - s3
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -18363,7 +18471,7 @@ step 341 Hidden - s3
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 342 LeaveTake s3 s3
+step 344 LeaveTake s3 s3
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -18417,7 +18525,7 @@ step 342 LeaveTake s3 s3
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 343 LeaveRel s3 s3
+step 345 LeaveRel s3 s3
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -18471,7 +18579,7 @@ step 343 LeaveRel s3 s3
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 344 Enter s3 s3
+step 346 Enter s3 s3
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -18525,7 +18633,7 @@ step 344 Enter s3 s3
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 345 Hidden - s3
+step 347 Hidden - s3
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -18579,7 +18687,7 @@ step 345 Hidden - s3
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 346 LeaveTake s3 s3
+step 348 LeaveTake s3 s3
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -18633,7 +18741,7 @@ step 346 LeaveTake s3 s3
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 347 LeaveRel s3 s3
+step 349 LeaveRel s3 s3
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -18687,7 +18795,7 @@ step 347 LeaveRel s3 s3
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 348 Enter s3 s3
+step 350 Enter s3 s3
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -18741,7 +18849,7 @@ step 348 Enter s3 s3
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 349 Hidden - s3
+step 351 Hidden - s3
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -18795,7 +18903,7 @@ step 349 Hidden - s3
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 350 LeaveTake s3 s3
+step 352 LeaveTake s3 s3
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -18849,7 +18957,7 @@ step 350 LeaveTake s3 s3
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 351 LeaveRel s3 s3
+step 353 LeaveRel s3 s3
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -18903,7 +19011,7 @@ step 351 LeaveRel s3 s3
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 352 Enter s3 s3
+step 354 Enter s3 s3
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -18957,7 +19065,7 @@ step 352 Enter s3 s3
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 353 Hidden - s3
+step 355 Hidden - s3
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -19011,7 +19119,7 @@ step 353 Hidden - s3
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 354 LeaveTake s3 s3
+step 356 LeaveTake s3 s3
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -19065,7 +19173,7 @@ step 354 LeaveTake s3 s3
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 355 LeaveRel s3 s3
+step 357 LeaveRel s3 s3
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -19119,7 +19227,7 @@ step 355 LeaveRel s3 s3
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 356 Enter s3 s3
+step 358 Enter s3 s3
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -19173,7 +19281,7 @@ step 356 Enter s3 s3
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 357 Hidden - s3
+step 359 Hidden - s3
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -19227,7 +19335,7 @@ step 357 Hidden - s3
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 358 LeaveTake s3 s3
+step 360 LeaveTake s3 s3
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -19281,7 +19389,7 @@ step 358 LeaveTake s3 s3
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 359 LeaveRel s3 s3
+step 361 LeaveRel s3 s3
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -19335,7 +19443,7 @@ step 359 LeaveRel s3 s3
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 360 Enter s3 s3
+step 362 Enter s3 s3
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -19389,7 +19497,7 @@ step 360 Enter s3 s3
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 361 Hidden - s3
+step 363 Hidden - s3
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -19443,7 +19551,7 @@ step 361 Hidden - s3
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 362 LeaveTake s3 s3
+step 364 LeaveTake s3 s3
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -19497,7 +19605,7 @@ step 362 LeaveTake s3 s3
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 363 LeaveRel s3 s3
+step 365 LeaveRel s3 s3
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -19551,7 +19659,7 @@ step 363 LeaveRel s3 s3
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 364 Enter s3 s3
+step 366 Enter s3 s3
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -19605,7 +19713,7 @@ step 364 Enter s3 s3
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 365 Hidden - s3
+step 367 Hidden - s3
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -19659,7 +19767,7 @@ step 365 Hidden - s3
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 366 LeaveTake s3 s3
+step 368 LeaveTake s3 s3
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -19713,7 +19821,7 @@ step 366 LeaveTake s3 s3
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 367 LeaveRel s3 s3
+step 369 LeaveRel s3 s3
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -19767,7 +19875,7 @@ step 367 LeaveRel s3 s3
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 368 Enter s3 s3
+step 370 Enter s3 s3
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -19821,7 +19929,7 @@ step 368 Enter s3 s3
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 369 Hidden - s3
+step 371 Hidden - s3
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -19875,7 +19983,7 @@ step 369 Hidden - s3
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 370 LeaveTake s3 s3
+step 372 LeaveTake s3 s3
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -19929,7 +20037,7 @@ step 370 LeaveTake s3 s3
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 371 LeaveRel s3 s3
+step 373 LeaveRel s3 s3
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -19983,7 +20091,7 @@ step 371 LeaveRel s3 s3
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 372 Enter s3 s3
+step 374 Enter s3 s3
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -20037,7 +20145,7 @@ step 372 Enter s3 s3
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 373 Hidden - s3
+step 375 Hidden - s3
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -20091,7 +20199,7 @@ step 373 Hidden - s3
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 374 LeaveTake s3 s3
+step 376 LeaveTake s3 s3
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -20145,7 +20253,7 @@ step 374 LeaveTake s3 s3
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 375 LeaveRel s3 s3
+step 377 LeaveRel s3 s3
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -20199,7 +20307,7 @@ step 375 LeaveRel s3 s3
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 376 Enter s3 s3
+step 378 Enter s3 s3
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -20253,7 +20361,7 @@ step 376 Enter s3 s3
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 377 Hidden - s3
+step 379 Hidden - s3
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -20307,7 +20415,7 @@ step 377 Hidden - s3
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 378 LeaveTake s3 s3
+step 380 LeaveTake s3 s3
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -20361,7 +20469,7 @@ step 378 LeaveTake s3 s3
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 379 LeaveRel s3 s3
+step 381 LeaveRel s3 s3
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -20415,7 +20523,7 @@ step 379 LeaveRel s3 s3
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 380 Enter s3 s3
+step 382 Enter s3 s3
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -20469,7 +20577,7 @@ step 380 Enter s3 s3
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 381 Hidden - s3
+step 383 Hidden - s3
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -20523,7 +20631,7 @@ step 381 Hidden - s3
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 382 LeaveTake s3 s3
+step 384 LeaveTake s3 s3
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -20577,7 +20685,7 @@ step 382 LeaveTake s3 s3
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 383 LeaveRel s3 s3
+step 385 LeaveRel s3 s3
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -20631,7 +20739,7 @@ step 383 LeaveRel s3 s3
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 384 Enter s3 s3
+step 386 Enter s3 s3
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -20685,7 +20793,7 @@ step 384 Enter s3 s3
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 385 Hidden - s3
+step 387 Hidden - s3
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -20739,7 +20847,7 @@ step 385 Hidden - s3
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 386 LeaveTake s3 s3
+step 388 LeaveTake s3 s3
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -20793,7 +20901,7 @@ step 386 LeaveTake s3 s3
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 387 LeaveRel s3 s3
+step 389 LeaveRel s3 s3
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -20847,7 +20955,7 @@ step 387 LeaveRel s3 s3
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 388 Enter s3 s3
+step 390 Enter s3 s3
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -20901,7 +21009,7 @@ step 388 Enter s3 s3
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 389 Hidden - s3
+step 391 Hidden - s3
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -20955,7 +21063,7 @@ step 389 Hidden - s3
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 390 LeaveTake s3 s3
+step 392 LeaveTake s3 s3
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -21009,7 +21117,7 @@ step 390 LeaveTake s3 s3
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 391 LeaveRel s3 s3
+step 393 LeaveRel s3 s3
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -21063,7 +21171,7 @@ step 391 LeaveRel s3 s3
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 392 Enter s3 s3
+step 394 Enter s3 s3
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -21117,7 +21225,7 @@ step 392 Enter s3 s3
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 393 Hidden - s3
+step 395 Hidden - s3
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -21171,7 +21279,7 @@ step 393 Hidden - s3
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 394 LeaveTake s3 s3
+step 396 LeaveTake s3 s3
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -21225,7 +21333,7 @@ step 394 LeaveTake s3 s3
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 395 LeaveRel s3 s3
+step 397 LeaveRel s3 s3
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -21279,7 +21387,7 @@ step 395 LeaveRel s3 s3
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 396 Enter s3 s3
+step 398 Enter s3 s3
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -21333,7 +21441,7 @@ step 396 Enter s3 s3
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 397 Hidden - s3
+step 399 Hidden - s3
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -21387,7 +21495,7 @@ step 397 Hidden - s3
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 398 LeaveTake s3 s3
+step 400 LeaveTake s3 s3
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -21441,7 +21549,7 @@ step 398 LeaveTake s3 s3
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 399 LeaveRel s3 s3
+step 401 LeaveRel s3 s3
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -21495,7 +21603,7 @@ step 399 LeaveRel s3 s3
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 400 Enter s3 s3
+step 402 Enter s3 s3
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -21549,7 +21657,7 @@ step 400 Enter s3 s3
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 401 Hidden - s3
+step 403 Hidden - s3
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -21603,7 +21711,7 @@ step 401 Hidden - s3
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 402 LeaveTake s3 s3
+step 404 LeaveTake s3 s3
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -21657,7 +21765,7 @@ step 402 LeaveTake s3 s3
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 403 LeaveRel s3 s3
+step 405 LeaveRel s3 s3
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -21711,7 +21819,7 @@ step 403 LeaveRel s3 s3
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 404 Enter s3 s3
+step 406 Enter s3 s3
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -21765,61 +21873,7 @@ step 404 Enter s3 s3
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 405 Hidden -
-  aged.s1=FALSE
-  aged.s2=FALSE
-  aged.s3=FALSE
-  avail=0
-  faults=1
-  fin.s1=TRUE
-  fin.s2=FALSE
-  fin.s3=FALSE
-  fly=
-  grown=FALSE
-  hand=0
-  has.s1=FALSE
-  has.s2=FALSE
-  has.s3=TRUE
-  held0.s1=FALSE
-  held0.s2=TRUE
-  held0.s3=FALSE
-  i=302
-  left.s1=1
-  left.s2=1
-  left.s3=1
-  lost.s1=FALSE
-  lost.s2=FALSE
-  lost.s3=FALSE
-  lres.s1=none
-  lres.s2=wait
-  lres.s3=none
-  mine.s1=FALSE
-  mine.s2=FALSE
-  mine.s3=FALSE
-  owner=s1
-  passed=FALSE
-  pc.s1=idle
-  pc.s2=lockwait
-  pc.s3=run
-  poke=
-  reg=s2,s3
-  requeued=FALSE
-  rq.s1=0
-  rq.s2=0
-  rq.s3=0
-  rs.s1=none
-  rs.s2=none
-  rs.s3=none
-  snap=s2,s3
-  stall=0
-  total=1
-  wflag.s1=FALSE
-  wflag.s2=FALSE
-  wflag.s3=FALSE
-  wq.s1=0
-  wq.s2=0
-  wq.s3=0
-step 406 Hidden - s3
+step 407 Hidden - s3
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -21864,7 +21918,7 @@ step 406 Hidden - s3
   rs.s1=none
   rs.s2=none
   rs.s3=none
-  snap=s2,s3
+  snap=s2
   stall=0
   total=1
   wflag.s1=FALSE
@@ -21873,7 +21927,7 @@ step 406 Hidden - s3
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 407 LeaveTake s3 s3
+step 408 LeaveTake s3 s3
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -21918,7 +21972,7 @@ step 407 LeaveTake s3 s3
   rs.s1=none
   rs.s2=none
   rs.s3=none
-  snap=s2,s3
+  snap=s2
   stall=0
   total=1
   wflag.s1=FALSE
@@ -21927,7 +21981,7 @@ step 407 LeaveTake s3 s3
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 408 LeaveRel s3 s3
+step 409 LeaveRel s3 s3
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -21972,7 +22026,7 @@ step 408 LeaveRel s3 s3
   rs.s1=none
   rs.s2=none
   rs.s3=none
-  snap=s2,s3
+  snap=s2
   stall=0
   total=1
   wflag.s1=FALSE
@@ -21981,7 +22035,7 @@ step 408 LeaveRel s3 s3
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 409 Enter s3 s3
+step 410 Enter s3 s3
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -22026,7 +22080,7 @@ step 409 Enter s3 s3
   rs.s1=none
   rs.s2=none
   rs.s3=none
-  snap=s2,s3
+  snap=s2
   stall=0
   total=1
   wflag.s1=FALSE
@@ -22035,7 +22089,7 @@ step 409 Enter s3 s3
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 410 Hidden - s3
+step 411 Hidden - s3
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -22080,7 +22134,7 @@ step 410 Hidden - s3
   rs.s1=none
   rs.s2=none
   rs.s3=none
-  snap=s2,s3
+  snap=s2
   stall=0
   total=1
   wflag.s1=FALSE
@@ -22089,7 +22143,7 @@ step 410 Hidden - s3
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 411 LeaveTake s3 s3
+step 412 LeaveTake s3 s3
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -22134,7 +22188,7 @@ step 411 LeaveTake s3 s3
   rs.s1=none
   rs.s2=none
   rs.s3=none
-  snap=s2,s3
+  snap=s2
   stall=0
   total=1
   wflag.s1=FALSE
@@ -22143,7 +22197,7 @@ step 411 LeaveTake s3 s3
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 412 LeaveRel s3 s3
+step 413 LeaveRel s3 s3
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -22188,7 +22242,7 @@ step 412 LeaveRel s3 s3
   rs.s1=none
   rs.s2=none
   rs.s3=none
-  snap=s2,s3
+  snap=s2
   stall=0
   total=1
   wflag.s1=FALSE
@@ -22197,7 +22251,7 @@ step 412 LeaveRel s3 s3
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 413 Enter s3 s3
+step 414 Enter s3 s3
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -22242,7 +22296,7 @@ step 413 Enter s3 s3
   rs.s1=none
   rs.s2=none
   rs.s3=none
-  snap=s2,s3
+  snap=s2
   stall=0
   total=1
   wflag.s1=FALSE
@@ -22251,7 +22305,7 @@ step 413 Enter s3 s3
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 414 Hidden - s3
+step 415 Hidden - s3
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -22296,7 +22350,7 @@ step 414 Hidden - s3
   rs.s1=none
   rs.s2=none
   rs.s3=none
-  snap=s2,s3
+  snap=s2
   stall=0
   total=1
   wflag.s1=FALSE
@@ -22305,7 +22359,7 @@ step 414 Hidden - s3
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 415 LeaveTake s3 s3
+step 416 LeaveTake s3 s3
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -22350,7 +22404,7 @@ step 415 LeaveTake s3 s3
   rs.s1=none
   rs.s2=none
   rs.s3=none
-  snap=s2,s3
+  snap=s2
   stall=0
   total=1
   wflag.s1=FALSE
@@ -22359,7 +22413,7 @@ step 415 LeaveTake s3 s3
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 416 LeaveRel s3 s3
+step 417 LeaveRel s3 s3
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -22404,7 +22458,7 @@ step 416 LeaveRel s3 s3
   rs.s1=none
   rs.s2=none
   rs.s3=none
-  snap=s2,s3
+  snap=s2
   stall=0
   total=1
   wflag.s1=FALSE
@@ -22413,7 +22467,7 @@ step 416 LeaveRel s3 s3
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 417 Enter s3 s3
+step 418 Enter s3 s3
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -22458,7 +22512,7 @@ step 417 Enter s3 s3
   rs.s1=none
   rs.s2=none
   rs.s3=none
-  snap=s2,s3
+  snap=s2
   stall=0
   total=1
   wflag.s1=FALSE
@@ -22467,7 +22521,7 @@ step 417 Enter s3 s3
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 418 Hidden - s3
+step 419 Hidden - s3
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -22512,7 +22566,7 @@ step 418 Hidden - s3
   rs.s1=none
   rs.s2=none
   rs.s3=none
-  snap=s2,s3
+  snap=s2
   stall=0
   total=1
   wflag.s1=FALSE
@@ -22521,7 +22575,7 @@ step 418 Hidden - s3
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 419 LeaveTake s3 s3
+step 420 LeaveTake s3 s3
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -22566,7 +22620,7 @@ step 419 LeaveTake s3 s3
   rs.s1=none
   rs.s2=none
   rs.s3=none
-  snap=s2,s3
+  snap=s2
   stall=0
   total=1
   wflag.s1=FALSE
@@ -22575,7 +22629,7 @@ step 419 LeaveTake s3 s3
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 420 LeaveRel s3 s3
+step 421 LeaveRel s3 s3
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -22620,7 +22674,7 @@ step 420 LeaveRel s3 s3
   rs.s1=none
   rs.s2=none
   rs.s3=none
-  snap=s2,s3
+  snap=s2
   stall=0
   total=1
   wflag.s1=FALSE
@@ -22629,7 +22683,7 @@ step 420 LeaveRel s3 s3
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 421 Enter s3 s3
+step 422 Enter s3 s3
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -22674,7 +22728,7 @@ step 421 Enter s3 s3
   rs.s1=none
   rs.s2=none
   rs.s3=none
-  snap=s2,s3
+  snap=s2
   stall=0
   total=1
   wflag.s1=FALSE
@@ -22683,7 +22737,7 @@ step 421 Enter s3 s3
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 422 Hidden - s3
+step 423 Hidden - s3
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -22728,7 +22782,7 @@ step 422 Hidden - s3
   rs.s1=none
   rs.s2=none
   rs.s3=none
-  snap=s2,s3
+  snap=s2
   stall=0
   total=1
   wflag.s1=FALSE
@@ -22737,7 +22791,7 @@ step 422 Hidden - s3
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 423 LeaveTake s3 s3
+step 424 LeaveTake s3 s3
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -22782,7 +22836,7 @@ step 423 LeaveTake s3 s3
   rs.s1=none
   rs.s2=none
   rs.s3=none
-  snap=s2,s3
+  snap=s2
   stall=0
   total=1
   wflag.s1=FALSE
@@ -22791,7 +22845,7 @@ step 423 LeaveTake s3 s3
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 424 LeaveRel s3 s3
+step 425 LeaveRel s3 s3
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -22836,7 +22890,7 @@ step 424 LeaveRel s3 s3
   rs.s1=none
   rs.s2=none
   rs.s3=none
-  snap=s2,s3
+  snap=s2
   stall=0
   total=1
   wflag.s1=FALSE
@@ -22845,7 +22899,7 @@ step 424 LeaveRel s3 s3
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 425 Enter s3 s3
+step 426 Enter s3 s3
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -22890,7 +22944,7 @@ step 425 Enter s3 s3
   rs.s1=none
   rs.s2=none
   rs.s3=none
-  snap=s2,s3
+  snap=s2
   stall=0
   total=1
   wflag.s1=FALSE
@@ -22899,7 +22953,7 @@ step 425 Enter s3 s3
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 426 Hidden - s3
+step 427 Hidden - s3
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -22944,7 +22998,7 @@ step 426 Hidden - s3
   rs.s1=none
   rs.s2=none
   rs.s3=none
-  snap=s2,s3
+  snap=s2
   stall=0
   total=1
   wflag.s1=FALSE
@@ -22953,7 +23007,7 @@ step 426 Hidden - s3
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 427 LeaveTake s3 s3
+step 428 LeaveTake s3 s3
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -22998,7 +23052,7 @@ step 427 LeaveTake s3 s3
   rs.s1=none
   rs.s2=none
   rs.s3=none
-  snap=s2,s3
+  snap=s2
   stall=0
   total=1
   wflag.s1=FALSE
@@ -23007,7 +23061,7 @@ step 427 LeaveTake s3 s3
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 428 LeaveRel s3 s3
+step 429 LeaveRel s3 s3
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -23052,7 +23106,7 @@ step 428 LeaveRel s3 s3
   rs.s1=none
   rs.s2=none
   rs.s3=none
-  snap=s2,s3
+  snap=s2
   stall=0
   total=1
   wflag.s1=FALSE
@@ -23061,7 +23115,7 @@ step 428 LeaveRel s3 s3
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 429 Enter s3 s3
+step 430 Enter s3 s3
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -23106,7 +23160,7 @@ step 429 Enter s3 s3
   rs.s1=none
   rs.s2=none
   rs.s3=none
-  snap=s2,s3
+  snap=s2
   stall=0
   total=1
   wflag.s1=FALSE
@@ -23115,7 +23169,7 @@ step 429 Enter s3 s3
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 430 Hidden - s3
+step 431 Hidden - s3
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -23160,7 +23214,7 @@ step 430 Hidden - s3
   rs.s1=none
   rs.s2=none
   rs.s3=none
-  snap=s2,s3
+  snap=s2
   stall=0
   total=1
   wflag.s1=FALSE
@@ -23169,7 +23223,7 @@ step 430 Hidden - s3
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 431 LeaveTake s3 s3
+step 432 LeaveTake s3 s3
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -23214,7 +23268,7 @@ step 431 LeaveTake s3 s3
   rs.s1=none
   rs.s2=none
   rs.s3=none
-  snap=s2,s3
+  snap=s2
   stall=0
   total=1
   wflag.s1=FALSE
@@ -23223,7 +23277,7 @@ step 431 LeaveTake s3 s3
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 432 LeaveRel s3 s3
+step 433 LeaveRel s3 s3
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -23268,7 +23322,7 @@ step 432 LeaveRel s3 s3
   rs.s1=none
   rs.s2=none
   rs.s3=none
-  snap=s2,s3
+  snap=s2
   stall=0
   total=1
   wflag.s1=FALSE
@@ -23277,7 +23331,7 @@ step 432 LeaveRel s3 s3
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 433 Enter s3 s3
+step 434 Enter s3 s3
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -23322,7 +23376,7 @@ step 433 Enter s3 s3
   rs.s1=none
   rs.s2=none
   rs.s3=none
-  snap=s2,s3
+  snap=s2
   stall=0
   total=1
   wflag.s1=FALSE
@@ -23331,7 +23385,7 @@ step 433 Enter s3 s3
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 434 Hidden - s3
+step 435 Hidden - s3
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -23376,7 +23430,7 @@ step 434 Hidden - s3
   rs.s1=none
   rs.s2=none
   rs.s3=none
-  snap=s2,s3
+  snap=s2
   stall=0
   total=1
   wflag.s1=FALSE
@@ -23385,7 +23439,7 @@ step 434 Hidden - s3
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 435 LeaveTake s3 s3
+step 436 LeaveTake s3 s3
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -23430,7 +23484,7 @@ step 435 LeaveTake s3 s3
   rs.s1=none
   rs.s2=none
   rs.s3=none
-  snap=s2,s3
+  snap=s2
   stall=0
   total=1
   wflag.s1=FALSE
@@ -23439,7 +23493,7 @@ step 435 LeaveTake s3 s3
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 436 LeaveRel s3 s3
+step 437 LeaveRel s3 s3
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -23484,7 +23538,7 @@ step 436 LeaveRel s3 s3
   rs.s1=none
   rs.s2=none
   rs.s3=none
-  snap=s2,s3
+  snap=s2
   stall=0
   total=1
   wflag.s1=FALSE
@@ -23493,7 +23547,7 @@ step 436 LeaveRel s3 s3
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 437 Enter s3 s3
+step 438 Enter s3 s3
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -23538,7 +23592,7 @@ step 437 Enter s3 s3
   rs.s1=none
   rs.s2=none
   rs.s3=none
-  snap=s2,s3
+  snap=s2
   stall=0
   total=1
   wflag.s1=FALSE
@@ -23547,7 +23601,7 @@ step 437 Enter s3 s3
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 438 Hidden - s3
+step 439 Hidden - s3
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -23592,7 +23646,7 @@ step 438 Hidden - s3
   rs.s1=none
   rs.s2=none
   rs.s3=none
-  snap=s2,s3
+  snap=s2
   stall=0
   total=1
   wflag.s1=FALSE
@@ -23601,7 +23655,7 @@ step 438 Hidden - s3
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 439 LeaveTake s3 s3
+step 440 LeaveTake s3 s3
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -23646,7 +23700,7 @@ step 439 LeaveTake s3 s3
   rs.s1=none
   rs.s2=none
   rs.s3=none
-  snap=s2,s3
+  snap=s2
   stall=0
   total=1
   wflag.s1=FALSE
@@ -23655,7 +23709,7 @@ step 439 LeaveTake s3 s3
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 440 LeaveRel s3 s3
+step 441 LeaveRel s3 s3
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -23700,7 +23754,7 @@ step 440 LeaveRel s3 s3
   rs.s1=none
   rs.s2=none
   rs.s3=none
-  snap=s2,s3
+  snap=s2
   stall=0
   total=1
   wflag.s1=FALSE
@@ -23709,7 +23763,61 @@ step 440 LeaveRel s3 s3
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 441 Enter s3 s3
+step 442 Enter s3 s3
+  aged.s1=FALSE
+  aged.s2=FALSE
+  aged.s3=FALSE
+  avail=0
+  faults=1
+  fin.s1=TRUE
+  fin.s2=FALSE
+  fin.s3=FALSE
+  fly=
+  grown=FALSE
+  hand=0
+  has.s1=FALSE
+  has.s2=FALSE
+  has.s3=TRUE
+  held0.s1=FALSE
+  held0.s2=TRUE
+  held0.s3=FALSE
+  i=329
+  left.s1=1
+  left.s2=1
+  left.s3=1
+  lost.s1=FALSE
+  lost.s2=FALSE
+  lost.s3=FALSE
+  lres.s1=none
+  lres.s2=wait
+  lres.s3=none
+  mine.s1=FALSE
+  mine.s2=FALSE
+  mine.s3=FALSE
+  owner=s1
+  passed=FALSE
+  pc.s1=idle
+  pc.s2=lockwait
+  pc.s3=run
+  poke=
+  reg=s2,s3
+  requeued=FALSE
+  rq.s1=0
+  rq.s2=0
+  rq.s3=0
+  rs.s1=none
+  rs.s2=none
+  rs.s3=none
+  snap=s2
+  stall=0
+  total=1
+  wflag.s1=FALSE
+  wflag.s2=FALSE
+  wflag.s3=FALSE
+  wq.s1=0
+  wq.s2=0
+  wq.s3=0
+step 443 Hidden -
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -23763,7 +23871,7 @@ step 441 Enter s3 s3
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 442 Hidden - s3
+step 444 Hidden - s3
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -23817,7 +23925,7 @@ step 442 Hidden - s3
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 443 LeaveTake s3 s3
+step 445 LeaveTake s3 s3
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -23871,7 +23979,7 @@ step 443 LeaveTake s3 s3
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 444 LeaveRel s3 s3
+step 446 LeaveRel s3 s3
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -23925,7 +24033,7 @@ step 444 LeaveRel s3 s3
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 445 Enter s3 s3
+step 447 Enter s3 s3
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -23979,7 +24087,7 @@ step 445 Enter s3 s3
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 446 Hidden - s3
+step 448 Hidden - s3
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -24033,7 +24141,7 @@ step 446 Hidden - s3
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 447 LeaveTake s3 s3
+step 449 LeaveTake s3 s3
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -24087,7 +24195,7 @@ step 447 LeaveTake s3 s3
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 448 LeaveRel s3 s3
+step 450 LeaveRel s3 s3
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -24141,7 +24249,7 @@ step 448 LeaveRel s3 s3
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 449 Enter s3 s3
+step 451 Enter s3 s3
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -24195,7 +24303,7 @@ step 449 Enter s3 s3
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 450 Hidden - s3
+step 452 Hidden - s3
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -24249,7 +24357,7 @@ step 450 Hidden - s3
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 451 LeaveTake s3 s3
+step 453 LeaveTake s3 s3
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -24303,7 +24411,7 @@ step 451 LeaveTake s3 s3
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 452 LeaveRel s3 s3
+step 454 LeaveRel s3 s3
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -24357,7 +24465,7 @@ step 452 LeaveRel s3 s3
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 453 Enter s3 s3
+step 455 Enter s3 s3
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -24411,7 +24519,7 @@ step 453 Enter s3 s3
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 454 Hidden - s3
+step 456 Hidden - s3
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -24465,7 +24573,7 @@ step 454 Hidden - s3
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 455 LeaveTake s3 s3
+step 457 LeaveTake s3 s3
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -24519,7 +24627,7 @@ step 455 LeaveTake s3 s3
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 456 LeaveRel s3 s3
+step 458 LeaveRel s3 s3
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -24573,7 +24681,7 @@ step 456 LeaveRel s3 s3
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 457 Enter s3 s3
+step 459 Enter s3 s3
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -24627,7 +24735,7 @@ step 457 Enter s3 s3
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 458 Hidden - s3
+step 460 Hidden - s3
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -24681,7 +24789,7 @@ step 458 Hidden - s3
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 459 LeaveTake s3 s3
+step 461 LeaveTake s3 s3
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -24735,7 +24843,7 @@ step 459 LeaveTake s3 s3
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 460 LeaveRel s3 s3
+step 462 LeaveRel s3 s3
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -24789,7 +24897,7 @@ step 460 LeaveRel s3 s3
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 461 Enter s3 s3
+step 463 Enter s3 s3
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -24843,7 +24951,7 @@ step 461 Enter s3 s3
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 462 Hidden - s3
+step 464 Hidden - s3
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -24897,7 +25005,7 @@ step 462 Hidden - s3
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 463 LeaveTake s3 s3
+step 465 LeaveTake s3 s3
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -24951,7 +25059,7 @@ step 463 LeaveTake s3 s3
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 464 LeaveRel s3 s3
+step 466 LeaveRel s3 s3
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -25005,7 +25113,7 @@ step 464 LeaveRel s3 s3
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 465 Enter s3 s3
+step 467 Enter s3 s3
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -25059,7 +25167,7 @@ step 465 Enter s3 s3
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 466 Hidden - s3
+step 468 Hidden - s3
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -25113,7 +25221,7 @@ step 466 Hidden - s3
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 467 LeaveTake s3 s3
+step 469 LeaveTake s3 s3
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -25167,7 +25275,7 @@ step 467 LeaveTake s3 s3
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 468 LeaveRel s3 s3
+step 470 LeaveRel s3 s3
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -25221,7 +25329,7 @@ step 468 LeaveRel s3 s3
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 469 Enter s3 s3
+step 471 Enter s3 s3
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -25275,7 +25383,7 @@ step 469 Enter s3 s3
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 470 Hidden - s3
+step 472 Hidden - s3
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -25329,7 +25437,7 @@ step 470 Hidden - s3
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 471 LeaveTake s3 s3
+step 473 LeaveTake s3 s3
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -25383,7 +25491,7 @@ step 471 LeaveTake s3 s3
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 472 LeaveRel s3 s3
+step 474 LeaveRel s3 s3
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -25437,7 +25545,7 @@ step 472 LeaveRel s3 s3
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 473 Enter s3 s3
+step 475 Enter s3 s3
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -25491,7 +25599,7 @@ step 473 Enter s3 s3
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 474 Hidden - s3
+step 476 Hidden - s3
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -25545,7 +25653,7 @@ step 474 Hidden - s3
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 475 LeaveTake s3 s3
+step 477 LeaveTake s3 s3
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -25599,7 +25707,7 @@ step 475 LeaveTake s3 s3
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 476 LeaveRel s3 s3
+step 478 LeaveRel s3 s3
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -25653,7 +25761,7 @@ step 476 LeaveRel s3 s3
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 477 Enter s3 s3
+step 479 Enter s3 s3
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -25707,7 +25815,7 @@ step 477 Enter s3 s3
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 478 Hidden - s3
+step 480 Hidden - s3
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -25761,7 +25869,7 @@ step 478 Hidden - s3
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 479 LeaveTake s3 s3
+step 481 LeaveTake s3 s3
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -25815,7 +25923,7 @@ step 479 LeaveTake s3 s3
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 480 LeaveRel s3 s3
+step 482 LeaveRel s3 s3
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -25869,7 +25977,7 @@ step 480 LeaveRel s3 s3
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 481 Enter s3 s3
+step 483 Enter s3 s3
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -25923,7 +26031,7 @@ step 481 Enter s3 s3
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 482 Hidden - s3
+step 484 Hidden - s3
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -25977,7 +26085,7 @@ step 482 Hidden - s3
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 483 LeaveTake s3 s3
+step 485 LeaveTake s3 s3
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -26031,7 +26139,7 @@ step 483 LeaveTake s3 s3
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 484 LeaveRel s3 s3
+step 486 LeaveRel s3 s3
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -26085,7 +26193,7 @@ step 484 LeaveRel s3 s3
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 485 Enter s3 s3
+step 487 Enter s3 s3
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -26139,7 +26247,7 @@ step 485 Enter s3 s3
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 486 Hidden - s3
+step 488 Hidden - s3
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -26193,7 +26301,7 @@ step 486 Hidden - s3
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 487 LeaveTake s3 s3
+step 489 LeaveTake s3 s3
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -26247,7 +26355,7 @@ step 487 LeaveTake s3 s3
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 488 LeaveRel s3 s3
+step 490 LeaveRel s3 s3
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -26301,7 +26409,7 @@ step 488 LeaveRel s3 s3
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 489 Enter s3 s3
+step 491 Enter s3 s3
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -26355,7 +26463,7 @@ step 489 Enter s3 s3
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 490 Hidden - s3
+step 492 Hidden - s3
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -26409,7 +26517,7 @@ step 490 Hidden - s3
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 491 LeaveTake s3 s3
+step 493 LeaveTake s3 s3
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -26463,7 +26571,7 @@ step 491 LeaveTake s3 s3
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 492 LeaveRel s3 s3
+step 494 LeaveRel s3 s3
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -26517,7 +26625,61 @@ step 492 LeaveRel s3 s3
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 493 Enter s3 s3
+step 495 Hidden -
+  aged.s1=FALSE
+  aged.s2=FALSE
+  aged.s3=FALSE
+  avail=1
+  faults=1
+  fin.s1=TRUE
+  fin.s2=FALSE
+  fin.s3=TRUE
+  fly=
+  grown=FALSE
+  hand=0
+  has.s1=FALSE
+  has.s2=FALSE
+  has.s3=FALSE
+  held0.s1=FALSE
+  held0.s2=TRUE
+  held0.s3=FALSE
+  i=367
+  left.s1=1
+  left.s2=1
+  left.s3=1
+  lost.s1=FALSE
+  lost.s2=FALSE
+  lost.s3=FALSE
+  lres.s1=none
+  lres.s2=wait
+  lres.s3=none
+  mine.s1=FALSE
+  mine.s2=FALSE
+  mine.s3=FALSE
+  owner=s1
+  passed=FALSE
+  pc.s1=idle
+  pc.s2=lockwait
+  pc.s3=idle
+  poke=
+  reg=s2
+  requeued=FALSE
+  rq.s1=0
+  rq.s2=0
+  rq.s3=0
+  rs.s1=none
+  rs.s2=none
+  rs.s3=none
+  snap=s2
+  stall=0
+  total=1
+  wflag.s1=FALSE
+  wflag.s2=FALSE
+  wflag.s3=FALSE
+  wq.s1=0
+  wq.s2=0
+  wq.s3=0
+step 496 Enter s3 s3
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -26562,7 +26724,7 @@ step 493 Enter s3 s3
   rs.s1=none
   rs.s2=none
   rs.s3=none
-  snap=s2,s3
+  snap=s2
   stall=0
   total=1
   wflag.s1=FALSE
@@ -26571,7 +26733,7 @@ step 493 Enter s3 s3
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 494 Hidden - s3
+step 497 Hidden - s3
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -26616,7 +26778,7 @@ step 494 Hidden - s3
   rs.s1=none
   rs.s2=none
   rs.s3=none
-  snap=s2,s3
+  snap=s2
   stall=0
   total=1
   wflag.s1=FALSE
@@ -26625,7 +26787,7 @@ step 494 Hidden - s3
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 495 LeaveTake s3 s3
+step 498 LeaveTake s3 s3
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -26670,7 +26832,7 @@ step 495 LeaveTake s3 s3
   rs.s1=none
   rs.s2=none
   rs.s3=none
-  snap=s2,s3
+  snap=s2
   stall=0
   total=1
   wflag.s1=FALSE
@@ -26679,7 +26841,7 @@ step 495 LeaveTake s3 s3
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 496 LeaveRel s3 s3
+step 499 LeaveRel s3 s3
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -26724,7 +26886,7 @@ step 496 LeaveRel s3 s3
   rs.s1=none
   rs.s2=none
   rs.s3=none
-  snap=s2,s3
+  snap=s2
   stall=0
   total=1
   wflag.s1=FALSE
@@ -26733,7 +26895,7 @@ step 496 LeaveRel s3 s3
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 497 Enter s3 s3
+step 500 Enter s3 s3
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -26778,7 +26940,7 @@ step 497 Enter s3 s3
   rs.s1=none
   rs.s2=none
   rs.s3=none
-  snap=s2,s3
+  snap=s2
   stall=0
   total=1
   wflag.s1=FALSE
@@ -26787,7 +26949,7 @@ step 497 Enter s3 s3
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 498 Hidden - s3
+step 501 Hidden - s3
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -26832,7 +26994,7 @@ step 498 Hidden - s3
   rs.s1=none
   rs.s2=none
   rs.s3=none
-  snap=s2,s3
+  snap=s2
   stall=0
   total=1
   wflag.s1=FALSE
@@ -26841,7 +27003,7 @@ step 498 Hidden - s3
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 499 LeaveTake s3 s3
+step 502 LeaveTake s3 s3
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -26886,7 +27048,7 @@ step 499 LeaveTake s3 s3
   rs.s1=none
   rs.s2=none
   rs.s3=none
-  snap=s2,s3
+  snap=s2
   stall=0
   total=1
   wflag.s1=FALSE
@@ -26895,7 +27057,7 @@ step 499 LeaveTake s3 s3
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 500 LeaveRel s3 s3
+step 503 LeaveRel s3 s3
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -26940,7 +27102,7 @@ step 500 LeaveRel s3 s3
   rs.s1=none
   rs.s2=none
   rs.s3=none
-  snap=s2,s3
+  snap=s2
   stall=0
   total=1
   wflag.s1=FALSE
@@ -26949,7 +27111,7 @@ step 500 LeaveRel s3 s3
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 501 Enter s3 s3
+step 504 Enter s3 s3
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -26994,7 +27156,7 @@ step 501 Enter s3 s3
   rs.s1=none
   rs.s2=none
   rs.s3=none
-  snap=s2,s3
+  snap=s2
   stall=0
   total=1
   wflag.s1=FALSE
@@ -27003,7 +27165,7 @@ step 501 Enter s3 s3
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 502 Hidden - s3
+step 505 Hidden - s3
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -27048,7 +27210,7 @@ step 502 Hidden - s3
   rs.s1=none
   rs.s2=none
   rs.s3=none
-  snap=s2,s3
+  snap=s2
   stall=0
   total=1
   wflag.s1=FALSE
@@ -27057,7 +27219,7 @@ step 502 Hidden - s3
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 503 LeaveTake s3 s3
+step 506 LeaveTake s3 s3
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -27102,7 +27264,7 @@ step 503 LeaveTake s3 s3
   rs.s1=none
   rs.s2=none
   rs.s3=none
-  snap=s2,s3
+  snap=s2
   stall=0
   total=1
   wflag.s1=FALSE
@@ -27111,7 +27273,7 @@ step 503 LeaveTake s3 s3
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 504 LeaveRel s3 s3
+step 507 LeaveRel s3 s3
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -27156,7 +27318,7 @@ step 504 LeaveRel s3 s3
   rs.s1=none
   rs.s2=none
   rs.s3=none
-  snap=s2,s3
+  snap=s2
   stall=0
   total=1
   wflag.s1=FALSE
@@ -27165,7 +27327,7 @@ step 504 LeaveRel s3 s3
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 505 Enter s3 s3
+step 508 Enter s3 s3
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -27210,7 +27372,7 @@ step 505 Enter s3 s3
   rs.s1=none
   rs.s2=none
   rs.s3=none
-  snap=s2,s3
+  snap=s2
   stall=0
   total=1
   wflag.s1=FALSE
@@ -27219,7 +27381,7 @@ step 505 Enter s3 s3
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 506 Hidden - s3
+step 509 Hidden - s3
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -27264,7 +27426,7 @@ step 506 Hidden - s3
   rs.s1=none
   rs.s2=none
   rs.s3=none
-  snap=s2,s3
+  snap=s2
   stall=0
   total=1
   wflag.s1=FALSE
@@ -27273,7 +27435,7 @@ step 506 Hidden - s3
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 507 LeaveTake s3 s3
+step 510 LeaveTake s3 s3
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -27318,7 +27480,7 @@ step 507 LeaveTake s3 s3
   rs.s1=none
   rs.s2=none
   rs.s3=none
-  snap=s2,s3
+  snap=s2
   stall=0
   total=1
   wflag.s1=FALSE
@@ -27327,7 +27489,7 @@ step 507 LeaveTake s3 s3
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 508 LeaveRel s3 s3
+step 511 LeaveRel s3 s3
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -27372,7 +27534,7 @@ step 508 LeaveRel s3 s3
   rs.s1=none
   rs.s2=none
   rs.s3=none
-  snap=s2,s3
+  snap=s2
   stall=0
   total=1
   wflag.s1=FALSE
@@ -27381,7 +27543,7 @@ step 508 LeaveRel s3 s3
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 509 Enter s3 s3
+step 512 Enter s3 s3
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -27426,7 +27588,7 @@ step 509 Enter s3 s3
   rs.s1=none
   rs.s2=none
   rs.s3=none
-  snap=s2,s3
+  snap=s2
   stall=0
   total=1
   wflag.s1=FALSE
@@ -27435,7 +27597,7 @@ step 509 Enter s3 s3
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 510 Hidden - s3
+step 513 Hidden - s3
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -27480,7 +27642,7 @@ step 510 Hidden - s3
   rs.s1=none
   rs.s2=none
   rs.s3=none
-  snap=s2,s3
+  snap=s2
   stall=0
   total=1
   wflag.s1=FALSE
@@ -27489,7 +27651,7 @@ step 510 Hidden - s3
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 511 LeaveTake s3 s3
+step 514 LeaveTake s3 s3
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -27534,7 +27696,7 @@ step 511 LeaveTake s3 s3
   rs.s1=none
   rs.s2=none
   rs.s3=none
-  snap=s2,s3
+  snap=s2
   stall=0
   total=1
   wflag.s1=FALSE
@@ -27543,7 +27705,7 @@ step 511 LeaveTake s3 s3
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 512 LeaveRel s3 s3
+step 515 LeaveRel s3 s3
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -27588,7 +27750,7 @@ step 512 LeaveRel s3 s3
   rs.s1=none
   rs.s2=none
   rs.s3=none
-  snap=s2,s3
+  snap=s2
   stall=0
   total=1
   wflag.s1=FALSE
@@ -27597,7 +27759,7 @@ step 512 LeaveRel s3 s3
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 513 Enter s3 s3
+step 516 Enter s3 s3
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
@@ -27642,7 +27804,7 @@ step 513 Enter s3 s3
   rs.s1=none
   rs.s2=none
   rs.s3=none
-  snap=s2,s3
+  snap=s2
   stall=0
   total=1
   wflag.s1=FALSE
@@ -27651,12 +27813,66 @@ step 513 Enter s3 s3
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 514 Hidden - s3
+step 517 Hidden - s2
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
   avail=0
-  faults=1
+  faults=0
+  fin.s1=TRUE
+  fin.s2=FALSE
+  fin.s3=FALSE
+  fly=
+  grown=FALSE
+  hand=0
+  has.s1=FALSE
+  has.s2=FALSE
+  has.s3=TRUE
+  held0.s1=FALSE
+  held0.s2=TRUE
+  held0.s3=FALSE
+  i=383
+  left.s1=1
+  left.s2=1
+  left.s3=1
+  lost.s1=FALSE
+  lost.s2=FALSE
+  lost.s3=FALSE
+  lres.s1=none
+  lres.s2=denied
+  lres.s3=none
+  mine.s1=FALSE
+  mine.s2=FALSE
+  mine.s3=FALSE
+  owner=s1
+  passed=FALSE
+  pc.s1=idle
+  pc.s2=lockwait
+  pc.s3=run
+  poke=
+  reg=s2,s3
+  requeued=FALSE
+  rq.s1=0
+  rq.s2=0
+  rq.s3=0
+  rs.s1=none
+  rs.s2=none
+  rs.s3=none
+  snap=s2
+  stall=0
+  total=1
+  wflag.s1=FALSE
+  wflag.s2=FALSE
+  wflag.s3=FALSE
+  wq.s1=0
+  wq.s2=0
+  wq.s3=0
+step 518 Hidden - s3
+  aged.s1=FALSE
+  aged.s2=FALSE
+  aged.s3=FALSE
+  avail=0
+  faults=0
   fin.s1=TRUE
   fin.s2=FALSE
   fin.s3=TRUE
@@ -27677,7 +27893,7 @@ step 514 Hidden - s3
   lost.s2=FALSE
   lost.s3=FALSE
   lres.s1=none
-  lres.s2=wait
+  lres.s2=denied
   lres.s3=none
   mine.s1=FALSE
   mine.s2=FALSE
@@ -27696,7 +27912,7 @@ step 514 Hidden - s3
   rs.s1=none
   rs.s2=none
   rs.s3=none
-  snap=s2,s3
+  snap=s2
   stall=0
   total=1
   wflag.s1=FALSE
@@ -27705,12 +27921,12 @@ step 514 Hidden - s3
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 515 LeaveTake s3 s3
+step 519 LeaveTake s3 s3
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
   avail=0
-  faults=1
+  faults=0
   fin.s1=TRUE
   fin.s2=FALSE
   fin.s3=TRUE
@@ -27731,7 +27947,7 @@ step 515 LeaveTake s3 s3
   lost.s2=FALSE
   lost.s3=FALSE
   lres.s1=none
-  lres.s2=wait
+  lres.s2=denied
   lres.s3=none
   mine.s1=FALSE
   mine.s2=FALSE
@@ -27750,7 +27966,7 @@ step 515 LeaveTake s3 s3
   rs.s1=none
   rs.s2=none
   rs.s3=none
-  snap=s2,s3
+  snap=s2
   stall=0
   total=1
   wflag.s1=FALSE
@@ -27759,12 +27975,12 @@ step 515 LeaveTake s3 s3
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 516 LeaveRel s3 s3
+step 520 LeaveRel s3 s3
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
   avail=1
-  faults=1
+  faults=0
   fin.s1=TRUE
   fin.s2=FALSE
   fin.s3=TRUE
@@ -27785,7 +28001,7 @@ step 516 LeaveRel s3 s3
   lost.s2=FALSE
   lost.s3=FALSE
   lres.s1=none
-  lres.s2=wait
+  lres.s2=denied
   lres.s3=none
   mine.s1=FALSE
   mine.s2=FALSE
@@ -27804,7 +28020,7 @@ step 516 LeaveRel s3 s3
   rs.s1=none
   rs.s2=none
   rs.s3=none
-  snap=s2,s3
+  snap=s2
   stall=0
   total=1
   wflag.s1=FALSE
@@ -27813,12 +28029,12 @@ step 516 LeaveRel s3 s3
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 517 Enter s3 s3
+step 521 Enter s3 s3
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
   avail=0
-  faults=1
+  faults=0
   fin.s1=TRUE
   fin.s2=FALSE
   fin.s3=FALSE
@@ -27839,7 +28055,7 @@ step 517 Enter s3 s3
   lost.s2=FALSE
   lost.s3=FALSE
   lres.s1=none
-  lres.s2=wait
+  lres.s2=denied
   lres.s3=none
   mine.s1=FALSE
   mine.s2=FALSE
@@ -27858,7 +28074,7 @@ step 517 Enter s3 s3
   rs.s1=none
   rs.s2=none
   rs.s3=none
-  snap=s2,s3
+  snap=s2
   stall=0
   total=1
   wflag.s1=FALSE
@@ -27867,12 +28083,12 @@ step 517 Enter s3 s3
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 518 Hidden - s3
+step 522 Hidden - s3
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
   avail=0
-  faults=1
+  faults=0
   fin.s1=TRUE
   fin.s2=FALSE
   fin.s3=TRUE
@@ -27893,7 +28109,7 @@ step 518 Hidden - s3
   lost.s2=FALSE
   lost.s3=FALSE
   lres.s1=none
-  lres.s2=wait
+  lres.s2=denied
   lres.s3=none
   mine.s1=FALSE
   mine.s2=FALSE
@@ -27912,7 +28128,7 @@ step 518 Hidden - s3
   rs.s1=none
   rs.s2=none
   rs.s3=none
-  snap=s2,s3
+  snap=s2
   stall=0
   total=1
   wflag.s1=FALSE
@@ -27921,12 +28137,12 @@ step 518 Hidden - s3
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 519 LeaveTake s3 s3
+step 523 LeaveTake s3 s3
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
   avail=0
-  faults=1
+  faults=0
   fin.s1=TRUE
   fin.s2=FALSE
   fin.s3=TRUE
@@ -27947,7 +28163,7 @@ step 519 LeaveTake s3 s3
   lost.s2=FALSE
   lost.s3=FALSE
   lres.s1=none
-  lres.s2=wait
+  lres.s2=denied
   lres.s3=none
   mine.s1=FALSE
   mine.s2=FALSE
@@ -27966,7 +28182,7 @@ step 519 LeaveTake s3 s3
   rs.s1=none
   rs.s2=none
   rs.s3=none
-  snap=s2,s3
+  snap=s2
   stall=0
   total=1
   wflag.s1=FALSE
@@ -27975,12 +28191,12 @@ step 519 LeaveTake s3 s3
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 520 LeaveRel s3 s3
+step 524 LeaveRel s3 s3
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
   avail=1
-  faults=1
+  faults=0
   fin.s1=TRUE
   fin.s2=FALSE
   fin.s3=TRUE
@@ -28001,7 +28217,7 @@ step 520 LeaveRel s3 s3
   lost.s2=FALSE
   lost.s3=FALSE
   lres.s1=none
-  lres.s2=wait
+  lres.s2=denied
   lres.s3=none
   mine.s1=FALSE
   mine.s2=FALSE
@@ -28020,7 +28236,7 @@ step 520 LeaveRel s3 s3
   rs.s1=none
   rs.s2=none
   rs.s3=none
-  snap=s2,s3
+  snap=s2
   stall=0
   total=1
   wflag.s1=FALSE
@@ -28029,12 +28245,12 @@ step 520 LeaveRel s3 s3
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 521 Enter s3 s3
+step 525 Enter s3 s3
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
   avail=0
-  faults=1
+  faults=0
   fin.s1=TRUE
   fin.s2=FALSE
   fin.s3=FALSE
@@ -28055,7 +28271,7 @@ step 521 Enter s3 s3
   lost.s2=FALSE
   lost.s3=FALSE
   lres.s1=none
-  lres.s2=wait
+  lres.s2=denied
   lres.s3=none
   mine.s1=FALSE
   mine.s2=FALSE
@@ -28074,7 +28290,7 @@ step 521 Enter s3 s3
   rs.s1=none
   rs.s2=none
   rs.s3=none
-  snap=s2,s3
+  snap=s2
   stall=0
   total=1
   wflag.s1=FALSE
@@ -28083,12 +28299,12 @@ step 521 Enter s3 s3
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 522 Hidden - s3
+step 526 Hidden - s3
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
   avail=0
-  faults=1
+  faults=0
   fin.s1=TRUE
   fin.s2=FALSE
   fin.s3=TRUE
@@ -28109,7 +28325,7 @@ step 522 Hidden - s3
   lost.s2=FALSE
   lost.s3=FALSE
   lres.s1=none
-  lres.s2=wait
+  lres.s2=denied
   lres.s3=none
   mine.s1=FALSE
   mine.s2=FALSE
@@ -28128,7 +28344,7 @@ step 522 Hidden - s3
   rs.s1=none
   rs.s2=none
   rs.s3=none
-  snap=s2,s3
+  snap=s2
   stall=0
   total=1
   wflag.s1=FALSE
@@ -28137,12 +28353,12 @@ step 522 Hidden - s3
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 523 LeaveTake s3 s3
+step 527 LeaveTake s3 s3
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
   avail=0
-  faults=1
+  faults=0
   fin.s1=TRUE
   fin.s2=FALSE
   fin.s3=TRUE
@@ -28163,7 +28379,7 @@ step 523 LeaveTake s3 s3
   lost.s2=FALSE
   lost.s3=FALSE
   lres.s1=none
-  lres.s2=wait
+  lres.s2=denied
   lres.s3=none
   mine.s1=FALSE
   mine.s2=FALSE
@@ -28182,7 +28398,7 @@ step 523 LeaveTake s3 s3
   rs.s1=none
   rs.s2=none
   rs.s3=none
-  snap=s2,s3
+  snap=s2
   stall=0
   total=1
   wflag.s1=FALSE
@@ -28191,12 +28407,12 @@ step 523 LeaveTake s3 s3
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 524 LeaveRel s3 s3
+step 528 LeaveRel s3 s3
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
   avail=1
-  faults=1
+  faults=0
   fin.s1=TRUE
   fin.s2=FALSE
   fin.s3=TRUE
@@ -28217,7 +28433,7 @@ step 524 LeaveRel s3 s3
   lost.s2=FALSE
   lost.s3=FALSE
   lres.s1=none
-  lres.s2=wait
+  lres.s2=denied
   lres.s3=none
   mine.s1=FALSE
   mine.s2=FALSE
@@ -28236,7 +28452,7 @@ step 524 LeaveRel s3 s3
   rs.s1=none
   rs.s2=none
   rs.s3=none
-  snap=s2,s3
+  snap=s2
   stall=0
   total=1
   wflag.s1=FALSE
@@ -28245,12 +28461,12 @@ step 524 LeaveRel s3 s3
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 525 Enter s3 s3
+step 529 Enter s3 s3
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
   avail=0
-  faults=1
+  faults=0
   fin.s1=TRUE
   fin.s2=FALSE
   fin.s3=FALSE
@@ -28271,7 +28487,7 @@ step 525 Enter s3 s3
   lost.s2=FALSE
   lost.s3=FALSE
   lres.s1=none
-  lres.s2=wait
+  lres.s2=denied
   lres.s3=none
   mine.s1=FALSE
   mine.s2=FALSE
@@ -28290,7 +28506,7 @@ step 525 Enter s3 s3
   rs.s1=none
   rs.s2=none
   rs.s3=none
-  snap=s2,s3
+  snap=s2
   stall=0
   total=1
   wflag.s1=FALSE
@@ -28299,12 +28515,12 @@ step 525 Enter s3 s3
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 526 Hidden - s3
+step 530 Hidden - s3
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
   avail=0
-  faults=1
+  faults=0
   fin.s1=TRUE
   fin.s2=FALSE
   fin.s3=TRUE
@@ -28325,7 +28541,7 @@ step 526 Hidden - s3
   lost.s2=FALSE
   lost.s3=FALSE
   lres.s1=none
-  lres.s2=wait
+  lres.s2=denied
   lres.s3=none
   mine.s1=FALSE
   mine.s2=FALSE
@@ -28344,7 +28560,7 @@ step 526 Hidden - s3
   rs.s1=none
   rs.s2=none
   rs.s3=none
-  snap=s2,s3
+  snap=s2
   stall=0
   total=1
   wflag.s1=FALSE
@@ -28353,12 +28569,12 @@ step 526 Hidden - s3
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 527 LeaveTake s3 s3
+step 531 LeaveTake s3 s3
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
   avail=0
-  faults=1
+  faults=0
   fin.s1=TRUE
   fin.s2=FALSE
   fin.s3=TRUE
@@ -28379,7 +28595,7 @@ step 527 LeaveTake s3 s3
   lost.s2=FALSE
   lost.s3=FALSE
   lres.s1=none
-  lres.s2=wait
+  lres.s2=denied
   lres.s3=none
   mine.s1=FALSE
   mine.s2=FALSE
@@ -28398,7 +28614,7 @@ step 527 LeaveTake s3 s3
   rs.s1=none
   rs.s2=none
   rs.s3=none
-  snap=s2,s3
+  snap=s2
   stall=0
   total=1
   wflag.s1=FALSE
@@ -28407,12 +28623,12 @@ step 527 LeaveTake s3 s3
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 528 LeaveRel s3 s3
+step 532 LeaveRel s3 s3
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
   avail=1
-  faults=1
+  faults=0
   fin.s1=TRUE
   fin.s2=FALSE
   fin.s3=TRUE
@@ -28433,7 +28649,7 @@ step 528 LeaveRel s3 s3
   lost.s2=FALSE
   lost.s3=FALSE
   lres.s1=none
-  lres.s2=wait
+  lres.s2=denied
   lres.s3=none
   mine.s1=FALSE
   mine.s2=FALSE
@@ -28452,7 +28668,7 @@ step 528 LeaveRel s3 s3
   rs.s1=none
   rs.s2=none
   rs.s3=none
-  snap=s2,s3
+  snap=s2
   stall=0
   total=1
   wflag.s1=FALSE
@@ -28461,12 +28677,12 @@ step 528 LeaveRel s3 s3
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 529 Enter s3 s3
+step 533 Enter s3 s3
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
   avail=0
-  faults=1
+  faults=0
   fin.s1=TRUE
   fin.s2=FALSE
   fin.s3=FALSE
@@ -28487,7 +28703,7 @@ step 529 Enter s3 s3
   lost.s2=FALSE
   lost.s3=FALSE
   lres.s1=none
-  lres.s2=wait
+  lres.s2=denied
   lres.s3=none
   mine.s1=FALSE
   mine.s2=FALSE
@@ -28506,7 +28722,7 @@ step 529 Enter s3 s3
   rs.s1=none
   rs.s2=none
   rs.s3=none
-  snap=s2,s3
+  snap=s2
   stall=0
   total=1
   wflag.s1=FALSE
@@ -28515,12 +28731,12 @@ step 529 Enter s3 s3
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 530 Hidden - s3
+step 534 Hidden - s3
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
   avail=0
-  faults=1
+  faults=0
   fin.s1=TRUE
   fin.s2=FALSE
   fin.s3=TRUE
@@ -28541,7 +28757,7 @@ step 530 Hidden - s3
   lost.s2=FALSE
   lost.s3=FALSE
   lres.s1=none
-  lres.s2=wait
+  lres.s2=denied
   lres.s3=none
   mine.s1=FALSE
   mine.s2=FALSE
@@ -28560,7 +28776,7 @@ step 530 Hidden - s3
   rs.s1=none
   rs.s2=none
   rs.s3=none
-  snap=s2,s3
+  snap=s2
   stall=0
   total=1
   wflag.s1=FALSE
@@ -28569,12 +28785,12 @@ step 530 Hidden - s3
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 531 LeaveTake s3 s3
+step 535 LeaveTake s3 s3
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
   avail=0
-  faults=1
+  faults=0
   fin.s1=TRUE
   fin.s2=FALSE
   fin.s3=TRUE
@@ -28595,7 +28811,7 @@ step 531 LeaveTake s3 s3
   lost.s2=FALSE
   lost.s3=FALSE
   lres.s1=none
-  lres.s2=wait
+  lres.s2=denied
   lres.s3=none
   mine.s1=FALSE
   mine.s2=FALSE
@@ -28614,7 +28830,7 @@ step 531 LeaveTake s3 s3
   rs.s1=none
   rs.s2=none
   rs.s3=none
-  snap=s2,s3
+  snap=s2
   stall=0
   total=1
   wflag.s1=FALSE
@@ -28623,12 +28839,12 @@ step 531 LeaveTake s3 s3
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 532 LeaveRel s3 s3
+step 536 LeaveRel s3 s3
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
   avail=1
-  faults=1
+  faults=0
   fin.s1=TRUE
   fin.s2=FALSE
   fin.s3=TRUE
@@ -28649,7 +28865,7 @@ step 532 LeaveRel s3 s3
   lost.s2=FALSE
   lost.s3=FALSE
   lres.s1=none
-  lres.s2=wait
+  lres.s2=denied
   lres.s3=none
   mine.s1=FALSE
   mine.s2=FALSE
@@ -28668,7 +28884,7 @@ step 532 LeaveRel s3 s3
   rs.s1=none
   rs.s2=none
   rs.s3=none
-  snap=s2,s3
+  snap=s2
   stall=0
   total=1
   wflag.s1=FALSE
@@ -28677,12 +28893,12 @@ step 532 LeaveRel s3 s3
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 533 Enter s1 s1
+step 537 Enter s1 s1
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
   avail=0
-  faults=1
+  faults=0
   fin.s1=FALSE
   fin.s2=FALSE
   fin.s3=TRUE
@@ -28703,7 +28919,7 @@ step 533 Enter s1 s1
   lost.s2=FALSE
   lost.s3=FALSE
   lres.s1=none
-  lres.s2=wait
+  lres.s2=denied
   lres.s3=none
   mine.s1=FALSE
   mine.s2=FALSE
@@ -28722,7 +28938,7 @@ step 533 Enter s1 s1
   rs.s1=none
   rs.s2=none
   rs.s3=none
-  snap=s2,s3
+  snap=s2
   stall=0
   total=1
   wflag.s1=FALSE
@@ -28731,12 +28947,12 @@ step 533 Enter s1 s1
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 534 Hidden - s1
+step 538 Hidden - s1
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
   avail=0
-  faults=1
+  faults=0
   fin.s1=TRUE
   fin.s2=FALSE
   fin.s3=TRUE
@@ -28757,7 +28973,7 @@ step 534 Hidden - s1
   lost.s2=FALSE
   lost.s3=FALSE
   lres.s1=none
-  lres.s2=wait
+  lres.s2=denied
   lres.s3=none
   mine.s1=FALSE
   mine.s2=FALSE
@@ -28776,7 +28992,7 @@ step 534 Hidden - s1
   rs.s1=none
   rs.s2=none
   rs.s3=none
-  snap=s2,s3
+  snap=s2
   stall=0
   total=1
   wflag.s1=FALSE
@@ -28785,12 +29001,12 @@ step 534 Hidden - s1
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 535 LeaveTake s1 s1
+step 539 LeaveTake s1 s1
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
   avail=0
-  faults=1
+  faults=0
   fin.s1=TRUE
   fin.s2=FALSE
   fin.s3=TRUE
@@ -28811,7 +29027,7 @@ step 535 LeaveTake s1 s1
   lost.s2=FALSE
   lost.s3=FALSE
   lres.s1=none
-  lres.s2=wait
+  lres.s2=denied
   lres.s3=none
   mine.s1=TRUE
   mine.s2=FALSE
@@ -28830,7 +29046,7 @@ step 535 LeaveTake s1 s1
   rs.s1=none
   rs.s2=none
   rs.s3=none
-  snap=s2,s3
+  snap=s2
   stall=0
   total=1
   wflag.s1=FALSE
@@ -28839,12 +29055,12 @@ step 535 LeaveTake s1 s1
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 536 LeaveRel s1 s1
+step 540 LeaveRel s1 s1
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
   avail=1
-  faults=1
+  faults=0
   fin.s1=TRUE
   fin.s2=FALSE
   fin.s3=TRUE
@@ -28865,7 +29081,7 @@ step 536 LeaveRel s1 s1
   lost.s2=FALSE
   lost.s3=FALSE
   lres.s1=none
-  lres.s2=wait
+  lres.s2=denied
   lres.s3=none
   mine.s1=FALSE
   mine.s2=FALSE
@@ -28884,7 +29100,7 @@ step 536 LeaveRel s1 s1
   rs.s1=none
   rs.s2=none
   rs.s3=none
-  snap=s2,s3
+  snap=s2
   stall=0
   total=1
   wflag.s1=FALSE
@@ -28893,12 +29109,12 @@ step 536 LeaveRel s1 s1
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 537 Enter s1 s1
+step 541 Enter s1 s1
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
   avail=0
-  faults=1
+  faults=0
   fin.s1=FALSE
   fin.s2=FALSE
   fin.s3=TRUE
@@ -28919,7 +29135,7 @@ step 537 Enter s1 s1
   lost.s2=FALSE
   lost.s3=FALSE
   lres.s1=none
-  lres.s2=wait
+  lres.s2=denied
   lres.s3=none
   mine.s1=FALSE
   mine.s2=FALSE
@@ -28938,7 +29154,7 @@ step 537 Enter s1 s1
   rs.s1=none
   rs.s2=none
   rs.s3=none
-  snap=s2,s3
+  snap=s2
   stall=0
   total=1
   wflag.s1=FALSE
@@ -28947,12 +29163,12 @@ step 537 Enter s1 s1
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 538 Hidden - s1
+step 542 Hidden - s1
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
   avail=0
-  faults=1
+  faults=0
   fin.s1=TRUE
   fin.s2=FALSE
   fin.s3=TRUE
@@ -28973,7 +29189,7 @@ step 538 Hidden - s1
   lost.s2=FALSE
   lost.s3=FALSE
   lres.s1=none
-  lres.s2=wait
+  lres.s2=denied
   lres.s3=none
   mine.s1=FALSE
   mine.s2=FALSE
@@ -28992,7 +29208,7 @@ step 538 Hidden - s1
   rs.s1=none
   rs.s2=none
   rs.s3=none
-  snap=s2,s3
+  snap=s2
   stall=0
   total=1
   wflag.s1=FALSE
@@ -29001,12 +29217,12 @@ step 538 Hidden - s1
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 539 LeaveTake s1 s1
+step 543 LeaveTake s1 s1
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
   avail=0
-  faults=1
+  faults=0
   fin.s1=TRUE
   fin.s2=FALSE
   fin.s3=TRUE
@@ -29027,7 +29243,7 @@ step 539 LeaveTake s1 s1
   lost.s2=FALSE
   lost.s3=FALSE
   lres.s1=none
-  lres.s2=wait
+  lres.s2=denied
   lres.s3=none
   mine.s1=TRUE
   mine.s2=FALSE
@@ -29046,7 +29262,7 @@ step 539 LeaveTake s1 s1
   rs.s1=none
   rs.s2=none
   rs.s3=none
-  snap=s2,s3
+  snap=s2
   stall=0
   total=1
   wflag.s1=FALSE
@@ -29055,12 +29271,12 @@ step 539 LeaveTake s1 s1
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 540 LeaveRel s1 s1
+step 544 LeaveRel s1 s1
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
   avail=1
-  faults=1
+  faults=0
   fin.s1=TRUE
   fin.s2=FALSE
   fin.s3=TRUE
@@ -29081,7 +29297,7 @@ step 540 LeaveRel s1 s1
   lost.s2=FALSE
   lost.s3=FALSE
   lres.s1=none
-  lres.s2=wait
+  lres.s2=denied
   lres.s3=none
   mine.s1=FALSE
   mine.s2=FALSE
@@ -29100,7 +29316,7 @@ step 540 LeaveRel s1 s1
   rs.s1=none
   rs.s2=none
   rs.s3=none
-  snap=s2,s3
+  snap=s2
   stall=0
   total=1
   wflag.s1=FALSE
@@ -29109,12 +29325,12 @@ step 540 LeaveRel s1 s1
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 541 Enter s1 s1
+step 545 Enter s1 s1
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
   avail=0
-  faults=1
+  faults=0
   fin.s1=FALSE
   fin.s2=FALSE
   fin.s3=TRUE
@@ -29135,7 +29351,7 @@ step 541 Enter s1 s1
   lost.s2=FALSE
   lost.s3=FALSE
   lres.s1=none
-  lres.s2=wait
+  lres.s2=denied
   lres.s3=none
   mine.s1=FALSE
   mine.s2=FALSE
@@ -29154,223 +29370,7 @@ step 541 Enter s1 s1
   rs.s1=none
   rs.s2=none
   rs.s3=none
-  snap=s2,s3
-  stall=0
-  total=1
-  wflag.s1=FALSE
-  wflag.s2=FALSE
-  wflag.s3=FALSE
-  wq.s1=0
-  wq.s2=0
-  wq.s3=0
-step 542 Hidden - s1,s2
-  aged.s1=FALSE
-  aged.s2=FALSE
-  aged.s3=FALSE
-  avail=0
-  faults=1
-  fin.s1=TRUE
-  fin.s2=FALSE
-  fin.s3=TRUE
-  fly=
-  grown=FALSE
-  hand=0
-  has.s1=TRUE
-  has.s2=FALSE
-  has.s3=FALSE
-  held0.s1=FALSE
-  held0.s2=TRUE
-  held0.s3=FALSE
-  i=404
-  left.s1=0
-  left.s2=1
-  left.s3=1
-  lost.s1=FALSE
-  lost.s2=FALSE
-  lost.s3=FALSE
-  lres.s1=none
-  lres.s2=granted
-  lres.s3=none
-  mine.s1=FALSE
-  mine.s2=FALSE
-  mine.s3=FALSE
-  owner=s2
-  passed=FALSE
-  pc.s1=run
-  pc.s2=lockwait
-  pc.s3=idle
-  poke=
-  reg=s1,s2
-  requeued=FALSE
-  rq.s1=0
-  rq.s2=0
-  rq.s3=0
-  rs.s1=none
-  rs.s2=none
-  rs.s3=none
-  snap=s2,s3
-  stall=0
-  total=1
-  wflag.s1=FALSE
-  wflag.s2=FALSE
-  wflag.s3=FALSE
-  wq.s1=0
-  wq.s2=0
-  wq.s3=0
-step 543 Acq s2 s2
-  aged.s1=FALSE
-  aged.s2=FALSE
-  aged.s3=FALSE
-  avail=0
-  faults=1
-  fin.s1=TRUE
-  fin.s2=TRUE
-  fin.s3=TRUE
-  fly=
-  grown=FALSE
-  hand=0
-  has.s1=TRUE
-  has.s2=FALSE
-  has.s3=FALSE
-  held0.s1=FALSE
-  held0.s2=FALSE
-  held0.s3=FALSE
-  i=405
-  left.s1=0
-  left.s2=1
-  left.s3=1
-  lost.s1=FALSE
-  lost.s2=FALSE
-  lost.s3=FALSE
-  lres.s1=none
-  lres.s2=none
-  lres.s3=none
-  mine.s1=FALSE
-  mine.s2=FALSE
-  mine.s3=FALSE
-  owner=s2
-  passed=FALSE
-  pc.s1=run
-  pc.s2=resumewait
-  pc.s3=idle
-  poke=
-  reg=s1,s2
-  requeued=FALSE
-  rq.s1=0
-  rq.s2=0
-  rq.s3=0
-  rs.s1=none
-  rs.s2=susp
-  rs.s3=none
-  snap=s2,s3
-  stall=0
-  total=1
-  wflag.s1=FALSE
-  wflag.s2=FALSE
-  wflag.s3=FALSE
-  wq.s1=0
-  wq.s2=1
-  wq.s3=0
-step 544 LeaveTake s1 s1
-  aged.s1=FALSE
-  aged.s2=FALSE
-  aged.s3=FALSE
-  avail=0
-  faults=1
-  fin.s1=TRUE
-  fin.s2=TRUE
-  fin.s3=TRUE
-  fly=
-  grown=FALSE
-  hand=0
-  has.s1=FALSE
-  has.s2=FALSE
-  has.s3=FALSE
-  held0.s1=FALSE
-  held0.s2=FALSE
-  held0.s3=FALSE
-  i=406
-  left.s1=0
-  left.s2=1
-  left.s3=1
-  lost.s1=FALSE
-  lost.s2=FALSE
-  lost.s3=FALSE
-  lres.s1=none
-  lres.s2=none
-  lres.s3=none
-  mine.s1=TRUE
-  mine.s2=FALSE
-  mine.s3=FALSE
-  owner=s2
-  passed=FALSE
-  pc.s1=leaving
-  pc.s2=resumewait
-  pc.s3=idle
-  poke=
-  reg=s1,s2
-  requeued=FALSE
-  rq.s1=0
-  rq.s2=0
-  rq.s3=0
-  rs.s1=none
-  rs.s2=susp
-  rs.s3=none
-  snap=s2,s3
-  stall=0
-  total=1
-  wflag.s1=FALSE
-  wflag.s2=FALSE
-  wflag.s3=FALSE
-  wq.s1=0
-  wq.s2=1
-  wq.s3=0
-step 545 LeaveRel s1 s1,s2
-  aged.s1=FALSE
-  aged.s2=FALSE
-  aged.s3=FALSE
-  avail=0
-  faults=1
-  fin.s1=TRUE
-  fin.s2=TRUE
-  fin.s3=TRUE
-  fly=s2:1
-  grown=FALSE
-  hand=0
-  has.s1=FALSE
-  has.s2=FALSE
-  has.s3=FALSE
-  held0.s1=FALSE
-  held0.s2=FALSE
-  held0.s3=FALSE
-  i=407
-  left.s1=0
-  left.s2=1
-  left.s3=1
-  lost.s1=FALSE
-  lost.s2=FALSE
-  lost.s3=FALSE
-  lres.s1=none
-  lres.s2=none
-  lres.s3=none
-  mine.s1=FALSE
-  mine.s2=FALSE
-  mine.s3=FALSE
-  owner=s2
-  passed=FALSE
-  pc.s1=idle
-  pc.s2=resumewait
-  pc.s3=idle
-  poke=
-  reg=s2
-  requeued=FALSE
-  rq.s1=0
-  rq.s2=0
-  rq.s3=0
-  rs.s1=none
-  rs.s2=susp
-  rs.s3=none
-  snap=s2,s3
+  snap=s2
   stall=0
   total=1
   wflag.s1=FALSE
@@ -29384,7 +29384,169 @@ step 546 Hidden - s1
   aged.s2=FALSE
   aged.s3=FALSE
   avail=0
-  faults=1
+  faults=0
+  fin.s1=TRUE
+  fin.s2=FALSE
+  fin.s3=TRUE
+  fly=
+  grown=FALSE
+  hand=0
+  has.s1=TRUE
+  has.s2=FALSE
+  has.s3=FALSE
+  held0.s1=FALSE
+  held0.s2=TRUE
+  held0.s3=FALSE
+  i=404
+  left.s1=1
+  left.s2=1
+  left.s3=1
+  lost.s1=FALSE
+  lost.s2=FALSE
+  lost.s3=FALSE
+  lres.s1=none
+  lres.s2=denied
+  lres.s3=none
+  mine.s1=FALSE
+  mine.s2=FALSE
+  mine.s3=FALSE
+  owner=s1
+  passed=FALSE
+  pc.s1=run
+  pc.s2=lockwait
+  pc.s3=idle
+  poke=
+  reg=s1,s2
+  requeued=FALSE
+  rq.s1=0
+  rq.s2=0
+  rq.s3=0
+  rs.s1=none
+  rs.s2=none
+  rs.s3=none
+  snap=s2
+  stall=0
+  total=1
+  wflag.s1=FALSE
+  wflag.s2=FALSE
+  wflag.s3=FALSE
+  wq.s1=0
+  wq.s2=0
+  wq.s3=0
+step 547 Acq s2 s2
+  aged.s1=FALSE
+  aged.s2=FALSE
+  aged.s3=FALSE
+  avail=0
+  faults=0
+  fin.s1=TRUE
+  fin.s2=TRUE
+  fin.s3=TRUE
+  fly=
+  grown=FALSE
+  hand=0
+  has.s1=TRUE
+  has.s2=FALSE
+  has.s3=FALSE
+  held0.s1=FALSE
+  held0.s2=FALSE
+  held0.s3=FALSE
+  i=405
+  left.s1=1
+  left.s2=0
+  left.s3=1
+  lost.s1=FALSE
+  lost.s2=FALSE
+  lost.s3=FALSE
+  lres.s1=none
+  lres.s2=none
+  lres.s3=none
+  mine.s1=FALSE
+  mine.s2=FALSE
+  mine.s3=FALSE
+  owner=s1
+  passed=FALSE
+  pc.s1=run
+  pc.s2=resumewait
+  pc.s3=idle
+  poke=
+  reg=s1,s2
+  requeued=FALSE
+  rq.s1=0
+  rq.s2=0
+  rq.s3=0
+  rs.s1=none
+  rs.s2=susp
+  rs.s3=none
+  snap=s2
+  stall=0
+  total=1
+  wflag.s1=FALSE
+  wflag.s2=FALSE
+  wflag.s3=FALSE
+  wq.s1=0
+  wq.s2=1
+  wq.s3=0
+step 548 LeaveTake s1 s1
+  aged.s1=FALSE
+  aged.s2=FALSE
+  aged.s3=FALSE
+  avail=0
+  faults=0
+  fin.s1=TRUE
+  fin.s2=TRUE
+  fin.s3=TRUE
+  fly=
+  grown=FALSE
+  hand=0
+  has.s1=FALSE
+  has.s2=FALSE
+  has.s3=FALSE
+  held0.s1=FALSE
+  held0.s2=FALSE
+  held0.s3=FALSE
+  i=406
+  left.s1=1
+  left.s2=0
+  left.s3=1
+  lost.s1=FALSE
+  lost.s2=FALSE
+  lost.s3=FALSE
+  lres.s1=none
+  lres.s2=none
+  lres.s3=none
+  mine.s1=TRUE
+  mine.s2=FALSE
+  mine.s3=FALSE
+  owner=s1
+  passed=FALSE
+  pc.s1=leaving
+  pc.s2=resumewait
+  pc.s3=idle
+  poke=
+  reg=s1,s2
+  requeued=FALSE
+  rq.s1=0
+  rq.s2=0
+  rq.s3=0
+  rs.s1=none
+  rs.s2=susp
+  rs.s3=none
+  snap=s2
+  stall=0
+  total=1
+  wflag.s1=FALSE
+  wflag.s2=FALSE
+  wflag.s3=FALSE
+  wq.s1=0
+  wq.s2=1
+  wq.s3=0
+step 549 LeaveRel s1 s1,s2
+  aged.s1=FALSE
+  aged.s2=FALSE
+  aged.s3=FALSE
+  avail=0
+  faults=0
   fin.s1=TRUE
   fin.s2=TRUE
   fin.s3=TRUE
@@ -29399,7 +29561,7 @@ step 546 Hidden - s1
   held0.s3=FALSE
   i=407
   left.s1=1
-  left.s2=1
+  left.s2=0
   left.s3=1
   lost.s1=FALSE
   lost.s2=FALSE
@@ -29410,7 +29572,7 @@ step 546 Hidden - s1
   mine.s1=FALSE
   mine.s2=FALSE
   mine.s3=FALSE
-  owner=s2
+  owner=s1
   passed=FALSE
   pc.s1=idle
   pc.s2=resumewait
@@ -29424,7 +29586,7 @@ step 546 Hidden - s1
   rs.s1=none
   rs.s2=susp
   rs.s3=none
-  snap=s2,s3
+  snap=s2
   stall=0
   total=1
   wflag.s1=FALSE
@@ -29433,12 +29595,12 @@ step 546 Hidden - s1
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 547 Give d s2
+step 550 Give d s2
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
   avail=0
-  faults=1
+  faults=0
   fin.s1=TRUE
   fin.s2=TRUE
   fin.s3=TRUE
@@ -29453,7 +29615,7 @@ step 547 Give d s2
   held0.s3=FALSE
   i=408
   left.s1=1
-  left.s2=1
+  left.s2=0
   left.s3=1
   lost.s1=FALSE
   lost.s2=FALSE
@@ -29464,7 +29626,7 @@ step 547 Give d s2
   mine.s1=FALSE
   mine.s2=FALSE
   mine.s3=FALSE
-  owner=s2
+  owner=s1
   passed=FALSE
   pc.s1=idle
   pc.s2=resumewait
@@ -29478,7 +29640,7 @@ step 547 Give d s2
   rs.s1=none
   rs.s2=resumed
   rs.s3=none
-  snap=s2,s3
+  snap=s2
   stall=0
   total=1
   wflag.s1=FALSE
@@ -29487,12 +29649,12 @@ step 547 Give d s2
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 548 WakeGiven s2 s2
+step 551 WakeGiven s2 s2
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
   avail=0
-  faults=1
+  faults=0
   fin.s1=TRUE
   fin.s2=TRUE
   fin.s3=TRUE
@@ -29507,7 +29669,7 @@ step 548 WakeGiven s2 s2
   held0.s3=FALSE
   i=409
   left.s1=1
-  left.s2=1
+  left.s2=0
   left.s3=1
   lost.s1=FALSE
   lost.s2=FALSE
@@ -29518,7 +29680,7 @@ step 548 WakeGiven s2 s2
   mine.s1=FALSE
   mine.s2=FALSE
   mine.s3=FALSE
-  owner=s2
+  owner=s1
   passed=FALSE
   pc.s1=idle
   pc.s2=run
@@ -29532,7 +29694,7 @@ step 548 WakeGiven s2 s2
   rs.s1=none
   rs.s2=none
   rs.s3=none
-  snap=s2,s3
+  snap=s2
   stall=0
   total=1
   wflag.s1=FALSE
@@ -29541,12 +29703,12 @@ step 548 WakeGiven s2 s2
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 549 Enter s1 s1
+step 552 Enter s1 s1
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
   avail=0
-  faults=1
+  faults=0
   fin.s1=FALSE
   fin.s2=TRUE
   fin.s3=TRUE
@@ -29561,7 +29723,7 @@ step 549 Enter s1 s1
   held0.s3=FALSE
   i=410
   left.s1=1
-  left.s2=1
+  left.s2=0
   left.s3=1
   lost.s1=FALSE
   lost.s2=FALSE
@@ -29572,7 +29734,7 @@ step 549 Enter s1 s1
   mine.s1=FALSE
   mine.s2=FALSE
   mine.s3=FALSE
-  owner=s2
+  owner=s1
   passed=FALSE
   pc.s1=reqwait
   pc.s2=run
@@ -29586,7 +29748,7 @@ step 549 Enter s1 s1
   rs.s1=susp
   rs.s2=none
   rs.s3=none
-  snap=s2,s3
+  snap=s2
   stall=0
   total=1
   wflag.s1=FALSE
@@ -29595,12 +29757,12 @@ step 549 Enter s1 s1
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 550 LeaveTake s2 s2
+step 553 LeaveTake s2 s2
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
   avail=0
-  faults=1
+  faults=0
   fin.s1=FALSE
   fin.s2=TRUE
   fin.s3=TRUE
@@ -29615,7 +29777,7 @@ step 550 LeaveTake s2 s2
   held0.s3=FALSE
   i=411
   left.s1=1
-  left.s2=1
+  left.s2=0
   left.s3=1
   lost.s1=FALSE
   lost.s2=FALSE
@@ -29626,7 +29788,7 @@ step 550 LeaveTake s2 s2
   mine.s1=FALSE
   mine.s2=TRUE
   mine.s3=FALSE
-  owner=s2
+  owner=s1
   passed=FALSE
   pc.s1=reqwait
   pc.s2=leaving
@@ -29640,7 +29802,7 @@ step 550 LeaveTake s2 s2
   rs.s1=susp
   rs.s2=none
   rs.s3=none
-  snap=s2,s3
+  snap=s2
   stall=0
   total=1
   wflag.s1=FALSE
@@ -29649,12 +29811,12 @@ step 550 LeaveTake s2 s2
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 551 LeaveRel s2 s1,s2
+step 554 LeaveRel s2 s1,s2
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
   avail=1
-  faults=1
+  faults=0
   fin.s1=FALSE
   fin.s2=TRUE
   fin.s3=TRUE
@@ -29669,7 +29831,7 @@ step 551 LeaveRel s2 s1,s2
   held0.s3=FALSE
   i=412
   left.s1=1
-  left.s2=1
+  left.s2=0
   left.s3=1
   lost.s1=FALSE
   lost.s2=FALSE
@@ -29680,7 +29842,7 @@ step 551 LeaveRel s2 s1,s2
   mine.s1=FALSE
   mine.s2=FALSE
   mine.s3=FALSE
-  owner=s2
+  owner=s1
   passed=FALSE
   pc.s1=reqwait
   pc.s2=idle
@@ -29694,7 +29856,7 @@ step 551 LeaveRel s2 s1,s2
   rs.s1=susp
   rs.s2=none
   rs.s3=none
-  snap=s2,s3
+  snap=s2
   stall=0
   total=1
   wflag.s1=FALSE
@@ -29703,12 +29865,12 @@ step 551 LeaveRel s2 s1,s2
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 552 Poke d s1
+step 555 Poke d s1
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
   avail=1
-  faults=1
+  faults=0
   fin.s1=FALSE
   fin.s2=TRUE
   fin.s3=TRUE
@@ -29723,7 +29885,7 @@ step 552 Poke d s1
   held0.s3=FALSE
   i=413
   left.s1=1
-  left.s2=1
+  left.s2=0
   left.s3=1
   lost.s1=FALSE
   lost.s2=FALSE
@@ -29734,7 +29896,7 @@ step 552 Poke d s1
   mine.s1=FALSE
   mine.s2=FALSE
   mine.s3=FALSE
-  owner=s2
+  owner=s1
   passed=FALSE
   pc.s1=reqwait
   pc.s2=idle
@@ -29748,7 +29910,7 @@ step 552 Poke d s1
   rs.s1=retry
   rs.s2=none
   rs.s3=none
-  snap=s2,s3
+  snap=s2
   stall=0
   total=1
   wflag.s1=FALSE
@@ -29757,12 +29919,12 @@ step 552 Poke d s1
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 553 WakeRetry s1 s1
+step 556 WakeRetry s1 s1
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
   avail=0
-  faults=1
+  faults=0
   fin.s1=FALSE
   fin.s2=TRUE
   fin.s3=TRUE
@@ -29777,7 +29939,7 @@ step 553 WakeRetry s1 s1
   held0.s3=FALSE
   i=414
   left.s1=1
-  left.s2=1
+  left.s2=0
   left.s3=1
   lost.s1=FALSE
   lost.s2=FALSE
@@ -29788,7 +29950,7 @@ step 553 WakeRetry s1 s1
   mine.s1=FALSE
   mine.s2=FALSE
   mine.s3=FALSE
-  owner=s2
+  owner=s1
   passed=FALSE
   pc.s1=run
   pc.s2=idle
@@ -29802,7 +29964,7 @@ step 553 WakeRetry s1 s1
   rs.s1=none
   rs.s2=none
   rs.s3=none
-  snap=s2,s3
+  snap=s2
   stall=0
   total=1
   wflag.s1=FALSE
@@ -29811,12 +29973,12 @@ step 553 WakeRetry s1 s1
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 554 Hidden - s1
+step 557 Hidden - s1
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
   avail=0
-  faults=1
+  faults=0
   fin.s1=TRUE
   fin.s2=TRUE
   fin.s3=TRUE
@@ -29831,7 +29993,7 @@ step 554 Hidden - s1
   held0.s3=FALSE
   i=414
   left.s1=1
-  left.s2=1
+  left.s2=0
   left.s3=1
   lost.s1=FALSE
   lost.s2=FALSE
@@ -29842,7 +30004,7 @@ step 554 Hidden - s1
   mine.s1=FALSE
   mine.s2=FALSE
   mine.s3=FALSE
-  owner=s2
+  owner=s1
   passed=FALSE
   pc.s1=run
   pc.s2=idle
@@ -29856,7 +30018,7 @@ step 554 Hidden - s1
   rs.s1=none
   rs.s2=none
   rs.s3=none
-  snap=s2,s3
+  snap=s2
   stall=0
   total=1
   wflag.s1=FALSE
@@ -29865,12 +30027,12 @@ step 554 Hidden - s1
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 555 LeaveTake s1 s1
+step 558 LeaveTake s1 s1
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
   avail=0
-  faults=1
+  faults=0
   fin.s1=TRUE
   fin.s2=TRUE
   fin.s3=TRUE
@@ -29885,7 +30047,7 @@ step 555 LeaveTake s1 s1
   held0.s3=FALSE
   i=415
   left.s1=1
-  left.s2=1
+  left.s2=0
   left.s3=1
   lost.s1=FALSE
   lost.s2=FALSE
@@ -29896,7 +30058,7 @@ step 555 LeaveTake s1 s1
   mine.s1=TRUE
   mine.s2=FALSE
   mine.s3=FALSE
-  owner=s2
+  owner=s1
   passed=FALSE
   pc.s1=leaving
   pc.s2=idle
@@ -29910,7 +30072,7 @@ step 555 LeaveTake s1 s1
   rs.s1=none
   rs.s2=none
   rs.s3=none
-  snap=s2,s3
+  snap=s2
   stall=0
   total=1
   wflag.s1=FALSE
@@ -29919,12 +30081,12 @@ step 555 LeaveTake s1 s1
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 556 LeaveRel s1 s1
+step 559 LeaveRel s1 s1
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
   avail=1
-  faults=1
+  faults=0
   fin.s1=TRUE
   fin.s2=TRUE
   fin.s3=TRUE
@@ -29939,7 +30101,7 @@ step 556 LeaveRel s1 s1
   held0.s3=FALSE
   i=416
   left.s1=1
-  left.s2=1
+  left.s2=0
   left.s3=1
   lost.s1=FALSE
   lost.s2=FALSE
@@ -29950,7 +30112,7 @@ step 556 LeaveRel s1 s1
   mine.s1=FALSE
   mine.s2=FALSE
   mine.s3=FALSE
-  owner=s2
+  owner=s1
   passed=FALSE
   pc.s1=idle
   pc.s2=idle
@@ -29964,7 +30126,7 @@ step 556 LeaveRel s1 s1
   rs.s1=none
   rs.s2=none
   rs.s3=none
-  snap=s2,s3
+  snap=s2
   stall=0
   total=1
   wflag.s1=FALSE
@@ -29973,12 +30135,12 @@ step 556 LeaveRel s1 s1
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 557 Enter s1 s1
+step 560 Enter s1 s1
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
   avail=0
-  faults=1
+  faults=0
   fin.s1=FALSE
   fin.s2=TRUE
   fin.s3=TRUE
@@ -29993,7 +30155,7 @@ step 557 Enter s1 s1
   held0.s3=FALSE
   i=417
   left.s1=1
-  left.s2=1
+  left.s2=0
   left.s3=1
   lost.s1=FALSE
   lost.s2=FALSE
@@ -30004,7 +30166,7 @@ step 557 Enter s1 s1
   mine.s1=FALSE
   mine.s2=FALSE
   mine.s3=FALSE
-  owner=s2
+  owner=s1
   passed=FALSE
   pc.s1=run
   pc.s2=idle
@@ -30018,7 +30180,7 @@ step 557 Enter s1 s1
   rs.s1=none
   rs.s2=none
   rs.s3=none
-  snap=s2,s3
+  snap=s2
   stall=0
   total=1
   wflag.s1=FALSE
@@ -30027,12 +30189,12 @@ step 557 Enter s1 s1
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 558 Hidden - s1
+step 561 Hidden - s1
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
   avail=0
-  faults=1
+  faults=0
   fin.s1=TRUE
   fin.s2=TRUE
   fin.s3=TRUE
@@ -30047,7 +30209,7 @@ step 558 Hidden - s1
   held0.s3=FALSE
   i=417
   left.s1=1
-  left.s2=1
+  left.s2=0
   left.s3=1
   lost.s1=FALSE
   lost.s2=FALSE
@@ -30058,7 +30220,7 @@ step 558 Hidden - s1
   mine.s1=FALSE
   mine.s2=FALSE
   mine.s3=FALSE
-  owner=s2
+  owner=s1
   passed=FALSE
   pc.s1=run
   pc.s2=idle
@@ -30072,7 +30234,7 @@ step 558 Hidden - s1
   rs.s1=none
   rs.s2=none
   rs.s3=none
-  snap=s2,s3
+  snap=s2
   stall=0
   total=1
   wflag.s1=FALSE
@@ -30081,12 +30243,12 @@ step 558 Hidden - s1
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 559 LeaveTake s1 s1
+step 562 LeaveTake s1 s1
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
   avail=0
-  faults=1
+  faults=0
   fin.s1=TRUE
   fin.s2=TRUE
   fin.s3=TRUE
@@ -30101,7 +30263,7 @@ step 559 LeaveTake s1 s1
   held0.s3=FALSE
   i=418
   left.s1=1
-  left.s2=1
+  left.s2=0
   left.s3=1
   lost.s1=FALSE
   lost.s2=FALSE
@@ -30112,7 +30274,7 @@ step 559 LeaveTake s1 s1
   mine.s1=TRUE
   mine.s2=FALSE
   mine.s3=FALSE
-  owner=s2
+  owner=s1
   passed=FALSE
   pc.s1=leaving
   pc.s2=idle
@@ -30126,7 +30288,7 @@ step 559 LeaveTake s1 s1
   rs.s1=none
   rs.s2=none
   rs.s3=none
-  snap=s2,s3
+  snap=s2
   stall=0
   total=1
   wflag.s1=FALSE
@@ -30135,12 +30297,66 @@ step 559 LeaveTake s1 s1
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 560 LeaveRel s1 s1
+step 563 LeaveRel s1 s1
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
   avail=1
-  faults=1
+  faults=0
+  fin.s1=TRUE
+  fin.s2=TRUE
+  fin.s3=TRUE
+  fly=
+  grown=FALSE
+  hand=0
+  has.s1=FALSE
+  has.s2=FALSE
+  has.s3=FALSE
+  held0.s1=FALSE
+  held0.s2=FALSE
+  held0.s3=FALSE
+  i=419
+  left.s1=1
+  left.s2=0
+  left.s3=1
+  lost.s1=FALSE
+  lost.s2=FALSE
+  lost.s3=FALSE
+  lres.s1=none
+  lres.s2=none
+  lres.s3=none
+  mine.s1=FALSE
+  mine.s2=FALSE
+  mine.s3=FALSE
+  owner=s1
+  passed=FALSE
+  pc.s1=idle
+  pc.s2=idle
+  pc.s3=idle
+  poke=
+  reg=
+  requeued=FALSE
+  rq.s1=0
+  rq.s2=0
+  rq.s3=0
+  rs.s1=none
+  rs.s2=none
+  rs.s3=none
+  snap=s2
+  stall=0
+  total=1
+  wflag.s1=FALSE
+  wflag.s2=FALSE
+  wflag.s3=FALSE
+  wq.s1=0
+  wq.s2=0
+  wq.s3=0
+step 564 Hidden - s2
+  aged.s1=FALSE
+  aged.s2=FALSE
+  aged.s3=FALSE
+  avail=1
+  faults=0
   fin.s1=TRUE
   fin.s2=TRUE
   fin.s3=TRUE
@@ -30166,7 +30382,7 @@ step 560 LeaveRel s1 s1
   mine.s1=FALSE
   mine.s2=FALSE
   mine.s3=FALSE
-  owner=s2
+  owner=s1
   passed=FALSE
   pc.s1=idle
   pc.s2=idle
@@ -30180,7 +30396,7 @@ step 560 LeaveRel s1 s1
   rs.s1=none
   rs.s2=none
   rs.s3=none
-  snap=s2,s3
+  snap=s2
   stall=0
   total=1
   wflag.s1=FALSE
@@ -30189,12 +30405,12 @@ step 560 LeaveRel s1 s1
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 561 Enter s2 s2
+step 565 Enter s2 s2
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
   avail=0
-  faults=1
+  faults=0
   fin.s1=TRUE
   fin.s2=FALSE
   fin.s3=TRUE
@@ -30220,7 +30436,7 @@ step 561 Enter s2 s2
   mine.s1=FALSE
   mine.s2=FALSE
   mine.s3=FALSE
-  owner=s2
+  owner=s1
   passed=FALSE
   pc.s1=idle
   pc.s2=run
@@ -30234,7 +30450,7 @@ step 561 Enter s2 s2
   rs.s1=none
   rs.s2=none
   rs.s3=none
-  snap=s2,s3
+  snap=s2
   stall=0
   total=1
   wflag.s1=FALSE
@@ -30243,12 +30459,12 @@ step 561 Enter s2 s2
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 562 Hidden - s2
+step 566 Hidden - s2
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
   avail=0
-  faults=1
+  faults=0
   fin.s1=TRUE
   fin.s2=TRUE
   fin.s3=TRUE
@@ -30274,7 +30490,7 @@ step 562 Hidden - s2
   mine.s1=FALSE
   mine.s2=FALSE
   mine.s3=FALSE
-  owner=s2
+  owner=s1
   passed=FALSE
   pc.s1=idle
   pc.s2=run
@@ -30288,7 +30504,7 @@ step 562 Hidden - s2
   rs.s1=none
   rs.s2=none
   rs.s3=none
-  snap=s2,s3
+  snap=s2
   stall=0
   total=1
   wflag.s1=FALSE
@@ -30297,12 +30513,12 @@ step 562 Hidden - s2
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 563 LeaveTake s2 s2
+step 567 LeaveTake s2 s2
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
   avail=0
-  faults=1
+  faults=0
   fin.s1=TRUE
   fin.s2=TRUE
   fin.s3=TRUE
@@ -30328,7 +30544,7 @@ step 563 LeaveTake s2 s2
   mine.s1=FALSE
   mine.s2=TRUE
   mine.s3=FALSE
-  owner=s2
+  owner=s1
   passed=FALSE
   pc.s1=idle
   pc.s2=leaving
@@ -30342,7 +30558,7 @@ step 563 LeaveTake s2 s2
   rs.s1=none
   rs.s2=none
   rs.s3=none
-  snap=s2,s3
+  snap=s2
   stall=0
   total=1
   wflag.s1=FALSE
@@ -30351,12 +30567,12 @@ step 563 LeaveTake s2 s2
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 564 LeaveRel s2 s2
+step 568 LeaveRel s2 s2
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
   avail=1
-  faults=1
+  faults=0
   fin.s1=TRUE
   fin.s2=TRUE
   fin.s3=TRUE
@@ -30382,7 +30598,7 @@ step 564 LeaveRel s2 s2
   mine.s1=FALSE
   mine.s2=FALSE
   mine.s3=FALSE
-  owner=s2
+  owner=s1
   passed=FALSE
   pc.s1=idle
   pc.s2=idle
@@ -30396,7 +30612,7 @@ step 564 LeaveRel s2 s2
   rs.s1=none
   rs.s2=none
   rs.s3=none
-  snap=s2,s3
+  snap=s2
   stall=0
   total=1
   wflag.s1=FALSE
@@ -30405,12 +30621,12 @@ step 564 LeaveRel s2 s2
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 565 Enter s2 s2
+step 569 Enter s2 s2
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
   avail=0
-  faults=1
+  faults=0
   fin.s1=TRUE
   fin.s2=FALSE
   fin.s3=TRUE
@@ -30436,7 +30652,7 @@ step 565 Enter s2 s2
   mine.s1=FALSE
   mine.s2=FALSE
   mine.s3=FALSE
-  owner=s2
+  owner=s1
   passed=FALSE
   pc.s1=idle
   pc.s2=run
@@ -30450,7 +30666,7 @@ step 565 Enter s2 s2
   rs.s1=none
   rs.s2=none
   rs.s3=none
-  snap=s2,s3
+  snap=s2
   stall=0
   total=1
   wflag.s1=FALSE
@@ -30459,12 +30675,12 @@ step 565 Enter s2 s2
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 566 Hidden - s2
+step 570 Hidden - s2
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
   avail=0
-  faults=1
+  faults=0
   fin.s1=TRUE
   fin.s2=TRUE
   fin.s3=TRUE
@@ -30490,7 +30706,7 @@ step 566 Hidden - s2
   mine.s1=FALSE
   mine.s2=FALSE
   mine.s3=FALSE
-  owner=s2
+  owner=s1
   passed=FALSE
   pc.s1=idle
   pc.s2=run
@@ -30504,7 +30720,7 @@ step 566 Hidden - s2
   rs.s1=none
   rs.s2=none
   rs.s3=none
-  snap=s2,s3
+  snap=s2
   stall=0
   total=1
   wflag.s1=FALSE
@@ -30513,12 +30729,12 @@ step 566 Hidden - s2
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 567 LeaveTake s2 s2
+step 571 LeaveTake s2 s2
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
   avail=0
-  faults=1
+  faults=0
   fin.s1=TRUE
   fin.s2=TRUE
   fin.s3=TRUE
@@ -30544,7 +30760,7 @@ step 567 LeaveTake s2 s2
   mine.s1=FALSE
   mine.s2=TRUE
   mine.s3=FALSE
-  owner=s2
+  owner=s1
   passed=FALSE
   pc.s1=idle
   pc.s2=leaving
@@ -30558,7 +30774,7 @@ step 567 LeaveTake s2 s2
   rs.s1=none
   rs.s2=none
   rs.s3=none
-  snap=s2,s3
+  snap=s2
   stall=0
   total=1
   wflag.s1=FALSE
@@ -30567,12 +30783,12 @@ step 567 LeaveTake s2 s2
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 568 LeaveRel s2 s2
+step 572 LeaveRel s2 s2
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
   avail=1
-  faults=1
+  faults=0
   fin.s1=TRUE
   fin.s2=TRUE
   fin.s3=TRUE
@@ -30598,7 +30814,7 @@ step 568 LeaveRel s2 s2
   mine.s1=FALSE
   mine.s2=FALSE
   mine.s3=FALSE
-  owner=s2
+  owner=s1
   passed=FALSE
   pc.s1=idle
   pc.s2=idle
@@ -30612,7 +30828,7 @@ step 568 LeaveRel s2 s2
   rs.s1=none
   rs.s2=none
   rs.s3=none
-  snap=s2,s3
+  snap=s2
   stall=0
   total=1
   wflag.s1=FALSE
@@ -30621,12 +30837,12 @@ step 568 LeaveRel s2 s2
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 569 Enter s2 s2
+step 573 Enter s2 s2
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
   avail=0
-  faults=1
+  faults=0
   fin.s1=TRUE
   fin.s2=FALSE
   fin.s3=TRUE
@@ -30652,7 +30868,7 @@ step 569 Enter s2 s2
   mine.s1=FALSE
   mine.s2=FALSE
   mine.s3=FALSE
-  owner=s2
+  owner=s1
   passed=FALSE
   pc.s1=idle
   pc.s2=run
@@ -30666,7 +30882,7 @@ step 569 Enter s2 s2
   rs.s1=none
   rs.s2=none
   rs.s3=none
-  snap=s2,s3
+  snap=s2
   stall=0
   total=1
   wflag.s1=FALSE
@@ -30675,14 +30891,14 @@ step 569 Enter s2 s2
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 570 Enter s1 s1
+step 574 Hidden - s2
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
   avail=0
-  faults=1
-  fin.s1=FALSE
-  fin.s2=FALSE
+  faults=0
+  fin.s1=TRUE
+  fin.s2=TRUE
   fin.s3=TRUE
   fly=
   grown=FALSE
@@ -30693,7 +30909,7 @@ step 570 Enter s1 s1
   held0.s1=FALSE
   held0.s2=FALSE
   held0.s3=FALSE
-  i=427
+  i=426
   left.s1=1
   left.s2=1
   left.s3=1
@@ -30706,21 +30922,21 @@ step 570 Enter s1 s1
   mine.s1=FALSE
   mine.s2=FALSE
   mine.s3=FALSE
-  owner=s2
+  owner=s1
   passed=FALSE
-  pc.s1=reqwait
+  pc.s1=idle
   pc.s2=run
   pc.s3=idle
   poke=
-  reg=s1,s2
+  reg=s2
   requeued=FALSE
-  rq.s1=1
+  rq.s1=0
   rq.s2=0
   rq.s3=0
-  rs.s1=susp
+  rs.s1=none
   rs.s2=none
   rs.s3=none
-  snap=s2,s3
+  snap=s2
   stall=0
   total=1
   wflag.s1=FALSE
@@ -30729,66 +30945,12 @@ step 570 Enter s1 s1
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 571 Hidden - s1
-  aged.s1=TRUE
+step 575 Enter s1 s1
+  aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
   avail=0
-  faults=1
-  fin.s1=FALSE
-  fin.s2=FALSE
-  fin.s3=TRUE
-  fly=
-  grown=FALSE
-  hand=0
-  has.s1=FALSE
-  has.s2=TRUE
-  has.s3=FALSE
-  held0.s1=FALSE
-  held0.s2=FALSE
-  held0.s3=FALSE
-  i=427
-  left.s1=1
-  left.s2=1
-  left.s3=1
-  lost.s1=FALSE
-  lost.s2=FALSE
-  lost.s3=FALSE
-  lres.s1=none
-  lres.s2=none
-  lres.s3=none
-  mine.s1=FALSE
-  mine.s2=FALSE
-  mine.s3=FALSE
-  owner=s2
-  passed=FALSE
-  pc.s1=reqwait
-  pc.s2=run
-  pc.s3=idle
-  poke=
-  reg=s1,s2
-  requeued=FALSE
-  rq.s1=1
-  rq.s2=0
-  rq.s3=0
-  rs.s1=susp
-  rs.s2=none
-  rs.s3=none
-  snap=s2,s3
-  stall=0
-  total=1
-  wflag.s1=FALSE
-  wflag.s2=FALSE
-  wflag.s3=FALSE
-  wq.s1=0
-  wq.s2=0
-  wq.s3=0
-step 572 Hidden - s2
-  aged.s1=TRUE
-  aged.s2=FALSE
-  aged.s3=FALSE
-  avail=0
-  faults=1
+  faults=0
   fin.s1=FALSE
   fin.s2=TRUE
   fin.s3=TRUE
@@ -30814,7 +30976,7 @@ step 572 Hidden - s2
   mine.s1=FALSE
   mine.s2=FALSE
   mine.s3=FALSE
-  owner=s2
+  owner=s1
   passed=FALSE
   pc.s1=reqwait
   pc.s2=run
@@ -30828,7 +30990,7 @@ step 572 Hidden - s2
   rs.s1=susp
   rs.s2=none
   rs.s3=none
-  snap=s2,s3
+  snap=s2
   stall=0
   total=1
   wflag.s1=FALSE
@@ -30837,12 +30999,66 @@ step 572 Hidden - s2
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 573 LeaveTake s2 s2
+step 576 Hidden - s1
   aged.s1=TRUE
   aged.s2=FALSE
   aged.s3=FALSE
   avail=0
-  faults=1
+  faults=0
+  fin.s1=FALSE
+  fin.s2=TRUE
+  fin.s3=TRUE
+  fly=
+  grown=FALSE
+  hand=0
+  has.s1=FALSE
+  has.s2=TRUE
+  has.s3=FALSE
+  held0.s1=FALSE
+  held0.s2=FALSE
+  held0.s3=FALSE
+  i=427
+  left.s1=1
+  left.s2=1
+  left.s3=1
+  lost.s1=FALSE
+  lost.s2=FALSE
+  lost.s3=FALSE
+  lres.s1=none
+  lres.s2=none
+  lres.s3=none
+  mine.s1=FALSE
+  mine.s2=FALSE
+  mine.s3=FALSE
+  owner=s1
+  passed=FALSE
+  pc.s1=reqwait
+  pc.s2=run
+  pc.s3=idle
+  poke=
+  reg=s1,s2
+  requeued=FALSE
+  rq.s1=1
+  rq.s2=0
+  rq.s3=0
+  rs.s1=susp
+  rs.s2=none
+  rs.s3=none
+  snap=s2
+  stall=0
+  total=1
+  wflag.s1=FALSE
+  wflag.s2=FALSE
+  wflag.s3=FALSE
+  wq.s1=0
+  wq.s2=0
+  wq.s3=0
+step 577 LeaveTake s2 s2
+  aged.s1=TRUE
+  aged.s2=FALSE
+  aged.s3=FALSE
+  avail=0
+  faults=0
   fin.s1=FALSE
   fin.s2=TRUE
   fin.s3=TRUE
@@ -30868,7 +31084,7 @@ step 573 LeaveTake s2 s2
   mine.s1=FALSE
   mine.s2=TRUE
   mine.s3=FALSE
-  owner=s2
+  owner=s1
   passed=FALSE
   pc.s1=reqwait
   pc.s2=leaving
@@ -30882,7 +31098,7 @@ step 573 LeaveTake s2 s2
   rs.s1=susp
   rs.s2=none
   rs.s3=none
-  snap=s2,s3
+  snap=s2
   stall=0
   total=1
   wflag.s1=FALSE
@@ -30891,12 +31107,12 @@ step 573 LeaveTake s2 s2
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 574 LeaveRel s2 s1,s2
+step 578 LeaveRel s2 s1,s2
   aged.s1=TRUE
   aged.s2=FALSE
   aged.s3=FALSE
   avail=0
-  faults=1
+  faults=0
   fin.s1=FALSE
   fin.s2=TRUE
   fin.s3=TRUE
@@ -30922,7 +31138,7 @@ step 574 LeaveRel s2 s1,s2
   mine.s1=FALSE
   mine.s2=FALSE
   mine.s3=FALSE
-  owner=s2
+  owner=s1
   passed=FALSE
   pc.s1=reqwait
   pc.s2=idle
@@ -30936,7 +31152,7 @@ step 574 LeaveRel s2 s1,s2
   rs.s1=susp
   rs.s2=none
   rs.s3=none
-  snap=s2,s3
+  snap=s2
   stall=0
   total=1
   wflag.s1=FALSE
@@ -30945,12 +31161,12 @@ step 574 LeaveRel s2 s1,s2
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 575 Give d s1
+step 579 Give d s1
   aged.s1=TRUE
   aged.s2=FALSE
   aged.s3=FALSE
   avail=0
-  faults=1
+  faults=0
   fin.s1=FALSE
   fin.s2=TRUE
   fin.s3=TRUE
@@ -30976,7 +31192,7 @@ step 575 Give d s1
   mine.s1=FALSE
   mine.s2=FALSE
   mine.s3=FALSE
-  owner=s2
+  owner=s1
   passed=FALSE
   pc.s1=reqwait
   pc.s2=idle
@@ -30990,7 +31206,7 @@ step 575 Give d s1
   rs.s1=resumed
   rs.s2=none
   rs.s3=none
-  snap=s2,s3
+  snap=s2
   stall=0
   total=1
   wflag.s1=FALSE
@@ -30999,12 +31215,12 @@ step 575 Give d s1
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 576 WakeGiven s1 s1
+step 580 WakeGiven s1 s1
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
   avail=0
-  faults=1
+  faults=0
   fin.s1=FALSE
   fin.s2=TRUE
   fin.s3=TRUE
@@ -31030,7 +31246,7 @@ step 576 WakeGiven s1 s1
   mine.s1=FALSE
   mine.s2=FALSE
   mine.s3=FALSE
-  owner=s2
+  owner=s1
   passed=FALSE
   pc.s1=run
   pc.s2=idle
@@ -31044,7 +31260,7 @@ step 576 WakeGiven s1 s1
   rs.s1=none
   rs.s2=none
   rs.s3=none
-  snap=s2,s3
+  snap=s2
   stall=0
   total=1
   wflag.s1=FALSE
@@ -31053,12 +31269,12 @@ step 576 WakeGiven s1 s1
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 577 Hidden - s1
+step 581 Hidden - s1
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
   avail=0
-  faults=1
+  faults=0
   fin.s1=TRUE
   fin.s2=TRUE
   fin.s3=TRUE
@@ -31084,7 +31300,7 @@ step 577 Hidden - s1
   mine.s1=FALSE
   mine.s2=FALSE
   mine.s3=FALSE
-  owner=s2
+  owner=s1
   passed=FALSE
   pc.s1=run
   pc.s2=idle
@@ -31098,7 +31314,7 @@ step 577 Hidden - s1
   rs.s1=none
   rs.s2=none
   rs.s3=none
-  snap=s2,s3
+  snap=s2
   stall=0
   total=1
   wflag.s1=FALSE
@@ -31107,12 +31323,12 @@ step 577 Hidden - s1
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 578 LeaveTake s1 s1
+step 582 LeaveTake s1 s1
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
   avail=0
-  faults=1
+  faults=0
   fin.s1=TRUE
   fin.s2=TRUE
   fin.s3=TRUE
@@ -31138,7 +31354,7 @@ step 578 LeaveTake s1 s1
   mine.s1=TRUE
   mine.s2=FALSE
   mine.s3=FALSE
-  owner=s2
+  owner=s1
   passed=FALSE
   pc.s1=leaving
   pc.s2=idle
@@ -31152,7 +31368,7 @@ step 578 LeaveTake s1 s1
   rs.s1=none
   rs.s2=none
   rs.s3=none
-  snap=s2,s3
+  snap=s2
   stall=0
   total=1
   wflag.s1=FALSE
@@ -31161,12 +31377,12 @@ step 578 LeaveTake s1 s1
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 579 LeaveRel s1 s1
+step 583 LeaveRel s1 s1
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
   avail=1
-  faults=1
+  faults=0
   fin.s1=TRUE
   fin.s2=TRUE
   fin.s3=TRUE
@@ -31192,7 +31408,7 @@ step 579 LeaveRel s1 s1
   mine.s1=FALSE
   mine.s2=FALSE
   mine.s3=FALSE
-  owner=s2
+  owner=s1
   passed=FALSE
   pc.s1=idle
   pc.s2=idle
@@ -31206,7 +31422,7 @@ step 579 LeaveRel s1 s1
   rs.s1=none
   rs.s2=none
   rs.s3=none
-  snap=s2,s3
+  snap=s2
   stall=0
   total=1
   wflag.s1=FALSE
@@ -31215,12 +31431,12 @@ step 579 LeaveRel s1 s1
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 580 Enter s1 s1
+step 584 Enter s1 s1
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
   avail=0
-  faults=1
+  faults=0
   fin.s1=FALSE
   fin.s2=TRUE
   fin.s3=TRUE
@@ -31246,7 +31462,7 @@ step 580 Enter s1 s1
   mine.s1=FALSE
   mine.s2=FALSE
   mine.s3=FALSE
-  owner=s2
+  owner=s1
   passed=FALSE
   pc.s1=run
   pc.s2=idle
@@ -31260,7 +31476,7 @@ step 580 Enter s1 s1
   rs.s1=none
   rs.s2=none
   rs.s3=none
-  snap=s2,s3
+  snap=s2
   stall=0
   total=1
   wflag.s1=FALSE
@@ -31269,12 +31485,12 @@ step 580 Enter s1 s1
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 581 Hidden - s1
+step 585 Hidden - s1
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
   avail=0
-  faults=1
+  faults=0
   fin.s1=TRUE
   fin.s2=TRUE
   fin.s3=TRUE
@@ -31300,7 +31516,7 @@ step 581 Hidden - s1
   mine.s1=FALSE
   mine.s2=FALSE
   mine.s3=FALSE
-  owner=s2
+  owner=s1
   passed=FALSE
   pc.s1=run
   pc.s2=idle
@@ -31314,7 +31530,7 @@ step 581 Hidden - s1
   rs.s1=none
   rs.s2=none
   rs.s3=none
-  snap=s2,s3
+  snap=s2
   stall=0
   total=1
   wflag.s1=FALSE
@@ -31323,12 +31539,12 @@ step 581 Hidden - s1
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 582 LeaveTake s1 s1
+step 586 LeaveTake s1 s1
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
   avail=0
-  faults=1
+  faults=0
   fin.s1=TRUE
   fin.s2=TRUE
   fin.s3=TRUE
@@ -31354,7 +31570,7 @@ step 582 LeaveTake s1 s1
   mine.s1=TRUE
   mine.s2=FALSE
   mine.s3=FALSE
-  owner=s2
+  owner=s1
   passed=FALSE
   pc.s1=leaving
   pc.s2=idle
@@ -31368,7 +31584,7 @@ step 582 LeaveTake s1 s1
   rs.s1=none
   rs.s2=none
   rs.s3=none
-  snap=s2,s3
+  snap=s2
   stall=0
   total=1
   wflag.s1=FALSE
@@ -31377,12 +31593,12 @@ step 582 LeaveTake s1 s1
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 583 LeaveRel s1 s1
+step 587 LeaveRel s1 s1
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
   avail=1
-  faults=1
+  faults=0
   fin.s1=TRUE
   fin.s2=TRUE
   fin.s3=TRUE
@@ -31408,7 +31624,7 @@ step 583 LeaveRel s1 s1
   mine.s1=FALSE
   mine.s2=FALSE
   mine.s3=FALSE
-  owner=s2
+  owner=s1
   passed=FALSE
   pc.s1=idle
   pc.s2=idle
@@ -31422,7 +31638,7 @@ step 583 LeaveRel s1 s1
   rs.s1=none
   rs.s2=none
   rs.s3=none
-  snap=s2,s3
+  snap=s2
   stall=0
   total=1
   wflag.s1=FALSE
@@ -31431,12 +31647,12 @@ step 583 LeaveRel s1 s1
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 584 Enter s1 s1
+step 588 Enter s1 s1
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
   avail=0
-  faults=1
+  faults=0
   fin.s1=FALSE
   fin.s2=TRUE
   fin.s3=TRUE
@@ -31462,7 +31678,7 @@ step 584 Enter s1 s1
   mine.s1=FALSE
   mine.s2=FALSE
   mine.s3=FALSE
-  owner=s2
+  owner=s1
   passed=FALSE
   pc.s1=run
   pc.s2=idle
@@ -31476,7 +31692,7 @@ step 584 Enter s1 s1
   rs.s1=none
   rs.s2=none
   rs.s3=none
-  snap=s2,s3
+  snap=s2
   stall=0
   total=1
   wflag.s1=FALSE
@@ -31485,12 +31701,12 @@ step 584 Enter s1 s1
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 585 Hidden - s1
+step 589 Hidden - s1
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
   avail=0
-  faults=1
+  faults=0
   fin.s1=TRUE
   fin.s2=TRUE
   fin.s3=TRUE
@@ -31516,7 +31732,7 @@ step 585 Hidden - s1
   mine.s1=FALSE
   mine.s2=FALSE
   mine.s3=FALSE
-  owner=s2
+  owner=s1
   passed=FALSE
   pc.s1=run
   pc.s2=idle
@@ -31530,7 +31746,7 @@ step 585 Hidden - s1
   rs.s1=none
   rs.s2=none
   rs.s3=none
-  snap=s2,s3
+  snap=s2
   stall=0
   total=1
   wflag.s1=FALSE
@@ -31539,12 +31755,12 @@ step 585 Hidden - s1
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 586 LeaveTake s1 s1
+step 590 LeaveTake s1 s1
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
   avail=0
-  faults=1
+  faults=0
   fin.s1=TRUE
   fin.s2=TRUE
   fin.s3=TRUE
@@ -31570,7 +31786,7 @@ step 586 LeaveTake s1 s1
   mine.s1=TRUE
   mine.s2=FALSE
   mine.s3=FALSE
-  owner=s2
+  owner=s1
   passed=FALSE
   pc.s1=leaving
   pc.s2=idle
@@ -31584,7 +31800,7 @@ step 586 LeaveTake s1 s1
   rs.s1=none
   rs.s2=none
   rs.s3=none
-  snap=s2,s3
+  snap=s2
   stall=0
   total=1
   wflag.s1=FALSE
@@ -31593,12 +31809,12 @@ step 586 LeaveTake s1 s1
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 587 LeaveRel s1 s1
+step 591 LeaveRel s1 s1
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
   avail=1
-  faults=1
+  faults=0
   fin.s1=TRUE
   fin.s2=TRUE
   fin.s3=TRUE
@@ -31624,7 +31840,7 @@ step 587 LeaveRel s1 s1
   mine.s1=FALSE
   mine.s2=FALSE
   mine.s3=FALSE
-  owner=s2
+  owner=s1
   passed=FALSE
   pc.s1=idle
   pc.s2=idle
@@ -31638,7 +31854,7 @@ step 587 LeaveRel s1 s1
   rs.s1=none
   rs.s2=none
   rs.s3=none
-  snap=s2,s3
+  snap=s2
   stall=0
   total=1
   wflag.s1=FALSE
@@ -31647,12 +31863,12 @@ step 587 LeaveRel s1 s1
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 588 Enter s1 s1
+step 592 Enter s1 s1
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
   avail=0
-  faults=1
+  faults=0
   fin.s1=FALSE
   fin.s2=TRUE
   fin.s3=TRUE
@@ -31678,7 +31894,7 @@ step 588 Enter s1 s1
   mine.s1=FALSE
   mine.s2=FALSE
   mine.s3=FALSE
-  owner=s2
+  owner=s1
   passed=FALSE
   pc.s1=run
   pc.s2=idle
@@ -31692,7 +31908,7 @@ step 588 Enter s1 s1
   rs.s1=none
   rs.s2=none
   rs.s3=none
-  snap=s2,s3
+  snap=s2
   stall=0
   total=1
   wflag.s1=FALSE
@@ -31701,12 +31917,12 @@ step 588 Enter s1 s1
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 589 Hidden - s1
+step 593 Hidden - s1
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
   avail=0
-  faults=1
+  faults=0
   fin.s1=TRUE
   fin.s2=TRUE
   fin.s3=TRUE
@@ -31732,7 +31948,7 @@ step 589 Hidden - s1
   mine.s1=FALSE
   mine.s2=FALSE
   mine.s3=FALSE
-  owner=s2
+  owner=s1
   passed=FALSE
   pc.s1=run
   pc.s2=idle
@@ -31746,7 +31962,7 @@ step 589 Hidden - s1
   rs.s1=none
   rs.s2=none
   rs.s3=none
-  snap=s2,s3
+  snap=s2
   stall=0
   total=1
   wflag.s1=FALSE
@@ -31755,12 +31971,12 @@ step 589 Hidden - s1
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 590 LeaveTake s1 s1
+step 594 LeaveTake s1 s1
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
   avail=0
-  faults=1
+  faults=0
   fin.s1=TRUE
   fin.s2=TRUE
   fin.s3=TRUE
@@ -31786,7 +32002,7 @@ step 590 LeaveTake s1 s1
   mine.s1=TRUE
   mine.s2=FALSE
   mine.s3=FALSE
-  owner=s2
+  owner=s1
   passed=FALSE
   pc.s1=leaving
   pc.s2=idle
@@ -31800,7 +32016,7 @@ step 590 LeaveTake s1 s1
   rs.s1=none
   rs.s2=none
   rs.s3=none
-  snap=s2,s3
+  snap=s2
   stall=0
   total=1
   wflag.s1=FALSE
@@ -31809,12 +32025,12 @@ step 590 LeaveTake s1 s1
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 591 LeaveRel s1 s1
+step 595 LeaveRel s1 s1
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
   avail=1
-  faults=1
+  faults=0
   fin.s1=TRUE
   fin.s2=TRUE
   fin.s3=TRUE
@@ -31840,7 +32056,7 @@ step 591 LeaveRel s1 s1
   mine.s1=FALSE
   mine.s2=FALSE
   mine.s3=FALSE
-  owner=s2
+  owner=s1
   passed=FALSE
   pc.s1=idle
   pc.s2=idle
@@ -31854,7 +32070,7 @@ step 591 LeaveRel s1 s1
   rs.s1=none
   rs.s2=none
   rs.s3=none
-  snap=s2,s3
+  snap=s2
   stall=0
   total=1
   wflag.s1=FALSE
@@ -31863,12 +32079,12 @@ step 591 LeaveRel s1 s1
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 592 Enter s1 s1
+step 596 Enter s1 s1
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
   avail=0
-  faults=1
+  faults=0
   fin.s1=FALSE
   fin.s2=TRUE
   fin.s3=TRUE
@@ -31894,7 +32110,7 @@ step 592 Enter s1 s1
   mine.s1=FALSE
   mine.s2=FALSE
   mine.s3=FALSE
-  owner=s2
+  owner=s1
   passed=FALSE
   pc.s1=run
   pc.s2=idle
@@ -31908,7 +32124,7 @@ step 592 Enter s1 s1
   rs.s1=none
   rs.s2=none
   rs.s3=none
-  snap=s2,s3
+  snap=s2
   stall=0
   total=1
   wflag.s1=FALSE
@@ -31917,12 +32133,12 @@ step 592 Enter s1 s1
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 593 Hidden - s1
+step 597 Hidden - s1
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
   avail=0
-  faults=1
+  faults=0
   fin.s1=TRUE
   fin.s2=TRUE
   fin.s3=TRUE
@@ -31948,7 +32164,7 @@ step 593 Hidden - s1
   mine.s1=FALSE
   mine.s2=FALSE
   mine.s3=FALSE
-  owner=s2
+  owner=s1
   passed=FALSE
   pc.s1=run
   pc.s2=idle
@@ -31962,7 +32178,7 @@ step 593 Hidden - s1
   rs.s1=none
   rs.s2=none
   rs.s3=none
-  snap=s2,s3
+  snap=s2
   stall=0
   total=1
   wflag.s1=FALSE
@@ -31971,12 +32187,12 @@ step 593 Hidden - s1
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 594 LeaveTake s1 s1
+step 598 LeaveTake s1 s1
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
   avail=0
-  faults=1
+  faults=0
   fin.s1=TRUE
   fin.s2=TRUE
   fin.s3=TRUE
@@ -32002,7 +32218,7 @@ step 594 LeaveTake s1 s1
   mine.s1=TRUE
   mine.s2=FALSE
   mine.s3=FALSE
-  owner=s2
+  owner=s1
   passed=FALSE
   pc.s1=leaving
   pc.s2=idle
@@ -32016,7 +32232,7 @@ step 594 LeaveTake s1 s1
   rs.s1=none
   rs.s2=none
   rs.s3=none
-  snap=s2,s3
+  snap=s2
   stall=0
   total=1
   wflag.s1=FALSE
@@ -32025,12 +32241,12 @@ step 594 LeaveTake s1 s1
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 595 LeaveRel s1 s1
+step 599 LeaveRel s1 s1
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
   avail=1
-  faults=1
+  faults=0
   fin.s1=TRUE
   fin.s2=TRUE
   fin.s3=TRUE
@@ -32056,7 +32272,7 @@ step 595 LeaveRel s1 s1
   mine.s1=FALSE
   mine.s2=FALSE
   mine.s3=FALSE
-  owner=s2
+  owner=s1
   passed=FALSE
   pc.s1=idle
   pc.s2=idle
@@ -32070,7 +32286,7 @@ step 595 LeaveRel s1 s1
   rs.s1=none
   rs.s2=none
   rs.s3=none
-  snap=s2,s3
+  snap=s2
   stall=0
   total=1
   wflag.s1=FALSE
@@ -32079,12 +32295,12 @@ step 595 LeaveRel s1 s1
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 596 Enter s1 s1
+step 600 Enter s1 s1
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
   avail=0
-  faults=1
+  faults=0
   fin.s1=FALSE
   fin.s2=TRUE
   fin.s3=TRUE
@@ -32110,7 +32326,7 @@ step 596 Enter s1 s1
   mine.s1=FALSE
   mine.s2=FALSE
   mine.s3=FALSE
-  owner=s2
+  owner=s1
   passed=FALSE
   pc.s1=run
   pc.s2=idle
@@ -32124,7 +32340,7 @@ step 596 Enter s1 s1
   rs.s1=none
   rs.s2=none
   rs.s3=none
-  snap=s2,s3
+  snap=s2
   stall=0
   total=1
   wflag.s1=FALSE
@@ -32133,12 +32349,12 @@ step 596 Enter s1 s1
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 597 Hidden - s1
+step 601 Hidden - s1
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
   avail=0
-  faults=1
+  faults=0
   fin.s1=TRUE
   fin.s2=TRUE
   fin.s3=TRUE
@@ -32164,7 +32380,7 @@ step 597 Hidden - s1
   mine.s1=FALSE
   mine.s2=FALSE
   mine.s3=FALSE
-  owner=s2
+  owner=s1
   passed=FALSE
   pc.s1=run
   pc.s2=idle
@@ -32178,7 +32394,7 @@ step 597 Hidden - s1
   rs.s1=none
   rs.s2=none
   rs.s3=none
-  snap=s2,s3
+  snap=s2
   stall=0
   total=1
   wflag.s1=FALSE
@@ -32187,12 +32403,12 @@ step 597 Hidden - s1
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 598 LeaveTake s1 s1
+step 602 LeaveTake s1 s1
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
   avail=0
-  faults=1
+  faults=0
   fin.s1=TRUE
   fin.s2=TRUE
   fin.s3=TRUE
@@ -32218,7 +32434,7 @@ step 598 LeaveTake s1 s1
   mine.s1=TRUE
   mine.s2=FALSE
   mine.s3=FALSE
-  owner=s2
+  owner=s1
   passed=FALSE
   pc.s1=leaving
   pc.s2=idle
@@ -32232,7 +32448,7 @@ step 598 LeaveTake s1 s1
   rs.s1=none
   rs.s2=none
   rs.s3=none
-  snap=s2,s3
+  snap=s2
   stall=0
   total=1
   wflag.s1=FALSE
@@ -32241,12 +32457,12 @@ step 598 LeaveTake s1 s1
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 599 LeaveRel s1 s1
+step 603 LeaveRel s1 s1
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
   avail=1
-  faults=1
+  faults=0
   fin.s1=TRUE
   fin.s2=TRUE
   fin.s3=TRUE
@@ -32272,7 +32488,7 @@ step 599 LeaveRel s1 s1
   mine.s1=FALSE
   mine.s2=FALSE
   mine.s3=FALSE
-  owner=s2
+  owner=s1
   passed=FALSE
   pc.s1=idle
   pc.s2=idle
@@ -32286,7 +32502,7 @@ step 599 LeaveRel s1 s1
   rs.s1=none
   rs.s2=none
   rs.s3=none
-  snap=s2,s3
+  snap=s2
   stall=0
   total=1
   wflag.s1=FALSE
@@ -32295,12 +32511,12 @@ step 599 LeaveRel s1 s1
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 600 Enter s2 s2
+step 604 Enter s2 s2
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
   avail=0
-  faults=1
+  faults=0
   fin.s1=TRUE
   fin.s2=FALSE
   fin.s3=TRUE
@@ -32326,7 +32542,7 @@ step 600 Enter s2 s2
   mine.s1=FALSE
   mine.s2=FALSE
   mine.s3=FALSE
-  owner=s2
+  owner=s1
   passed=FALSE
   pc.s1=idle
   pc.s2=run
@@ -32340,7 +32556,7 @@ step 600 Enter s2 s2
   rs.s1=none
   rs.s2=none
   rs.s3=none
-  snap=s2,s3
+  snap=s2
   stall=0
   total=1
   wflag.s1=FALSE
@@ -32349,12 +32565,12 @@ step 600 Enter s2 s2
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 601 Hidden - s2
+step 605 Hidden - s2
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
   avail=0
-  faults=1
+  faults=0
   fin.s1=TRUE
   fin.s2=TRUE
   fin.s3=TRUE
@@ -32380,7 +32596,7 @@ step 601 Hidden - s2
   mine.s1=FALSE
   mine.s2=FALSE
   mine.s3=FALSE
-  owner=s2
+  owner=s1
   passed=FALSE
   pc.s1=idle
   pc.s2=run
@@ -32394,7 +32610,7 @@ step 601 Hidden - s2
   rs.s1=none
   rs.s2=none
   rs.s3=none
-  snap=s2,s3
+  snap=s2
   stall=0
   total=1
   wflag.s1=FALSE
@@ -32403,12 +32619,12 @@ step 601 Hidden - s2
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 602 LeaveTake s2 s2
+step 606 LeaveTake s2 s2
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
   avail=0
-  faults=1
+  faults=0
   fin.s1=TRUE
   fin.s2=TRUE
   fin.s3=TRUE
@@ -32434,7 +32650,7 @@ step 602 LeaveTake s2 s2
   mine.s1=FALSE
   mine.s2=TRUE
   mine.s3=FALSE
-  owner=s2
+  owner=s1
   passed=FALSE
   pc.s1=idle
   pc.s2=leaving
@@ -32448,7 +32664,7 @@ step 602 LeaveTake s2 s2
   rs.s1=none
   rs.s2=none
   rs.s3=none
-  snap=s2,s3
+  snap=s2
   stall=0
   total=1
   wflag.s1=FALSE
@@ -32457,12 +32673,12 @@ step 602 LeaveTake s2 s2
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 603 LeaveRel s2 s2
+step 607 LeaveRel s2 s2
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
   avail=1
-  faults=1
+  faults=0
   fin.s1=TRUE
   fin.s2=TRUE
   fin.s3=TRUE
@@ -32488,7 +32704,7 @@ step 603 LeaveRel s2 s2
   mine.s1=FALSE
   mine.s2=FALSE
   mine.s3=FALSE
-  owner=s2
+  owner=s1
   passed=FALSE
   pc.s1=idle
   pc.s2=idle
@@ -32502,7 +32718,7 @@ step 603 LeaveRel s2 s2
   rs.s1=none
   rs.s2=none
   rs.s3=none
-  snap=s2,s3
+  snap=s2
   stall=0
   total=1
   wflag.s1=FALSE
@@ -32511,12 +32727,12 @@ step 603 LeaveRel s2 s2
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 604 Enter s2 s2
+step 608 Enter s2 s2
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
   avail=0
-  faults=1
+  faults=0
   fin.s1=TRUE
   fin.s2=FALSE
   fin.s3=TRUE
@@ -32542,7 +32758,7 @@ step 604 Enter s2 s2
   mine.s1=FALSE
   mine.s2=FALSE
   mine.s3=FALSE
-  owner=s2
+  owner=s1
   passed=FALSE
   pc.s1=idle
   pc.s2=run
@@ -32556,7 +32772,7 @@ step 604 Enter s2 s2
   rs.s1=none
   rs.s2=none
   rs.s3=none
-  snap=s2,s3
+  snap=s2
   stall=0
   total=1
   wflag.s1=FALSE
@@ -32565,12 +32781,12 @@ step 604 Enter s2 s2
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 605 Hidden - s2
+step 609 Hidden - s2
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
   avail=0
-  faults=1
+  faults=0
   fin.s1=TRUE
   fin.s2=TRUE
   fin.s3=TRUE
@@ -32596,7 +32812,7 @@ step 605 Hidden - s2
   mine.s1=FALSE
   mine.s2=FALSE
   mine.s3=FALSE
-  owner=s2
+  owner=s1
   passed=FALSE
   pc.s1=idle
   pc.s2=run
@@ -32610,7 +32826,7 @@ step 605 Hidden - s2
   rs.s1=none
   rs.s2=none
   rs.s3=none
-  snap=s2,s3
+  snap=s2
   stall=0
   total=1
   wflag.s1=FALSE
@@ -32619,12 +32835,12 @@ step 605 Hidden - s2
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 606 LeaveTake s2 s2
+step 610 LeaveTake s2 s2
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
   avail=0
-  faults=1
+  faults=0
   fin.s1=TRUE
   fin.s2=TRUE
   fin.s3=TRUE
@@ -32650,7 +32866,7 @@ step 606 LeaveTake s2 s2
   mine.s1=FALSE
   mine.s2=TRUE
   mine.s3=FALSE
-  owner=s2
+  owner=s1
   passed=FALSE
   pc.s1=idle
   pc.s2=leaving
@@ -32664,7 +32880,7 @@ step 606 LeaveTake s2 s2
   rs.s1=none
   rs.s2=none
   rs.s3=none
-  snap=s2,s3
+  snap=s2
   stall=0
   total=1
   wflag.s1=FALSE
@@ -32673,12 +32889,12 @@ step 606 LeaveTake s2 s2
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 607 LeaveRel s2 s2
+step 611 LeaveRel s2 s2
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
   avail=1
-  faults=1
+  faults=0
   fin.s1=TRUE
   fin.s2=TRUE
   fin.s3=TRUE
@@ -32704,7 +32920,7 @@ step 607 LeaveRel s2 s2
   mine.s1=FALSE
   mine.s2=FALSE
   mine.s3=FALSE
-  owner=s2
+  owner=s1
   passed=FALSE
   pc.s1=idle
   pc.s2=idle
@@ -32718,7 +32934,7 @@ step 607 LeaveRel s2 s2
   rs.s1=none
   rs.s2=none
   rs.s3=none
-  snap=s2,s3
+  snap=s2
   stall=0
   total=1
   wflag.s1=FALSE
@@ -32727,12 +32943,12 @@ step 607 LeaveRel s2 s2
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 608 Enter s2 s2
+step 612 Enter s2 s2
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
   avail=0
-  faults=1
+  faults=0
   fin.s1=TRUE
   fin.s2=FALSE
   fin.s3=TRUE
@@ -32758,7 +32974,7 @@ step 608 Enter s2 s2
   mine.s1=FALSE
   mine.s2=FALSE
   mine.s3=FALSE
-  owner=s2
+  owner=s1
   passed=FALSE
   pc.s1=idle
   pc.s2=run
@@ -32772,7 +32988,7 @@ step 608 Enter s2 s2
   rs.s1=none
   rs.s2=none
   rs.s3=none
-  snap=s2,s3
+  snap=s2
   stall=0
   total=1
   wflag.s1=FALSE
@@ -32781,12 +32997,12 @@ step 608 Enter s2 s2
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 609 Hidden - s2
+step 613 Hidden - s2
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
   avail=0
-  faults=1
+  faults=0
   fin.s1=TRUE
   fin.s2=TRUE
   fin.s3=TRUE
@@ -32812,7 +33028,7 @@ step 609 Hidden - s2
   mine.s1=FALSE
   mine.s2=FALSE
   mine.s3=FALSE
-  owner=s2
+  owner=s1
   passed=FALSE
   pc.s1=idle
   pc.s2=run
@@ -32826,7 +33042,7 @@ step 609 Hidden - s2
   rs.s1=none
   rs.s2=none
   rs.s3=none
-  snap=s2,s3
+  snap=s2
   stall=0
   total=1
   wflag.s1=FALSE
@@ -32835,12 +33051,12 @@ step 609 Hidden - s2
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 610 LeaveTake s2 s2
+step 614 LeaveTake s2 s2
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
   avail=0
-  faults=1
+  faults=0
   fin.s1=TRUE
   fin.s2=TRUE
   fin.s3=TRUE
@@ -32866,7 +33082,7 @@ step 610 LeaveTake s2 s2
   mine.s1=FALSE
   mine.s2=TRUE
   mine.s3=FALSE
-  owner=s2
+  owner=s1
   passed=FALSE
   pc.s1=idle
   pc.s2=leaving
@@ -32880,7 +33096,7 @@ step 610 LeaveTake s2 s2
   rs.s1=none
   rs.s2=none
   rs.s3=none
-  snap=s2,s3
+  snap=s2
   stall=0
   total=1
   wflag.s1=FALSE
@@ -32889,12 +33105,12 @@ step 610 LeaveTake s2 s2
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 611 LeaveRel s2 s2
+step 615 LeaveRel s2 s2
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
   avail=1
-  faults=1
+  faults=0
   fin.s1=TRUE
   fin.s2=TRUE
   fin.s3=TRUE
@@ -32920,7 +33136,7 @@ step 611 LeaveRel s2 s2
   mine.s1=FALSE
   mine.s2=FALSE
   mine.s3=FALSE
-  owner=s2
+  owner=s1
   passed=FALSE
   pc.s1=idle
   pc.s2=idle
@@ -32934,7 +33150,7 @@ step 611 LeaveRel s2 s2
   rs.s1=none
   rs.s2=none
   rs.s3=none
-  snap=s2,s3
+  snap=s2
   stall=0
   total=1
   wflag.s1=FALSE
@@ -32943,12 +33159,12 @@ step 611 LeaveRel s2 s2
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 612 Enter s2 s2
+step 616 Enter s2 s2
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
   avail=0
-  faults=1
+  faults=0
   fin.s1=TRUE
   fin.s2=FALSE
   fin.s3=TRUE
@@ -32974,7 +33190,7 @@ step 612 Enter s2 s2
   mine.s1=FALSE
   mine.s2=FALSE
   mine.s3=FALSE
-  owner=s2
+  owner=s1
   passed=FALSE
   pc.s1=idle
   pc.s2=run
@@ -32988,7 +33204,7 @@ step 612 Enter s2 s2
   rs.s1=none
   rs.s2=none
   rs.s3=none
-  snap=s2,s3
+  snap=s2
   stall=0
   total=1
   wflag.s1=FALSE
@@ -32997,12 +33213,12 @@ step 612 Enter s2 s2
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 613 Hidden - s2
+step 617 Hidden - s2
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
   avail=0
-  faults=1
+  faults=0
   fin.s1=TRUE
   fin.s2=TRUE
   fin.s3=TRUE
@@ -33028,7 +33244,7 @@ step 613 Hidden - s2
   mine.s1=FALSE
   mine.s2=FALSE
   mine.s3=FALSE
-  owner=s2
+  owner=s1
   passed=FALSE
   pc.s1=idle
   pc.s2=run
@@ -33042,7 +33258,7 @@ step 613 Hidden - s2
   rs.s1=none
   rs.s2=none
   rs.s3=none
-  snap=s2,s3
+  snap=s2
   stall=0
   total=1
   wflag.s1=FALSE
@@ -33051,12 +33267,12 @@ step 613 Hidden - s2
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 614 LeaveTake s2 s2
+step 618 LeaveTake s2 s2
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
   avail=0
-  faults=1
+  faults=0
   fin.s1=TRUE
   fin.s2=TRUE
   fin.s3=TRUE
@@ -33082,7 +33298,7 @@ step 614 LeaveTake s2 s2
   mine.s1=FALSE
   mine.s2=TRUE
   mine.s3=FALSE
-  owner=s2
+  owner=s1
   passed=FALSE
   pc.s1=idle
   pc.s2=leaving
@@ -33096,7 +33312,7 @@ step 614 LeaveTake s2 s2
   rs.s1=none
   rs.s2=none
   rs.s3=none
-  snap=s2,s3
+  snap=s2
   stall=0
   total=1
   wflag.s1=FALSE
@@ -33105,12 +33321,12 @@ step 614 LeaveTake s2 s2
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 615 LeaveRel s2 s2
+step 619 LeaveRel s2 s2
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
   avail=1
-  faults=1
+  faults=0
   fin.s1=TRUE
   fin.s2=TRUE
   fin.s3=TRUE
@@ -33136,7 +33352,7 @@ step 615 LeaveRel s2 s2
   mine.s1=FALSE
   mine.s2=FALSE
   mine.s3=FALSE
-  owner=s2
+  owner=s1
   passed=FALSE
   pc.s1=idle
   pc.s2=idle
@@ -33150,7 +33366,7 @@ step 615 LeaveRel s2 s2
   rs.s1=none
   rs.s2=none
   rs.s3=none
-  snap=s2,s3
+  snap=s2
   stall=0
   total=1
   wflag.s1=FALSE
@@ -33159,12 +33375,12 @@ step 615 LeaveRel s2 s2
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 616 Enter s2 s2
+step 620 Enter s2 s2
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
   avail=0
-  faults=1
+  faults=0
   fin.s1=TRUE
   fin.s2=FALSE
   fin.s3=TRUE
@@ -33190,7 +33406,7 @@ step 616 Enter s2 s2
   mine.s1=FALSE
   mine.s2=FALSE
   mine.s3=FALSE
-  owner=s2
+  owner=s1
   passed=FALSE
   pc.s1=idle
   pc.s2=run
@@ -33204,7 +33420,7 @@ step 616 Enter s2 s2
   rs.s1=none
   rs.s2=none
   rs.s3=none
-  snap=s2,s3
+  snap=s2
   stall=0
   total=1
   wflag.s1=FALSE
@@ -33213,12 +33429,12 @@ step 616 Enter s2 s2
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 617 Hidden - s2
+step 621 Hidden - s2
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
   avail=0
-  faults=1
+  faults=0
   fin.s1=TRUE
   fin.s2=TRUE
   fin.s3=TRUE
@@ -33244,7 +33460,7 @@ step 617 Hidden - s2
   mine.s1=FALSE
   mine.s2=FALSE
   mine.s3=FALSE
-  owner=s2
+  owner=s1
   passed=FALSE
   pc.s1=idle
   pc.s2=run
@@ -33258,7 +33474,7 @@ step 617 Hidden - s2
   rs.s1=none
   rs.s2=none
   rs.s3=none
-  snap=s2,s3
+  snap=s2
   stall=0
   total=1
   wflag.s1=FALSE
@@ -33267,12 +33483,12 @@ step 617 Hidden - s2
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 618 LeaveTake s2 s2
+step 622 LeaveTake s2 s2
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
   avail=0
-  faults=1
+  faults=0
   fin.s1=TRUE
   fin.s2=TRUE
   fin.s3=TRUE
@@ -33298,7 +33514,7 @@ step 618 LeaveTake s2 s2
   mine.s1=FALSE
   mine.s2=TRUE
   mine.s3=FALSE
-  owner=s2
+  owner=s1
   passed=FALSE
   pc.s1=idle
   pc.s2=leaving
@@ -33312,7 +33528,7 @@ step 618 LeaveTake s2 s2
   rs.s1=none
   rs.s2=none
   rs.s3=none
-  snap=s2,s3
+  snap=s2
   stall=0
   total=1
   wflag.s1=FALSE
@@ -33321,12 +33537,12 @@ step 618 LeaveTake s2 s2
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 619 LeaveRel s2 s2
+step 623 LeaveRel s2 s2
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
   avail=1
-  faults=1
+  faults=0
   fin.s1=TRUE
   fin.s2=TRUE
   fin.s3=TRUE
@@ -33352,7 +33568,7 @@ step 619 LeaveRel s2 s2
   mine.s1=FALSE
   mine.s2=FALSE
   mine.s3=FALSE
-  owner=s2
+  owner=s1
   passed=FALSE
   pc.s1=idle
   pc.s2=idle
@@ -33366,7 +33582,7 @@ step 619 LeaveRel s2 s2
   rs.s1=none
   rs.s2=none
   rs.s3=none
-  snap=s2,s3
+  snap=s2
   stall=0
   total=1
   wflag.s1=FALSE
@@ -33375,12 +33591,12 @@ step 619 LeaveRel s2 s2
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 620 Enter s2 s2
+step 624 Enter s2 s2
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
   avail=0
-  faults=1
+  faults=0
   fin.s1=TRUE
   fin.s2=FALSE
   fin.s3=TRUE
@@ -33406,7 +33622,7 @@ step 620 Enter s2 s2
   mine.s1=FALSE
   mine.s2=FALSE
   mine.s3=FALSE
-  owner=s2
+  owner=s1
   passed=FALSE
   pc.s1=idle
   pc.s2=run
@@ -33420,7 +33636,7 @@ step 620 Enter s2 s2
   rs.s1=none
   rs.s2=none
   rs.s3=none
-  snap=s2,s3
+  snap=s2
   stall=0
   total=1
   wflag.s1=FALSE
@@ -33429,12 +33645,12 @@ step 620 Enter s2 s2
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 621 Hidden - s2
+step 625 Hidden - s2
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
   avail=0
-  faults=1
+  faults=0
   fin.s1=TRUE
   fin.s2=TRUE
   fin.s3=TRUE
@@ -33460,7 +33676,7 @@ step 621 Hidden - s2
   mine.s1=FALSE
   mine.s2=FALSE
   mine.s3=FALSE
-  owner=s2
+  owner=s1
   passed=FALSE
   pc.s1=idle
   pc.s2=run
@@ -33474,7 +33690,7 @@ step 621 Hidden - s2
   rs.s1=none
   rs.s2=none
   rs.s3=none
-  snap=s2,s3
+  snap=s2
   stall=0
   total=1
   wflag.s1=FALSE
@@ -33483,12 +33699,12 @@ step 621 Hidden - s2
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 622 LeaveTake s2 s2
+step 626 LeaveTake s2 s2
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
   avail=0
-  faults=1
+  faults=0
   fin.s1=TRUE
   fin.s2=TRUE
   fin.s3=TRUE
@@ -33514,7 +33730,7 @@ step 622 LeaveTake s2 s2
   mine.s1=FALSE
   mine.s2=TRUE
   mine.s3=FALSE
-  owner=s2
+  owner=s1
   passed=FALSE
   pc.s1=idle
   pc.s2=leaving
@@ -33528,7 +33744,7 @@ step 622 LeaveTake s2 s2
   rs.s1=none
   rs.s2=none
   rs.s3=none
-  snap=s2,s3
+  snap=s2
   stall=0
   total=1
   wflag.s1=FALSE
@@ -33537,12 +33753,12 @@ step 622 LeaveTake s2 s2
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 623 LeaveRel s2 s2
+step 627 LeaveRel s2 s2
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
   avail=1
-  faults=1
+  faults=0
   fin.s1=TRUE
   fin.s2=TRUE
   fin.s3=TRUE
@@ -33568,7 +33784,7 @@ step 623 LeaveRel s2 s2
   mine.s1=FALSE
   mine.s2=FALSE
   mine.s3=FALSE
-  owner=s2
+  owner=s1
   passed=FALSE
   pc.s1=idle
   pc.s2=idle
@@ -33582,7 +33798,7 @@ step 623 LeaveRel s2 s2
   rs.s1=none
   rs.s2=none
   rs.s3=none
-  snap=s2,s3
+  snap=s2
   stall=0
   total=1
   wflag.s1=FALSE
@@ -33591,12 +33807,12 @@ step 623 LeaveRel s2 s2
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 624 Enter s2 s2
+step 628 Enter s2 s2
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
   avail=0
-  faults=1
+  faults=0
   fin.s1=TRUE
   fin.s2=FALSE
   fin.s3=TRUE
@@ -33622,7 +33838,7 @@ step 624 Enter s2 s2
   mine.s1=FALSE
   mine.s2=FALSE
   mine.s3=FALSE
-  owner=s2
+  owner=s1
   passed=FALSE
   pc.s1=idle
   pc.s2=run
@@ -33636,7 +33852,7 @@ step 624 Enter s2 s2
   rs.s1=none
   rs.s2=none
   rs.s3=none
-  snap=s2,s3
+  snap=s2
   stall=0
   total=1
   wflag.s1=FALSE
@@ -33645,12 +33861,12 @@ step 624 Enter s2 s2
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 625 Hidden - s2
+step 629 Hidden - s2
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
   avail=0
-  faults=1
+  faults=0
   fin.s1=TRUE
   fin.s2=TRUE
   fin.s3=TRUE
@@ -33665,7 +33881,7 @@ step 625 Hidden - s2
   held0.s3=FALSE
   i=467
   left.s1=1
-  left.s2=0
+  left.s2=1
   left.s3=1
   lost.s1=FALSE
   lost.s2=FALSE
@@ -33676,7 +33892,7 @@ step 625 Hidden - s2
   mine.s1=FALSE
   mine.s2=FALSE
   mine.s3=FALSE
-  owner=none
+  owner=s1
   passed=FALSE
   pc.s1=idle
   pc.s2=run
@@ -33690,7 +33906,7 @@ step 625 Hidden - s2
   rs.s1=none
   rs.s2=none
   rs.s3=none
-  snap=s2,s3
+  snap=s2
   stall=0
   total=1
   wflag.s1=FALSE
@@ -33699,12 +33915,12 @@ step 625 Hidden - s2
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 626 LeaveTake s2 s2
+step 630 LeaveTake s2 s2
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
   avail=0
-  faults=1
+  faults=0
   fin.s1=TRUE
   fin.s2=TRUE
   fin.s3=TRUE
@@ -33719,7 +33935,7 @@ step 626 LeaveTake s2 s2
   held0.s3=FALSE
   i=468
   left.s1=1
-  left.s2=0
+  left.s2=1
   left.s3=1
   lost.s1=FALSE
   lost.s2=FALSE
@@ -33730,7 +33946,7 @@ step 626 LeaveTake s2 s2
   mine.s1=FALSE
   mine.s2=TRUE
   mine.s3=FALSE
-  owner=none
+  owner=s1
   passed=FALSE
   pc.s1=idle
   pc.s2=leaving
@@ -33744,7 +33960,7 @@ step 626 LeaveTake s2 s2
   rs.s1=none
   rs.s2=none
   rs.s3=none
-  snap=s2,s3
+  snap=s2
   stall=0
   total=1
   wflag.s1=FALSE
@@ -33753,12 +33969,12 @@ step 626 LeaveTake s2 s2
   wq.s1=0
   wq.s2=0
   wq.s3=0
-step 627 LeaveRel s2 s2
+step 631 LeaveRel s2 s2
   aged.s1=FALSE
   aged.s2=FALSE
   aged.s3=FALSE
   avail=1
-  faults=1
+  faults=0
   fin.s1=TRUE
   fin.s2=TRUE
   fin.s3=TRUE
@@ -33773,7 +33989,7 @@ step 627 LeaveRel s2 s2
   held0.s3=FALSE
   i=469
   left.s1=1
-  left.s2=0
+  left.s2=1
   left.s3=1
   lost.s1=FALSE
   lost.s2=FALSE
@@ -33784,7 +34000,7 @@ step 627 LeaveRel s2 s2
   mine.s1=FALSE
   mine.s2=FALSE
   mine.s3=FALSE
-  owner=none
+  owner=s1
   passed=FALSE
   pc.s1=idle
   pc.s2=idle
@@ -33798,7 +34014,7 @@ step 627 LeaveRel s2 s2
   rs.s1=none
   rs.s2=none
   rs.s3=none
-  snap=s2,s3
+  snap=s2
   stall=0
   total=1
   wflag.s1=FALSE
