@@ -188,6 +188,10 @@ enter_server_no_thread_entry (void)
  * callback's requests run inside the request that raised it, and the outermost one holds the token, as a request
  * off the wire does (net_server_request) */
 static thread_local int fold_exec_token_depth = 0;
+/* the outermost in-process request holds a concurrency slot of the request worker pool, as the task of a request
+ * off the wire does: max_request_concurrency bounds both, and a lock wait lends the slot */
+static thread_local int fold_request_depth = 0;
+static thread_local void *fold_request_slot_pool = NULL;
 #endif
 
 static THREAD_ENTRY *
@@ -196,6 +200,11 @@ enter_server ()
   enter_server_no_thread_entry ();
 #if defined (SERVER_MODE)
   THREAD_ENTRY *thread_p = thread_get_thread_entry_info ();
+
+  if (fold_request_depth++ == 0)
+    {
+      fold_request_slot_pool = css_request_slot_enter (thread_p);
+    }
 
   if (fold_exec_token_depth > 0)
     {
@@ -271,6 +280,11 @@ exit_server (const THREAD_ENTRY & thread_ref, bool aborted)
   if (fold_exec_token_depth > 0 && --fold_exec_token_depth == 0)
     {
       logtb_exec_end (const_cast < THREAD_ENTRY * >(&thread_ref));
+    }
+  if (--fold_request_depth == 0)
+    {
+      css_request_slot_leave (const_cast < THREAD_ENTRY * >(&thread_ref), fold_request_slot_pool);
+      fold_request_slot_pool = NULL;
     }
 #endif
 }

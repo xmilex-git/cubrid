@@ -142,6 +142,17 @@ namespace cubthread
       // wait path may return with ulock unlocked
       bool acquire_slot (cubthread::entry *thread_p, std::unique_lock<std::mutex> &ulock);
 
+      // for a thread that runs a request without being a worker of the pool (a session thread): the request waits
+      // for its slot as a queued task does, and the slot daemon takes the slot back during a long wait
+      void enter_request (cubthread::entry *thread_p);
+      void leave_request (cubthread::entry *thread_p);
+
+      bool has_request_waiter () const;
+      bool has_aged_request_waiter (const std::chrono::time_point<std::chrono::steady_clock> &now,
+				    std::chrono::milliseconds age) const;
+      std::uint64_t get_completed_request_count () const;
+      std::vector<entry *> get_request_entries ();
+
       void release_slot (std::unique_ptr<concurrency_slot> slot);
       void release_slot (std::unique_ptr<concurrency_slot> slot, std::unique_lock<std::mutex> &ulock);
 
@@ -162,6 +173,15 @@ namespace cubthread
     private:
       // must be greater than 1
       static constexpr std::size_t SLOT_SURPLUS_THRESHOLD = 2;
+      // a request that has waited this long is handed a released slot; a younger one is woken to compete for it
+      static constexpr std::chrono::milliseconds REQUEST_HANDOFF_AGE { 4 };
+
+      struct request_waiter
+      {
+	entry *thread_p;
+	std::chrono::time_point<std::chrono::steady_clock> arrived_at; // the start of the wait: the queue's order
+	std::chrono::time_point<std::chrono::steady_clock> queued_at; // the last time it joined the queue
+      };
 
       const void *m_parent;
 
@@ -174,6 +194,10 @@ namespace cubthread
       std::size_t m_target_count;
 
       std::list<entry *> m_wait_queue; // list of entries waiting to acquire a slot
+      // entries waiting to start a request, served after m_wait_queue as queued tasks are
+      std::list<request_waiter> m_request_wait_queue;
+      std::vector<entry *> m_request_entries; // entries inside enter_request () .. leave_request ()
+      std::uint64_t m_completed_request_count;
 
       // slot pool state is guarded by the owning core mutex
       std::mutex *m_mutex;
@@ -181,6 +205,8 @@ namespace cubthread
       void check_surplus_slots ();
       void wakeup_workers (std::unique_lock<std::mutex> &ulock);
       bool has_queued_task (std::unique_lock<std::mutex> &ulock);
+      bool acquire_slot (cubthread::entry *thread_p, std::unique_lock<std::mutex> &ulock, bool is_request);
+      void release_slot (std::unique_ptr<concurrency_slot> slot, std::unique_lock<std::mutex> &ulock, bool handoff);
   };
 
   // concurrency_slot_daemon

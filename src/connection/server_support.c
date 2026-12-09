@@ -3260,6 +3260,40 @@ css_get_request_core (const THREAD_ENTRY &thread_ref)
 }
 
 //
+// css_request_slot_enter () - a thread that is not a request worker starts a request of its connection: it takes a
+//                             concurrency slot of the core the connection's requests run on, waiting as a queued
+//                             request does
+//
+// return : what css_request_slot_leave () takes, NULL when the thread runs the request without the pool's slot
+//
+void *
+css_request_slot_enter (THREAD_ENTRY *thread_p)
+{
+  if (css_Server_request_worker_pool == NULL || thread_p->conn_entry == NULL || thread_p->m_slot)
+    {
+      // a request worker inside its task already holds the slot
+      return NULL;
+    }
+
+  cubthread::concurrency_slot_pool *slot_pool =
+    css_Server_request_worker_pool->get_slot_pool (static_cast<std::size_t> (thread_p->conn_entry->idx));
+  if (slot_pool != NULL)
+    {
+      slot_pool->enter_request (thread_p);
+    }
+  return slot_pool;
+}
+
+void
+css_request_slot_leave (THREAD_ENTRY *thread_p, void *slot_pool)
+{
+  if (slot_pool != NULL)
+    {
+      static_cast<cubthread::concurrency_slot_pool *> (slot_pool)->leave_request (thread_p);
+    }
+}
+
+//
 // css_get_queued_transaction_request_core () - get the request worker core where a request of a connection inside a
 //                                              transaction waits to start, or -1
 //
