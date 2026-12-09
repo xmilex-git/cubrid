@@ -284,3 +284,11 @@ foreach(test SleepingStatementsHoldUpNobody LockWaitersHoldUpNobody SessionWaiti
   string(TOLOWER ${test} lower)
   fold_item(test_fold_request_slot_${lower} test_fold_request_slot 60 "FoldRequestSlot.${test}")
 endforeach()
+
+# The end of a session's request: test_fold_request_boundary.cpp.
+fold_binary(test_fold_request_boundary)
+foreach(test WaiterWakesAtEndOfNextRequest NextStatementWaitsWholeLockTimeout WaiterWakesAtEndOfNestedRequest
+    StatementsAreCountedAsRequests ShowThreadsNamesRequestOfSession)
+  string(TOLOWER ${test} lower)
+  fold_item(test_fold_request_boundary_${lower} test_fold_request_boundary 60 "FoldRequestBoundary.${test}")
+endforeach()

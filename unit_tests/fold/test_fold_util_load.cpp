@@ -1028,7 +1028,7 @@ TEST_F (FoldUtilUnloadBig, UnloaddbExtractorThreadsVerboseAndSampling)
   ASSERT_GT (verbose, 0);
   fact ("ul66.rc", std::to_string (root::wait (verbose)));
   golden::compare (SUITE, "ul66.err", golden::normalize (R (), read_file (file + ".err")));
-  fact ("ul66.gauge", matching_lines (read_file (file), "%").size () > 3 ? "some" : "none");
+  fact ("ul66.gauge", matching_lines (read_file (file), ".*%.*").size () > 3 ? "some" : "none");
   unloaded ("ul66", U ("ul66"));
   fs::create_directories (U ("ul67"));
   tool ("ul67", {"cubrid", "unloaddb", "-C", "-O", U ("ul67"), "--thread-count", "4", "--sampling-test", "100", "-d", db});
