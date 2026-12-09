@@ -286,6 +286,7 @@ namespace cubthread
       bool interrupted;		/* is this request/transaction interrupted ? */
       std::atomic_bool shutdown;		/* is server going down? */
       bool check_interrupt;		/* check_interrupt == false, during fl_alloc* function call. */
+      bool in_process_request;	/* a session thread is inside a request it entered in-process */
       int wait_msecs_override;	/* lock and page latch waiting time of this thread alone, or LK_WAIT_NOT_OVERRIDDEN
 				 * to wait as its transaction does. a task changes it through
 				 * logtb_set_thread_wait_msecs () and restores it before it ends; the constructor and
@@ -600,6 +601,14 @@ thread_get_main_thread (cubthread::entry *thread_p)
   // Fallback for unexpectedly deep chains or undetected complex cycles
   assert (false && "Thread hierarchy depth exceeded limit");
   return thread_p;
+}
+
+/* a thread that runs a client's request: a request worker, or a session thread inside a request it entered
+ * in-process. Connection workers and the coordinator have the session thread's type and run no request. */
+inline bool
+thread_runs_client_request (const cubthread::entry *thread_p)
+{
+  return thread_p->type == TT_WORKER || thread_p->in_process_request;
 }
 
 /* a parallel query pool thread running a task for another thread; a leader marks itself, which is not one */

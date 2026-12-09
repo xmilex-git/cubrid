@@ -1781,6 +1781,7 @@ css_ha_group_thread (void *arg)
   CSS_HA_GROUP **p;
   cubthread::entry * entry_p = cubthread::get_manager ()->claim_entry ();
 
+  pthread_setname_np (pthread_self (), "ha-group");
   if (entry_p != NULL)
     {
       /* a foreign thread registers with the thread manager as a driver session's thread does */
@@ -3242,7 +3243,7 @@ css_count_transaction_worker_threads_mapfunc (THREAD_ENTRY & thread_ref, bool & 
   CSS_CONN_ENTRY *conn_p;
   bool does_belong = false;
 
-  if (caller_thread == &thread_ref || thread_ref.type != TT_WORKER)
+  if (caller_thread == &thread_ref || !thread_runs_client_request (&thread_ref))
     {
       // not what we need
       return;
@@ -3277,6 +3278,21 @@ css_count_transaction_worker_threads_mapfunc (THREAD_ENTRY & thread_ref, bool & 
 }
 
 //
+// css_count_transaction_session_threads_mapfunc () - the same over every thread entry, for the session threads: the
+//                                                    request workers are counted through their pool
+static void
+css_count_transaction_session_threads_mapfunc (THREAD_ENTRY & thread_ref, bool & stop_mapper,
+                                               THREAD_ENTRY * caller_thread, int tran_index, int client_id,
+                                               size_t & count)
+{
+  if (thread_ref.type != TT_WORKER)
+    {
+      css_count_transaction_worker_threads_mapfunc (thread_ref, stop_mapper, caller_thread, tran_index, client_id,
+                                                    count);
+    }
+}
+
+//
 // css_count_transaction_worker_threads () - count thread entries belonging to transaction/client (exclude current
 //                                           thread)
 //
@@ -3290,13 +3306,14 @@ css_count_transaction_worker_threads (THREAD_ENTRY * thread_p, int tran_index, i
 {
   size_t count = 0;
 
-  if (css_Server_request_worker_pool == NULL)
+  if (css_Server_request_worker_pool != NULL)
     {
-      return 0;
+      css_Server_request_worker_pool->map_running_contexts (css_count_transaction_worker_threads_mapfunc, thread_p,
+                                                            tran_index, client_id, count);
     }
-
-  css_Server_request_worker_pool->map_running_contexts (css_count_transaction_worker_threads_mapfunc, thread_p,
-                                                        tran_index, client_id, count);
+  /* session threads run their requests outside the pool, and may outlive it at the shutdown */
+  thread_get_manager ()->map_entries (css_count_transaction_session_threads_mapfunc, thread_p, tran_index, client_id,
+                                      count);
 
   return count;
 }

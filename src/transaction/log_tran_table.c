@@ -3031,8 +3031,8 @@ logtb_set_tran_index_interrupt (THREAD_ENTRY * thread_p, int tran_index, bool se
 		  perfmon_inc_stat (thread_p, PSTAT_TRAN_NUM_INTERRUPTS);
 		}
 
-	      // Only TT_WORKER threads use pl_session
-	      if (thread_p && thread_p->type == TT_WORKER)
+	      // Only threads that run a client's request use pl_session
+	      if (thread_p && thread_runs_client_request (thread_p))
 		{
 		  cubpl::session * session = cubpl::get_session ();
 		  if (session)

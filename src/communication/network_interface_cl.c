@@ -208,6 +208,7 @@ enter_server (int request)
       /* what a request off the wire starts with: the state of a worker a task recycled, and
        * css_internal_request_handler's css_set_thread_info */
       thread_p->m_status = cubthread::entry::status::TS_RUN;
+      thread_p->in_process_request = true;
       memset (&thread_p->event_stats, 0, sizeof (thread_p->event_stats));
       css_set_thread_info (thread_p, thread_p->client_id, thread_p->rid, thread_p->tran_index, request);
       fold_request_slot_pool = css_request_slot_enter (thread_p);
@@ -315,6 +316,7 @@ exit_server (const THREAD_ENTRY & thread_ref, bool aborted)
       fold_request_slot_pool = NULL;
       /* no request runs on this thread: as a worker between two tasks */
       thread_p->m_status = cubthread::entry::status::TS_FREE;
+      thread_p->in_process_request = false;
     }
   else
     {

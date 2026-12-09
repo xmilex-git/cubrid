@@ -82,6 +82,7 @@
 #include "connection_worker.hpp"
 #include "connection_sr.h"
 #include "adoption.hpp"
+#include "network_interface_sr.h"	// for net_server_wakeup_workers
 #include "intl_support.h"
 #include "server_support.h"
 #include "thread_manager.hpp"	// for thread_get_thread_entry_info
@@ -1353,6 +1354,8 @@ css_shutdown_conn_by_tran_index (int tran_index, int wait_time)
   CSS_CONN_ENTRY *conn = NULL;
   int error = ER_FAILED;
   int r;
+  bool wake_session = false;
+  int client_id = -1;
 
   if (css_Active_conn_anchor != NULL)
     {
@@ -1367,7 +1370,12 @@ css_shutdown_conn_by_tran_index (int tran_index, int wait_time)
 		  conn->status = CONN_CLOSING;
 
 		  /* a driver session has no connection worker: its thread reads the driver's socket itself */
-		  if (!cubconn::adoption::registry_shutdown_session (tran_index))
+		  if (cubconn::adoption::registry_shutdown_session (tran_index))
+		    {
+		      wake_session = true;
+		      client_id = conn->client_id;
+		    }
+		  else
 		    {
 		      css_request_shutdown_conn (conn,
 						 static_cast < uint8_t >
@@ -1381,6 +1389,17 @@ css_shutdown_conn_by_tran_index (int tran_index, int wait_time)
 	}
 
       END_EXCLUSIVE_ACCESS_ACTIVE_CONN_ANCHOR (r);
+    }
+
+  if (wake_session)
+    {
+      /* what the connection worker does when it closes a connection: the session thread is inside a statement, or
+       * suspended in one, and reads its socket only after it. The interrupt whatever the thread does now: it may
+       * have read a request it has not entered yet, which no count of running threads sees. */
+      THREAD_ENTRY *thread_p = thread_get_thread_entry_info ();
+
+      (void) logtb_set_tran_index_interrupt (thread_p, tran_index, true);
+      net_server_wakeup_workers (thread_p, tran_index, client_id);
     }
 
   return error;

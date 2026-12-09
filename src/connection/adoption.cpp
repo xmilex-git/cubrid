@@ -1205,6 +1205,7 @@ namespace cubconn
     static void
     session_thread_run (std::shared_ptr<session_start> start)
     {
+      pthread_setname_np (pthread_self (), "session");
       std::unique_lock<std::mutex> guard (start->mutex);
       start->tid = (int) syscall (SYS_gettid);
       start->cv.notify_all ();
@@ -1905,6 +1906,7 @@ namespace cubconn
     static void
     channel_thread_run (manager *m, std::shared_ptr<channel> ch)
     {
+      pthread_setname_np (pthread_self (), "adoption-chan");
       /* CANCEL handling lands in engine code that uses the thread-local
        * error context (logtb interrupt notification) — register this foreign
        * thread like the session threads do */
@@ -2161,6 +2163,7 @@ channel_done:
     static void
     accept_thread_run (manager *m)
     {
+      pthread_setname_np (pthread_self (), "adoption-accept");
       for (;;)
 	{
 	  int fd = accept (m->listen_fd, NULL, NULL);
@@ -2386,13 +2389,13 @@ channel_done:
 
       if (!drained)
 	{
-	  /* a stuck session still references the manager; freeing it here
-	   * would be a use-after-free.  The process is shutting down — leak the
-	   * manager instead of racing it. */
-	  er_log_debug (ARG_FILE_LINE, "adoption: sessions still registered after %d s; leaking manager\n", wait_secs);
+	  /* a session has not left its request within the shutdown's wait.  The server does not go on shutting down
+	   * under a running thread: as css_stop_all_workers () when its workers do not stop, it exits, and the
+	   * restart's recovery rolls the session's transaction back. */
+	  er_log_debug (ARG_FILE_LINE, "adoption: sessions still registered after %d s; could not stop all sessions\n",
+			wait_secs);
 	  unlink (m->socket_path.c_str ());
-	  adoption_Manager = NULL;
-	  return;
+	  _exit (0);
 	}
 
       /* a sign-off may still be inside the manager after its registry erase

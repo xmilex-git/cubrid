@@ -3002,7 +3002,7 @@ session_get_session_state (THREAD_ENTRY * thread_p)
   else
     {
       /* any request for this object should find it cached in the connection entry */
-      if (thread_p->type == TT_WORKER)
+      if (thread_runs_client_request (thread_p))
 	{
 	  er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, ER_SES_SESSION_EXPIRED, 0);
 	}
@@ -4172,7 +4172,7 @@ session_interrupt_attached_threads (THREAD_ENTRY * thread_p, void *session_arg)
 
   if (session->pl_session_p)
     {
-      if (thread_p && thread_p->type == TT_WORKER)
+      if (thread_p && thread_runs_client_request (thread_p))
 	{
 	  session->pl_session_p->set_interrupt (er_errid ());
 	  session->pl_session_p->wait_until_pl_session_done ();
