@@ -52,6 +52,7 @@ option (UNIT_TEST_CONNECTION "Unit testing: connection placement")
 option (UNIT_TEST_WORKER_POOL_ELASTIC "Unit testing: elastic worker pool capacity policy")
 option (UNIT_TEST_SYSTEM_CATALOG "Unit testing: catalog file records")
 option (UNIT_TEST_FOLD "Unit testing: driver and tool sessions that run in the server")
+option (UNIT_TEST_TLA_PATHS "Unit testing: engine code driven along the paths of its TLA+ specs")
 
 message("  unit_tests/...")
 
@@ -176,6 +177,11 @@ if (UNIT_TESTS OR UNIT_TEST_SYSTEM_CATALOG)
   message("    system_catalog")
   add_subdirectory(system_catalog)
 endif(UNIT_TESTS OR UNIT_TEST_SYSTEM_CATALOG)
+
+if (UNIT_TESTS OR UNIT_TEST_TLA_PATHS)
+  message("    tla_paths")
+  add_subdirectory(tla_paths)
+endif(UNIT_TESTS OR UNIT_TEST_TLA_PATHS)
 
 #[[
 TODO compilation fails

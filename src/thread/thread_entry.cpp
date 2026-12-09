@@ -659,17 +659,20 @@ thread_suspend_wakeup_and_unlock_entry (cubthread::entry *thread_p, thread_resum
   void *holder = nullptr;
 
   thread_prepare_suspension (thread_p, status, suspended_reason, start_time, holder);
+  UNIT_TEST_STEP_UNLOCKED ("suspend.wait", &thread_p->th_entry_lock);
 
   // wait until the wakeup predicate is true
   while (thread_p->resume_status == suspended_reason)
     {
       pthread_cond_wait (&thread_p->wakeup_cond, &thread_p->th_entry_lock);
     }
+  UNIT_TEST_STEP_UNLOCKED ("suspend.woken", &thread_p->th_entry_lock);
 
   thread_prepare_resumption (thread_p, status, suspended_reason, false, start_time, holder);
 
   // unlock the th_entry_lock
   thread_p->unlock ();
+  UNIT_TEST_STEP ("suspend.done");
 }
 
 /*
