@@ -277,3 +277,10 @@ endforeach()
 # A broker's wait for the server to take a handed-over connection: test_fold_broker_wait.cpp.
 fold_binary(test_fold_broker_wait CCI)
 fold_item(test_fold_broker_wait test_fold_broker_wait 60 "FoldBrokerWait.*")
+
+# Sessions and the request pool's concurrency slots: test_fold_request_slot.cpp.
+fold_binary(test_fold_request_slot)
+foreach(test SleepingStatementsHoldUpNobody LockWaitersHoldUpNobody SessionWaitingForPlServerHoldsNoSlot)
+  string(TOLOWER ${test} lower)
+  fold_item(test_fold_request_slot_${lower} test_fold_request_slot 60 "FoldRequestSlot.${test}")
+endforeach()
