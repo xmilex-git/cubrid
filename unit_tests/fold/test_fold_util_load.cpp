@@ -23,13 +23,21 @@
 
 #include "fold_test_golden.hpp"
 
+#include <poll.h>
 #include <sys/stat.h>
+#include <sys/wait.h>
 
 using namespace fold_test;
 
 namespace
 {
-  const char *SUITE = "util_load";
+  // FOLD_TEST_REMOTE=1: every loaddb and unloaddb runs as a tool of another host, inside a network namespace of
+  // its own (a user namespace with slirp4netns, no privilege), against <db>@<the address this host has there>.
+  // The namespace shares this host's files, so the files a command line names are the same on both sides and
+  // the golden files (golden/util_load_remote/) tell whether they were read and written on the tool's side.
+  const bool REMOTE = env_or ("FOLD_TEST_REMOTE", "0") == "1";
+  const std::string SUITE = REMOTE ? "util_load_remote" : "util_load";
+  const char *HOST_FROM_NAMESPACE = "10.0.2.2";
 
   root &R ()
   {
@@ -56,6 +64,93 @@ namespace
     return tmp ("cwd");
   }
 
+  // The database as the tools of this run name it.
+  std::string T (const std::string &name = "")
+  {
+    return (name.empty () ? DB () : name) + (REMOTE ? std::string ("@") + HOST_FROM_NAMESPACE : "");
+  }
+
+  pid_t namespace_holder = -1, namespace_network = -1;
+
+  void end_namespace ()
+  {
+    for (pid_t pid : {namespace_network, namespace_holder})
+      {
+	if (pid > 0)
+	  {
+	    kill (pid, SIGKILL);
+	    waitpid (pid, nullptr, 0);
+	  }
+      }
+  }
+
+  // The process that holds the namespace, made at the first use.
+  pid_t the_namespace ()
+  {
+    if (namespace_holder > 0)
+      {
+	return namespace_holder;
+      }
+    fflush (nullptr);
+    namespace_holder = fork ();
+    if (namespace_holder == 0)
+      {
+	execlp ("unshare", "unshare", "-r", "-n", "sleep", "600", (char *) nullptr);
+	_exit (127);
+      }
+    atexit (end_namespace);
+    for (int i = 0; i < 200 && read_file ("/proc/" + std::to_string (namespace_holder) + "/comm") != "sleep\n"; i++)
+      {
+	usleep (20 * 1000);
+      }
+    int ready[2];
+    if (pipe (ready) != 0)
+      {
+	ADD_FAILURE () << "pipe failed";
+	return namespace_holder;
+      }
+    namespace_network = fork ();
+    if (namespace_network == 0)
+      {
+	close (ready[0]);
+	const std::string fd = "--ready-fd=" + std::to_string (ready[1]), holder = std::to_string (namespace_holder);
+	if (freopen ("/dev/null", "w", stdout) == nullptr || freopen ("/dev/null", "w", stderr) == nullptr)
+	  {
+	    _exit (126);
+	  }
+	execlp ("slirp4netns", "slirp4netns", "--configure", "--mtu=65520", fd.c_str (), holder.c_str (), "tap0", (char *) nullptr);
+	_exit (127);
+      }
+    close (ready[1]);
+    char byte = 0;
+    struct pollfd p = {ready[0], POLLIN, 0};
+    EXPECT_TRUE (poll (&p, 1, 10000) > 0 && read (ready[0], &byte, 1) == 1) << "slirp4netns did not come up";
+    close (ready[0]);
+    return namespace_holder;
+  }
+
+  // A loaddb or unloaddb command line as this run starts it: inside the namespace, with no capability (the tool
+  // is uid 0 of the user namespace, and a file it may not read stays one).
+  std::vector<std::string> placed (std::vector<std::string> args)
+  {
+    if (!REMOTE)
+      {
+	return args;
+      }
+    for (size_t i = 0; i + 1 < args.size (); i++)
+      {
+	if ((args[i] == "cubrid" || args[i] == "cub_admin") && (args[i + 1] == "loaddb" || args[i + 1] == "unloaddb"))
+	  {
+	    const std::vector<std::string> inside = {"nsenter", "-U", "-n", "--preserve-credentials", "-t",
+						     std::to_string (the_namespace ()), "setpriv", "--bounding-set=-all"
+						    };
+	    args.insert (args.begin () + (long) i, inside.begin (), inside.end ());
+	    break;
+	  }
+      }
+    return args;
+  }
+
   void put (const std::string &name, const std::string &text)
   {
     fs::create_directories (tmp (name).parent_path ());
@@ -70,7 +165,7 @@ namespace
 
   root::split_result tool (const std::string &name, std::vector<std::string> args)
   {
-    return golden::tool (R (), SUITE, name, args, "", false, 58);
+    return golden::tool (R (), SUITE, name, placed (args), "", false, 58);
   }
 
   void files (const std::string &name, const fs::path &dir)
@@ -120,7 +215,7 @@ namespace
   pid_t start (const std::vector<std::string> &args, std::string &file, const fs::path &dir = fs::path ())
   {
     fs::create_directories (dir.empty () ? cwd () : dir);
-    return R ().spawn (args, file, "", 58, dir.empty () ? cwd () : dir, {}, true);
+    return R ().spawn (placed (args), file, "", 58, dir.empty () ? cwd () : dir, {}, true);
   }
 
   // The tool in a directory of its own.
@@ -207,9 +302,14 @@ namespace
   }
 
   // The log file a load leaves in the directory it ran in.
+  void remove_load_log (const fs::path &dir)
+  {
+    fs::remove (dir / (T () + "_loaddb.log"));
+  }
+
   void load_log (const std::string &name, const fs::path &dir)
   {
-    const fs::path file = dir / (DB () + "_loaddb.log");
+    const fs::path file = dir / (T () + "_loaddb.log");
     golden::compare (SUITE, name + "-log.file", fs::exists (file) ? golden::normalize (R (), read_file (file)) : "(none)\n");
     fs::remove (file);
   }
@@ -325,7 +425,7 @@ namespace
     std::string sums, text;
     for (const auto &f : names)
       {
-	const std::string shown = std::regex_replace (f, std::regex ("^" + DB ()), "DB");
+	const std::string shown = f.rfind (T (), 0) == 0 ? "DB" + f.substr (T ().size ()) : f;
 	const std::string raw = read_file (dir / f);
 	if (is_objects (f) && binary != 0)
 	  {
@@ -568,7 +668,7 @@ TEST_F (FoldUtilLoad, CompactdbToolInterruptedAndKilled)
 TEST_F (FoldUtilLoad, Loaddb)
 {
   make_load_files ();
-  const std::string db = DB ();
+  const std::string db = T ();
   ld ("ld1", {"-u", "dba", "-s", L ("sch"), "-i", L ("idx"), "-d", L ("obj"), "--trigger-file", L ("trg"), db});
   error_log ("ld1", "loaddb");
   rows ("ld1", "SELECT COUNT(*), SUM(a) FROM lt1 UNION ALL SELECT COUNT(*), SUM(a) FROM lt2");
@@ -673,7 +773,7 @@ TEST_F (FoldUtilLoad, Loaddb)
 			       "--ignore-class-file", "ignore", "-e", "errctl", db});
   load_log ("ld53", tmp ("ld"));
   tool_in ("ld54", tmp ("ld"), {"cubrid", "loaddb", "-C", "-u", "dba", "--schema-file-list", "schlist-bad", db});
-  fs::remove (tmp ("ld") / (db + "_loaddb.log"));
+  remove_load_log (tmp ("ld"));
   rows ("ld53", "SELECT COUNT(*), SUM(a) FROM lt3");
 }
 
@@ -687,9 +787,9 @@ TEST_F (FoldUtilLoad, LoaddbTwoAtOnce)
   put ("ld/obj-big4", numbered ("%class [lt4] ([a])", 20000, numbers));
   put ("ld/obj-big5", numbered ("%class [lt5] ([a])", 20000, numbers));
   std::string file;
-  const pid_t other = start ({"cub_admin", "loaddb", "-C", "-u", "dba", "-c", "1000", "-d", L ("obj-big4"), DB ()}, file, cwd () / "two");
+  const pid_t other = start ({"cub_admin", "loaddb", "-C", "-u", "dba", "-c", "1000", "-d", L ("obj-big4"), T ()}, file, cwd () / "two");
   ASSERT_GT (other, 0);
-  tool ("ld49", {"cubrid", "loaddb", "-C", "-u", "dba", "-c", "1000", "-d", L ("obj-big5"), DB ()});
+  tool ("ld49", {"cubrid", "loaddb", "-C", "-u", "dba", "-c", "1000", "-d", L ("obj-big5"), T ()});
   compare_run ("ld49a", file, root::wait (other));
   rows ("ld49", "SELECT COUNT(*), SUM(a) FROM lt4 UNION ALL SELECT COUNT(*), SUM(a) FROM lt5");
 }
@@ -698,12 +798,15 @@ TEST_F (FoldUtilLoad, LoaddbDbaPasswordAndDatabaseNames)
 {
   load_schema ();
   sql ("ALTER USER dba PASSWORD 'u2pw'");
-  ld ("ld-pw-none", {"-u", "dba", "-d", L ("obj-arg"), DB ()});
-  ld ("ld-pw-good", {"-u", "dba", "-p", "u2pw", "-d", L ("obj-arg"), DB ()});
-  ld ("ld-pw-bad", {"-u", "dba", "-p", "wrong", "-d", L ("obj-arg"), DB ()});
+  ld ("ld-pw-none", {"-u", "dba", "-d", L ("obj-arg"), T ()});
+  ld ("ld-pw-good", {"-u", "dba", "-p", "u2pw", "-d", L ("obj-arg"), T ()});
+  ld ("ld-pw-bad", {"-u", "dba", "-p", "wrong", "-d", L ("obj-arg"), T ()});
   sql ("ALTER USER dba PASSWORD ''", "u2pw");
-  ld ("ld-err1", {"-u", "dba", "-d", L ("obj-arg"), "nodb_u2"});
-  ld ("ld-err2", {"-u", "dba", "-d", L ("obj-arg"), DB () + "@localhost"});
+  ld ("ld-err1", {"-u", "dba", "-d", L ("obj-arg"), T ("nodb_u2")});
+  if (!REMOTE)
+    {
+      ld ("ld-err2", {"-u", "dba", "-d", L ("obj-arg"), DB () + "@localhost"});
+    }
 }
 
 // The tool is interrupted, then killed, in the middle of a load: what was committed stays, the
@@ -721,7 +824,7 @@ TEST_F (FoldUtilLoad, LoaddbToolInterruptedAndKilled)
     }
   put ("ld/obj-huge", huge);
   std::string file;
-  pid_t loading = start ({"cub_admin", "loaddb", "-C", "-u", "dba", "-c", "1000", "-d", L ("obj-huge"), DB ()}, file);
+  pid_t loading = start ({"cub_admin", "loaddb", "-C", "-u", "dba", "-c", "1000", "-d", L ("obj-huge"), T ()}, file);
   ASSERT_GT (loading, 0);
   sleep (2);
   kill (loading, SIGINT);
@@ -739,7 +842,7 @@ TEST_F (FoldUtilLoad, LoaddbToolInterruptedAndKilled)
   who_is_connected ("ld50-after");
   rows ("ld50", "SELECT CASE WHEN COUNT(*) BETWEEN 1 AND 2999999 THEN 'some' ELSE 'all or none' END FROM lt8");
 
-  loading = start ({"cub_admin", "loaddb", "-C", "-u", "dba", "-c", "1000", "-d", L ("obj-huge"), DB ()}, file);
+  loading = start ({"cub_admin", "loaddb", "-C", "-u", "dba", "-c", "1000", "-d", L ("obj-huge"), T ()}, file);
   ASSERT_GT (loading, 0);
   sleep (2);
   expect_thin (loading);
@@ -747,8 +850,8 @@ TEST_F (FoldUtilLoad, LoaddbToolInterruptedAndKilled)
   root::wait (loading);
   sleep (5);
   who_is_connected ("ld51-after");
-  fs::remove (cwd () / (DB () + "_loaddb.log"));
-  ld ("ld52", {"-u", "dba", "-d", L ("obj-arg"), DB ()});
+  remove_load_log (cwd ());
+  ld ("ld52", {"-u", "dba", "-d", L ("obj-arg"), T ()});
 }
 
 // ---- unloaddb
@@ -765,7 +868,7 @@ class FoldUtilUnload : public FoldUtilLoad
 
 TEST_F (FoldUtilUnload, Unloaddb)
 {
-  const std::string db = DB ();
+  const std::string db = T ();
   ul ("ul1", {db});
   error_log ("ul1", "unloaddb");
   ul ("ul2", {"-s", db});
@@ -805,7 +908,7 @@ TEST_F (FoldUtilUnload, Unloaddb)
 // come in any order.
 TEST_F (FoldUtilUnload, UnloaddbByThreadsAndProcesses)
 {
-  const std::string db = DB ();
+  const std::string db = T ();
   fs::create_directories (U ("ul32"));
   tool ("ul32", {"cubrid", "unloaddb", "-C", "-O", U ("ul32"), "--thread-count", "4", "-d", db});
   files ("ul32", U ("ul32"));
@@ -815,7 +918,7 @@ TEST_F (FoldUtilUnload, UnloaddbByThreadsAndProcesses)
       if (fs::exists (fs::path (U ("ul32")) / f))
 	{
 	  const std::string bytes = masked (read_file (fs::path (U ("ul32")) / f));
-	  sorted += std::regex_replace (f, std::regex ("^" + db), "DB") + ": " + md5 (sorted_lines (bytes)) + " bytes "
+	  sorted += "DB" + f.substr (db.size ()) + ": " + md5 (sorted_lines (bytes)) + " bytes "
 		    + std::to_string (bytes.size ()) + "\n";
 	}
     }
@@ -841,7 +944,7 @@ TEST_F (FoldUtilUnload, UnloaddbByThreadsAndProcesses)
 // that cannot be written, and the mode a new file takes.
 TEST_F (FoldUtilUnload, UnloaddbPathsAndModes)
 {
-  const std::string db = DB ();
+  const std::string db = T ();
   tool ("ul36", {"cubrid", "unloaddb", "-C", "-O", U ("nodir"), db});
   tool_in ("ul37", cwd () / "rel", {"cub_admin", "unloaddb", "-C", db});	// no output path: the directory it runs in
   unloaded ("ul37", cwd () / "rel");
@@ -883,7 +986,7 @@ TEST_F (FoldUtilUnload, UnloaddbPathsAndModes)
 // What was unloaded loads again: text, binary and compressed.
 TEST_F (FoldUtilUnload, UnloadedDataLoadsAgain)
 {
-  const std::string db = DB ();
+  const std::string db = T ();
   for (const std::string format : {"0", "1", "2"})
     {
       const std::string name = "ul-rt" + format;
@@ -892,7 +995,7 @@ TEST_F (FoldUtilUnload, UnloadedDataLoadsAgain)
 			       "--input-class-only", db});
       sql ("DELETE FROM ut3; DELETE FROM ut2; DELETE FROM ut1");
       tool (name + "-load", {"cubrid", "loaddb", "-C", "-u", "dba", "-d", U ("rt" + format) + "/" + db + "_objects", db});
-      fs::remove (cwd () / (db + "_loaddb.log"));
+      remove_load_log (cwd ());
       rows (name, "SELECT COUNT(*), SUM(a), SUM(LENGTH(b)) FROM ut3 UNION ALL SELECT COUNT(*), SUM(a), SUM(LENGTH(b)) FROM ut1");
       rows (name + "-values", "SELECT a, b, c, d, e, f, g, h, j, k, l FROM ut1 ORDER BY a");
     }
@@ -900,15 +1003,18 @@ TEST_F (FoldUtilUnload, UnloadedDataLoadsAgain)
 
 TEST_F (FoldUtilUnload, UnloaddbDbaPasswordAndDatabaseNames)
 {
-  const std::string db = DB ();
+  const std::string db = T ();
   sql ("ALTER USER dba PASSWORD 'u2pw'");
   ul ("ul-pw-none", {"-s", db});
   ul ("ul-pw-good", {"-s", "-p", "u2pw", db});
   ul ("ul-pw-bad", {"-s", "-p", "wrong", db});
   ul ("ul-pw-user", {"-s", "-u", "u1", db});
   sql ("ALTER USER dba PASSWORD ''", "u2pw");
-  ul ("ul-err1", {"nodb_u2"});
-  ul ("ul-err2", {"-s", db + "@localhost"});
+  ul ("ul-err1", {T ("nodb_u2")});
+  if (!REMOTE)
+    {
+      ul ("ul-err2", {"-s", DB () + "@localhost"});
+    }
   ul ("ul-user-bad", {"-u", "nosuch", db});
 }
 
@@ -926,7 +1032,7 @@ class FoldUtilUnloadBig : public FoldUtilUnload
 // file is left, and the next unload runs.
 TEST_F (FoldUtilUnloadBig, UnloaddbToolInterruptedAndKilled)
 {
-  const std::string db = DB ();
+  const std::string db = T ();
   const int scratch_before = scratch_files ();
   fs::create_directories (U ("int1"));
   fs::create_directories (U ("int2"));
@@ -958,7 +1064,7 @@ TEST_F (FoldUtilUnloadBig, UnloaddbToolInterruptedAndKilled)
 // server keeps none of a run's threads.
 TEST_F (FoldUtilUnloadBig, UnloaddbExtractorThreads)
 {
-  const std::string db = DB ();
+  const std::string db = T ();
   ul ("ul60", {"--thread-count", "4", "-d", db});
   ul ("ul61", {"--thread-count", "4", "-d", db});
   fact ("ul61.threads", std::to_string (unload_threads_left ()));
@@ -966,7 +1072,7 @@ TEST_F (FoldUtilUnloadBig, UnloaddbExtractorThreads)
 
 TEST_F (FoldUtilUnloadBig, UnloaddbExtractorThreadsWithOptions)
 {
-  const std::string db = DB ();
+  const std::string db = T ();
   ul ("ul62", {"--thread-count", "2", "--datafile-per-class", db});
   ul ("ul64", {"--thread-count", "8", "-i", U ("classes"), "--input-class-only", "-d", db});
   ul ("ul65", {"--thread-count", "1", "--use-request-pages", "3", "--use-string-buffer", "100", "-d", db});
@@ -974,7 +1080,7 @@ TEST_F (FoldUtilUnloadBig, UnloaddbExtractorThreadsWithOptions)
 
 TEST_F (FoldUtilUnloadBig, UnloaddbExtractorThreadsVerboseAndSampling)
 {
-  const std::string db = DB ();
+  const std::string db = T ();
   fs::create_directories (U ("ul66"));
   std::string file;
   const pid_t verbose = start ({"cub_admin", "unloaddb", "-C", "-O", U ("ul66"), "--thread-count", "4", "-v", "-d", db}, file);
@@ -992,14 +1098,14 @@ TEST_F (FoldUtilUnloadBig, UnloaddbExtractorThreadsVerboseAndSampling)
 // loads. Two processes, each with extractor threads.
 TEST_F (FoldUtilUnloadBig, UnloaddbExtractorThreadsCompressedAndProcesses)
 {
-  const std::string db = DB ();
+  const std::string db = T ();
   fs::create_directories (U ("ul63"));
   tool ("ul63", {"cubrid", "unloaddb", "-C", "-O", U ("ul63"), "--thread-count", "3", "--data-format", "2", "-i", U ("classes"),
 		 "--input-class-only", "-d", db});
   files ("ul63", U ("ul63"));
   sql ("DELETE FROM ut3; DELETE FROM ut2; DELETE FROM ut1");
   tool ("ul63-load", {"cubrid", "loaddb", "-C", "-u", "dba", "-d", U ("ul63") + "/" + db + "_objects", db});
-  fs::remove (cwd () / (db + "_loaddb.log"));
+  remove_load_log (cwd ());
   rows ("ul63", "SELECT COUNT(*), SUM(a), SUM(LENGTH(b)) FROM ut3 UNION ALL SELECT COUNT(*), SUM(a), SUM(LENGTH(b)) FROM ut1");
   rows ("ul63-values", "SELECT a, b, c, d, e, f, g, h, j, k, l FROM ut1 ORDER BY a");
 
@@ -1019,7 +1125,7 @@ TEST_F (FoldUtilUnloadBig, UnloaddbExtractorThreadsCompressedAndProcesses)
 // object file cannot be written while they run: the session and its threads end each time.
 TEST_F (FoldUtilUnloadBig, UnloaddbExtractorThreadsStopped)
 {
-  const std::string db = DB ();
+  const std::string db = T ();
   fs::create_directories (U ("int3"));
   fs::create_directories (U ("int4"));
   std::string file;
@@ -1050,6 +1156,32 @@ TEST_F (FoldUtilUnloadBig, UnloaddbExtractorThreadsStopped)
   ul ("ul72", {"--thread-count", "4", "-i", U ("classes2"), "--input-class-only", db});
 }
 
+// A tool of another host: a hash file whose path cannot be made, an output directory that is a file, and an
+// object file the tool may not read.
+TEST_F (FoldUtilUnload, RemoteToolFilesThatCannotBeUsed)
+{
+  ASSERT_TRUE (REMOTE) << "an item of the remote run (FOLD_TEST_REMOTE=1)";
+  load_schema ();
+  fs::create_directories (P ("x/h"));
+  tool ("x3", {"cubrid", "unloaddb", "-C", "-O", P ("x/h"), "--hash-file", P ("x/nodir/hf"), "-d", T ()});
+  files ("x3", P ("x/h"));
+  put ("x/notdir", "");
+  tool ("x4", {"cubrid", "unloaddb", "-C", "-O", P ("x/notdir"), T ()});
+  put ("x/obj-noread", "%class [lt3] ([a] [b])\n41 'u'\n");
+  chmod (P ("x/obj-noread").c_str (), 0);
+  tool ("x5", {"cubrid", "loaddb", "-C", "-u", "dba", "-d", P ("x/obj-noread"), T ()});
+  chmod (P ("x/obj-noread").c_str (), 0644);
+  remove_load_log (cwd ());
+  // what the runs left beside the server: nothing in the database's directory
+  int strangers = 0;
+  for (const auto &entry : fs::directory_iterator (R ().dir / "databases" / DB ()))
+    {
+      const std::string f = entry.path ().filename ().string ();
+      strangers += f.rfind (DB (), 0) != 0 && f != "lob" && f != "java";
+    }
+  fact ("x.database-directory", std::to_string (strangers));
+}
+
 // The server stopped: the tools say so; standalone runs work on the files as before.
 TEST_F (FoldUtilUnload, ServerDownAndStandalone)
 {
@@ -1059,7 +1191,7 @@ TEST_F (FoldUtilUnload, ServerDownAndStandalone)
   tool ("cmp-down", {"cubrid", "compactdb", "-C", db});
   tool ("cmp-sa", {"cubrid", "compactdb", "-S", "-v", db, "dba.t1"});
   tool ("ld-down", {"cubrid", "loaddb", "-C", "-u", "dba", "-d", L ("obj-arg"), db});
-  fs::remove (cwd () / (db + "_loaddb.log"));
+  remove_load_log (cwd ());
   tool ("ld-sa", {"cubrid", "loaddb", "-S", "-u", "dba", "-d", L ("obj-arg"), db});
   fs::create_directories (U ("down"));
   fs::create_directories (U ("sa"));

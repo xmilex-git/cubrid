@@ -82,7 +82,7 @@ function(fold_item item binary timeout filter)
       TIMEOUT ${timeout}
       RESOURCE_LOCK fold_port_slot_${slot}
       LABELS "fold"
-      ENVIRONMENT "CUBRID=$ENV{CUBRID};FOLD_TEST_PORT=${port};FOLD_TEST_BROKER_PORT=${broker_port};FOLD_TEST_MEMCHECK=${memcheck};FOLD_TEST_RUN_DIR=${FOLD_TEST_RUN_DIR};FOLD_TEST_SOURCE_DIR=${CMAKE_CURRENT_SOURCE_DIR}"
+      ENVIRONMENT "CUBRID=$ENV{CUBRID};FOLD_TEST_PORT=${port};FOLD_TEST_BROKER_PORT=${broker_port};FOLD_TEST_MEMCHECK=${memcheck};FOLD_TEST_RUN_DIR=${FOLD_TEST_RUN_DIR};FOLD_TEST_SOURCE_DIR=${CMAKE_CURRENT_SOURCE_DIR};${ARGN}"
     )
   endforeach()
 endfunction()
@@ -235,4 +235,22 @@ foreach(test UnloaddbToolInterruptedAndKilled UnloaddbExtractorThreads UnloaddbE
     UnloaddbExtractorThreadsStopped)
   string(TOLOWER ${test} lower)
   fold_item(test_fold_util_load_${lower} test_fold_util_load 60 "FoldUtilUnloadBig.${test}")
+endforeach()
+
+# loaddb and unloaddb as tools of another host (FOLD_TEST_REMOTE=1, golden/util_load_remote/): the same tests inside
+# a network namespace of their own (unshare -r -n, slirp4netns: no privilege), and the cases only such a tool has.
+foreach(test Loaddb LoaddbTwoAtOnce LoaddbDbaPasswordAndDatabaseNames LoaddbToolInterruptedAndKilled)
+  string(TOLOWER ${test} lower)
+  fold_item(test_fold_util_remote_${lower} test_fold_util_load 60 "FoldUtilLoad.${test}" "FOLD_TEST_REMOTE=1")
+endforeach()
+foreach(test Unloaddb UnloaddbByThreadsAndProcesses UnloaddbPathsAndModes UnloadedDataLoadsAgain
+    UnloaddbDbaPasswordAndDatabaseNames RemoteToolFilesThatCannotBeUsed)
+  string(TOLOWER ${test} lower)
+  fold_item(test_fold_util_remote_${lower} test_fold_util_load 60 "FoldUtilUnload.${test}" "FOLD_TEST_REMOTE=1")
+endforeach()
+foreach(test UnloaddbToolInterruptedAndKilled UnloaddbExtractorThreads UnloaddbExtractorThreadsWithOptions
+    UnloaddbExtractorThreadsVerboseAndSampling UnloaddbExtractorThreadsCompressedAndProcesses
+    UnloaddbExtractorThreadsStopped)
+  string(TOLOWER ${test} lower)
+  fold_item(test_fold_util_remote_${lower} test_fold_util_load 60 "FoldUtilUnloadBig.${test}" "FOLD_TEST_REMOTE=1")
 endforeach()
