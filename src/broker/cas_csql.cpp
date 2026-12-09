@@ -863,6 +863,12 @@ fn_csql_request (SOCKET sock_fd, int argc, void **argv, T_NET_BUF *net_buf, T_RE
 	  opts.stdout_fp = stdout_fp;
 
 	  cas_log_write (0, true, "csql_request execute");
+	  {
+	    char msg[cubconn::adoption::SESSION_SQL_SIZE];
+
+	    snprintf (msg, sizeof (msg), "%.40s %.*s", as_info->log_msg, (int) sizeof (msg) - 42, text);
+	    cubconn::adoption::registry_publish_sql (msg);
+	  }
 	  csql_hangup_watch watch (sock_fd, LOG_FIND_THREAD_TRAN_INDEX (thread_get_thread_entry_info ()));
 	  status = csql_server_execute_request (&csql_arg, &opts, text, out_fp, err_fp);
 	}

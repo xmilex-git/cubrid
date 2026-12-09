@@ -453,37 +453,10 @@ namespace cubconn
     /* cas_common_main.c's inner request loop, translated: the CAS globals
      * (req_info, as_info, srv handles, net_buf scratch) are thread-local in
      * SERVER_MODE, so this thread IS the CAS process for its connection */
-    /* SHOW SESSION STATUS's Client_type */
-    static const char *
-    driver_client_name (int kind)
-    {
-      switch (kind)
-	{
-	case CAS_CLIENT_CCI:
-	  return "CCI";
-	case CAS_CLIENT_ODBC:
-	  return "ODBC";
-	case CAS_CLIENT_JDBC:
-	  return "JDBC";
-	case CAS_CLIENT_PHP:
-	  return "PHP";
-	case CAS_CLIENT_OLEDB:
-	  return "OLEDB";
-	case CAS_CLIENT_SERVER_SIDE_JDBC:
-	  return "INTERNAL_JDBC";
-	case CAS_CLIENT_GATEWAY:
-	  return "GATEWAY";
-	default:
-	  return "UNKNOWN";
-	}
-    }
-
-    /* the session's SHOW SESSION STATUS row: its statistics of now, published as one row */
+    /* the session's row of 'cubrid broker status': its statistics of now, published as one row */
     static void
     publish_stats (session_stat_row &row)
     {
-      row.session_id = as_info->session_id;
-      row.tran_index = tm_Tran_index;
       row.num_requests = as_info->num_requests_received;
       row.num_transactions = as_info->num_transactions_processed;
       row.num_queries = as_info->num_queries_processed;
@@ -497,10 +470,7 @@ namespace cubconn
       row.num_query_replace_prepare = as_info->num_query_replace_prepare;
       row.num_query_replace_execute = as_info->num_query_replace_execute;
       row.num_query_replace_fallback = as_info->num_query_replace_fallback;
-      snprintf (row.db_user, sizeof (row.db_user), "%s", as_info->database_user);
-      snprintf (row.last_activity, sizeof (row.last_activity), "%.*s", (int) sizeof (row.last_activity) - 1,
-		as_info->log_msg);
-      registry_publish_stats (row);
+      registry_publish_stats (row, as_info->con_status == CON_STATUS_IN_TRAN);
     }
 
     static void
@@ -987,9 +957,8 @@ namespace cubconn
       stats.token = params.token;
       stats.log_index = shm_as_index + 1;
       stats.client_ip = params.client_ip;
+      stats.connect_time = session_start.tv_sec;
       snprintf (stats.broker_name, sizeof (stats.broker_name), "%.*s", (int) sizeof (stats.broker_name) - 1, broker_name);
-      snprintf (stats.client_type, sizeof (stats.client_type), "%s",
-		driver_client_name ((unsigned char) params.driver_header[SRV_CON_MSG_IDX_CLIENT_TYPE]));
       snprintf (stats.client_version, sizeof (stats.client_version), "%s", as_info->driver_version);
       publish_stats (stats);
 

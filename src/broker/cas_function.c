@@ -55,6 +55,9 @@
 #include "cas_execute.h"
 #include "cas_common_execute.h"
 #include "query_replace.h"
+#if defined (SERVER_MODE)
+#include "adoption.hpp"
+#endif
 #include "broker_filename.h"
 #include "dbtype.h"
 #include "db_session.h"
@@ -362,6 +365,9 @@ fn_prepare_internal (SOCKET sock_fd, int argc, void **argv, T_NET_BUF * net_buf,
 	  *s = *t;
 	}
       *s = '\0';
+#if defined (SERVER_MODE)
+      cubconn::adoption::registry_publish_sql (as_info->log_msg);
+#endif
     }
 
   srv_h_id = ux_prepare (effective_sql, flag, auto_commit_mode, net_buf, req_info, query_seq_num_current_value (),
@@ -719,6 +725,9 @@ fn_execute_internal (SOCKET sock_fd, int argc, void **argv, T_NET_BUF * net_buf,
 	  *s = *t;
 	}
       *s = '\0';
+#if defined (SERVER_MODE)
+      cubconn::adoption::registry_publish_sql (as_info->log_msg);
+#endif
     }
 
   gettimeofday (&exec_begin, NULL);

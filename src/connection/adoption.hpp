@@ -62,6 +62,7 @@ namespace cubconn
       IDLE_WATCH = 7,		/* ask for (1) or withdraw (0) one IDLE_HINT; body: token_body */
       RESET = 8,		/* cubrid broker reset: every AUTO session of this broker yields; no body */
       SESSION_CONFIG = 17,	/* the broker's conf changed: every session of the broker takes it; body: session_config */
+      SESSION_STATUS = 23,	/* 'cubrid broker status': the rows of the broker's sessions; body: session_status_body */
       /* a local same-uid thin csql or thin command tool adopts its own control socket; body: direct_connect_body */
       DIRECT_CONNECT = 19,	/* also the first frame of a remote channel (a socket cub_master handed over) */
 
@@ -77,6 +78,7 @@ namespace cubconn
       IDLE_HINT = 16,		/* async; no body: a session of this broker is idle, YIELD_TRY may find it */
       SESSION_CONFIG_REPLY = 18,	/* body: session_change_reply */
       CANCEL_REPLY = 20,	/* body: cancel_reply_body */
+      SESSION_STATUS_REPLY = 24,	/* body: session_status_reply_body + count session_stat_row */
       ADMISSION = 21,		/* async; body: admission_body (after HELLO_ACK, and when the HA state changes) */
       /* server -> the sender of a DIRECT_CONNECT */
       DIRECT_ACCEPT = 22	/* no body: the connection is taken; the session's connect reply follows */
@@ -247,6 +249,68 @@ namespace cubconn
       std::uint16_t reserved;
     };
 
+    enum session_status
+    {
+      SESSION_CLOSE_WAIT = 0,	/* waits for a request, out of a transaction */
+      SESSION_CLIENT_WAIT,	/* waits for a request, in a transaction */
+      SESSION_BUSY		/* runs a request */
+    };
+    static const std::size_t SESSION_SQL_SIZE = 256;	/* as SHM_LOG_MSG_SIZE: what 'broker status' showed */
+
+    /* a driver session as its thread last published it: what 'cubrid broker status' shows of it, and a row of a
+     * SESSION_STATUS_REPLY */
+    struct session_stat_row
+    {
+      std::uint32_t token;
+      int log_index;		/* N of the session's <broker>_<N>.sql.log */
+      std::uint32_t client_ip;
+      char broker_name[BROKER_NAME_MAX];
+      char client_version[20];
+      std::int64_t num_requests;
+      std::int64_t num_transactions;
+      std::int64_t num_queries;
+      std::int64_t num_selects;
+      std::int64_t num_inserts;
+      std::int64_t num_updates;
+      std::int64_t num_deletes;
+      std::int64_t num_errors;
+      std::int64_t num_long_queries;
+      std::int64_t num_long_transactions;
+      std::int64_t num_query_replace_prepare;
+      std::int64_t num_query_replace_execute;
+      std::int64_t num_query_replace_fallback;
+      /* what the session is doing now: written by the registry_publish_* calls, not by the caller's row */
+      int status;		/* a session_status */
+      std::int64_t connect_time;	/* seconds of the epoch; 0 is none */
+      std::int64_t request_start;	/* of the request that runs, or of the last one */
+      std::int64_t tran_start;	/* of the transaction that is open, or of the last one */
+      char sql[SESSION_SQL_SIZE];	/* the request that runs: its function name and SQL text */
+    };
+
+    static const std::uint32_t SESSION_STATUS_PAGE = 16;	/* rows of one SESSION_STATUS_REPLY */
+
+    struct session_status_body
+    {
+      std::uint32_t after_token;	/* the rows wanted are those of larger tokens; 0 starts */
+    };
+
+    /* followed by count session_stat_row, in the order of their tokens */
+    struct session_status_reply_body
+    {
+      std::uint32_t count;
+      std::uint32_t more;	/* 1: the broker has sessions of larger tokens here */
+      std::int32_t server_pid;
+    };
+
+    /* what a broker answers 'cubrid broker status' on its session control socket: an int32 (the number of rows,
+     * or -(rows + 1) when a server did not answer) and that many rows */
+    struct broker_status_row
+    {
+      session_stat_row row;
+      std::int32_t server_pid;
+      char db_name[32];
+    };
+
 #if defined (SERVER_MODE)
     /* ------------------------------------------------------------------ */
     /* server-side endpoint lifecycle (called from css_init)              */
@@ -281,35 +345,14 @@ namespace cubconn
     /* true when the session's broker changed its conf since the session last took it: config is the new one */
     bool registry_take_config (session_config &config);
 
-    /* SHOW SESSION STATUS: one row per driver session, as the session's thread last published it */
-    struct session_stat_row
-    {
-      std::uint32_t token;
-      int log_index;		/* N of the session's <broker>_<N>.sql.log */
-      unsigned int session_id;
-      int tran_index;
-      std::uint32_t client_ip;
-      char broker_name[BROKER_NAME_MAX];
-      char client_type[16];
-      char client_version[20];
-      char db_user[32];
-      std::int64_t num_requests;
-      std::int64_t num_transactions;
-      std::int64_t num_queries;
-      std::int64_t num_selects;
-      std::int64_t num_inserts;
-      std::int64_t num_updates;
-      std::int64_t num_deletes;
-      std::int64_t num_errors;
-      std::int64_t num_long_queries;
-      std::int64_t num_long_transactions;
-      std::int64_t num_query_replace_prepare;
-      std::int64_t num_query_replace_execute;
-      std::int64_t num_query_replace_fallback;
-      char last_activity[64];
-    };
-    /* the session's thread, after its connect reply and after every request: row is its statistics of now */
-    void registry_publish_stats (const session_stat_row &row);
+    /* 'cubrid broker status': one row per driver session, as the session's thread last published it */
+    /* the session's thread, after its connect reply and after every request: row is its statistics of now,
+     * in_tran tells whether the session waits for its client inside a transaction */
+    void registry_publish_stats (const session_stat_row &row, bool in_tran);
+    /* the session's thread, as a request starts to run: name is the request's function */
+    void registry_publish_request (const char *name);
+    /* the session's thread, once the running request knows its SQL text: msg is the function name and the text */
+    void registry_publish_sql (const char *msg);
     /* a reader: copies up to max_rows rows, each as one publication left it; returns the number copied */
     std::size_t registry_stats_snapshot (session_stat_row *rows, std::size_t max_rows);
 

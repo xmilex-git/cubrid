@@ -822,6 +822,7 @@ cas_process_request (SOCKET sock_fd, T_NET_BUF * net_buf, T_REQ_INFO * req_info,
   set_hang_check_time ();
 #if defined (SERVER_MODE)
   cubconn::adoption::registry_request_begin ();
+  cubconn::adoption::registry_publish_request (as_info->log_msg);
 #endif
   fn_ret = (*server_fn) (sock_fd, argc, argv, net_buf, req_info);
   set_hang_check_time ();

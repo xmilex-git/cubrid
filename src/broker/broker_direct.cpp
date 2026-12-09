@@ -856,8 +856,10 @@ namespace brd
     try
       {
 	ch = std::make_shared<channel> ();
-	ch->reply_body.resize (sizeof (adopt::resync_reply_body)
-			       + (std::size_t) m.max_slots * sizeof (adopt::resync_token_body) + 64);
+	ch->reply_body.resize (std::max (sizeof (adopt::resync_reply_body)
+					 + (std::size_t) m.max_slots * sizeof (adopt::resync_token_body) + 64,
+					 sizeof (adopt::session_status_reply_body)
+					 + adopt::SESSION_STATUS_PAGE * sizeof (adopt::session_stat_row)));
 	ch->db_name = db_name;
 	ch->generation = m.next_channel_gen++;
 	ch->fd = fd;
@@ -1247,6 +1249,68 @@ namespace brd
     return incomplete ? -1 : affected;
   }
 
+  /* 'cubrid broker status': the rows of this broker's sessions, asked of every server as control_broadcast
+   * reaches them. Returns false when a server did not answer; its sessions are not in rows. */
+  static bool
+  control_status (manager &m, std::vector<adopt::broker_status_row> &rows)
+  {
+    bool complete = true;
+
+    dial_listening_servers (m);
+
+    std::vector<std::shared_ptr<channel>> targets;
+    {
+      std::lock_guard<std::mutex> guard (m.channels_mutex);
+      for (const auto &pair : m.channels)
+	{
+	  if (!pair.second->dead.load ())
+	    {
+	      targets.push_back (pair.second);
+	    }
+	}
+    }
+
+    std::vector<char> page (sizeof (adopt::session_status_reply_body)
+			    + adopt::SESSION_STATUS_PAGE * sizeof (adopt::session_stat_row));
+    for (const auto &ch : targets)
+      {
+	adopt::session_status_body body = { 0 };
+	adopt::session_status_reply_body reply;
+	do
+	  {
+	    adopt::msg_header header;
+	    reply.more = 0;
+	    if (channel_request (*ch, adopt::msg_op::SESSION_STATUS, &body, sizeof (body), NULL, 0, -1, &header,
+				 page.data (), page.size ()) != 0
+		|| (adopt::msg_op) header.op != adopt::msg_op::SESSION_STATUS_REPLY || header.length < sizeof (reply))
+	      {
+		complete = false;
+		break;
+	      }
+	    std::memcpy (&reply, page.data (), sizeof (reply));
+	    if (reply.count > adopt::SESSION_STATUS_PAGE
+		|| header.length != sizeof (reply) + reply.count * sizeof (adopt::session_stat_row))
+	      {
+		complete = false;
+		break;
+	      }
+	    for (std::uint32_t i = 0; i < reply.count; i++)
+	      {
+		adopt::broker_status_row row;
+		std::memset (&row, 0, sizeof (row));
+		std::memcpy (&row.row, page.data () + sizeof (reply) + i * sizeof (adopt::session_stat_row),
+			     sizeof (row.row));
+		row.server_pid = reply.server_pid;
+		snprintf (row.db_name, sizeof (row.db_name), "%s", ch->db_name.c_str ());
+		body.after_token = row.row.token;
+		rows.push_back (row);
+	      }
+	  }
+	while (reply.more != 0 && reply.count > 0);
+      }
+    return complete;
+  }
+
   static void
   control_thread_run (manager *m)
   {
@@ -1270,10 +1334,30 @@ namespace brd
 	(void) setsockopt (fd, SOL_SOCKET, SO_SNDTIMEO, &timeout, sizeof (timeout));
 	/* the socket file is 0600; the peer check keeps another user out when the directory is shared */
 	if (getsockopt (fd, SOL_SOCKET, SO_PEERCRED, &peer, &size) == 0 && peer.uid == geteuid ()
-	    && recv_all (fd, &op, sizeof (op)) == 0 && (op == BRD_CONTROL_CONFIG || op == BRD_CONTROL_RESET))
+	    && recv_all (fd, &op, sizeof (op)) == 0)
 	  {
-	    std::int32_t result = control_broadcast (*m, op);
-	    (void) send_all (fd, &result, sizeof (result));
+	    if (op == BRD_CONTROL_CONFIG || op == BRD_CONTROL_RESET)
+	      {
+		std::int32_t result = control_broadcast (*m, op);
+		(void) send_all (fd, &result, sizeof (result));
+	      }
+	    else if (op == BRD_CONTROL_STATUS)
+	      {
+		try
+		  {
+		    std::vector<adopt::broker_status_row> rows;
+		    const bool complete = control_status (*m, rows);
+		    std::int32_t result = complete ? (std::int32_t) rows.size () : - (std::int32_t) rows.size () - 1;
+		    if (send_all (fd, &result, sizeof (result)) == 0 && !rows.empty ())
+		      {
+			(void) send_all (fd, rows.data (), rows.size () * sizeof (rows[0]));
+		      }
+		  }
+		catch (const std::bad_alloc &)
+		  {
+		    /* no answer: the monitor shows the broker without its sessions */
+		  }
+	      }
 	  }
 	close (fd);
       }

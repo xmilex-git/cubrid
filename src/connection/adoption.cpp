@@ -39,6 +39,7 @@
 #include <sys/un.h>
 #include <unistd.h>
 
+#include <algorithm>
 #include <atomic>
 #include <cassert>
 #include <cctype>
@@ -47,6 +48,7 @@
 #include <climits>
 #include <condition_variable>
 #include <cstring>
+#include <ctime>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -159,12 +161,12 @@ namespace cubconn
       std::atomic<execution_state> state { execution_state::busy };
       std::atomic<bool> reset_requested { false };	/* a broker reset, until the session yields */
 
-      /* what the channel threads and SHOW SESSION STATUS share with the session's thread */
+      /* what the channel threads share with the session's thread */
       std::mutex control_mutex;
       session_config config;	/* the broker's conf for the session, as last sent */
       /* a writer of config sets it after the write; the session clears it before it reads config */
       std::atomic<bool> config_changed { false };
-      session_stat_row stats;	/* the session's row as its thread last published it */
+      session_stat_row stats {};	/* the session's row as its thread last published it */
       bool stats_published = false;
       std::shared_ptr<session_histogram> histogram;
     };
@@ -893,13 +895,55 @@ namespace cubconn
     }
 
     void
-    registry_publish_stats (const session_stat_row &row)
+    registry_publish_stats (const session_stat_row &row, bool in_tran)
     {
       if (current_session != nullptr)
 	{
 	  std::lock_guard<std::mutex> guard (current_session->control_mutex);
-	  current_session->stats = row;
+	  session_stat_row &stats = current_session->stats;
+	  /* the start of the last transaction stays after its end, as a CAS kept it for 'cubrid broker status' */
+	  std::int64_t tran_start = stats.tran_start;
+
+	  if (tran_start == 0)
+	    {
+	      tran_start = (std::int64_t) time (NULL);	/* the connection starts in a transaction */
+	    }
+	  const std::int64_t last_access = stats.request_start;
+
+	  stats = row;
+	  stats.status = in_tran ? SESSION_CLIENT_WAIT : SESSION_CLOSE_WAIT;
+	  stats.request_start = last_access;
+	  stats.tran_start = tran_start;
 	  current_session->stats_published = true;
+	}
+    }
+
+    void
+    registry_publish_request (const char *name)
+    {
+      if (current_session != nullptr)
+	{
+	  const std::int64_t now = (std::int64_t) time (NULL);
+	  std::lock_guard<std::mutex> guard (current_session->control_mutex);
+	  session_stat_row &stats = current_session->stats;
+
+	  if (stats.status == SESSION_CLOSE_WAIT)
+	    {
+	      stats.tran_start = now;	/* the request starts a transaction */
+	    }
+	  stats.status = SESSION_BUSY;
+	  stats.request_start = now;
+	  snprintf (stats.sql, sizeof (stats.sql), "%s", name);
+	}
+    }
+
+    void
+    registry_publish_sql (const char *msg)
+    {
+      if (current_session != nullptr)
+	{
+	  std::lock_guard<std::mutex> guard (current_session->control_mutex);
+	  snprintf (current_session->stats.sql, sizeof (current_session->stats.sql), "%s", msg);
 	}
     }
 
@@ -1732,6 +1776,45 @@ namespace cubconn
       (void) send_message (ch, msg_op::SESSION_CONFIG_REPLY, &reply, sizeof (reply));
     }
 
+    /* SESSION_STATUS: 'cubrid broker status' asks for the rows of the broker's sessions, a page at a time. Each
+     * row is what its session published last; a session that starts or ends between two pages is in the answer
+     * or not. */
+    static void
+    handle_session_status (channel &ch, std::uint32_t after_token)
+    {
+      const std::size_t max_rows = css_get_max_connections () + 1;
+      char *buffer = NULL;
+      session_stat_row *rows;
+      session_status_reply_body reply = { 0, 0, (std::int32_t) getpid () };
+      std::size_t count, picked = 0;
+
+      buffer = (char *) malloc (sizeof (reply) + max_rows * sizeof (session_stat_row));
+      if (buffer == NULL)
+	{
+	  return;		/* no reply: the broker shows no session of this server */
+	}
+      rows = (session_stat_row *) (buffer + sizeof (reply));
+      count = registry_stats_snapshot (rows, max_rows);
+
+      /* the page: the SESSION_STATUS_PAGE smallest tokens above after_token, of this broker */
+      for (std::size_t i = 0; i < count; i++)
+	{
+	  if (rows[i].token > after_token && std::strncmp (rows[i].broker_name, ch.broker_name, BROKER_NAME_MAX) == 0)
+	    {
+	      rows[picked++] = rows[i];
+	    }
+	}
+      std::sort (rows, rows + picked, [] (const session_stat_row &a, const session_stat_row &b)
+      {
+	return a.token < b.token;
+      });
+      reply.count = (std::uint32_t) std::min<std::size_t> (picked, SESSION_STATUS_PAGE);
+      reply.more = picked > SESSION_STATUS_PAGE ? 1 : 0;
+      std::memcpy (buffer, &reply, sizeof (reply));
+      (void) send_message (ch, msg_op::SESSION_STATUS_REPLY, buffer, sizeof (reply) + reply.count * sizeof (session_stat_row));
+      free (buffer);
+    }
+
     static void
     handle_resync (manager &m, channel &ch)
     {
@@ -1916,6 +1999,14 @@ namespace cubconn
 	      break;
 	    case msg_op::RESET:
 	      handle_reset (*m, *ch);
+	      break;
+	    case msg_op::SESSION_STATUS:
+	      if (header.length == sizeof (session_status_body))
+		{
+		  session_status_body body;
+		  std::memcpy (&body, payload, sizeof (body));
+		  handle_session_status (*ch, body.after_token);
+		}
 	      break;
 	    case msg_op::SESSION_CONFIG:
 	      if (header.length == sizeof (session_config))

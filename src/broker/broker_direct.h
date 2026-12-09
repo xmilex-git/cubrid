@@ -40,6 +40,7 @@
  * server did not answer) */
 #define BRD_CONTROL_CONFIG 1	/* the conf in shared memory changed: give it to the sessions */
 #define BRD_CONTROL_RESET 2	/* cubrid broker reset */
+#define BRD_CONTROL_STATUS 3	/* cubrid broker status: the rows of the broker's sessions */
 #define BRD_CONTROL_SOCKET_FORMAT "%sbr_session_%x"	/* the socket directory, the broker's appl shm key */
 
 #ifdef __cplusplus
