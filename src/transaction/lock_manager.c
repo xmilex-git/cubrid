@@ -37,6 +37,7 @@
 #include <stdio.h>
 #include <string.h>
 #include <time.h>
+#include <vector>
 
 #include "boot_sr.h"
 #include "critical_section.h"
@@ -8487,6 +8488,56 @@ lock_deferred_wake_on_request_end (THREAD_ENTRY * thread_p)
   if (tdes != NULL)
     {
       (void) lock_deferred_wake_send (thread_p, tdes->tran_index, tdes->mvccinfo.id, epoch);
+    }
+#endif /* SERVER_MODE */
+}
+
+#if defined (SERVER_MODE)
+/* by nesting depth, what the requests below the running one have seen and waited (lock_nested_request_begin ()) */
+// *INDENT-OFF*
+static thread_local std::vector<lk_thread_deferred_wake::request_state> lk_outer_request_states;
+// *INDENT-ON*
+#endif /* SERVER_MODE */
+
+/*
+ * lock_nested_request_begin - a request starts on a thread that is inside another one (the request of a callback,
+ *			       on a session thread): a request off the wire has a thread of its own, so this one
+ *			       starts with nothing seen and nothing waited, and the request below keeps its own aside
+ */
+void
+lock_nested_request_begin (THREAD_ENTRY * thread_p)
+{
+#if defined (SERVER_MODE)
+  lk_thread_deferred_wake::request_state outer;
+
+  outer.recheck = thread_p->deferred_wake.request.recheck;
+  /* a pool thread may hand its epoch to this one at any time (lock_end_parallel_task ()) */
+  outer.epoch_seen = __atomic_exchange_n (&thread_p->deferred_wake.request.epoch_seen, (UINT64) 0, __ATOMIC_SEQ_CST);
+  thread_p->deferred_wake.request.recheck = lk_thread_deferred_wake::recheck_record ();
+  lk_outer_request_states.push_back (outer);
+#endif /* SERVER_MODE */
+}
+
+/*
+ * lock_nested_request_end - the request lock_nested_request_begin () started ends: the wake due at a row write of it
+ *			     goes out, and the request below has back what it had seen and waited
+ *
+ * Note: an epoch a pool thread handed over meanwhile gives way to the one the request below had seen, as its hand-off
+ *	 to a thread that has seen one does.
+ */
+void
+lock_nested_request_end (THREAD_ENTRY * thread_p)
+{
+#if defined (SERVER_MODE)
+  assert (!lk_outer_request_states.empty ());
+  const lk_thread_deferred_wake::request_state outer = lk_outer_request_states.back ();
+
+  lk_outer_request_states.pop_back ();
+  lock_deferred_wake_on_request_end (thread_p);
+  thread_p->deferred_wake.request.recheck = outer.recheck;
+  if (outer.epoch_seen != 0)
+    {
+      __atomic_store_n (&thread_p->deferred_wake.request.epoch_seen, outer.epoch_seen, __ATOMIC_SEQ_CST);
     }
 #endif /* SERVER_MODE */
 }

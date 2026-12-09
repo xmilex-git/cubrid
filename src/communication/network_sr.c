@@ -874,6 +874,27 @@ net_server_request_runs_alongside (int request)
 }
 
 /*
+ * net_server_request_begin () - count and trace a request that is about to run, and start its resource tracking;
+ *				 the request ends the tracking with pop_resource_tracks ()
+ *
+ *   request(in): request constant, or -1 for an in-process request that has none
+ */
+void
+net_server_request_begin (THREAD_ENTRY * thread_p, int request)
+{
+  if (thread_p->tran_index > 0)
+    {
+      perfmon_inc_stat (thread_p, PSTAT_NET_NUM_REQUESTS);
+    }
+  if (request != -1 && prm_get_bool_value (PRM_ID_TRACK_REQUESTS))
+    {
+      _er_log_debug (ARG_FILE_LINE, "net_server_request(): request %s\n", get_net_request_name (request));
+    }
+
+  thread_p->push_resource_tracks ();
+}
+
+/*
  * net_server_request () - The main server request dispatch handler
  *   return: error status
  *   thrd(in): this thread handle
@@ -991,20 +1012,11 @@ net_server_request (THREAD_ENTRY * thread_p, unsigned int rid, int request, int 
     }
 
   /* call a request processing function */
-  if (thread_p->tran_index > 0)
-    {
-      perfmon_inc_stat (thread_p, PSTAT_NET_NUM_REQUESTS);
-    }
   func = net_Requests[request].processing_function;
   assert (func != NULL);
   if (func)
     {
-      if (prm_get_bool_value (PRM_ID_TRACK_REQUESTS))
-	{
-	  _er_log_debug (ARG_FILE_LINE, "net_server_request(): request %s\n", get_net_request_name (request));
-	}
-
-      thread_p->push_resource_tracks ();
+      net_server_request_begin (thread_p, request);
 
       if (conn->invalidate_snapshot != 0)
 	{

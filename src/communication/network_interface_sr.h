@@ -210,6 +210,7 @@ extern void ses_posix_get_file_size (THREAD_ENTRY * thread_p, unsigned int rid, 
 extern void ses_posix_delete_file (THREAD_ENTRY * thread_p, unsigned int rid, char *request, int reqlen);
 extern void ses_posix_create_file (THREAD_ENTRY * thread_p, unsigned int rid, char *request, int reqlen);
 
+extern void net_server_request_begin (THREAD_ENTRY * thread_p, int request);
 extern void net_server_wakeup_workers (THREAD_ENTRY * thread_p, int tran_index, int client_id);
 extern int net_server_active_workers (THREAD_ENTRY * thread_p, void *arg, int tran_index, int client_id);
 extern int net_server_conn_down (THREAD_ENTRY * thread_p, int tran_index);

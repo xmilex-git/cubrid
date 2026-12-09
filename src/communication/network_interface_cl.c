@@ -60,6 +60,8 @@
 #include "list_file.h"
 #include "session.h"
 #include "server_support.h"
+#include "lock_manager.h"
+#include "page_buffer.h"
 #endif /* SERVER_MODE */
 #endif /* defined (SA_MODE) */
 #include "client_session_context.hpp"
@@ -148,7 +150,7 @@ static int length_string_with_null_padding (int len);
 #endif /* CS_MODE */
 #if !defined (CS_MODE)
 static void enter_server_no_thread_entry (void);
-static THREAD_ENTRY *enter_server (void);
+static THREAD_ENTRY *enter_server (int request = -1);
 static void exit_server_no_thread_entry (void);
 static void exit_server (const THREAD_ENTRY & thread_ref, bool aborted = false);
 static DB_VALUE *qmgr_server_db_values (THREAD_ENTRY * thread_p, int dbval_cnt, const DB_VALUE * dbvals, bool * error);
@@ -195,7 +197,7 @@ static thread_local void *fold_request_slot_pool = NULL;
 #endif
 
 static THREAD_ENTRY *
-enter_server ()
+enter_server (int request)
 {
   enter_server_no_thread_entry ();
 #if defined (SERVER_MODE)
@@ -203,8 +205,19 @@ enter_server ()
 
   if (fold_request_depth++ == 0)
     {
+      /* what a request off the wire starts with: the state of a worker a task recycled, and
+       * css_internal_request_handler's css_set_thread_info */
+      thread_p->m_status = cubthread::entry::status::TS_RUN;
+      memset (&thread_p->event_stats, 0, sizeof (thread_p->event_stats));
+      css_set_thread_info (thread_p, thread_p->client_id, thread_p->rid, thread_p->tran_index, request);
       fold_request_slot_pool = css_request_slot_enter (thread_p);
     }
+  else
+    {
+      /* a callback's request: off the wire it has a worker of its own */
+      lock_nested_request_begin (thread_p);
+    }
+  net_server_request_begin (thread_p, request);
 
   if (fold_exec_token_depth > 0)
     {
@@ -277,14 +290,35 @@ exit_server (const THREAD_ENTRY & thread_ref, bool aborted)
   exit_server_no_thread_entry ();
 
 #if defined (SERVER_MODE)
+  THREAD_ENTRY *thread_p = const_cast < THREAD_ENTRY * >(&thread_ref);
+  const bool outermost = fold_request_depth == 1;
+
+  /* the end of a request off the wire, in the order of net_server_request and css_internal_request_handler; a
+   * callback's request ends inside the one that raised it, whose pages and private memory stay */
+  thread_p->pop_resource_tracks ();
+  if (outermost)
+    {
+      /* defence code: let other threads continue. */
+      pgbuf_unfix_all (thread_p);
+    }
   if (fold_exec_token_depth > 0 && --fold_exec_token_depth == 0)
     {
-      logtb_exec_end (const_cast < THREAD_ENTRY * >(&thread_ref));
+      logtb_exec_end (thread_p);
     }
-  if (--fold_request_depth == 0)
+  --fold_request_depth;
+  if (outermost)
     {
-      css_request_slot_leave (const_cast < THREAD_ENTRY * >(&thread_ref), fold_request_slot_pool);
+      db_clear_private_heap (thread_p, 0);
+      lock_deferred_wake_on_request_end (thread_p);
+      css_set_thread_info (thread_p, thread_p->client_id, thread_p->rid, thread_p->tran_index, -1);
+      css_request_slot_leave (thread_p, fold_request_slot_pool);
       fold_request_slot_pool = NULL;
+      /* no request runs on this thread: as a worker between two tasks */
+      thread_p->m_status = cubthread::entry::status::TS_FREE;
+    }
+  else
+    {
+      lock_nested_request_end (thread_p);
     }
 #endif
 }
@@ -459,7 +493,7 @@ locator_fetch (OID * oidp, int chn, LOCK lock, LC_FETCH_VERSION_TYPE fetch_versi
 #else /* CS_MODE */
   int success = ER_FAILED;
 
-  THREAD_ENTRY *thread_p = enter_server ();
+  THREAD_ENTRY *thread_p = enter_server (NET_SERVER_LC_FETCH);
 
   success =
     xlocator_fetch (thread_p, oidp, chn, lock, fetch_version_type, fetch_version_type, class_oid, class_chn, prefetch,
@@ -526,7 +560,7 @@ locator_get_class (OID * class_oid, int class_chn, const OID * oid, LOCK lock, i
 #else /* CS_MODE */
   int success = ER_FAILED;
 
-  THREAD_ENTRY *thread_p = enter_server ();
+  THREAD_ENTRY *thread_p = enter_server (NET_SERVER_LC_GET_CLASS);
 
   success = xlocator_get_class (thread_p, class_oid, class_chn, oid, lock, prefetching, fetch_copyarea);
 
@@ -605,7 +639,7 @@ locator_fetch_all (const HFID * hfid, LOCK * lock, LC_FETCH_VERSION_TYPE fetch_v
 #else /* CS_MODE */
   int success = ER_FAILED;
 
-  THREAD_ENTRY *thread_p = enter_server ();
+  THREAD_ENTRY *thread_p = enter_server (NET_SERVER_LC_FETCHALL);
 
   assert ((nparallel_process <= 1) || (nparallel_process_idx >= 0 && nparallel_process_idx < nparallel_process));
 
@@ -705,7 +739,7 @@ locator_does_exist (OID * oidp, int chn, LOCK lock, OID * class_oid, int class_c
 #else /* CS_MODE */
   int success = ER_FAILED;
 
-  THREAD_ENTRY *thread_p = enter_server ();
+  THREAD_ENTRY *thread_p = enter_server (NET_SERVER_LC_DOESEXIST);
 
   success =
     xlocator_does_exist (thread_p, oidp, chn, lock, fetch_version_type, class_oid, class_chn, need_fetching, prefetch,
@@ -757,7 +791,7 @@ locator_notify_isolation_incons (LC_COPYAREA ** synch_copyarea)
 #else /* CS_MODE */
   int success = ER_FAILED;
 
-  THREAD_ENTRY *thread_p = enter_server ();
+  THREAD_ENTRY *thread_p = enter_server (NET_SERVER_LC_NOTIFY_ISOLATION_INCONS);
 
   success = xlocator_notify_isolation_incons (thread_p, synch_copyarea);
 
@@ -851,7 +885,7 @@ locator_repl_force (LC_COPYAREA * copy_area, LC_COPYAREA ** reply_copy_area)
     }
   LC_MANYOBJS_PTR_IN_COPYAREA (*reply_copy_area)->num_objs = 0;
 
-  THREAD_ENTRY *thread_p = enter_server ();
+  THREAD_ENTRY *thread_p = enter_server (NET_SERVER_LC_REPL_FORCE);
 
   if (modification_is_refused (thread_p))
     {
@@ -973,7 +1007,7 @@ locator_force (LC_COPYAREA * copy_area, int num_ignore_error_list, int *ignore_e
 
   memcpy (copy_area_clone->mem, copy_area->mem, copy_area->length);
 
-  THREAD_ENTRY *thread_p = enter_server ();
+  THREAD_ENTRY *thread_p = enter_server (NET_SERVER_LC_FORCE);
 
 #if defined (SERVER_MODE)
   if (modification_is_refused (thread_p))
@@ -1089,7 +1123,7 @@ locator_fetch_lockset (LC_LOCKSET * lockset, LC_COPYAREA ** fetch_copyarea)
 #else /* CS_MODE */
   int success = ER_FAILED;
 
-  THREAD_ENTRY *thread_p = enter_server ();
+  THREAD_ENTRY *thread_p = enter_server (NET_SERVER_LC_FETCH_LOCKSET);
 
   success = xlocator_fetch_lockset (thread_p, lockset, fetch_copyarea);
 
@@ -1179,7 +1213,7 @@ locator_fetch_all_reference_lockset (OID * oid, int chn, OID * class_oid, int cl
 #else /* CS_MODE */
   int success = ER_FAILED;
 
-  THREAD_ENTRY *thread_p = enter_server ();
+  THREAD_ENTRY *thread_p = enter_server (NET_SERVER_LC_FETCH_ALLREFS_LOCKSET);
 
   success =
     xlocator_fetch_all_reference_lockset (thread_p, oid, chn, class_oid, class_chn, lock, quit_on_errors, prune_level,
@@ -1243,7 +1277,7 @@ locator_find_class_oid (const char *class_name, OID * class_oid, LOCK lock)
 #else /* CS_MODE */
   LC_FIND_CLASSNAME found = LC_CLASSNAME_ERROR;
 
-  THREAD_ENTRY *thread_p = enter_server ();
+  THREAD_ENTRY *thread_p = enter_server (NET_SERVER_LC_FIND_CLASSOID);
 
   found = xlocator_find_class_oid (thread_p, class_name, class_oid, lock);
 
@@ -1312,7 +1346,7 @@ locator_reserve_class_names (const int num_classes, const char **class_names, OI
 #else /* CS_MODE */
   LC_FIND_CLASSNAME reserved = LC_CLASSNAME_ERROR;
 
-  THREAD_ENTRY *thread_p = enter_server ();
+  THREAD_ENTRY *thread_p = enter_server (NET_SERVER_LC_RESERVE_CLASSNAME);
   RETURN_IF_MODIFICATION_REFUSED (thread_p, LC_CLASSNAME_ERROR);
 
   reserved = xlocator_reserve_class_names (thread_p, num_classes, class_names, class_oids);
@@ -1373,7 +1407,7 @@ locator_get_reserved_class_name_oid (const char *classname, OID * class_oid)
 #else
   int is_reserved;
 
-  THREAD_ENTRY *thread_p = enter_server ();
+  THREAD_ENTRY *thread_p = enter_server (NET_SERVER_LC_RESERVE_CLASSNAME_GET_OID);
   RETURN_IF_MODIFICATION_REFUSED (thread_p, ER_DB_NO_MODIFICATIONS);
 
   is_reserved = xlocator_get_reserved_class_name_oid (thread_p, classname, class_oid);
@@ -1429,7 +1463,7 @@ locator_delete_class_name (const char *class_name)
 #else /* CS_MODE */
   LC_FIND_CLASSNAME deleted = LC_CLASSNAME_ERROR;
 
-  THREAD_ENTRY *thread_p = enter_server ();
+  THREAD_ENTRY *thread_p = enter_server (NET_SERVER_LC_DELETE_CLASSNAME);
   RETURN_IF_MODIFICATION_REFUSED (thread_p, LC_CLASSNAME_ERROR);
 
   deleted = xlocator_delete_class_name (thread_p, class_name);
@@ -1490,7 +1524,7 @@ locator_rename_class_name (const char *old_name, const char *new_name, OID * cla
 #else /* CS_MODE */
   LC_FIND_CLASSNAME renamed = LC_CLASSNAME_ERROR;
 
-  THREAD_ENTRY *thread_p = enter_server ();
+  THREAD_ENTRY *thread_p = enter_server (NET_SERVER_LC_RENAME_CLASSNAME);
   RETURN_IF_MODIFICATION_REFUSED (thread_p, LC_CLASSNAME_ERROR);
 
   renamed = xlocator_rename_class_name (thread_p, old_name, new_name, class_oid);
@@ -1553,7 +1587,7 @@ locator_assign_oid (const HFID * hfid, OID * perm_oid, int expected_length, OID 
 #else /* CS_MODE */
   int success = ER_FAILED;
 
-  THREAD_ENTRY *thread_p = enter_server ();
+  THREAD_ENTRY *thread_p = enter_server (NET_SERVER_LC_ASSIGN_OID);
   RETURN_IF_MODIFICATION_REFUSED (thread_p, ER_FAILED);
 
   success = xlocator_assign_oid (thread_p, hfid, perm_oid, expected_length, class_oid, class_name);
@@ -1626,7 +1660,7 @@ locator_assign_oid_batch (LC_OIDSET * oidset)
 #else /* CS_MODE */
   int success = ER_FAILED;
 
-  THREAD_ENTRY *thread_p = enter_server ();
+  THREAD_ENTRY *thread_p = enter_server (NET_SERVER_LC_ASSIGN_OID_BATCH);
   RETURN_IF_MODIFICATION_REFUSED (thread_p, ER_FAILED);
 
   success = xlocator_assign_oid_batch (thread_p, oidset);
@@ -1748,7 +1782,7 @@ locator_find_lockhint_class_oids (int num_classes, const char **many_classnames,
 #else /* CS_MODE */
   LC_FIND_CLASSNAME allfind = LC_CLASSNAME_ERROR;
 
-  THREAD_ENTRY *thread_p = enter_server ();
+  THREAD_ENTRY *thread_p = enter_server (NET_SERVER_LC_FIND_LOCKHINT_CLASSOIDS);
 
   allfind =
     xlocator_find_lockhint_class_oids (thread_p, num_classes, many_classnames, many_locks, many_need_subclasses,
@@ -1854,7 +1888,7 @@ locator_fetch_lockhint_classes (LC_LOCKHINT * lockhint, LC_COPYAREA ** fetch_cop
 #else /* CS_MODE */
   int success = ER_FAILED;
 
-  THREAD_ENTRY *thread_p = enter_server ();
+  THREAD_ENTRY *thread_p = enter_server (NET_SERVER_LC_FETCH_LOCKHINT_CLASSES);
 
   success = xlocator_fetch_lockhint_classes (thread_p, lockhint, fetch_copyarea);
 
@@ -1906,7 +1940,7 @@ heap_create (HFID * hfid, const OID * class_oid, bool reuse_oid)
 #else /* CS_MODE */
   int success;
 
-  THREAD_ENTRY *thread_p = enter_server ();
+  THREAD_ENTRY *thread_p = enter_server (NET_SERVER_HEAP_CREATE);
   RETURN_IF_MODIFICATION_REFUSED (thread_p, ER_FAILED);
 
   success = xheap_create (thread_p, hfid, class_oid, reuse_oid);
@@ -1956,7 +1990,7 @@ heap_destroy (const HFID * hfid)
 #else /* CS_MODE */
   int success;
 
-  THREAD_ENTRY *thread_p = enter_server ();
+  THREAD_ENTRY *thread_p = enter_server (NET_SERVER_HEAP_DESTROY);
   RETURN_IF_MODIFICATION_REFUSED (thread_p, ER_FAILED);
 
   success = xheap_destroy (thread_p, hfid, NULL);
@@ -2008,7 +2042,7 @@ heap_destroy_newly_created (const HFID * hfid, const OID * class_oid, const bool
 #else /* CS_MODE */
   int success = ER_FAILED;
 
-  THREAD_ENTRY *thread_p = enter_server ();
+  THREAD_ENTRY *thread_p = enter_server (NET_SERVER_HEAP_DESTROY_WHEN_NEW);
   RETURN_IF_MODIFICATION_REFUSED (thread_p, ER_FAILED);
 
   success = xheap_destroy_newly_created (thread_p, hfid, class_oid, force);
@@ -2064,7 +2098,7 @@ heap_get_class_num_objects_pages (HFID * hfid, int approximation, int *nobjs, in
 #else /* CS_MODE */
   int success = ER_FAILED;
 
-  THREAD_ENTRY *thread_p = enter_server ();
+  THREAD_ENTRY *thread_p = enter_server (NET_SERVER_HEAP_GET_CLASS_NOBJS_AND_NPAGES);
 
   success = xheap_get_class_num_objects_pages (thread_p, hfid, approximation, nobjs, npages);
 
@@ -2115,7 +2149,7 @@ heap_has_instance (HFID * hfid, OID * class_oid, int has_visible_instance)
 #else /* CS_MODE */
   int r = ER_FAILED;
 
-  THREAD_ENTRY *thread_p = enter_server ();
+  THREAD_ENTRY *thread_p = enter_server (NET_SERVER_HEAP_HAS_INSTANCE);
   r = xheap_has_instance (thread_p, hfid, class_oid, has_visible_instance);
   exit_server (*thread_p);
 
@@ -2162,7 +2196,7 @@ heap_reclaim_addresses (const HFID * hfid)
 #else /* CS_MODE */
   int success = ER_FAILED;
 
-  THREAD_ENTRY *thread_p = enter_server ();
+  THREAD_ENTRY *thread_p = enter_server (NET_SERVER_HEAP_RECLAIM_ADDRESSES);
   RETURN_IF_MODIFICATION_REFUSED (thread_p, ER_FAILED);
 
   success = xheap_reclaim_addresses (thread_p, hfid);
@@ -2204,7 +2238,7 @@ heap_get_maxslotted_reclength (int &maxslotted_reclength)
 #else /* CS_MODE */
   int success = ER_FAILED;
 
-  THREAD_ENTRY *thread_p = enter_server ();
+  THREAD_ENTRY *thread_p = enter_server (NET_SERVER_HEAP_GET_MAXSLOTTED_RECLENGTH);
 
   success = xheap_get_maxslotted_reclength (maxslotted_reclength);
 
@@ -2251,7 +2285,7 @@ file_apply_tde_to_class_files (const OID * class_oid)
 #else /* CS_MODE */
   int success;
 
-  THREAD_ENTRY *thread_p = enter_server ();
+  THREAD_ENTRY *thread_p = enter_server (NET_SERVER_FILE_APPLY_TDE_TO_CLASS_FILES);
   RETURN_IF_MODIFICATION_REFUSED (thread_p, ER_FAILED);
 
   success = xfile_apply_tde_to_class_files (thread_p, class_oid);
@@ -2419,7 +2453,7 @@ tde_get_mk_info (int *mk_index, time_t * created_time, time_t * set_time)
 #else /* CS_MODE */
   int success;
 
-  THREAD_ENTRY *thread_p = enter_server ();
+  THREAD_ENTRY *thread_p = enter_server (NET_SERVER_TDE_GET_MK_INFO);
 
   success = xtde_get_mk_info (thread_p, mk_index, created_time, set_time);
 
@@ -2466,7 +2500,7 @@ tde_change_mk_on_server (int mk_index)
 #else /* CS_MODE */
   int success;
 
-  THREAD_ENTRY *thread_p = enter_server ();
+  THREAD_ENTRY *thread_p = enter_server (NET_SERVER_TDE_CHANGE_MK_ON_SERVER);
 
   success = xtde_change_mk_without_flock (thread_p, mk_index);
 
@@ -2513,7 +2547,7 @@ disk_get_total_numpages (VOLID volid)
 #else /* CS_MODE */
   DKNPAGES npages = 0;
 
-  THREAD_ENTRY *thread_p = enter_server ();
+  THREAD_ENTRY *thread_p = enter_server (NET_SERVER_DISK_TOTALPGS);
 
   npages = xdisk_get_total_numpages (thread_p, volid);
 
@@ -2561,7 +2595,7 @@ disk_get_free_numpages (VOLID volid)
 #else /* CS_MODE */
   DKNPAGES npages = 0;
 
-  THREAD_ENTRY *thread_p = enter_server ();
+  THREAD_ENTRY *thread_p = enter_server (NET_SERVER_DISK_FREEPGS);
 
   npages = xdisk_get_free_numpages (thread_p, volid);
 
@@ -2616,7 +2650,7 @@ disk_get_remarks (VOLID volid)
 #else /* CS_MODE */
   char *remark = NULL;
 
-  THREAD_ENTRY *thread_p = enter_server ();
+  THREAD_ENTRY *thread_p = enter_server (NET_SERVER_DISK_REMARKS);
 
   remark = xdisk_get_remarks (thread_p, volid);
 
@@ -2675,7 +2709,7 @@ disk_get_fullname (VOLID volid, char *vol_fullname)
   return vol_fullname;
 #else /* CS_MODE */
 
-  THREAD_ENTRY *thread_p = enter_server ();
+  THREAD_ENTRY *thread_p = enter_server (NET_SERVER_DISK_VLABEL);
 
   vol_fullname = xdisk_get_fullname (thread_p, volid, vol_fullname);
 
@@ -2722,7 +2756,7 @@ log_reset_wait_msecs (int wait_msecs)
 #else /* CS_MODE */
   int wait = -1;
 
-  THREAD_ENTRY *thread_p = enter_server ();
+  THREAD_ENTRY *thread_p = enter_server (NET_SERVER_LOG_RESET_WAIT_MSECS);
 
   wait = xlogtb_reset_wait_msecs (thread_p, wait_msecs);
 
@@ -2768,7 +2802,7 @@ log_reset_isolation (TRAN_ISOLATION isolation)
 #else /* CS_MODE */
   int error_code = NO_ERROR;
 
-  THREAD_ENTRY *thread_p = enter_server ();
+  THREAD_ENTRY *thread_p = enter_server (NET_SERVER_LOG_RESET_ISOLATION);
 
   error_code = xlogtb_reset_isolation (thread_p, isolation);
 
@@ -2800,7 +2834,7 @@ log_set_interrupt (int set)
   (void) net_client_request_no_reply (NET_SERVER_LOG_SET_INTERRUPT, request, OR_ALIGNED_BUF_SIZE (a_request));
 #else /* CS_MODE */
 
-  THREAD_ENTRY *thread_p = enter_server ();
+  THREAD_ENTRY *thread_p = enter_server (NET_SERVER_LOG_SET_INTERRUPT);
 
   xlogtb_set_interrupt (thread_p, set);
 
@@ -2865,7 +2899,7 @@ log_dump_stat (FILE * outfp)
   req_error = net_client_request_recv_stream (NET_SERVER_LOG_DUMP_STAT, NULL, 0, NULL, 0, NULL, 0, outfp);
 #else /* CS_MODE */
 
-  THREAD_ENTRY *thread_p = enter_server ();
+  THREAD_ENTRY *thread_p = enter_server (NET_SERVER_LOG_DUMP_STAT);
 
   xlogpb_dump_stat (outfp);
 
@@ -2907,7 +2941,7 @@ log_set_suppress_repl_on_transaction (int set)
 
   return req_error;
 #else /* CS_MODE */
-  THREAD_ENTRY *thread_p = enter_server ();
+  THREAD_ENTRY *thread_p = enter_server (NET_SERVER_LOG_SET_SUPPRESS_REPL_ON_TRANSACTION);
 
   xlogtb_set_suppress_repl_on_transaction (thread_p, set);
 
@@ -3134,7 +3168,7 @@ log_supplement_statement (int ddl_type, int objtype, OID * classoid, OID * objoi
 
   return rep_error;
 #elif defined (SERVER_MODE)
-  THREAD_ENTRY *thread_p = enter_server ();
+  THREAD_ENTRY *thread_p = enter_server (NET_SERVER_SUPPLEMENT_STMT);
 
   int error = xlog_supplement_statement (thread_p, ddl_type, objtype, classoid, objoid, stmt_text);
 
@@ -3217,7 +3251,7 @@ tran_server_commit (bool retain_lock)
 #else /* CS_MODE */
   TRAN_STATE tran_state = TRAN_UNACTIVE_UNKNOWN;
 
-  THREAD_ENTRY *thread_p = enter_server ();
+  THREAD_ENTRY *thread_p = enter_server (NET_SERVER_TM_SERVER_COMMIT);
 
 #if defined (SERVER_MODE)
   const bool has_updated = logtb_has_updated (thread_p);
@@ -3303,7 +3337,7 @@ tran_server_abort (void)
 #else /* CS_MODE */
   TRAN_STATE tran_state = TRAN_UNACTIVE_UNKNOWN;
 
-  THREAD_ENTRY *thread_p = enter_server ();
+  THREAD_ENTRY *thread_p = enter_server (NET_SERVER_TM_SERVER_ABORT);
 
 #if defined (SERVER_MODE)
   const bool has_updated = logtb_has_updated (thread_p);
@@ -3412,7 +3446,7 @@ tran_is_blocked (int tran_index)
 #else /* CS_MODE */
   bool blocked = false;
 
-  THREAD_ENTRY *thread_p = enter_server ();
+  THREAD_ENTRY *thread_p = enter_server (NET_SERVER_TM_ISBLOCKED);
 
   blocked = xtran_is_blocked (thread_p, tran_index);
 
@@ -3452,7 +3486,7 @@ tran_server_has_updated (void)
 #else /* CS_MODE */
   int has_updated = 0;		/* TODO */
 
-  THREAD_ENTRY *thread_p = enter_server ();
+  THREAD_ENTRY *thread_p = enter_server (NET_SERVER_TM_SERVER_HAS_UPDATED);
 
   has_updated = xtran_server_has_updated (thread_p);
 
@@ -3498,7 +3532,7 @@ tran_server_is_active_and_has_updated (void)
       return 0;
     }
 
-  THREAD_ENTRY *thread_p = enter_server ();
+  THREAD_ENTRY *thread_p = enter_server (NET_SERVER_TM_SERVER_ISACTIVE_AND_HAS_UPDATED);
 
   isactive_and_has_updated = xtran_server_is_active_and_has_updated (thread_p);
 
@@ -3579,7 +3613,7 @@ tran_server_set_global_tran_info (int gtrid, void *info, int size)
 #else /* CS_MODE */
   int success;
 
-  THREAD_ENTRY *thread_p = enter_server ();
+  THREAD_ENTRY *thread_p = enter_server (NET_SERVER_TM_SERVER_SET_GTRINFO);
 
   success = xtran_server_set_global_tran_info (thread_p, gtrid, info, size);
 
@@ -3631,7 +3665,7 @@ tran_server_get_global_tran_info (int gtrid, void *buffer, int size)
 #else /* CS_MODE */
   int success;
 
-  THREAD_ENTRY *thread_p = enter_server ();
+  THREAD_ENTRY *thread_p = enter_server (NET_SERVER_TM_SERVER_GET_GTRINFO);
 
   success = xtran_server_get_global_tran_info (thread_p, gtrid, buffer, size);
 
@@ -3671,7 +3705,7 @@ tran_server_2pc_start (void)
 #else /* CS_MODE */
   int gtrid = NULL_TRANID;
 
-  THREAD_ENTRY *thread_p = enter_server ();
+  THREAD_ENTRY *thread_p = enter_server (NET_SERVER_TM_SERVER_2PC_START);
 
   gtrid = xtran_server_2pc_start (thread_p);
 
@@ -3711,7 +3745,7 @@ tran_server_2pc_prepare (void)
 #else /* CS_MODE */
   TRAN_STATE state = TRAN_UNACTIVE_UNKNOWN;
 
-  THREAD_ENTRY *thread_p = enter_server ();
+  THREAD_ENTRY *thread_p = enter_server (NET_SERVER_TM_SERVER_2PC_PREPARE);
 
   state = xtran_server_2pc_prepare (thread_p);
 
@@ -3770,7 +3804,7 @@ tran_server_2pc_recovery_prepared (int gtrids[], int size)
 #else /* CS_MODE */
   int count;
 
-  THREAD_ENTRY *thread_p = enter_server ();
+  THREAD_ENTRY *thread_p = enter_server (NET_SERVER_TM_SERVER_2PC_RECOVERY_PREPARED);
 
   count = xtran_server_2pc_recovery_prepared (thread_p, gtrids, size);
 
@@ -3817,7 +3851,7 @@ tran_server_2pc_attach_global_tran (int gtrid)
 #else /* CS_MODE */
   int tran_index = NULL_TRAN_INDEX;
 
-  THREAD_ENTRY *thread_p = enter_server ();
+  THREAD_ENTRY *thread_p = enter_server (NET_SERVER_TM_SERVER_2PC_ATTACH_GT);
 
   tran_index = xtran_server_2pc_attach_global_tran (thread_p, gtrid);
 
@@ -3865,7 +3899,7 @@ tran_server_2pc_prepare_global_tran (int gtrid)
 #else /* CS_MODE */
   TRAN_STATE tran_state = TRAN_UNACTIVE_UNKNOWN;
 
-  THREAD_ENTRY *thread_p = enter_server ();
+  THREAD_ENTRY *thread_p = enter_server (NET_SERVER_TM_SERVER_2PC_PREPARE_GT);
 
   tran_state = xtran_server_2pc_prepare_global_tran (thread_p, gtrid);
 
@@ -3910,7 +3944,7 @@ tran_server_start_topop (LOG_LSA * topop_lsa)
 #else /* CS_MODE */
   int success = ER_FAILED;
 
-  THREAD_ENTRY *thread_p = enter_server ();
+  THREAD_ENTRY *thread_p = enter_server (NET_SERVER_TM_SERVER_START_TOPOP);
   RETURN_IF_MODIFICATION_REFUSED (thread_p, ER_FAILED);
 
   if (xtran_server_start_topop (thread_p, topop_lsa) != NO_ERROR)
@@ -3967,7 +4001,7 @@ tran_server_end_topop (LOG_RESULT_TOPOP result, LOG_LSA * topop_lsa)
 #else /* CS_MODE */
   TRAN_STATE tran_state = TRAN_UNACTIVE_UNKNOWN;
 
-  THREAD_ENTRY *thread_p = enter_server ();
+  THREAD_ENTRY *thread_p = enter_server (NET_SERVER_TM_SERVER_END_TOPOP);
   RETURN_IF_MODIFICATION_REFUSED (thread_p, TRAN_UNACTIVE_UNKNOWN);
 
   tran_state = xtran_server_end_topop (thread_p, result, topop_lsa);
@@ -4024,7 +4058,7 @@ tran_server_savepoint (const char *savept_name, LOG_LSA * savept_lsa)
 #else /* CS_MODE */
   int success = ER_FAILED;
 
-  THREAD_ENTRY *thread_p = enter_server ();
+  THREAD_ENTRY *thread_p = enter_server (NET_SERVER_TM_SERVER_SAVEPOINT);
   RETURN_IF_MODIFICATION_REFUSED (thread_p, ER_FAILED);
 
   success = xtran_server_savepoint (thread_p, savept_name, savept_lsa);
@@ -4080,7 +4114,7 @@ tran_server_partial_abort (const char *savept_name, LOG_LSA * savept_lsa)
 #else /* CS_MODE */
   TRAN_STATE tran_state = TRAN_UNACTIVE_UNKNOWN;
 
-  THREAD_ENTRY *thread_p = enter_server ();
+  THREAD_ENTRY *thread_p = enter_server (NET_SERVER_TM_SERVER_PARTIAL_ABORT);
 
 #if defined (SERVER_MODE)
   /* for the reasons stran_server_partial_abort () gives: the savepoint may predate the stream */
@@ -4130,7 +4164,7 @@ acl_reload ()
   return error;
 #elif defined(SERVER_MODE)
   int error;
-  THREAD_ENTRY *thread_p = enter_server ();
+  THREAD_ENTRY *thread_p = enter_server (NET_SERVER_ACL_RELOAD);
 
   error = xacl_reload (thread_p);
 
@@ -4162,7 +4196,7 @@ acl_dump (FILE * outfp)
 
   req_error = net_client_request_recv_stream (NET_SERVER_ACL_DUMP, NULL, 0, NULL, 0, NULL, 0, outfp);
 #elif defined(SERVER_MODE)
-  THREAD_ENTRY *thread_p = enter_server ();
+  THREAD_ENTRY *thread_p = enter_server (NET_SERVER_ACL_DUMP);
 
   xacl_dump (thread_p, outfp);
 
@@ -4199,7 +4233,7 @@ lock_dump (FILE * outfp, int is_contention)
 				    0, NULL, 0, outfp);
 #else /* CS_MODE */
 
-  THREAD_ENTRY *thread_p = enter_server ();
+  THREAD_ENTRY *thread_p = enter_server (NET_SERVER_LK_DUMP);
 
   xlock_dump (thread_p, outfp, is_contention);
 
@@ -4338,7 +4372,7 @@ boot_register_client (BOOT_CLIENT_CREDENTIAL * client_credential, int client_loc
 #if defined (SERVER_MODE)
   /* in-process client — the server half needs the real thread entry
    * (conn_entry carries connection state); NULL was an SA-only assumption */
-  THREAD_ENTRY *thread_p = enter_server ();
+  THREAD_ENTRY *thread_p = enter_server (NET_SERVER_BO_REGISTER_CLIENT);
 
   /* the server registers a user only on a connection that proved its password. This client half is the
    * server's own code: its login checks the password in this process right after the registration
@@ -4413,7 +4447,7 @@ boot_unregister_client (int tran_index)
       return NO_ERROR;
     }
 
-  THREAD_ENTRY *thread_p = enter_server ();
+  THREAD_ENTRY *thread_p = enter_server (NET_SERVER_BO_UNREGISTER_CLIENT);
 
   error_code = xboot_unregister_client (thread_p, tran_index);
   if (tran_index == NULL_TRAN_INDEX)
@@ -4502,7 +4536,7 @@ boot_backup (const char *backup_path, FILEIO_BACKUP_LEVEL backup_level, bool del
 #else /* CS_MODE */
   int success = false;
 
-  THREAD_ENTRY *thread_p = enter_server ();
+  THREAD_ENTRY *thread_p = enter_server (NET_SERVER_BO_BACKUP);
 
   success = xboot_backup (thread_p, backup_path, backup_level, delete_unneeded_logarchives, backup_verbose_file,
 			  num_threads, zip_method, zip_level, skip_activelog, sleep_msecs, separate_keys);
@@ -4570,7 +4604,7 @@ boot_add_volume_extension (DBDEF_VOL_EXT_INFO * ext_info)
 #else /* CS_MODE */
   VOLID volid;
 
-  THREAD_ENTRY *thread_p = enter_server ();
+  THREAD_ENTRY *thread_p = enter_server (NET_SERVER_BO_ADD_VOLEXT);
 
   volid = xboot_add_volume_extension (thread_p, ext_info);
 
@@ -4641,7 +4675,7 @@ boot_check_db_consistency (int check_flag, OID * oids, int num_oids, BTID * inde
 #else /* CS_MODE */
   int success = ER_FAILED;
 
-  THREAD_ENTRY *thread_p = enter_server ();
+  THREAD_ENTRY *thread_p = enter_server (NET_SERVER_BO_CHECK_DBCONSISTENCY);
 
   success = xboot_check_db_consistency (thread_p, check_flag, oids, num_oids, index_btid);
 
@@ -4680,7 +4714,7 @@ boot_find_number_permanent_volumes (void)
 #else /* CS_MODE */
   int nvols = -1;
 
-  THREAD_ENTRY *thread_p = enter_server ();
+  THREAD_ENTRY *thread_p = enter_server (NET_SERVER_BO_FIND_NPERM_VOLS);
 
   nvols = xboot_find_number_permanent_volumes (thread_p);
 
@@ -4719,7 +4753,7 @@ boot_find_number_temp_volumes (void)
 #else /* CS_MODE */
   int nvols = -1;
 
-  THREAD_ENTRY *thread_p = enter_server ();
+  THREAD_ENTRY *thread_p = enter_server (NET_SERVER_BO_FIND_NTEMP_VOLS);
 
   nvols = xboot_find_number_temp_volumes (thread_p);
 
@@ -4758,7 +4792,7 @@ boot_find_last_permanent (void)
 
   return volid;
 #else /* CS_MODE */
-  THREAD_ENTRY *thread_p = enter_server ();
+  THREAD_ENTRY *thread_p = enter_server (NET_SERVER_BO_FIND_LAST_PERM);
 
   volid = xboot_find_last_permanent (thread_p);
 
@@ -4797,7 +4831,7 @@ boot_find_last_temp (void)
 #else /* CS_MODE */
   int nvols = -1;
 
-  THREAD_ENTRY *thread_p = enter_server ();
+  THREAD_ENTRY *thread_p = enter_server (NET_SERVER_BO_FIND_LAST_TEMP);
 
   nvols = xboot_find_last_temp (thread_p);
 
@@ -5027,7 +5061,7 @@ csession_find_or_create_session (SESSION_ID * session_id, int *row_count, char *
   int result = NO_ERROR;
   SESSION_ID id;
 
-  THREAD_ENTRY *thread_p = enter_server ();
+  THREAD_ENTRY *thread_p = enter_server (NET_SERVER_SES_CHECK_SESSION);
 
   if (db_Session_id == DB_EMPTY_SESSION)
     {
@@ -5127,7 +5161,7 @@ csession_end_session (SESSION_ID session_id, bool is_keep_session)
 #else
   int result = NO_ERROR;
 
-  THREAD_ENTRY *thread_p = enter_server ();
+  THREAD_ENTRY *thread_p = enter_server (NET_SERVER_SES_END_SESSION);
 
   result = xsession_end_session (thread_p, session_id, is_keep_session);
 
@@ -5174,7 +5208,7 @@ csession_set_row_count (int rows)
 #else
   int result = NO_ERROR;
 
-  THREAD_ENTRY *thread_p = enter_server ();
+  THREAD_ENTRY *thread_p = enter_server (NET_SERVER_SES_SET_ROW_COUNT);
 
   result = xsession_set_row_count (thread_p, rows);
 
@@ -5219,7 +5253,7 @@ csession_get_row_count (int *rows)
 #else
   int result = NO_ERROR;
 
-  THREAD_ENTRY *thread_p = enter_server ();
+  THREAD_ENTRY *thread_p = enter_server (NET_SERVER_SES_GET_ROW_COUNT);
 
   result = xsession_get_row_count (thread_p, rows);
 
@@ -5286,7 +5320,7 @@ cleanup:
   return req_error;
 #else
   int result = NO_ERROR;
-  THREAD_ENTRY *thread_p = enter_server ();
+  THREAD_ENTRY *thread_p = enter_server (NET_SERVER_SES_GET_LAST_INSERT_ID);
 
   result = xsession_get_last_insert_id (thread_p, value, update_last_insert_id);
 
@@ -5323,7 +5357,7 @@ csession_reset_cur_insert_id (void)
 #else
   int result = NO_ERROR;
 
-  THREAD_ENTRY *thread_p = enter_server ();
+  THREAD_ENTRY *thread_p = enter_server (NET_SERVER_SES_RESET_CUR_INSERT_ID);
 
   result = xsession_reset_cur_insert_id (thread_p);
 
@@ -5417,7 +5451,7 @@ cleanup:
   size_t len = 0;
   SHA1Hash alias_sha1 = SHA1_HASH_INITIALIZER;
 
-  THREAD_ENTRY *thread_p = enter_server ();
+  THREAD_ENTRY *thread_p = enter_server (NET_SERVER_SES_CREATE_PREPARED_STATEMENT);
 
   /* The server keeps a packed version of the prepared statement information and we need to pack it here */
 
@@ -5599,7 +5633,7 @@ error:
   int result = NO_ERROR;
   int stmt_info_len = 0;
 
-  THREAD_ENTRY *thread_p = enter_server ();
+  THREAD_ENTRY *thread_p = enter_server (NET_SERVER_SES_GET_PREPARED_STATEMENT);
 
   INIT_XASL_NODE_HEADER (xasl_header_p);
   result = xsession_get_prepared_statement (thread_p, name, stmt_info, &stmt_info_len, xasl_id, xasl_header_p);
@@ -5654,7 +5688,7 @@ csession_delete_prepared_statement (const char *name)
 #else
   int result = NO_ERROR;
 
-  THREAD_ENTRY *thread_p = enter_server ();
+  THREAD_ENTRY *thread_p = enter_server (NET_SERVER_SES_DELETE_PREPARED_STATEMENT);
 
   result = xsession_delete_prepared_statement (thread_p, name);
 
@@ -5871,7 +5905,7 @@ clogin_user (const char *username)
 #else
   int result = NO_ERROR;
 
-  THREAD_ENTRY *thread_p = enter_server ();
+  THREAD_ENTRY *thread_p = enter_server (NET_SERVER_AU_LOGIN_USER);
 
   result = xlogin_user (thread_p, username);
 
@@ -5947,7 +5981,7 @@ cleanup:
   int err = 0;
   bool error;
 
-  THREAD_ENTRY *thread_p = enter_server ();
+  THREAD_ENTRY *thread_p = enter_server (NET_SERVER_SES_SET_SESSION_VARIABLES);
 
   /* the session keeps an object as its OID, as the client's packing sends it in CS mode: a later read in the
    * server cannot take a MOP */
@@ -6027,7 +6061,7 @@ cleanup:
 #else
   int err = 0;
 
-  THREAD_ENTRY *thread_p = enter_server ();
+  THREAD_ENTRY *thread_p = enter_server (NET_SERVER_SES_DROP_SESSION_VARIABLES);
 
   err = xsession_drop_session_variables (thread_p, variables, count);
 
@@ -6098,7 +6132,7 @@ cleanup:
   int err = NO_ERROR;
   DB_VALUE *val_ref = NULL;
 
-  THREAD_ENTRY *thread_p = enter_server ();
+  THREAD_ENTRY *thread_p = enter_server (NET_SERVER_SES_GET_SESSION_VARIABLE);
   /* we cannot use the allocation methods from the server context so we will just get a reference here */
   err = xsession_get_session_variable_no_copy (thread_p, name, &val_ref);
 
@@ -6255,7 +6289,7 @@ boot_change_ha_mode (HA_SERVER_STATE state, bool force, int timeout)
   return cur_state;
 #elif defined(SERVER_MODE)
   HA_SERVER_STATE cur_state;
-  THREAD_ENTRY *thread_p = enter_server ();
+  THREAD_ENTRY *thread_p = enter_server (NET_SERVER_BO_CHANGE_HA_MODE);
 
   /* sboot_change_ha_mode's work; its error reply is the NA state a failed request gave the client */
   if (state > HA_SERVER_STATE_IDLE && state < HA_SERVER_STATE_DEAD)
@@ -6319,7 +6353,7 @@ boot_notify_ha_log_applier_state (HA_LOG_APPLIER_STATE state)
   /* the log applier is a session of this server */
   int status = ER_FAILED;
 
-  THREAD_ENTRY *thread_p = enter_server ();
+  THREAD_ENTRY *thread_p = enter_server (NET_SERVER_BO_NOTIFY_HA_LOG_APPLIER_STATE);
 
   if (state >= HA_LOG_APPLIER_STATE_UNREGISTERED && state <= HA_LOG_APPLIER_STATE_ERROR)
     {
@@ -6384,7 +6418,7 @@ stats_get_statistics_from_server (OID * classoid, unsigned int timestamp, int *l
 
   return req_error;
 #else /* CS_MODE */
-  THREAD_ENTRY *thread_p = enter_server ();
+  THREAD_ENTRY *thread_p = enter_server (NET_SERVER_QST_GET_STATISTICS);
 
   *stats_buffer = xstats_get_statistics_from_server (thread_p, classoid, timestamp, length_ptr);
 
@@ -6601,7 +6635,7 @@ histogram_build_multi_by_reservoir_request (OID * class_oid, int attr_cnt, const
       return ER_OUT_OF_VIRTUAL_MEMORY;
     }
 
-  thread_p = enter_server ();
+  thread_p = enter_server (NET_SERVER_QST_HISTOGRAM_BUILD_BY_RESERVOIR);
 
   if (heap_get_class_hfid (thread_p, class_oid, &hfid, NULL) != NO_ERROR)
     {
@@ -6751,7 +6785,7 @@ end:
   class_attr_ndv.attr_ndv[provided_cnt].ndv = prov_rows;
   class_attr_ndv.total_rows = prov_rows;
 
-  thread_p = enter_server ();
+  thread_p = enter_server (NET_SERVER_QST_UPDATE_STATISTICS);
 #if defined (SERVER_MODE)
   if (modification_is_refused (thread_p))
     {
@@ -6845,7 +6879,7 @@ stats_log_update_progress (MOP classop, int phase, int state, int seq, int total
   int class_ms = (int) std::min (now - class_start_msec, (INT64) INT_MAX);
   int elapsed_ms = (int) std::min (now - run_start_msec, (INT64) INT_MAX);
 
-  THREAD_ENTRY *thread_p = enter_server ();
+  THREAD_ENTRY *thread_p = enter_server (NET_SERVER_QST_LOG_STATS_PROGRESS);
 
   xqst_log_stats_progress (thread_p, WS_OID (classop), phase, state, seq, total, class_ms, elapsed_ms, error);
 
@@ -7146,7 +7180,7 @@ btree_add_index (BTID * btid, TP_DOMAIN * key_type, OID * class_oid, int attr_id
 #else /* CS_MODE */
   int error = NO_ERROR;
 
-  THREAD_ENTRY *thread_p = enter_server ();
+  THREAD_ENTRY *thread_p = enter_server (NET_SERVER_BTREE_ADDINDEX);
   RETURN_IF_MODIFICATION_REFUSED (thread_p, ER_DB_NO_MODIFICATIONS);
 
   btid = xbtree_add_index (thread_p, btid, key_type, class_oid, attr_id, unique_pk, 0, 0, 0);
@@ -7393,7 +7427,7 @@ btree_load_index (BTID * btid, const char *bt_name, TP_DOMAIN * key_type, OID * 
   const bool no_logging_index = false;
 #endif
 
-  THREAD_ENTRY *thread_p = enter_server ();
+  THREAD_ENTRY *thread_p = enter_server (NET_SERVER_BTREE_LOADINDEX);
   RETURN_IF_MODIFICATION_REFUSED (thread_p, ER_DB_NO_MODIFICATIONS);
 
   if (index_status == SM_ONLINE_INDEX_BUILDING_IN_PROGRESS)
@@ -7474,7 +7508,7 @@ btree_delete_index (BTID * btid)
 #else /* CS_MODE */
   int success = ER_FAILED;
 
-  THREAD_ENTRY *thread_p = enter_server ();
+  THREAD_ENTRY *thread_p = enter_server (NET_SERVER_BTREE_DELINDEX);
   RETURN_IF_MODIFICATION_REFUSED (thread_p, ER_FAILED);
 
   success = xbtree_delete_index (thread_p, btid);
@@ -7554,7 +7588,7 @@ locator_remove_class_from_index (OID * oid, BTID * btid, HFID * hfid)
 #else /* CS_MODE */
   int success = ER_FAILED;
 
-  THREAD_ENTRY *thread_p = enter_server ();
+  THREAD_ENTRY *thread_p = enter_server (NET_SERVER_LC_REM_CLASS_FROM_INDEX);
   RETURN_IF_MODIFICATION_REFUSED (thread_p, ER_FAILED);
 
   success = xlocator_remove_class_from_index (thread_p, oid, btid, hfid);
@@ -7643,7 +7677,7 @@ btree_find_unique (BTID * btid, DB_VALUE * key, OID * class_oid, OID * oid)
       return BTREE_ERROR_OCCURRED;
     }
 
-  THREAD_ENTRY *thread_p = enter_server ();
+  THREAD_ENTRY *thread_p = enter_server (NET_SERVER_BTREE_FIND_UNIQUE);
   status = xbtree_find_unique (thread_p, btid, S_SELECT_WITH_LOCK, key, class_oid, oid, false);
   exit_server (*thread_p);
   return status;
@@ -7791,7 +7825,7 @@ cleanup:
   OID *local_oids = NULL;
   int local_count = 0;
 
-  THREAD_ENTRY *thread_p = enter_server ();
+  THREAD_ENTRY *thread_p = enter_server (NET_SERVER_BTREE_FIND_MULTI_UNIQUES);
 
   result =
     xbtree_find_multi_uniques (thread_p, class_oid, pruning_type, btids, keys, count, op_type, &local_oids,
@@ -7859,7 +7893,7 @@ btree_class_test_unique (char *buf, int buf_size)
 #else /* CS_MODE */
   int success = ER_FAILED;
 
-  THREAD_ENTRY *thread_p = enter_server ();
+  THREAD_ENTRY *thread_p = enter_server (NET_SERVER_BTREE_CLASS_UNIQUE_TEST);
 
   success = xbtree_class_test_unique (thread_p, buf, buf_size);
 
@@ -7918,7 +7952,7 @@ btree_compact_overflow (BTID * btid, int fill_factor, INT64 * keys_compacted, IN
 #else /* CS_MODE */
   int success = ER_FAILED;
 
-  THREAD_ENTRY *thread_p = enter_server ();
+  THREAD_ENTRY *thread_p = enter_server (NET_SERVER_BTREE_COMPACT_OVERFLOW);
   RETURN_IF_MODIFICATION_REFUSED (thread_p, ER_FAILED);
 
   success = xbtree_compact_overflow (thread_p, btid, fill_factor, keys_compacted, pages_freed, pairs_skipped);
@@ -7975,7 +8009,7 @@ qfile_get_list_file_page (QUERY_ID query_id, VOLID volid, PAGEID pageid, char *b
   int success;
   int page_size;
 
-  THREAD_ENTRY *thread_p = enter_server ();
+  THREAD_ENTRY *thread_p = enter_server (NET_SERVER_LS_GET_LIST_FILE_PAGE);
 
   success = xqfile_get_list_file_page (thread_p, query_id, volid, pageid, buffer, &page_size);
 
@@ -8118,7 +8152,7 @@ qmgr_prepare_query (COMPILE_CONTEXT * context, xasl_stream * stream)
   int error_code = NO_ERROR;
   XASL_STREAM server_stream;
 
-  THREAD_ENTRY *thread_p = enter_server ();
+  THREAD_ENTRY *thread_p = enter_server (NET_SERVER_QM_QUERY_PREPARE);
 
   /* We cannot use the stream created on client context. XASL cache will save the stream in cache entry and it will
    * suppose the stream buffer was allocated using malloc.
@@ -8515,7 +8549,7 @@ qmgr_execute_query (const XASL_ID * xasl_id, QUERY_ID * query_idp, int dbval_cnt
     }
 #endif
 
-  THREAD_ENTRY *thread_p = enter_server ();
+  THREAD_ENTRY *thread_p = enter_server (NET_SERVER_QM_QUERY_EXECUTE);
 
   /* reallocate dbvals to use server allocation */
   DB_VALUE *server_db_values = qmgr_server_db_values (thread_p, dbval_cnt, dbvals, &error);
@@ -8662,7 +8696,7 @@ qmgr_prepare_and_execute_query (char *xasl_stream, int xasl_stream_size, QUERY_I
   QFILE_LIST_ID *regu_result = NULL;
   bool error;
 
-  THREAD_ENTRY *thread_p = enter_server ();
+  THREAD_ENTRY *thread_p = enter_server (NET_SERVER_QM_QUERY_PREPARE_AND_EXECUTE);
   bool save_query_request = sp_Sa_query_request;
 
   /* CBRD-27583: an object as its OID, as qmgr_execute_query sends it */
@@ -8751,7 +8785,7 @@ qmgr_end_query (QUERY_ID query_id)
 #else /* CS_MODE */
   int success = ER_FAILED;
 
-  THREAD_ENTRY *thread_p = enter_server ();
+  THREAD_ENTRY *thread_p = enter_server (NET_SERVER_QM_QUERY_END);
 
   success = xqmgr_end_query (thread_p, query_id);
 
@@ -8805,7 +8839,7 @@ qmgr_drop_all_query_plans (void)
 #else /* CS_MODE */
   int status;
 
-  THREAD_ENTRY *thread_p = enter_server ();
+  THREAD_ENTRY *thread_p = enter_server (NET_SERVER_QM_QUERY_DROP_ALL_PLANS);
 
   /* call the server routine of query drop plan */
   status = xqmgr_drop_all_query_plans (thread_p);
@@ -8892,7 +8926,7 @@ qmgr_bind_variant (const BIND_VARIANT_REQUEST * req, BIND_VARIANT_REPLY * reply)
 #else /* CS_MODE */
   int status;
 
-  THREAD_ENTRY *thread_p = enter_server ();
+  THREAD_ENTRY *thread_p = enter_server (NET_SERVER_QM_BIND_VARIANT);
 
   status = xcache_bind_variant (thread_p, req, reply);
 
@@ -8953,7 +8987,7 @@ qmgr_drop_query_plans_by_sha1 (const char *sha1)
 #else /* CS_MODE */
   int status;
 
-  THREAD_ENTRY *thread_p = enter_server ();
+  THREAD_ENTRY *thread_p = enter_server (NET_SERVER_QM_QUERY_DROP_SHA1_PLANS);
 
   /* call the server routine of query drop plan */
   status = xqmgr_drop_query_plans_by_sha1 (thread_p, sha1);
@@ -9017,7 +9051,7 @@ qmgr_get_xasl_stmt_info (const XASL_ID * xasl_id, XASL_STMT_INFO * stmt_info, bo
 #else /* CS_MODE */
   int error;
 
-  THREAD_ENTRY *thread_p = enter_server ();
+  THREAD_ENTRY *thread_p = enter_server (NET_SERVER_QM_QUERY_GET_STMT_INFO);
 
   error = xqmgr_get_xasl_stmt_info (thread_p, xasl_id, stmt_info, found);
 
@@ -9071,7 +9105,7 @@ qmgr_drop_query_clones (const char *sha1)
 #else /* CS_MODE */
   int status;
 
-  THREAD_ENTRY *thread_p = enter_server ();
+  THREAD_ENTRY *thread_p = enter_server (NET_SERVER_QM_QUERY_DROP_CLONES);
 
   status = xqmgr_drop_query_clones (thread_p, sha1);
 
@@ -9104,7 +9138,7 @@ qmgr_dump_query_plans (FILE * outfp)
   req_error = net_client_request_recv_stream (NET_SERVER_QM_QUERY_DUMP_PLANS, NULL, 0, NULL, 0, NULL, 0, outfp);
 #else /* CS_MODE */
 
-  THREAD_ENTRY *thread_p = enter_server ();
+  THREAD_ENTRY *thread_p = enter_server (NET_SERVER_QM_QUERY_DUMP_PLANS);
 
   xqmgr_dump_query_plans (thread_p, outfp);
 
@@ -9135,7 +9169,7 @@ qmgr_dump_query_cache (FILE * outfp)
   req_error = net_client_request_recv_stream (NET_SERVER_QM_QUERY_DUMP_CACHE, NULL, 0, NULL, 0, NULL, 0, outfp);
 #else /* CS_MODE */
 
-  THREAD_ENTRY *thread_p = enter_server ();
+  THREAD_ENTRY *thread_p = enter_server (NET_SERVER_QM_QUERY_DUMP_CACHE);
 
   xqmgr_dump_query_cache (thread_p, outfp);
 
@@ -9179,7 +9213,7 @@ qp_get_sys_timestamp (DB_VALUE * value)
   return req_error;
 #else /* CS_MODE */
 
-  THREAD_ENTRY *thread_p = enter_server ();
+  THREAD_ENTRY *thread_p = enter_server (NET_SERVER_QPROC_GET_SYS_TIMESTAMP);
 
   db_sys_timestamp (value);
 
@@ -9232,7 +9266,7 @@ serial_get_current_value (DB_VALUE * value, OID * oid_p, int cached_num)
 #else /* CS_MODE */
   int error = NO_ERROR;
 
-  THREAD_ENTRY *thread_p = enter_server ();
+  THREAD_ENTRY *thread_p = enter_server (NET_SERVER_QPROC_GET_CURRENT_VALUE);
 
   error = xserial_get_current_value (thread_p, value, oid_p, cached_num);
 
@@ -9286,7 +9320,7 @@ serial_get_next_value (DB_VALUE * value, OID * oid_p, int cached_num, int num_al
 #else /* CS_MODE */
   int error;
 
-  THREAD_ENTRY *thread_p = enter_server ();
+  THREAD_ENTRY *thread_p = enter_server (NET_SERVER_QPROC_GET_NEXT_VALUE);
   RETURN_IF_MODIFICATION_REFUSED (thread_p, ER_DB_NO_MODIFICATIONS);
 
   /*
@@ -9336,7 +9370,7 @@ serial_decache (OID * oid)
 
   return req_error;
 #else /* CS_MODE */
-  THREAD_ENTRY *thread_p = enter_server ();
+  THREAD_ENTRY *thread_p = enter_server (NET_SERVER_SERIAL_DECACHE);
 
   xserial_decache (thread_p, oid);
 
@@ -9382,7 +9416,7 @@ synonym_remove_xasl_by_oid (OID * oid)
 
   return req_error;
 #else /* CS_MODE */
-  THREAD_ENTRY *thread_p = enter_server ();
+  THREAD_ENTRY *thread_p = enter_server (NET_SERVER_SYNONYM_REMOVE_XASL_BY_OID);
 
   assert (oid != NULL);
   xsynonym_remove_xasl_by_oid (thread_p, oid);
@@ -9421,7 +9455,7 @@ perfmon_server_start_stats (void)
 
   return (status);
 #else /* CS_MODE */
-  THREAD_ENTRY *thread_p = enter_server ();
+  THREAD_ENTRY *thread_p = enter_server (NET_SERVER_MNT_SERVER_START_STATS);
 
   perfmon_start_watch (thread_p);
 
@@ -9458,7 +9492,7 @@ perfmon_server_stop_stats (void)
   return req_error;
 #else /* CS_MODE */
 
-  THREAD_ENTRY *thread_p = enter_server ();
+  THREAD_ENTRY *thread_p = enter_server (NET_SERVER_MNT_SERVER_STOP_STATS);
 
   perfmon_stop_watch (thread_p);
 
@@ -9511,7 +9545,7 @@ perfmon_server_copy_stats (UINT64 * to_stats)
 
 #else /* CS_MODE */
 
-  THREAD_ENTRY *thread_p = enter_server ();
+  THREAD_ENTRY *thread_p = enter_server (NET_SERVER_MNT_SERVER_COPY_STATS);
 
   xperfmon_server_copy_stats (thread_p, to_stats, true);
 
@@ -9561,7 +9595,7 @@ perfmon_server_copy_global_stats (UINT64 * to_stats)
   return req_error;
 #else /* CS_MODE */
 
-  THREAD_ENTRY *thread_p = enter_server ();
+  THREAD_ENTRY *thread_p = enter_server (NET_SERVER_MNT_SERVER_COPY_GLOBAL_STATS);
 
   xperfmon_server_copy_global_stats (to_stats);
 
@@ -9614,7 +9648,7 @@ catalog_check_rep_dir (OID * class_id, OID * rep_dir_p)
 #else /* CS_MODE */
   int success = ER_FAILED;
 
-  THREAD_ENTRY *thread_p = enter_server ();
+  THREAD_ENTRY *thread_p = enter_server (NET_SERVER_CT_CHECK_REP_DIR);
   RETURN_IF_MODIFICATION_REFUSED (thread_p, ER_FAILED);
 
   success = xcatalog_check_rep_dir (thread_p, class_id, rep_dir_p);
@@ -9677,7 +9711,7 @@ thread_kill_tran_index (int kill_tran_index, char *kill_user, char *kill_host, i
   return success;
 #elif defined(SERVER_MODE)
   int success;
-  THREAD_ENTRY *thread_p = enter_server ();
+  THREAD_ENTRY *thread_p = enter_server (NET_SERVER_CSS_KILL_TRANSACTION);
 
   success = (xlogtb_kill_tran_index (thread_p, kill_tran_index, kill_user, kill_host, kill_pid) == NO_ERROR
 	     ? NO_ERROR : ER_FAILED);
@@ -9761,7 +9795,7 @@ thread_kill_or_interrupt_tran (int *tran_index_list, int num_tran_index, bool is
   bool is_csql = BOOT_CSQL_CLIENT_TYPE (db_get_client_type ())
     || (csc_bracket_is_active () && *csc_render_stdout_slot () != NULL);
 
-  THREAD_ENTRY *thread_p = enter_server ();
+  THREAD_ENTRY *thread_p = enter_server (NET_SERVER_CSS_KILL_OR_INTERRUPT_TRANSACTION);
 
   *num_killed = 0;
   for (i = 0; i < num_tran_index; i++)
@@ -9869,7 +9903,7 @@ logtb_get_pack_tran_table (char **buffer_p, int *size_p, bool include_query_exec
 #else /* CS_MODE */
   int error;
 
-  THREAD_ENTRY *thread_p = enter_server ();
+  THREAD_ENTRY *thread_p = enter_server (NET_SERVER_LOG_GETPACK_TRANTB);
 
   error = xlogtb_get_pack_tran_table (thread_p, buffer_p, size_p, include_query_exec_info);
 
@@ -10057,7 +10091,7 @@ logtb_dump_trantable (FILE * outfp)
   req_error = net_client_request_recv_stream (NET_SERVER_LOG_DUMP_TRANTB, NULL, 0, NULL, 0, NULL, 0, outfp);
 #else /* CS_MODE */
 
-  THREAD_ENTRY *thread_p = enter_server ();
+  THREAD_ENTRY *thread_p = enter_server (NET_SERVER_LOG_DUMP_TRANTB);
 
   xlogtb_dump_trantable (thread_p, outfp);
 
@@ -10112,7 +10146,7 @@ btree_get_statistics (BTID * btid, BTREE_STATS * stat_info)
 #else /* CS_MODE */
   int success = ER_FAILED;
 
-  THREAD_ENTRY *thread_p = enter_server ();
+  THREAD_ENTRY *thread_p = enter_server (NET_SERVER_BTREE_GET_STATISTICS);
 
   assert_release (!BTID_IS_NULL (btid));
   assert_release (stat_info->keys == 0);
@@ -10189,7 +10223,7 @@ btree_get_index_key_type (BTID btid, TP_DOMAIN ** key_type_p)
 #else /* CS_MODE */
   int error = NO_ERROR;
 
-  THREAD_ENTRY *thread_p = enter_server ();
+  THREAD_ENTRY *thread_p = enter_server (NET_SERVER_BTREE_GET_KEY_TYPE);
 
   assert_release (!BTID_IS_NULL (&btid));
   assert_release (key_type_p != NULL);
@@ -10236,7 +10270,7 @@ db_local_transaction_id (DB_VALUE * result_trid)
 #else /* CS_MODE */
   int success;
 
-  THREAD_ENTRY *thread_p = enter_server ();
+  THREAD_ENTRY *thread_p = enter_server (NET_SERVER_TM_LOCAL_TRANSACTION_ID);
 
   success = xtran_get_local_transaction_id (thread_p, result_trid);
 
@@ -10312,7 +10346,7 @@ error_exit:
 #else /* CS_MODE */
   int success = NO_ERROR;
 
-  THREAD_ENTRY *thread_p = enter_server ();
+  THREAD_ENTRY *thread_p = enter_server (NET_SERVER_QPROC_GET_SERVER_INFO);
 
   if (server_info_bits & SI_SYS_DATETIME)
     {
@@ -10379,7 +10413,7 @@ sysprm_change_server_parameters (const SYSPRM_ASSIGN_VALUE * assignments)
 
   return rc;
 #else /* CS_MODE */
-  THREAD_ENTRY *thread_p = enter_server ();
+  THREAD_ENTRY *thread_p = enter_server (NET_SERVER_PRM_SET_PARAMETERS);
   xsysprm_change_server_parameters (assignments);
   exit_server (*thread_p);
 
@@ -10456,7 +10490,7 @@ cleanup:
 
   return rc;
 #else /* CS_MODE */
-  THREAD_ENTRY *thread_p = enter_server ();
+  THREAD_ENTRY *thread_p = enter_server (NET_SERVER_PRM_GET_PARAMETERS);
   xsysprm_obtain_server_parameters (*prm_values_ptr);
   exit_server (*thread_p);
 
@@ -10553,7 +10587,7 @@ sysprm_dump_server_parameters (FILE * outfp, unsigned int in_flags, SYSPRM_DUMP_
     net_client_request_recv_stream (NET_SERVER_PRM_DUMP_PARAMETERS, request,
 				    OR_ALIGNED_BUF_SIZE (a_request), NULL, 0, NULL, 0, outfp);
 #else /* CS_MODE */
-  THREAD_ENTRY *thread_p = enter_server ();
+  THREAD_ENTRY *thread_p = enter_server (NET_SERVER_PRM_DUMP_PARAMETERS);
 
   xsysprm_dump_server_parameters (outfp, in_flags, if_cond, out_flags, of_cond, old_style);
 
@@ -10593,7 +10627,7 @@ pl_get_server_port (void)
   return port;
 #else /* CS_MODE */
   int port;
-  THREAD_ENTRY *thread_p = enter_server ();
+  THREAD_ENTRY *thread_p = enter_server (NET_SERVER_JSP_GET_SERVER_PORT);
   port = pl_server_port_from_info ();
   exit_server (*thread_p);
   return port;
@@ -10634,7 +10668,7 @@ repl_log_get_append_lsa (LOG_LSA * lsa)
 #else /* CS_MODE */
   int r = ER_FAILED;
 
-  THREAD_ENTRY *thread_p = enter_server ();
+  THREAD_ENTRY *thread_p = enter_server (NET_SERVER_REPL_LOG_GET_APPEND_LSA);
   if (lsa != NULL)
     {
       *lsa = xrepl_log_get_append_lsa ();
@@ -10711,7 +10745,7 @@ repl_set_info (REPL_INFO * repl_info)
 #else /* CS_MODE */
   int r = ER_FAILED;
 
-  THREAD_ENTRY *thread_p = enter_server ();
+  THREAD_ENTRY *thread_p = enter_server (NET_SERVER_REPL_INFO);
   r = xrepl_set_info (thread_p, repl_info);
   exit_server (*thread_p);
   return r;
@@ -10789,7 +10823,7 @@ locator_check_fk_validity (OID * cls_oid, HFID * hfid, TP_DOMAIN * key_type, int
 #else /* CS_MODE */
   int error = NO_ERROR;
 
-  THREAD_ENTRY *thread_p = enter_server ();
+  THREAD_ENTRY *thread_p = enter_server (NET_SERVER_LC_CHECK_FK_VALIDITY);
   RETURN_IF_MODIFICATION_REFUSED (thread_p, ER_DB_NO_MODIFICATIONS);
 
   error =
@@ -11123,7 +11157,7 @@ boot_compact_classes (OID ** class_oids, int num_classes, int space_to_process, 
       COPY_OID (&oids[i], class_oids[i]);
     }
 
-  thread_p = enter_server ();
+  thread_p = enter_server (NET_SERVER_BO_COMPACT_DB);
   if (!modification_is_refused (thread_p))
     {
       success = xboot_compact_db (thread_p, oids, num_classes, space_to_process, instance_lock_timeout,
@@ -11189,7 +11223,7 @@ boot_heap_compact (OID * class_oid)
       return ER_QPROC_INVALID_PARAMETER;
     }
 
-  thread_p = enter_server ();
+  thread_p = enter_server (NET_SERVER_BO_HEAP_COMPACT);
   if (!modification_is_refused (thread_p))
     {
       success = xboot_heap_compact (thread_p, class_oid);
@@ -11228,7 +11262,7 @@ compact_db_start (void)
   return success;
 #elif defined (SERVER_MODE)
   int success;
-  THREAD_ENTRY *thread_p = enter_server ();
+  THREAD_ENTRY *thread_p = enter_server (NET_SERVER_BO_COMPACT_DB_START);
 
   success = xboot_compact_start (thread_p);
   exit_server (*thread_p);
@@ -11265,7 +11299,7 @@ compact_db_stop (void)
   return success;
 #elif defined (SERVER_MODE)
   int success;
-  THREAD_ENTRY *thread_p = enter_server ();
+  THREAD_ENTRY *thread_p = enter_server (NET_SERVER_BO_COMPACT_DB_STOP);
 
   success = xboot_compact_stop (thread_p);
   exit_server (*thread_p);
@@ -11306,7 +11340,7 @@ es_posix_create_file (char *new_path)
 #elif defined (SERVER_MODE)
   /* a refused request returns what a CS client's does, with the server's error set */
   int ret = ER_NET_CLIENT_DATA_RECEIVE;
-  THREAD_ENTRY *thread_p = enter_server ();
+  THREAD_ENTRY *thread_p = enter_server (NET_SERVER_ES_CREATE_FILE);
 
   if (!modification_is_refused (thread_p))
     {
@@ -11366,7 +11400,7 @@ es_posix_write_file (const char *path, const void *buf, size_t count, off_t offs
 #elif defined (SERVER_MODE)
   /* a refused request returns what a CS client's does, with the server's error set */
   ssize_t ret = ER_NET_CLIENT_DATA_RECEIVE;
-  THREAD_ENTRY *thread_p = enter_server ();
+  THREAD_ENTRY *thread_p = enter_server (NET_SERVER_ES_WRITE_FILE);
 
   if (!modification_is_refused (thread_p))
     {
@@ -11428,7 +11462,7 @@ es_posix_read_file (const char *path, void *buf, size_t count, off_t offset)
 #elif defined (SERVER_MODE)
   /* a refused request returns what a CS client's does, with the server's error set */
   ssize_t ret = ER_NET_CLIENT_DATA_RECEIVE;
-  THREAD_ENTRY *thread_p = enter_server ();
+  THREAD_ENTRY *thread_p = enter_server (NET_SERVER_ES_READ_FILE);
 
   if (!modification_is_refused (thread_p))
     {
@@ -11484,7 +11518,7 @@ es_posix_delete_file (const char *path)
 #elif defined (SERVER_MODE)
   /* a refused request returns what a CS client's does, with the server's error set */
   int ret = ER_NET_CLIENT_DATA_RECEIVE;
-  THREAD_ENTRY *thread_p = enter_server ();
+  THREAD_ENTRY *thread_p = enter_server (NET_SERVER_ES_DELETE_FILE);
 
   if (!modification_is_refused (thread_p))
     {
@@ -11546,7 +11580,7 @@ es_posix_copy_file (const char *src_path, const char *metaname, char *new_path)
 #elif defined (SERVER_MODE)
   /* a refused request returns what a CS client's does, with the server's error set */
   int ret = ER_NET_CLIENT_DATA_RECEIVE;
-  THREAD_ENTRY *thread_p = enter_server ();
+  THREAD_ENTRY *thread_p = enter_server (NET_SERVER_ES_COPY_FILE);
 
   if (!modification_is_refused (thread_p))
     {
@@ -11607,7 +11641,7 @@ es_posix_rename_file (const char *src_path, const char *metaname, char *new_path
 #elif defined (SERVER_MODE)
   /* a refused request returns what a CS client's does, with the server's error set */
   int ret = ER_NET_CLIENT_DATA_RECEIVE;
-  THREAD_ENTRY *thread_p = enter_server ();
+  THREAD_ENTRY *thread_p = enter_server (NET_SERVER_ES_RENAME_FILE);
 
   if (!modification_is_refused (thread_p))
     {
@@ -11695,7 +11729,7 @@ cvacuum (void)
 #else /* !CS_MODE */
   int err;
 
-  THREAD_ENTRY *thread_p = enter_server ();
+  THREAD_ENTRY *thread_p = enter_server (NET_SERVER_VACUUM);
 
   /* Call server function for vacuuming */
   err = xvacuum (thread_p);
@@ -11727,7 +11761,7 @@ vacuum_dump (FILE * outfp)
   req_error = net_client_request_recv_stream (NET_SERVER_VACUUM_DUMP, NULL, 0, NULL, 0, NULL, 0, outfp);
 #else /* CS_MODE */
 
-  THREAD_ENTRY *thread_p = enter_server ();
+  THREAD_ENTRY *thread_p = enter_server (NET_SERVER_VACUUM_DUMP);
 
   xvacuum_dump (thread_p, outfp);
 
@@ -11760,7 +11794,7 @@ log_get_mvcc_snapshot (void)
 #else /* !CS_MODE */
   int err;
 
-  THREAD_ENTRY *thread_p = enter_server ();
+  THREAD_ENTRY *thread_p = enter_server (NET_SERVER_GET_MVCC_SNAPSHOT);
 
   err = xlogtb_get_mvcc_snapshot (thread_p);
 
@@ -11814,7 +11848,7 @@ locator_upgrade_instances_domain (OID * class_oid, int attribute_id, bool check_
 #else /* CS_MODE */
   int error = NO_ERROR;
 
-  THREAD_ENTRY *thread_p = enter_server ();
+  THREAD_ENTRY *thread_p = enter_server (NET_SERVER_LC_UPGRADE_INSTANCES_DOMAIN);
   RETURN_IF_MODIFICATION_REFUSED (thread_p, ER_DB_NO_MODIFICATIONS);
 
   error = xlocator_upgrade_instances_domain (thread_p, class_oid, attribute_id, check_only);
@@ -11984,7 +12018,7 @@ tran_lock_rep_read (LOCK lock_rr_tran)
   return req_error;
 #elif defined (SERVER_MODE)
   /* other sessions share the lock space, so the lock is really taken */
-  THREAD_ENTRY *thread_p = enter_server ();
+  THREAD_ENTRY *thread_p = enter_server (NET_SERVER_LOCK_RR);
 
   int req_error = xtran_lock_rep_read (thread_p, lock_rr_tran);
 
@@ -12118,7 +12152,7 @@ chksum_insert_repl_log_and_demote_table_lock (REPL_INFO * repl_info, const OID *
 #else /* CS_MODE */
   int r = ER_FAILED;
 
-  THREAD_ENTRY *thread_p = enter_server ();
+  THREAD_ENTRY *thread_p = enter_server (NET_SERVER_CHKSUM_REPL);
 
   r = xchksum_insert_repl_log_and_demote_table_lock (thread_p, repl_info, class_oidp);
 
@@ -12181,7 +12215,7 @@ log_does_active_user_exist (const char *user_name, bool * existed)
 
   return error;
 #elif defined (SERVER_MODE)
-  THREAD_ENTRY *thread_p = enter_server ();
+  THREAD_ENTRY *thread_p = enter_server (NET_SERVER_AU_DOES_ACTIVE_USER_EXIST);
 
   *existed = xlogtb_does_active_user_exist (thread_p, user_name);
 
@@ -12255,7 +12289,7 @@ locator_redistribute_partition_data (OID * class_oid, int no_oids, OID * oid_lis
 #else /* CS_MODE */
   int success = ER_FAILED;
 
-  THREAD_ENTRY *thread_p = enter_server ();
+  THREAD_ENTRY *thread_p = enter_server (NET_SERVER_LC_REDISTRIBUTE_PARTITION_DATA);
 
   success = xlocator_redistribute_partition_data (thread_p, class_oid, no_oids, oid_list);
 
@@ -12326,7 +12360,7 @@ netcl_spacedb (SPACEDB_ALL * spaceall, SPACEDB_ONEVOL ** spacevols, SPACEDB_FILE
 #else	/* !CS_MODE */	       /* SA_MDOE */
   int error_code = ER_FAILED;
 
-  THREAD_ENTRY *thread_p = enter_server ();
+  THREAD_ENTRY *thread_p = enter_server (NET_SERVER_SPACEDB);
   error_code = disk_spacedb (thread_p, spaceall, spacevols);
   if (error_code != NO_ERROR)
     {
@@ -12413,7 +12447,7 @@ loaddb_init (cubload::load_args & args)
   return rc;
 #elif defined (SERVER_MODE)
   /* the folded client half of loaddb: what the server's handler of the request does, on the session's thread */
-  THREAD_ENTRY *thread_p = enter_server ();
+  THREAD_ENTRY *thread_p = enter_server (NET_SERVER_LD_INIT);
   load_session *session = new load_session (args);
   int error_code;
 
@@ -12464,7 +12498,7 @@ loaddb_install_class (const cubload::batch & batch, bool & class_is_ignored, std
 
   return rc;
 #elif defined (SERVER_MODE)
-  THREAD_ENTRY *thread_p = enter_server ();
+  THREAD_ENTRY *thread_p = enter_server (NET_SERVER_LD_INSTALL_CLASS);
   load_session *session = NULL;
   int error_code = session_get_load_session (thread_p, session);
 
@@ -12537,7 +12571,7 @@ loaddb_load_batch (const cubload::batch & batch, bool use_temp_batch, bool & is_
 
   return rc;
 #elif defined (SERVER_MODE)
-  THREAD_ENTRY *thread_p = enter_server ();
+  THREAD_ENTRY *thread_p = enter_server (NET_SERVER_LD_LOAD_BATCH);
   load_session *session = NULL;
   cubload::batch * copy = NULL;
   int error_code = session_get_load_session (thread_p, session);
@@ -12603,7 +12637,7 @@ loaddb_fetch_status (load_status & status)
 
   return req_error;
 #elif defined (SERVER_MODE)
-  THREAD_ENTRY *thread_p = enter_server ();
+  THREAD_ENTRY *thread_p = enter_server (NET_SERVER_LD_FETCH_STATUS);
   load_session *session = NULL;
   int error_code = session_get_load_session (thread_p, session);
 
@@ -12643,7 +12677,7 @@ loaddb_destroy ()
 
   return rc;
 #elif defined (SERVER_MODE)
-  THREAD_ENTRY *thread_p = enter_server ();
+  THREAD_ENTRY *thread_p = enter_server (NET_SERVER_LD_DESTROY);
   load_session *session = NULL;
   int error_code = session_get_load_session (thread_p, session);
 
@@ -12667,7 +12701,7 @@ loaddb_interrupt ()
 #if defined(CS_MODE)
   return net_client_request_no_reply (NET_SERVER_LD_INTERRUPT, NULL, 0);
 #elif defined (SERVER_MODE)
-  THREAD_ENTRY *thread_p = enter_server ();
+  THREAD_ENTRY *thread_p = enter_server (NET_SERVER_LD_INTERRUPT);
   load_session *session = NULL;
 
   if (session_get_load_session (thread_p, session) == NO_ERROR)
@@ -12746,7 +12780,7 @@ cleanup:
 
   return rc;
 #elif defined (SERVER_MODE)
-  THREAD_ENTRY *thread_p = enter_server ();
+  THREAD_ENTRY *thread_p = enter_server (NET_SERVER_LD_UPDATE_STATS);
   load_session *session = NULL;
   std::vector < const cubload::class_entry * >class_entries;
   std::vector < OID > class_oids;
@@ -12869,7 +12903,7 @@ error:
 #else
   packing_packer packer;
   cubmem::extensible_block eb;
-  THREAD_ENTRY *thread_p = enter_server ();
+  THREAD_ENTRY *thread_p = enter_server (NET_SERVER_PL_CALL);
   bool save_query_request = sp_Sa_query_request;
 
   sp_Sa_query_request = false;
@@ -13035,7 +13069,7 @@ flashback_get_and_show_summary (dynamic_array * class_list, const char *user, ti
 #else /* CS_MODE */
   {
     /* the session of a thin command tool is the connection the flashback session belongs to */
-    THREAD_ENTRY *thread_p = enter_server ();
+    THREAD_ENTRY *thread_p = enter_server (NET_SERVER_FLASHBACK_GET_SUMMARY);
 
     error_code = xflashback_get_summary (thread_p, start_ptr, request_size, &area, &area_size);
     replied = true;
@@ -13159,7 +13193,7 @@ flashback_get_loginfo (int trid, char *user, OID * classlist, int num_class, LOG
     }
 #else /* CS_MODE */
   {
-    THREAD_ENTRY *thread_p = enter_server ();
+    THREAD_ENTRY *thread_p = enter_server (NET_SERVER_FLASHBACK_GET_LOGINFO);
 
     error_code = xflashback_get_loginfo (thread_p, start_ptr, request_size, &area, &area_size);
     replied = true;
@@ -13277,7 +13311,7 @@ error:
   int success = ER_FAILED;
 
   cubmem::extensible_block eb;
-  THREAD_ENTRY *thread_p = enter_server ();
+  THREAD_ENTRY *thread_p = enter_server (NET_SERVER_PLCSQL_TRANSFER_FILE);
 
   {
     cubpl::compile_handler compile_handler;
@@ -13456,7 +13490,7 @@ tdes_set_query_start_info (char *sql_user_text)
 
   free_and_init (request);
 #elif defined (SERVER_MODE)
-  THREAD_ENTRY *thread_p = enter_server ();
+  THREAD_ENTRY *thread_p = enter_server (NET_SERVER_TDES_SET_QUERY_START_INFO);
 
   xtdes_set_query_start_info (thread_p, sql_user_text);
 
@@ -13480,7 +13514,7 @@ tdes_reset_query_start_info (PT_NODE * node)
 #elif defined (SERVER_MODE)
   if (pt_is_ddl_statement (node))
     {
-      THREAD_ENTRY *thread_p = enter_server ();
+      THREAD_ENTRY *thread_p = enter_server (NET_SERVER_TDES_RESET_QUERY_START_INFO);
 
       xtdes_reset_query_start_info (thread_p);
 
@@ -13548,7 +13582,7 @@ lob_create_dir (HFID * hfid, int *attrid_arr, int lob_attrid_arr_length)
   return error;
 #else /* CS_MODE */
   int error = NO_ERROR;
-  THREAD_ENTRY *thread_p = enter_server ();
+  THREAD_ENTRY *thread_p = enter_server (NET_SERVER_LOB_CREATE_DIR);
 
   error = xlob_create_dir (thread_p, hfid, attrid_arr, lob_attrid_arr_length);
 
@@ -13596,7 +13630,7 @@ lob_remove_dir (HFID * hfid, int attrid)
   return error;
 #else /* CS_MODE */
   int error = NO_ERROR;
-  THREAD_ENTRY *thread_p = enter_server ();
+  THREAD_ENTRY *thread_p = enter_server (NET_SERVER_LOB_REMOVE_DIR);
 
   error = xlob_remove_dir (thread_p, hfid, attrid);
 
@@ -13642,7 +13676,7 @@ file_dump_file_list (FILE * outfp, bool invalid_only)
 #else /* CS_MODE */
   int success;
 
-  THREAD_ENTRY *thread_p = enter_server ();
+  THREAD_ENTRY *thread_p = enter_server (NET_SERVER_CLEANFILEDB_DUMP_FILE_LIST);
 
   success = xfile_tracker_dump_file_list (thread_p, outfp, invalid_only);
 
@@ -13992,7 +14026,7 @@ stream_from_init (int stream_kind, const char *config, int config_len, int flags
   bool ends = false;
   INT64 final_count = 0;
 
-  THREAD_ENTRY *thread_p = enter_server ();
+  THREAD_ENTRY *thread_p = enter_server (NET_SERVER_STREAM_INIT);
 
   if (modification_is_refused (thread_p))
     {
@@ -14068,7 +14102,7 @@ file_clean_invalid_file (int *heap, int *heap_ovf, int *btree, int *btree_ovf)
 #else /* CS_MODE */
   int success;
 
-  THREAD_ENTRY *thread_p = enter_server ();
+  THREAD_ENTRY *thread_p = enter_server (NET_SERVER_CLEANFILEDB_CLEAN_INVALID_FILE);
 
   success = xfile_tracker_clean_invalid_file (thread_p, heap, heap_ovf, btree, btree_ovf);
 
@@ -14118,7 +14152,7 @@ file_delete_target_file (const char *target_vfid_str)
 #else /* CS_MODE */
   int success;
 
-  THREAD_ENTRY *thread_p = enter_server ();
+  THREAD_ENTRY *thread_p = enter_server (NET_SERVER_CLEANFILEDB_DELETE_TARGET_FILE);
 
   success = xfile_tracker_delete_target_file (thread_p, target_vfid_str);
 
@@ -14163,7 +14197,7 @@ stream_from_send_data (const char *data, int data_len)
 #elif defined(SERVER_MODE)
   int rc = NO_ERROR;
 
-  THREAD_ENTRY *thread_p = enter_server ();
+  THREAD_ENTRY *thread_p = enter_server (NET_SERVER_STREAM_SEND_DATA);
 
   if (modification_is_refused (thread_p))
     {
@@ -14233,7 +14267,7 @@ stream_from_end (INT64 * count, const char *data, int data_len)
 
   *count = 0;
 
-  THREAD_ENTRY *thread_p = enter_server ();
+  THREAD_ENTRY *thread_p = enter_server (NET_SERVER_STREAM_END);
 
   if (modification_is_refused (thread_p))
     {
@@ -14301,7 +14335,7 @@ stream_from_abort (void)
 #elif defined(SERVER_MODE)
   int rc = NO_ERROR;
 
-  THREAD_ENTRY *thread_p = enter_server ();
+  THREAD_ENTRY *thread_p = enter_server (NET_SERVER_STREAM_ABORT);
 
   rc = xstream_abort (thread_p);
 
@@ -14474,7 +14508,7 @@ stream_from_read_open (int stream_kind, const char *config, int config_len, int 
       return ER_STREAM_INVALID_USE;
     }
 
-  THREAD_ENTRY *thread_p = enter_server ();
+  THREAD_ENTRY *thread_p = enter_server (NET_SERVER_STREAM_READ_OPEN);
 
   rc = xstream_read_open (thread_p, stream_kind, config, config_len, first_max, flags, buf, &reply_nread, reply_flags,
 			  handle);
@@ -14522,7 +14556,7 @@ stream_from_read_open (int stream_kind, const char *config, int config_len, int 
     }
 
   /* SA runs the core here, as sstream_read_open () does, on the table session_end_tran_streams () purges */
-  thread_p = enter_server ();
+  thread_p = enter_server (NET_SERVER_STREAM_READ_OPEN);
   (void) xlogtb_get_mvcc_snapshot (thread_p);
   rc = stream_download_open (thread_p, *session_sa_stream_handles (), stream_kind, config, config_len,
 			     LOG_FIND_THREAD_TRAN_INDEX (thread_p), logtb_find_current_tranid (thread_p),
@@ -14598,7 +14632,7 @@ stream_from_read (INT64 handle, char *buf, int max, int flags, int *nread, int *
       return ER_STREAM_INVALID_USE;
     }
 
-  THREAD_ENTRY *thread_p = enter_server ();
+  THREAD_ENTRY *thread_p = enter_server (NET_SERVER_STREAM_READ);
 
   rc = xstream_read (thread_p, handle, max, flags, buf, &reply_nread, reply_flags);
 
@@ -14628,7 +14662,7 @@ stream_from_read (INT64 handle, char *buf, int max, int flags, int *nread, int *
       return ER_STREAM_INVALID_USE;
     }
 
-  thread_p = enter_server ();
+  thread_p = enter_server (NET_SERVER_STREAM_READ);
   rc = stream_download_read (thread_p, *session_sa_stream_handles (), handle, LOG_FIND_THREAD_TRAN_INDEX (thread_p),
 			     logtb_find_current_tranid (thread_p), max, flags, buf, nread, reply_flags);
   exit_server (*thread_p);
@@ -14669,7 +14703,7 @@ stream_from_release (INT64 handle)
 
   stream_download_remove (handle);
 
-  THREAD_ENTRY *thread_p = enter_server ();
+  THREAD_ENTRY *thread_p = enter_server (NET_SERVER_STREAM_RELEASE);
 
   rc = xstream_release (thread_p, handle);
 
@@ -14677,7 +14711,7 @@ stream_from_release (INT64 handle)
 
   return stream_fold_error (rc);
 #else /* SA_MODE */
-  THREAD_ENTRY *thread_p = enter_server ();
+  THREAD_ENTRY *thread_p = enter_server (NET_SERVER_STREAM_RELEASE);
 
   /* as sstream_release (): a handle that does not resolve is released already */
   session_sa_stream_handles ()->release (thread_p, handle, LOG_FIND_THREAD_TRAN_INDEX (thread_p));
