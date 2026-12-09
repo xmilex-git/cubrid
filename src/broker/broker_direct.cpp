@@ -77,6 +77,7 @@
 #include "error_code.h"
 #include "language_support.h"
 #include "message_catalog.h"
+#include "system_parameter.h"
 
 namespace brd
 {
@@ -735,9 +736,21 @@ namespace brd
 	}
     }
 
+    /* a driver's connection waits for the server as long as the legacy CAS waited for SERVER_CONNECTED: below
+     * zero is no limit, zero takes only a reply that is already here */
+    int timeout = CHANNEL_REPLY_TIMEOUT_SEC;
+    if (op == adopt::msg_op::HELLO || op == adopt::msg_op::RESYNC || op == adopt::msg_op::HANDOFF)
+      {
+	timeout = prm_get_integer_value (PRM_ID_TCP_CONNECTION_TIMEOUT);
+      }
+    auto replied = [&ch] { return ch.reply_ready || ch.dead.load (); };
+
     std::unique_lock<std::mutex> lock (ch.reply_mutex);
-    if (!ch.reply_cv.wait_for (lock, std::chrono::seconds (CHANNEL_REPLY_TIMEOUT_SEC),
-			       [&ch] { return ch.reply_ready || ch.dead.load (); }))
+    if (timeout < 0)
+      {
+	ch.reply_cv.wait (lock, replied);
+      }
+    else if (!ch.reply_cv.wait_for (lock, std::chrono::seconds (timeout), replied))
       {
 	/* a late reply must never satisfy a LATER request on this channel:
 	 * kill it — the next use redials (codex F5) */
@@ -1355,6 +1368,10 @@ brd_init (const char *broker_name, int max_slots, T_SHM_APPL_SERVER *shm_appl, i
       delete m;
       return -1;
     }
+
+  /* connection_timeout of cubrid.conf; shortcut: a [@database] section is not read, read it per channel when
+   * one broker must wait differently per database */
+  (void) sysprm_load_and_init (NULL, NULL, SYSPRM_IGNORE_INTL_PARAMS);
 
   m->peek_thread = std::thread (peek_thread_run, m);
   brd_Manager = m;
