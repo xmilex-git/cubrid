@@ -303,7 +303,7 @@ step 6 LeaveRel s1 s1,s2
   pc.s1=idle
   pc.s2=reqwait
   pc.s3=idle
-  poke=s2:2
+  poke=s2:1
   reg=s2
   requeued=FALSE
   rq.s1=0

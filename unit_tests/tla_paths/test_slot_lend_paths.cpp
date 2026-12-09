@@ -107,7 +107,10 @@ namespace
       std::size_t follow (std::string &why)
       {
 	std::size_t i;
-	if (!compare (m_path.steps[0].state, why))
+	// a reject path keeps the states of the run it dropped an event from: only whether the code can take the
+	// remaining steps counts
+	const bool states = m_path.expect.compare (0, 6, "reject") != 0;
+	if (states && !compare (m_path.steps[0].state, why))
 	  {
 	    return 0;
 	  }
@@ -119,7 +122,7 @@ namespace
 		std::cerr << "step " << m_path.steps[i].n << " " << m_path.steps[i].action << " " << m_path.steps[i].who ()
 			  << std::endl;
 	      }
-	    if (!take (m_path.steps[i - 1], m_path.steps[i], why) || !compare (m_path.steps[i].state, why))
+	    if (!take (m_path.steps[i - 1], m_path.steps[i], why) || (states && !compare (m_path.steps[i].state, why)))
 	      {
 		return i;
 	      }
@@ -227,7 +230,7 @@ namespace
       {
 	s.erase (std::remove_if (s.begin (), s.end (), [] (char c)
 	{
-	  return c == '{' || c == '}';
+	  return c == '{' || c == '}' || c == '"';
 	}), s.end ());
 	return s;
       }
@@ -347,8 +350,17 @@ namespace
       {
 	static const std::set<std::string> silent = { "rel.gave", "enter.done", "leave.done", "suspend.done" };
 	std::string site = m_site.count (actor) ? m_site[actor] : model_path::scheduler::IDLE;
-	return site == model_path::scheduler::IDLE
-	       || run_to (actor, model_path::scheduler::instance ().advance (actor), silent,
+	if (site == model_path::scheduler::IDLE)
+	  {
+	    return true;
+	  }
+	if (!silent.count (site))
+	  {
+	    // a slot it released is still on its way (rel.popped, rel.missed): the model step that delivers it comes first
+	    why = actor + " is asked for its next step while parked at " + site;
+	    return false;
+	  }
+	return run_to (actor, model_path::scheduler::instance ().advance (actor), silent,
 	{ model_path::scheduler::IDLE }, why);
       }
 
@@ -415,11 +427,69 @@ namespace
 	return it == st.end () ? 0 : std::stoi (it->second);
       }
 
+      // a step of the trace spec that the build does not log (Hidden: SlotLendTrace.tla), named by what it changed
+      static std::string hidden_action (const model_path::step &from, const model_path::step &to, std::string &who)
+      {
+	auto changed = [&] (const std::string &key)
+	{
+	  auto f = from.state.find (key), t = to.state.find (key);
+	  return f != from.state.end () && t != to.state.end () && f->second != t->second;
+	};
+	if (changed ("snap"))
+	  {
+	    return "Snap";
+	  }
+	for (const std::string &k : to.keys)
+	  {
+	    who = k;
+	    if (changed ("aged." + k))
+	      {
+		return "Age";
+	      }
+	    if (changed ("rs." + k))
+	      {
+		return "Interrupt";
+	      }
+	    if (changed ("lres." + k) && to.state.at ("lres." + k) != "granted")
+	      {
+		return "LockTimeout";
+	      }
+	    if (changed ("left." + k) && num (to.state, "left." + k) > num (from.state, "left." + k))
+	      {
+		return "Renew";
+	      }
+	  }
+	who = to.keys.empty () ? std::string () : to.keys[0];
+	if (changed ("owner"))
+	  {
+	    return from.state.at ("owner") == "none" ? "LockFree" : "Unlock";
+	  }
+	return "Plain";
+      }
+
       // the model step `to` taken in the code
       bool take (const model_path::step &from, const model_path::step &to, std::string &why)
       {
-	const std::string &a = to.action;
-	const std::string s = to.who ();
+	std::string s = to.who ();
+	std::string a = to.action;
+	// the handoff age the model has reached for each waiting request before this step (Age sets it, a wake clears it)
+	m_aged.clear ();
+	for (session &x : m_sessions)
+	  {
+	    auto it = from.state.find ("aged." + x.name);
+	    if (it != from.state.end () && it->second == "TRUE")
+	      {
+		m_aged.insert (x.name);
+	      }
+	  }
+	if (a == "Hidden")
+	  {
+	    a = hidden_action (from, to, s);
+	  }
+	else if (a == "Acq")
+	  {
+	    a = "WakeLock";	// the lock wait's end that takes the slot back (SlotLendTrace.tla)
+	  }
 	static const std::set<std::string> none;
 	static const std::set<std::string> woken = { "slot.woken", "suspend.woken" };
 	static const std::set<std::string> ends = { "enter.done", "suspend.done", "slot.wait", "rel.popped" };
@@ -445,12 +515,8 @@ namespace
 		return false;
 	      }
 	  }
-	else if (a == "Plain" || a == "LockFree" || a == "Sleep" || a == "Age" || a == "Terminating")
+	else if (a == "Plain" || a == "LockFree" || a == "Sleep" || a == "Age" || a == "Terminating" || a == "Renew")
 	  {
-	    if (a == "Age")
-	      {
-		m_aged.insert (s);
-	      }
 	  }
 	else if (a == "LockWait")
 	  {
@@ -771,7 +837,7 @@ TEST (SlotLendPath, Follow)
       }
   }
 
-  if (p.is_mutant ())
+  if (p.is_mutant () || p.expect.compare (0, 6, "reject") == 0)
     {
       // the defect's path must be left before its last state, with the invariants kept where the code left it
       EXPECT_LT (followed, p.steps.size ()) << p.cfg << ": the code followed the mutant path to the end";

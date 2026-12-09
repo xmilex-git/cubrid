@@ -1,0 +1,13 @@
+diff --git a/src/thread/concurrency_slot.cpp b/src/thread/concurrency_slot.cpp
+index 60cf29b090..78d1f1276f 100644
+--- a/src/thread/concurrency_slot.cpp
++++ b/src/thread/concurrency_slot.cpp
+@@ -900,7 +900,7 @@ namespace cubthread
+   {
+     thread_ref.lock ();
+ 
+-    if (thread_ref.m_status == cubthread::entry::status::TS_WAIT && thread_ref.m_slot
++    if (thread_ref.m_slot	// mutant steal_running: no TS_WAIT check
+ 	&& UNIT_TEST_CHOICE ("slot.wait_expired", &thread_ref, thread_ref.m_slot->has_wait_expired (now)))
+       {
+ 	slots.emplace_back (std::move (thread_ref.m_slot));
