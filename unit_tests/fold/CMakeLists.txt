@@ -146,3 +146,11 @@ fold_item(test_fold_handoff_wire test_fold_handoff 120 "FoldHandoff.ConnectReply
 fold_item(test_fold_handoff_jdbc test_fold_handoff 180 "FoldHandoff.JdbcStatementsCancelAndReconnect")
 fold_item(test_fold_handoff_broker_restart test_fold_handoff 180 "FoldHandoffRestart.SurvivorOfBrokerRestartHoldsItsSlot")
 fold_item(test_fold_handoff_server_restart test_fold_handoff 180 "FoldHandoffRestart.ServerRestartFreesDeadSessionsSlot:FoldHandoffRestart.ServerStopsWithOpenSession")
+
+# KEEP_CONNECTION=AUTO: an idle session yields its slot and is resumed: test_fold_keep_connection.cpp
+# (the JDBC driver's reconnect: java/KeepConnection.java)
+fold_binary(test_fold_keep_connection CCI)
+fold_item(test_fold_keep_connection_jdbc test_fold_keep_connection 300 "FoldKeepConnection.Jdbc*")
+fold_item(test_fold_keep_connection_resume_key test_fold_keep_connection 180 "FoldKeepConnection.ResumeNeedsSecretAndPassword:FoldKeepConnection.ResetYieldsAndSessionOutlivesBrokerRestart")
+fold_item(test_fold_keep_connection_expiry test_fold_keep_connection 400 "FoldKeepConnectionExpiry.*")
+fold_item(test_fold_keep_connection_server_stop test_fold_keep_connection 180 "FoldKeepConnection.ServerStopsWithKeptAndOpenSession")
