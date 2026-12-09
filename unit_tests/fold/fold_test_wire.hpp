@@ -29,12 +29,14 @@
 #include "fold_test_env.hpp"
 
 #include <arpa/inet.h>
+#include <atomic>
 #include <cstdint>
 #include <netinet/in.h>
 #include <stdexcept>
 #include <sys/socket.h>
 #include <sys/time.h>
 #include <sys/un.h>
+#include <thread>
 
 namespace fold_test
 {
@@ -196,6 +198,57 @@ namespace fold_test
 	  setsockopt (m_fd, SOL_SOCKET, SO_RCVTIMEO, &limit, sizeof (limit));
 	  setsockopt (m_fd, SOL_SOCKET, SO_SNDTIMEO, &limit, sizeof (limit));
 	}
+    };
+
+    // A port that only counts who dialed it and closes at once: the alternate host of a driver.
+    class dial_counter
+    {
+      public:
+	explicit dial_counter (int port)
+	{
+	  m_fd = socket (AF_INET, SOCK_STREAM, 0);
+	  int on = 1;
+	  setsockopt (m_fd, SOL_SOCKET, SO_REUSEADDR, &on, sizeof (on));
+	  struct sockaddr_in address = {};
+	  address.sin_family = AF_INET;
+	  address.sin_port = htons ((uint16_t) port);
+	  address.sin_addr.s_addr = htonl (INADDR_LOOPBACK);
+	  if (bind (m_fd, (struct sockaddr *) &address, sizeof (address)) != 0 || listen (m_fd, 16) != 0)
+	    {
+	      ADD_FAILURE () << "listen on " << port << ": " << strerror (errno);
+	    }
+	  m_thread = std::thread ([this]
+	  {
+	    for (;;)
+	      {
+		const int c = accept (m_fd, nullptr, nullptr);
+		if (c < 0)
+		  {
+		    return;
+		  }
+		m_dials++;
+		::close (c);
+	      }
+	  });
+	}
+
+	~dial_counter ()
+	{
+	  shutdown (m_fd, SHUT_RDWR);
+	  ::close (m_fd);
+	  m_thread.join ();
+	}
+
+	// The dials since the last call.
+	int take ()
+	{
+	  return m_dials.exchange (0);
+	}
+
+      private:
+	int m_fd = -1;
+	std::atomic<int> m_dials {0};
+	std::thread m_thread;
     };
 
     // The 10 bytes a driver opens with: "CUBRK", the client type (CCI), the protocol version and its flags.

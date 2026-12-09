@@ -54,7 +54,7 @@ cmake_language(DEFER CALL fold_check_test_timeouts)
 # CCI: it also connects to brokers as a driver (fold_test_cci.hpp).
 function(fold_binary name)
   add_executable(${name} ${name}.cpp)
-  target_link_libraries(${name} PRIVATE GTest::gtest stdc++fs util)
+  target_link_libraries(${name} PRIVATE GTest::gtest stdc++fs util pthread)
   target_compile_features(${name} PRIVATE cxx_std_17)
   if("${ARGN}" STREQUAL "CCI")
     target_link_libraries(${name} PRIVATE cascci)
@@ -81,7 +81,7 @@ function(fold_item item binary timeout filter)
       TIMEOUT ${timeout}
       RESOURCE_LOCK fold_port_slot_${slot}
       LABELS "fold"
-      ENVIRONMENT "CUBRID=$ENV{CUBRID};FOLD_TEST_PORT=${port};FOLD_TEST_BROKER_PORT=${broker_port};FOLD_TEST_MEMCHECK=${memcheck};FOLD_TEST_RUN_DIR=${FOLD_TEST_RUN_DIR}"
+      ENVIRONMENT "CUBRID=$ENV{CUBRID};FOLD_TEST_PORT=${port};FOLD_TEST_BROKER_PORT=${broker_port};FOLD_TEST_MEMCHECK=${memcheck};FOLD_TEST_RUN_DIR=${FOLD_TEST_RUN_DIR};FOLD_TEST_SOURCE_DIR=${CMAKE_CURRENT_SOURCE_DIR}"
     )
   endforeach()
 endfunction()
@@ -112,3 +112,10 @@ fold_binary(test_fold_access_mode CCI)
 fold_item(test_fold_access_mode_rw_ro test_fold_access_mode 120 "FoldAccessMode.ReadWriteBrokerRunsWrites:FoldAccessMode.ReadOnlyBrokerRefusesWritesAndGoesOn:FoldAccessMode.ReadOnlySessionLeavesReadWriteSessionAlone")
 fold_item(test_fold_access_mode_slave_only test_fold_access_mode 120 "FoldAccessMode.SlaveOnlyBrokerRefusesSessionOnActiveServer")
 fold_item(test_fold_access_mode_read_only_server test_fold_access_mode 120 "FoldAccessModeReadOnlyServer.*")
+
+# What a JDBC and a CCI client with altHosts do when the first broker's session is refused: test_fold_alt_hosts.cpp
+# (the JDBC side is java/AltHosts.java: the driver's own host list is what is tested)
+fold_binary(test_fold_alt_hosts CCI)
+fold_item(test_fold_alt_hosts_jdbc test_fold_alt_hosts 180 "FoldAltHosts.Jdbc*")
+fold_item(test_fold_alt_hosts_cci test_fold_alt_hosts 180 "FoldAltHosts.Cci*")
+fold_item(test_fold_alt_hosts_server_down test_fold_alt_hosts 240 "FoldAltHostsServerDown.*")
