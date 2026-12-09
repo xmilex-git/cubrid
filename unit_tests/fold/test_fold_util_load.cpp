@@ -22,6 +22,7 @@
 // golden/util_load/ (fold_test_golden.hpp). Every ctest item runs one test on a database of its own.
 
 #include "fold_test_golden.hpp"
+#include "fold_test_remote.hpp"
 
 #include <poll.h>
 #include <sys/stat.h>
@@ -37,7 +38,6 @@ namespace
   // the golden files (golden/util_load_remote/) tell whether they were read and written on the tool's side.
   const bool REMOTE = env_or ("FOLD_TEST_REMOTE", "0") == "1";
   const std::string SUITE = REMOTE ? "util_load_remote" : "util_load";
-  const char *HOST_FROM_NAMESPACE = "10.0.2.2";
 
   root &R ()
   {
@@ -67,66 +67,7 @@ namespace
   // The database as the tools of this run name it.
   std::string T (const std::string &name = "")
   {
-    return (name.empty () ? DB () : name) + (REMOTE ? std::string ("@") + HOST_FROM_NAMESPACE : "");
-  }
-
-  pid_t namespace_holder = -1, namespace_network = -1;
-
-  void end_namespace ()
-  {
-    for (pid_t pid : {namespace_network, namespace_holder})
-      {
-	if (pid > 0)
-	  {
-	    kill (pid, SIGKILL);
-	    waitpid (pid, nullptr, 0);
-	  }
-      }
-  }
-
-  // The process that holds the namespace, made at the first use.
-  pid_t the_namespace ()
-  {
-    if (namespace_holder > 0)
-      {
-	return namespace_holder;
-      }
-    fflush (nullptr);
-    namespace_holder = fork ();
-    if (namespace_holder == 0)
-      {
-	execlp ("unshare", "unshare", "-r", "-n", "sleep", "600", (char *) nullptr);
-	_exit (127);
-      }
-    atexit (end_namespace);
-    for (int i = 0; i < 200 && read_file ("/proc/" + std::to_string (namespace_holder) + "/comm") != "sleep\n"; i++)
-      {
-	usleep (20 * 1000);
-      }
-    int ready[2];
-    if (pipe (ready) != 0)
-      {
-	ADD_FAILURE () << "pipe failed";
-	return namespace_holder;
-      }
-    namespace_network = fork ();
-    if (namespace_network == 0)
-      {
-	close (ready[0]);
-	const std::string fd = "--ready-fd=" + std::to_string (ready[1]), holder = std::to_string (namespace_holder);
-	if (freopen ("/dev/null", "w", stdout) == nullptr || freopen ("/dev/null", "w", stderr) == nullptr)
-	  {
-	    _exit (126);
-	  }
-	execlp ("slirp4netns", "slirp4netns", "--configure", "--mtu=65520", fd.c_str (), holder.c_str (), "tap0", (char *) nullptr);
-	_exit (127);
-      }
-    close (ready[1]);
-    char byte = 0;
-    struct pollfd p = {ready[0], POLLIN, 0};
-    EXPECT_TRUE (poll (&p, 1, 10000) > 0 && read (ready[0], &byte, 1) == 1) << "slirp4netns did not come up";
-    close (ready[0]);
-    return namespace_holder;
+    return (name.empty () ? DB () : name) + (REMOTE ? std::string ("@") + remote::HOST_FROM_NAMESPACE : "");
   }
 
   // A loaddb or unloaddb command line as this run starts it: inside the namespace, with no capability (the tool
@@ -142,7 +83,7 @@ namespace
 	if ((args[i] == "cubrid" || args[i] == "cub_admin") && (args[i + 1] == "loaddb" || args[i + 1] == "unloaddb"))
 	  {
 	    const std::vector<std::string> inside = {"nsenter", "-U", "-n", "--preserve-credentials", "-t",
-						     std::to_string (the_namespace ()), "setpriv", "--bounding-set=-all"
+						     std::to_string (remote::the_namespace ()), "setpriv", "--bounding-set=-all"
 						    };
 	    args.insert (args.begin () + (long) i, inside.begin (), inside.end ());
 	    break;

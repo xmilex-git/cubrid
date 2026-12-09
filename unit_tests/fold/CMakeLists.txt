@@ -262,3 +262,7 @@ fold_item(test_fold_util_remote_unloaddbstoppedandkilledhere test_fold_util_load
   "FoldUtilUnloadBig.RemoteUnloaddbStoppedAndKilledHere" "FOLD_TEST_REMOTE=1")
 fold_item(test_fold_util_remote_loaddbstoppedandkilledhere test_fold_util_load 60
   "FoldUtilLoad.RemoteLoaddbStoppedAndKilledHere" "FOLD_TEST_REMOTE=1")
+
+# A client of another host that names paths of the server's host: test_fold_remote_client.cpp, golden/remote_client/.
+fold_binary(test_fold_remote_client)
+fold_item(test_fold_remote_client test_fold_remote_client 60 "FoldRemoteClient.*")

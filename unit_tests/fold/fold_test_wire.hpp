@@ -133,18 +133,18 @@ namespace fold_test
 	  return c;
 	}
 
-	static connection to_port (int port, int seconds = 10)
+	static connection to_port (int port, int seconds = 10, const char *host = "127.0.0.1")
 	{
 	  connection c;
 	  c.m_fd = socket (AF_INET, SOCK_STREAM, 0);
 	  struct sockaddr_in address = {};
 	  address.sin_family = AF_INET;
 	  address.sin_port = htons ((uint16_t) port);
-	  address.sin_addr.s_addr = htonl (INADDR_LOOPBACK);
+	  address.sin_addr.s_addr = inet_addr (host);
 	  c.set_timeout (seconds);
 	  if (connect (c.m_fd, (struct sockaddr *) &address, sizeof (address)) != 0)
 	    {
-	      throw std::runtime_error ("connect 127.0.0.1:" + std::to_string (port) + ": " + strerror (errno));
+	      throw std::runtime_error (std::string ("connect ") + host + ":" + std::to_string (port) + ": " + strerror (errno));
 	    }
 	  return c;
 	}
