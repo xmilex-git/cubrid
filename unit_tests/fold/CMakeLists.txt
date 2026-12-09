@@ -217,3 +217,22 @@ foreach(test Options PromptHoldsTheRequest SummaryIsPagedOnTerminal SummaryOnTer
   string(TOLOWER ${test} lower)
   fold_item(test_fold_util_work_flashback_${lower} test_fold_util_work 60 "FoldUtilWorkFlashback.${test}")
 endforeach()
+
+# compactdb, loaddb, unloaddb: test_fold_util_load.cpp, golden/util_load/. One test per item, on its own database.
+fold_binary(test_fold_util_load)
+foreach(test Compactdb CompactdbWhileClassIsLocked CompactdbDbaPassword CompactdbToolInterruptedAndKilled Loaddb
+    LoaddbTwoAtOnce LoaddbDbaPasswordAndDatabaseNames LoaddbToolInterruptedAndKilled)
+  string(TOLOWER ${test} lower)
+  fold_item(test_fold_util_load_${lower} test_fold_util_load 60 "FoldUtilLoad.${test}")
+endforeach()
+foreach(test Unloaddb UnloaddbByThreadsAndProcesses UnloaddbPathsAndModes UnloadedDataLoadsAgain
+    UnloaddbDbaPasswordAndDatabaseNames ServerDownAndStandalone)
+  string(TOLOWER ${test} lower)
+  fold_item(test_fold_util_load_${lower} test_fold_util_load 60 "FoldUtilUnload.${test}")
+endforeach()
+foreach(test UnloaddbToolInterruptedAndKilled UnloaddbExtractorThreads UnloaddbExtractorThreadsWithOptions
+    UnloaddbExtractorThreadsVerboseAndSampling UnloaddbExtractorThreadsCompressedAndProcesses
+    UnloaddbExtractorThreadsStopped)
+  string(TOLOWER ${test} lower)
+  fold_item(test_fold_util_load_${lower} test_fold_util_load 60 "FoldUtilUnloadBig.${test}")
+endforeach()

@@ -106,14 +106,15 @@ namespace
     compare_run (name, file, root::wait (pid));
   }
 
-  // The tool on a terminal, `keys` typed two seconds after its start.
+  // The tool on a terminal, `keys` typed when its pager asks.
   void on_terminal (const std::string &name, const std::vector<std::string> &args, const std::string &keys)
   {
     terminal t (R (), args);
-    sleep (2);
+    std::string shown, all;
+    EXPECT_TRUE (t.read_until ("to continue", 20, shown));	// the pager's question: the keys answer it
     t.type (keys);
-    std::string all;
     const int status = t.finish (15, all);
+    all = shown + all;
     std::string text;
     for (char ch : all)
       {

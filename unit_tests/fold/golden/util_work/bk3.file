@@ -6,7 +6,7 @@
 - HA apply info: futlw N N N
 - backup progress status
 ---
- volume name | # of pages | backup progress status | done 
+ volume name | # of pages | backup progress status | done
 ---
  futlw_keys | N | ### | done
  futlw_vinf | N | ### | done

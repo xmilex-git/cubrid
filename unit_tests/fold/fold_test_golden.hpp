@@ -80,6 +80,7 @@ namespace fold_test
 	  line = std::regex_replace (line, dashes, "---");
 	  line = std::regex_replace (line, equals, "===");
 	  line = std::regex_replace (line, hashes, "###");
+	  line.erase (line.find_last_not_of (' ') + 1);	// a column padded to a width ends in blanks or not, by a path's length
 	  if (line.find_first_not_of (' ') != std::string::npos)
 	    {
 	      kept.push_back (line);
