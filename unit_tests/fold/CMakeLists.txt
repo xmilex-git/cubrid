@@ -254,3 +254,7 @@ foreach(test UnloaddbToolInterruptedAndKilled UnloaddbExtractorThreads UnloaddbE
   string(TOLOWER ${test} lower)
   fold_item(test_fold_util_remote_${lower} test_fold_util_load 60 "FoldUtilUnloadBig.${test}" "FOLD_TEST_REMOTE=1")
 endforeach()
+
+# A thin command tool is taken only from the server's OS user: test_fold_tool_user.cpp.
+fold_binary(test_fold_tool_user)
+fold_item(test_fold_tool_user test_fold_tool_user 60 "FoldToolUser.*")
