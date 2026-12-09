@@ -183,6 +183,60 @@ namespace fold_test
 	ASSERT_GT (server_pid (), 0) << started.output;
       }
 
+      // A second database of this root, its server started.
+      void add_database (const std::string &name)
+      {
+	fs::create_directories (dir / "databases" / name);
+	const auto made = run ({"cubrid", "createdb", "-F", (dir / "databases" / name).string (),
+				"-L", (dir / "databases" / name).string (), name, "en_US.utf8"}, "", 120,
+			       dir / "databases");
+	ASSERT_EQ (made.status, 0) << made.output;
+	start_server_of (name);
+      }
+
+      void start_server_of (const std::string &name)
+      {
+	const auto started = run ({"cubrid", "server", "start", name}, "", 120, fs::path (), server_extra);
+	ASSERT_EQ (started.status, 0) << started.output;
+	ASSERT_GT (server_pid_of (name), 0) << started.output;
+      }
+
+      void stop_server_of (const std::string &name)
+      {
+	const auto stopped = run ({"cubrid", "server", "stop", name}, "", 120);
+	EXPECT_EQ (stopped.status, 0) << stopped.output;
+      }
+
+      // The server of the database `name` of this root.
+      pid_t server_pid_of (const std::string &name) const
+      {
+	const std::string mark = "CUBRID=" + dir.string ();
+	for (const auto &entry : fs::directory_iterator ("/proc"))
+	  {
+	    const std::string pid = entry.path ().filename ().string ();
+	    if (pid.find_first_not_of ("0123456789") != std::string::npos
+		|| read_file (entry.path () / "comm").rfind ("cub_server", 0) != 0)
+	      {
+		continue;
+	      }
+	    const std::string command = read_file (entry.path () / "cmdline");
+	    const size_t second = strlen (command.c_str ()) + 1;
+	    if (second >= command.size () || name != command.c_str () + second)
+	      {
+		continue;
+	      }
+	    const std::string environment = read_file (entry.path () / "environ");
+	    for (size_t at = 0; at < environment.size (); at += strlen (environment.c_str () + at) + 1)
+	      {
+		if (mark == environment.c_str () + at)
+		  {
+		    return (pid_t) std::stoi (pid);
+		  }
+	      }
+	  }
+	return 0;
+      }
+
       // Adds lines to [common] of cubrid.conf; a running server reads them at its next start.
       void append_conf (const std::string &text)
       {

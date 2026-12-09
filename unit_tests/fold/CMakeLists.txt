@@ -298,3 +298,12 @@ fold_binary(test_fold_broker_status CCI)
 fold_item(test_fold_broker_status_rows test_fold_broker_status 60 "FoldBrokerStatus.SessionsAreShownAsRows")
 fold_item(test_fold_broker_status_full_server test_fold_broker_status 60 "FoldBrokerStatus.SessionsOfFullServerAreListed"
   "FOLD_TEST_MAX_CLIENTS=10")
+
+# One broker in front of two databases: test_fold_two_databases.cpp, java/TwoDatabaseCancel.java.
+fold_binary(test_fold_two_databases CCI)
+foreach(test SessionsResolveObjectDomains SurvivorOfBrokerRestartHoldsItsSlot DatabaseDownOrUnknownIsItsOwnConnectError
+    CancelReachesOnlyItsSession BrokerHasNoCasProcess SlaveOnlyBrokerRefusesSession IdleSessionYieldsSlotAcrossDatabases
+    StoppedServerHoldsUpOnlyItsDatabase BrokerChangerReachesSessionsOfBothServers BoundStringOfTwentyMebibytes)
+  string(TOLOWER ${test} lower)
+  fold_item(test_fold_two_databases_${lower} test_fold_two_databases 60 "FoldTwoDatabases.${test}")
+endforeach()
