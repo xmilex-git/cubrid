@@ -67,6 +67,7 @@ namespace fold_test
       static const std::regex blanks ("[ \t]+");
       static const std::regex dashes ("-{3,}");
       static const std::regex equals ("={3,}");
+      static const std::regex hashes ("#{3,}");
       std::vector<std::string> kept;
       for (auto line : lines (text))
 	{
@@ -78,6 +79,7 @@ namespace fold_test
 	  line = std::regex_replace (line, blanks, " ");
 	  line = std::regex_replace (line, dashes, "---");
 	  line = std::regex_replace (line, equals, "===");
+	  line = std::regex_replace (line, hashes, "###");
 	  if (line.find_first_not_of (' ') != std::string::npos)
 	    {
 	      kept.push_back (line);
@@ -138,9 +140,7 @@ namespace fold_test
 	  differs.insert (differs.end (), more.begin (), more.end ());
 	  if (baseline == "write")
 	    {
-	      static bool truncated = false;
-	      std::ofstream out (list, truncated ? std::ios::app : std::ios::trunc);
-	      truncated = true;
+	      std::ofstream out (list, std::ios::app);	// one list for the items of a suite: remove it before a write run
 	      for (const auto &line : differs)
 		{
 		  out << line << "\n";

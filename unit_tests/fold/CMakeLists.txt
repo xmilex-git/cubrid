@@ -203,3 +203,17 @@ fold_item(test_fold_util_lookup_errors test_fold_util_lookup 60 "FoldUtilLookup.
 fold_item(test_fold_util_lookup_connections test_fold_util_lookup 60 "FoldUtilLookup.RunningToolAndItsDeath:FoldUtilLookup.AdminToolConnectsWhenServerIsFull")
 fold_item(test_fold_util_lookup_dba_password test_fold_util_lookup 60 "FoldUtilLookup.DbaPassword")
 fold_item(test_fold_util_lookup_server_down test_fold_util_lookup 60 "FoldUtilLookup.ServerDown")
+
+# The command tools whose work the server does: test_fold_util_work.cpp, golden/util_work/. One test per item:
+# the golden output of a case holds for a database that only its own test has worked on.
+fold_binary(test_fold_util_work)
+foreach(test Checkdb Vacuumdb Cleanfiledb Addvoldb Tde TdeKeyGenerationsAtOnce Checksumdb Backupdb BackupdbToPipe
+    BackupdbAsksBeforeRemovingBackup BackupdbInterrupted BackupdbToolDies BackupdbWhileAnotherRuns
+    DatabaseNameErrorsAndClientServerOnly DbaPassword ServerDownAndStandalone)
+  string(TOLOWER ${test} lower)
+  fold_item(test_fold_util_work_${lower} test_fold_util_work 60 "FoldUtilWork.${test}")
+endforeach()
+foreach(test Options PromptHoldsTheRequest SummaryIsPagedOnTerminal)
+  string(TOLOWER ${test} lower)
+  fold_item(test_fold_util_work_flashback_${lower} test_fold_util_work 60 "FoldUtilWorkFlashback.${test}")
+endforeach()
