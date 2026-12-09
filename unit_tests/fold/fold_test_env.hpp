@@ -153,7 +153,8 @@ namespace fold_test
 	  }
 	std::ofstream conf (dir / "conf" / "cubrid.conf");
 	conf << "[service]\nservice=server\n[common]\ndata_buffer_size=512M\nlog_buffer_size=64M\n"
-	     "sort_buffer_size=2M\nmax_clients=100\ndb_volume_size=64M\nlog_volume_size=64M\n"
+	     "sort_buffer_size=2M\n" << (extra_conf.find ("max_clients=") == std::string::npos ? "max_clients=100\n" : "")
+	     << "db_volume_size=64M\nlog_volume_size=64M\n"
 	     "log_max_archives=0\ndouble_write_buffer_size=0\ncubrid_port_id=" << port << "\n"
 	     << (memcheck ? "use_system_malloc=yes\n" : "") << extra_conf;
 	conf.close ();
@@ -226,9 +227,33 @@ namespace fold_test
 	return r;
       }
 
+      struct split_result
+      {
+	int status = -1;
+	std::string out;
+	std::string err;
+      };
+
+      // As run, with the standard output and the standard error apart, in the directory tmp/cwd.
+      split_result run_split (const std::vector<std::string> &args, const std::string &input = "", int seconds = 60) const
+      {
+	split_result r;
+	std::string out;
+	fs::create_directories (dir / "tmp" / "cwd");
+	const pid_t pid = spawn (args, out, input, seconds, dir / "tmp" / "cwd", {}, true);
+	if (pid > 0)
+	  {
+	    r.status = wait (pid);
+	    r.out = read_file (out);
+	    r.err = read_file (out + ".err");
+	  }
+	return r;
+      }
+
       // Starts the program and returns at once; `out` is the file its output goes to.
       pid_t spawn (std::vector<std::string> args, std::string &out, const std::string &input = "",
-		   int seconds = 60, const fs::path &cwd = fs::path (), const environment &extra = {}) const
+		   int seconds = 60, const fs::path &cwd = fs::path (), const environment &extra = {},
+		   bool split = false) const
       {
 	static int sequence = 0;
 	const auto stem = dir / "tmp" / ("run" + std::to_string (++sequence));
@@ -248,7 +273,8 @@ namespace fold_test
 	    if (!enter (cwd, extra)
 		|| freopen (in.c_str (), "r", stdin) == nullptr
 		|| freopen (out.c_str (), "w", stdout) == nullptr
-		|| dup2 (STDOUT_FILENO, STDERR_FILENO) < 0)
+		|| (split ? freopen ((out + ".err").c_str (), "w", stderr) == nullptr
+		    : dup2 (STDOUT_FILENO, STDERR_FILENO) < 0))
 	      {
 		_exit (126);
 	      }
