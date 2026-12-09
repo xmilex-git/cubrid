@@ -109,6 +109,13 @@ namespace fold_test
 	return outcome (cci_end_tran (m_handle, CCI_TRAN_ROLLBACK, &error), error);
       }
 
+      cci_outcome savepoint (const std::string &name)
+      {
+	T_CCI_ERROR error = {};
+	std::string n = name;
+	return outcome (cci_savepoint (m_handle, CCI_SP_SET, n.data (), &error), error);
+      }
+
       // Prepares and executes one statement and fetches every row of its result as strings.
       cci_outcome sql (const std::string &statement, const std::vector<std::string> &binds = {})
       {

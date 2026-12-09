@@ -172,6 +172,15 @@ namespace fold_test
 	ASSERT_GT (server_pid (), 0) << started.output;
       }
 
+      // Adds lines to [common] of cubrid.conf; a running server reads them at its next start.
+      void append_conf (const std::string &text)
+      {
+	std::ofstream conf (dir / "conf" / "cubrid.conf", std::ios::app);
+	conf << text;
+	conf.close ();
+	ASSERT_TRUE (conf);
+      }
+
       // The server must have lived until here: a test that crashed it fails even when its own
       // statements looked right.
       void stop_server ()

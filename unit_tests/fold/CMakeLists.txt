@@ -106,3 +106,9 @@ fold_binary(test_fold_login CCI)
 fold_item(test_fold_login_accepted test_fold_login 120 "FoldLogin.UserWithPassword:FoldLogin.UserWithoutPassword:FoldLogin.Dba:FoldLogin.CsqlWithRightPassword")
 fold_item(test_fold_login_refused test_fold_login 120 "FoldLogin.*IsRefused:FoldLogin.RefusedLoginsLeaveNoTransaction")
 fold_item(test_fold_login_switch_user test_fold_login 120 "FoldLogin.SwitchUser*:FoldLogin.DbaSwitchesWithoutPassword")
+
+# The write gates of a session by its broker's ACCESS_MODE and the server's read_only: test_fold_access_mode.cpp
+fold_binary(test_fold_access_mode CCI)
+fold_item(test_fold_access_mode_rw_ro test_fold_access_mode 120 "FoldAccessMode.ReadWriteBrokerRunsWrites:FoldAccessMode.ReadOnlyBrokerRefusesWritesAndGoesOn:FoldAccessMode.ReadOnlySessionLeavesReadWriteSessionAlone")
+fold_item(test_fold_access_mode_slave_only test_fold_access_mode 120 "FoldAccessMode.SlaveOnlyBrokerRefusesSessionOnActiveServer")
+fold_item(test_fold_access_mode_read_only_server test_fold_access_mode 120 "FoldAccessModeReadOnlyServer.*")
