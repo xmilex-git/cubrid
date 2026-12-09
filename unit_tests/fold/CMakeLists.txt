@@ -119,3 +119,8 @@ fold_binary(test_fold_alt_hosts CCI)
 fold_item(test_fold_alt_hosts_jdbc test_fold_alt_hosts 180 "FoldAltHosts.Jdbc*")
 fold_item(test_fold_alt_hosts_cci test_fold_alt_hosts 180 "FoldAltHosts.Cci*")
 fold_item(test_fold_alt_hosts_server_down test_fold_alt_hosts 240 "FoldAltHostsServerDown.*")
+
+# The LOB storage requests of a driver session under the write gates: test_fold_lob_gate.cpp
+fold_binary(test_fold_lob_gate CCI)
+fold_item(test_fold_lob_gate_brokers test_fold_lob_gate 120 "FoldLobGate.*")
+fold_item(test_fold_lob_gate_read_only_server test_fold_lob_gate 120 "FoldLobGateReadOnlyServer.*")
