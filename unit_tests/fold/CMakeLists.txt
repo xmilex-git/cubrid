@@ -354,7 +354,8 @@ endforeach()
 # db@host connections by where they come from and whether they carry the password: test_fold_remote_admission.cpp,
 # golden/remote_admission/.
 fold_binary(test_fold_remote_admission)
-foreach(test WithoutDbaPassword WithDbaPassword InterruptFromAnotherHost LoadAndUnloadOfPublicUser)
+foreach(test WithoutDbaPassword WithDbaPassword InterruptFromAnotherHost LoadAndUnloadOfPublicUser
+    FirstFrameFromAnotherHost WordOfOsUserIsTakenFromOwnAddressOnly)
   string(TOLOWER ${test} lower)
   fold_item(test_fold_remote_admission_${lower} test_fold_remote_admission 60 "FoldRemoteAdmission.${test}")
 endforeach()

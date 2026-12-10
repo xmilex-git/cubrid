@@ -199,6 +199,14 @@ namespace fold_test
 	     && in_far ("link set ffar up") && in_far ("link set lo up");
     }
 
+    // The calling process (a child with one thread) moves into the user and network namespace of `holder`.
+    inline bool enter_namespace_of (pid_t holder)
+    {
+      const std::string of = "/proc/" + std::to_string (holder) + "/ns/";
+      const int user = open ((of + "user").c_str (), O_RDONLY), net = open ((of + "net").c_str (), O_RDONLY);
+      return user >= 0 && net >= 0 && syscall (SYS_setns, user, CLONE_NEWUSER) == 0 && syscall (SYS_setns, net, CLONE_NEWNET) == 0;
+    }
+
     // The calling process (a child with one thread) moves into the namespace.
     inline bool enter_namespace ()
     {
