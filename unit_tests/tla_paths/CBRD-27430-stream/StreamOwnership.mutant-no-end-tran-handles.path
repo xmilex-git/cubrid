@@ -99,7 +99,7 @@ step 3 DownloadOpen - 1
   wGaveUpOut=FALSE
   wRelDeferred=FALSE
   wResumedStream=FALSE
-step 4 DownloadReadOrRelease - 1
+step 4 Commit - 1
   badCommit=FALSE
   badCross=FALSE
   badHandle=FALSE

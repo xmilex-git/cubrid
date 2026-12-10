@@ -561,6 +561,11 @@ namespace
 	  {
 	    s = std::stoi (m_path.steps[i].keys[0]);
 	  }
+	// a read that changes nothing: of a session that holds a download
+	for (int k = 1; s == 0 && action == "DownloadReadOrRelease" && k <= m_ns; k++)
+	  {
+	    s = at (from, "clDl", k).empty () ? 0 : k;
+	  }
 	if (s == 0)
 	  {
 	    why = " the step changes no session";
