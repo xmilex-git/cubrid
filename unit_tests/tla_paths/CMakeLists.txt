@@ -94,3 +94,32 @@ foreach(kill_test IN LISTS kill_tests)
     set_tests_properties(${kill_test} PROPERTIES FIXTURES_REQUIRED KILL_PATHS_DB RESOURCE_LOCK KILL_PATHS_DB_BOOT)
   endif()
 endforeach()
+
+# CBRD-27430-U3 RecvStop (docs/tla/CBRD-27430-U3 in the tooling repository): a log receiver told to stop while it
+# waits for its peer's log. The server is booted in-process (SERVER_MODE) on a database of the test's own, the
+# receiver's HA thread group runs in it and the test is the peer's server.
+add_executable(test_recv_stop_paths test_recv_stop_paths.cpp)
+target_link_libraries(test_recv_stop_paths PRIVATE ${EP_LIBS} cubrid GTest::gtest)
+target_compile_definitions(test_recv_stop_paths PRIVATE ${COMMON_DEFS} SERVER_MODE)
+target_include_directories(test_recv_stop_paths PRIVATE ${TEST_INCLUDES} ${CMAKE_SOURCE_DIR}/src/broker)
+
+tla_path_items(test_recv_stop_paths CBRD-27430-U3)
+
+add_test(NAME tla_recv_setup_db
+  COMMAND ${CMAKE_COMMAND} -E env "CUBRID=$ENV{CUBRID}" "CUBRID_DATABASES=$ENV{CUBRID_DATABASES}" "PATH=$ENV{PATH}"
+    bash "${KILL_PATHS_DB_SCRIPTS}/setup_isolated_db.sh" recvpathsdb)
+set_tests_properties(tla_recv_setup_db PROPERTIES FIXTURES_SETUP RECV_PATHS_DB RESOURCE_LOCK OOS_DATABASES_REGISTRY
+  TIMEOUT 60 LABELS "tla;CBRD-27430-U3")
+add_test(NAME tla_recv_cleanup_db
+  COMMAND ${CMAKE_COMMAND} -E env "CUBRID=$ENV{CUBRID}" "CUBRID_DATABASES=$ENV{CUBRID_DATABASES}" "PATH=$ENV{PATH}"
+    bash "${KILL_PATHS_DB_SCRIPTS}/cleanup_isolated_db.sh" recvpathsdb)
+set_tests_properties(tla_recv_cleanup_db PROPERTIES FIXTURES_CLEANUP RECV_PATHS_DB RESOURCE_LOCK OOS_DATABASES_REGISTRY
+  TIMEOUT 60 LABELS "tla;CBRD-27430-U3")
+get_property(recv_tests DIRECTORY PROPERTY TESTS)
+foreach(recv_test IN LISTS recv_tests)
+  if(recv_test MATCHES "^tla_RecvStop")
+    set_property(TEST ${recv_test} APPEND PROPERTY ENVIRONMENT
+      "CUBRID=$ENV{CUBRID}" "CUBRID_DATABASES=$ENV{CUBRID_DATABASES}" "RECV_PATHS_DB=recvpathsdb")
+    set_tests_properties(${recv_test} PROPERTIES FIXTURES_REQUIRED RECV_PATHS_DB RESOURCE_LOCK RECV_PATHS_DB_BOOT)
+  endif()
+endforeach()
