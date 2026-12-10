@@ -127,7 +127,9 @@ namespace fold_test
       std::vector<std::string> wrap;	// put before every command line of this root (a namespace to run in)
 
       // Builds the root and creates the database. extra_conf: lines added to [common].
-      void create (const std::string &name, const std::string &extra_conf = SESSION_PARAMETERS)
+      // directory_stem: the root's directory name when it is not the database's (two roots of one database name).
+      void create (const std::string &name, const std::string &extra_conf = SESSION_PARAMETERS,
+		   const std::string &directory_stem = "")
       {
 	install = env_or ("CUBRID", "");
 	ASSERT_FALSE (install.empty ()) << "CUBRID is not set";
@@ -139,7 +141,7 @@ namespace fold_test
 	db = name;
 
 	// one root per port: the ctest item holds the port, so no other process uses this directory
-	dir = fs::path (env_or ("FOLD_TEST_RUN_DIR", "")) / (name + "-" + std::to_string (port));
+	dir = fs::path (env_or ("FOLD_TEST_RUN_DIR", "")) / ((directory_stem.empty () ? name : directory_stem) + "-" + std::to_string (port));
 	// a unix socket path holds 108 bytes, and the socket files live under tmp/ and var/CUBRID_SOCK/
 	ASSERT_LT (dir.string ().size (), 60u) << "FOLD_TEST_RUN_DIR is too long: " << dir;
 	destroy_processes ();
@@ -273,6 +275,12 @@ namespace fold_test
 	EXPECT_GT (server_pid (), 0) << "the server is gone before its stop";
 	const auto stopped = run ({"cubrid", "server", "stop", db}, "", 120);
 	EXPECT_EQ (stopped.status, 0) << stopped.output;
+      }
+
+      // Every program of this root dies at once (a node that loses power).
+      void kill_all () const
+      {
+	destroy_processes ();
       }
 
       void destroy ()
@@ -590,7 +598,7 @@ namespace fold_test
 	    return;
 	  }
 	// cub_master first: it starts a server that was killed again (auto_restart_server)
-	for (const char *program : {"cub_master", "cub_broker", "cub_cas", "cub_server", "cub_pl"})
+	for (const char *program : {"cub_master", "cub_broker", "cub_cas", "cub_admin", "cub_server", "cub_pl"})
 	  {
 	    pid_t pid;
 	    for (int tries = 0; tries < 100 && (pid = find_process (program)) > 0; tries++)

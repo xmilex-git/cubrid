@@ -366,3 +366,13 @@ foreach(conf tm_no tm_yes tm_no_conf16 tm_yes_conf16)
   fold_item(test_fold_planner_conf_${conf} test_fold_planner_conf 60 "FoldPlannerConf.PlansOfSessionUnderServerConf"
     "FOLD_TEST_PLANNER_CONF=${conf}")
 endforeach()
+
+# HA with the log receiver and the log applier as thread groups of the server, on two nodes made of namespaces:
+# test_fold_ha.cpp, fold_test_ha.hpp, golden/ha/.
+fold_binary(test_fold_ha)
+foreach(test StartsReplicatesAndReports ReceiverStopsAndStarts ApplierStopsAndStarts ReceiverStartedByHand
+    ApplierStartedByHand ReceiverAttachesToServerInMaintenance SlaveServerDiesAndComesBack
+    MasterNodeDiesAndComesBackAsSlave)
+  string(TOLOWER ${test} lower)
+  fold_item(test_fold_ha_${lower} test_fold_ha 60 "FoldHa.${test}")
+endforeach()
