@@ -250,6 +250,45 @@ namespace
 	return action[0] == 'A' ? m_n + 1 : action[0] == 'D' ? m_n + 2 : 0;
       }
 
+      // a recorded run names its steps by its events; the thread tells which action of the model an event is, and a
+      // step the run did not log (Hidden) is told by where it takes its thread
+      std::string action_of (std::size_t i, int t) const
+      {
+	static const std::map<std::string, std::string> session_event =
+	{
+	  { "New", "TNew" }, { "BootLock", "TBootLock" }, { "AreaCheck", "TAreaCheck" }, { "AreaMake", "TAreaMake" },
+	  { "Reg", "TReg" }, { "Adopt", "TAdopt" }, { "End1", "TEnd1" }, { "End2", "TEnd2" }, { "Unreg", "TUnreg" },
+	  { "Deact", "TDeact" }, { "Unlock", "TUnlock" }, { "Del", "TDel" }
+	};
+	static const std::map<std::string, std::string> daemon_event =
+	{
+	  { "Scan", "DScan" }, { "Uninit", "DUninit" }, { "Tear", "DTear" }, { "Erase", "DErase" }
+	};
+	const std::string &action = m_path.steps[i].action;
+	if (t == 0)
+	  {
+	    return action;
+	  }
+	const std::string from = at (m_path.steps[i - 1].state, "pc", t);
+	if (action == "Acquire")
+	  {
+	    return t == m_n + 2 ? "DAct" : t == m_n + 1 ? "AAct" : from == "r_act" ? "TRAct" : "TAct";
+	  }
+	if (action == "Hidden")
+	  {
+	    return from == "na" ? "TNotAdopted" : "TDoneWork";
+	  }
+	if (t <= m_n && session_event.count (action) != 0)
+	  {
+	    return session_event.at (action);
+	  }
+	if (t == m_n + 2 && daemon_event.count (action) != 0)
+	  {
+	    return daemon_event.at (action);
+	  }
+	return action;
+      }
+
       bool post (thread_of_model &th, std::function<void ()> work, const char *until, const char *what, std::string &why)
       {
 	if (th.site != model_path::scheduler::IDLE)
@@ -310,9 +349,9 @@ namespace
       bool take (std::size_t i, std::string &why)
       {
 	static const char *IDLE = model_path::scheduler::IDLE;
-	const std::string &action = m_path.steps[i].action;
 	const std::map<std::string, std::string> &to = m_path.steps[i].state;
 	const int t = thread_of (i);
+	const std::string action = action_of (i, t);
 	if (t == 0)
 	  {
 	    return action == "Finished";
@@ -565,7 +604,10 @@ namespace
 		client_session_context *adopted;
 		bool kept;
 		const bool unlocked = bridge_session_peek (ses.state, &ref, &adopted, &kept);
-		if (std::to_string (ref) != at (model, "ref", c) || (adopted != nullptr) != (at (model, "cscp", c) != "0")
+		// the session's pointer to a context the daemon retired goes with the retire; the model clears it with the erase
+		const bool retired = m_thread[m_n + 2].site == "session.uninit.csc_done" && at (model, "tgt", m_n + 2) == std::to_string (c);
+		if (std::to_string (ref) != at (model, "ref", c)
+		    || (!retired && (adopted != nullptr) != (at (model, "cscp", c) != "0"))
 		    || unlocked != (at (model, "smx", c) == "0"))
 		  {
 		    why = " session " + std::to_string (c) + " has ref " + std::to_string (ref) + ", " + (adopted != nullptr ? "a" : "no")
