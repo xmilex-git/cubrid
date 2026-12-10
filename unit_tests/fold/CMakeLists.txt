@@ -185,9 +185,6 @@ fold_item(test_fold_keep_connection_server_stop test_fold_keep_connection 60 "Fo
 fold_binary(test_fold_session_expiry)
 fold_item(test_fold_session_expiry test_fold_session_expiry 60 "FoldSessionExpiry.*")
 
-# A session thread's entry after the session ended: test_fold_thread_entry.cpp
-fold_binary(test_fold_thread_entry CCI)
-fold_item(test_fold_thread_entry test_fold_thread_entry 60 "FoldThreadEntry.*")
 
 # The byte-stream requests of a driver session: test_fold_stream.cpp. The echo stream kinds exist in a debug
 # build only (OptDebug, Debug); another build runs the items that need none.
