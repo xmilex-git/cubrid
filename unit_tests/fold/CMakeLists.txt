@@ -380,7 +380,7 @@ endforeach()
 fold_binary(test_fold_ha)
 foreach(test StartsReplicatesAndReports ReceiverStopsAndStarts ApplierStopsAndStarts ReceiverStartedByHand
     ApplierStartedByHand ReceiverAttachesToServerInMaintenance SlaveServerDiesAndComesBack
-    MasterNodeDiesAndComesBackAsSlave)
+    MasterNodeDiesAndComesBackAsSlave NodeAddressIsTrustedLikeOwnHost)
   string(TOLOWER ${test} lower)
   fold_item(test_fold_ha_${lower} test_fold_ha 60 "FoldHa.${test}")
 endforeach()

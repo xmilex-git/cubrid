@@ -24,6 +24,7 @@
 
 #include "fold_test_golden.hpp"
 #include "fold_test_ha.hpp"
+#include "fold_test_raw.hpp"
 
 #include <set>
 
@@ -269,6 +270,41 @@ TEST (FoldHa, MasterNodeDiesAndComesBackAsSlave)
   EXPECT_TRUE (ha::until (40, [] { return C ().count (0, "t") == rows; })) << C ().count (0, "t") << " of " << rows;
   EXPECT_TRUE (ha::until (30, [] { return C ().registered (0) == 3; }));
   observe_processes ("failback-procs-n1", 0);
+}
+
+// With a DBA password set, a connection from an HA node's address is taken as one from this host: a utility
+// that runs as DBA without the password, the mark "DBA on the word of my OS user" and the log copier's client type
+// are accepted from node 2's address and refused from an address that is no node's.
+TEST (FoldHa, NodeAddressIsTrustedLikeOwnHost)
+{
+  ASSERT_NO_FATAL_FAILURE (seeded ());
+  const std::string db = std::string (ha::DB) + "@" + ha::cluster::name_of (0), stranger = "10.89.0.13";
+  ASSERT_TRUE (C ().in (1, "/usr/sbin/ip addr add " + stranger + "/24 dev fha1"));
+  ASSERT_EQ (C ().sql (0, "ALTER USER dba PASSWORD 'r682pw'").status, 0);
+  const auto lockdb = C ().node[1].run ({"cubrid", "lockdb", db});
+  EXPECT_EQ (lockdb.status, 0) << lockdb.output;
+  EXPECT_NE (lockdb.output.find ("Lock Table Dump"), std::string::npos) << lockdb.output;
+  const auto statdump = C ().node[1].run ({"cubrid", "statdump", db});
+  EXPECT_EQ (statdump.status, 0) << statdump.output;
+  const auto without = C ().node[1].run ({"csql", "-u", "dba", "-c", "SELECT COUNT(*) FROM t", db});
+  EXPECT_NE (without.status, 0);
+  EXPECT_NE (without.output.find ("Invalid username or password"), std::string::npos) << without.output;
+  const auto with = C ().node[1].run ({"csql", "-u", "dba", "-p", "r682pw", "-c", "SELECT COUNT(*) FROM t", db});
+  EXPECT_EQ (with.status, 0) << with.output;
+
+  const auto raw = [] (const std::string &from, const raw_client::raw_request &r)
+  {
+    return raw_client::from_namespace (C ().holder[1], ha::DB, C ().node[0].port, ha::cluster::address_of (0), from, r);
+  };
+  const std::string node = ha::cluster::address_of (1);
+  EXPECT_EQ (raw (node, raw_client::request ("connect", 7, "dba", "", 2)), "REPLY session fast");
+  EXPECT_EQ (raw (stranger, raw_client::request ("connect", 7, "dba", "", 2)), "REPLY error -1385 fast");
+  EXPECT_EQ (raw (node, raw_client::request ("connect", 9)), "REPLY session fast");
+  EXPECT_EQ (raw (stranger, raw_client::request ("connect", 9)), "FRAME op 11 value 8 fast");
+  EXPECT_EQ (raw (stranger, raw_client::request ("connect", 7, "dba", "r682pw", 0)), "REPLY session fast");
+
+  EXPECT_EQ (C ().node[0].run ({"csql", "-u", "dba", "-p", "r682pw", std::string (ha::DB) + "@localhost", "-c", "ALTER USER dba PASSWORD ''"}).status, 0);
+  EXPECT_TRUE (ha::until (20, [] { return C ().count (1, "t") == rows; }));	// the slave takes the password change
 }
 
 int

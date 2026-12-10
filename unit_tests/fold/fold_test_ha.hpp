@@ -194,6 +194,8 @@ namespace fold_test
 		  node[k].destroy ();
 		}
 	    }
+	  std::error_code ignored;
+	  fs::remove (fs::path (env_or ("FOLD_TEST_RUN_DIR", "")) / ("fha-hosts-" + env_or ("FOLD_TEST_PORT", "0")), ignored);
 	  for (pid_t pid : holder)
 	    {
 	      if (pid > 0)
@@ -204,7 +206,7 @@ namespace fold_test
 	    }
 	}
 
-      private:
+	// A command in node k's namespaces as the root of the user namespace (an address, a link).
 	bool in (int k, const std::string &command) const
 	{
 	  std::string line;
@@ -215,6 +217,7 @@ namespace fold_test
 	  return system ((line + command + " > /dev/null 2>&1").c_str ()) == 0;
 	}
 
+      private:
 	static pid_t hold (std::vector<std::string> args)
 	{
 	  std::vector<char *> argv;
