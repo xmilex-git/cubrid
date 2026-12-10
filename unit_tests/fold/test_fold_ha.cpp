@@ -75,8 +75,14 @@ namespace
   {
     if (rows == 0)
       {
-	const auto made = C ().sql (0, "create table t (id int primary key, v varchar(20)); "
-				    "insert into t select rownum, 'seed' from db_class a, db_class b where rownum <= 1000");
+	// (a server that has just said "active" refuses updates for a moment more)
+	result made;
+	ASSERT_TRUE (ha::until (20, [&made]
+	{
+	  made = C ().sql (0, "create table t (id int primary key, v varchar(20)); "
+			   "insert into t select rownum, 'seed' from db_class a, db_class b where rownum <= 1000");
+	  return made.status == 0 || made.output.find ("updates are disabled") == std::string::npos;
+	})) << made.output;
 	ASSERT_EQ (made.status, 0) << made.output;
 	rows = 1000;
       }
