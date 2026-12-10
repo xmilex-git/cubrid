@@ -297,6 +297,7 @@ ws_abort_transaction (void)
       return;
     }
   ws_abort_in_progress = true;
+  UNIT_TEST_STEP ("ws.abort.begin");
 
   if (db_Client_disable_modifications)
     {
@@ -311,6 +312,7 @@ ws_abort_transaction (void)
        * allocations during the abort process */
 
       (void) tran_unilaterally_abort ();
+      UNIT_TEST_STEP ("ws.abort.done");
 
 #if !defined (SERVER_MODE)
       /* couldn't get to the catalog, use hard coded strings; the server has no

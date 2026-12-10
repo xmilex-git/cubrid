@@ -38,6 +38,7 @@
 #include <assert.h>
 
 #include "area_alloc.h"
+#include "fault_injection.h"
 #include "set_object.h"
 
 #if !defined (SERVER_MODE)
@@ -316,8 +317,9 @@ area_alloc_block (AREA * area)
   total = area->block_size + sizeof (AREA_BLOCK);
 
   new_block = (AREA_BLOCK *) malloc (total);
-  if (new_block == NULL)
+  if (UNIT_TEST_CHOICE ("area.block.no_memory", area, new_block == NULL))
     {
+      free_and_init (new_block);
       /* the failure_function is NOT called here: the caller may hold
        * area_mutex, and the callback aborts the transaction, which can
        * allocate from this same area - callers invoke it lock-free */
@@ -332,6 +334,20 @@ area_alloc_block (AREA * area)
 
   return new_block;
 }
+
+#if defined (CUBRID_UNIT_TEST_ENABLED)
+/* a unit test reads whether a thread is adding a block to the area (not to be asked by that thread) */
+bool
+bridge_area_mutex_is_held (AREA * area)
+{
+  if (pthread_mutex_trylock (&area->area_mutex) == 0)
+    {
+      pthread_mutex_unlock (&area->area_mutex);
+      return false;
+    }
+  return true;
+}
+#endif /* CUBRID_UNIT_TEST_ENABLED */
 
 /*
  * area_alloc_blockset - Allocate a new blockset node
@@ -421,6 +437,7 @@ area_alloc (AREA * area)
    * Only one thread is allowed to add a new block at a moment.
    */
   rv = pthread_mutex_lock (&area->area_mutex);
+  UNIT_TEST_STEP ("area.locked");
 
   if (area->hint_block != hint_block)
     {
@@ -438,9 +455,11 @@ area_alloc (AREA * area)
   if (block == NULL)
     {
       pthread_mutex_unlock (&area->area_mutex);
+      UNIT_TEST_STEP ("area.failed");
       /* error has been set; the callback runs only after area_mutex is
        * released - aborting the transaction can allocate from this area */
       area_call_failure_function (area);
+      UNIT_TEST_STEP ("area.called");
       return NULL;
     }
 
