@@ -3304,6 +3304,7 @@ tran_server_commit (bool retain_lock)
   THREAD_ENTRY *thread_p = enter_server (NET_SERVER_TM_SERVER_COMMIT);
 
 #if defined (SERVER_MODE)
+  UNIT_TEST_STEP ("call.entered");
   const bool has_updated = logtb_has_updated (thread_p);
 
   /* net_server_request refuses the commit of a transaction that wrote and may not write any more */
@@ -3330,6 +3331,7 @@ tran_server_commit (bool retain_lock)
     {
       db_Connect_status = DB_CONNECTION_STATUS_RESET;
     }
+  UNIT_TEST_STEP ("call.stepped");
 #else /* !SERVER_MODE */
   tran_state = xtran_server_commit (thread_p, retain_lock);
 #endif /* SERVER_MODE */

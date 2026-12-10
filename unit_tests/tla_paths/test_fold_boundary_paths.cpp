@@ -26,10 +26,12 @@
  *   StmtStart is db_invalidate_mvcc_snapshot_before_statement (); Enter and Exit of a read call are enter_server ()
  *   and exit_server () (through their bridges), Read is logtb_get_mvcc_snapshot (), LockWait a lock request against
  *   a lock the holder H keeps, OtherErr an er_set (); a call of another kind is the client function itself
- *   (tran_lock_rep_read (), locator_find_lockhint_class_oids (), thread_kill_or_interrupt_tran ()) parked at its
- *   step sites: after its enter (Enter), after each kill (KillStep), after its server step (RRLock), and its return
+ *   (tran_lock_rep_read (), locator_find_lockhint_class_oids (), thread_kill_or_interrupt_tran (),
+ *   tran_server_commit ()) parked at its step sites: after its enter (Enter), after each kill (KillStep), after its
+ *   server step (RRLock, CommitStep), and its return
  *   is Exit. Inside a lockhint call the lookup's lock wait and error are a lock request and an er_set () the test
- *   has the thread make at the site after its enter. NestedStmt is the statement start and an enter at depth 2.
+ *   has the thread make at the site after its enter. NestedStmt is the statement start and an enter at depth 2,
+ *   for a stored procedure's callback after the call's execution stack is pushed on the session's PL session.
  *   Victim is the deadlock detector's wake of the waiter (lock_wakeup_deadlock_victim_aborted () through its
  *   bridge), sent by the test's own thread. Done has no code and is a mark of the test.
  * After every step the code's state is compared with the model's: db_on_server (depth), the thread's error (er),
@@ -45,6 +47,7 @@
 
 #include "boot_sr.h"
 #include "client_session_context.hpp"
+#include "connection_sr.h"
 #include "critical_section.h"
 #include "db.h"
 #include "error_manager.h"
@@ -55,6 +58,9 @@
 #include "message_catalog.h"
 #include "network_interface_cl.h"
 #include "oid.h"
+#include "pl_session.hpp"
+#include "session.h"
+#include "xserver_interface.h"
 #include "system_parameter.h"
 #include "thread_entry.hpp"
 #include "thread_manager.hpp"
@@ -119,9 +125,22 @@ namespace
 	  m_s_entry = claim ();
 	  m_tran = logtb_assign_tran_index (m_s_entry, NULL_TRANID, TRAN_ACTIVE, NULL, &state, TRAN_LOCK_INFINITE_WAIT, iso);
 	  m_s_entry->m_status = cubthread::entry::status::TS_FREE;	// no request runs on it yet
-	  // the client half of a session thread runs under its session's client context
-	  csc_activate (new client_session_context ());
-	  db_on_server = 0;	// as a session thread in its bracket: the client half
+	  // as driver_session_run: the client half of a session thread runs under its session's client context, on a
+	  // connection entry with no socket and with a session (which does not adopt the context: the thread keeps
+	  // its bracket to its end, and the shutdown's retire of an adopted context would wait for it)
+	  client_session_context *ctx = new client_session_context ();
+	  csc_activate (ctx);
+	  m_conn = css_make_conn (INVALID_SOCKET);
+	  css_insert_into_active_conn_list (m_conn);
+	  m_s_entry->conn_entry = m_conn;
+	  m_conn->assign_tran_index (m_tran);
+	  // the transaction is the connection's client's, as boot_register_client makes it
+	  LOG_FIND_TDES (m_tran)->client_id = m_conn->client_id;
+	  m_s_entry->client_id = m_conn->client_id;
+	  SESSION_ID session_id;
+	  char secret[SESSION_SECRET_SIZE];
+	  m_session_error = xsession_create_new (m_s_entry, &session_id, secret);
+	  db_on_server = 0;	// the client half
 	  tm_Tran_isolation = iso;
 	  tm_Tran_invalidate_snapshot = inv ? 1 : 0;	// the session's first requests may have consumed the flag
 	  read_local ();
@@ -167,9 +186,10 @@ namespace
       std::size_t follow (std::string &why)
       {
 	std::size_t i;
-	if (m_tran == NULL_TRAN_INDEX || m_h_tran == NULL_TRAN_INDEX || m_s_entry == nullptr || m_h_entry == nullptr)
+	if (m_tran == NULL_TRAN_INDEX || m_h_tran == NULL_TRAN_INDEX || m_s_entry == nullptr || m_h_entry == nullptr
+	    || m_session_error != NO_ERROR)
 	  {
-	    why = " the actors got no thread entry or no transaction";
+	    why = " the actors got no thread entry, no transaction or no session";
 	    return 0;
 	  }
 	const bool trace = getenv ("MODEL_PATH_TRACE") != NULL;
@@ -319,14 +339,15 @@ namespace
 	  }
 	if (action == "NestedStmt")
 	  {
-	    if (to.at ("plNested") == "TRUE")
-	      {
-		why = " the statement of a stored procedure's callback has no driver step yet";
-		return false;
-	      }
+	    // the statement of a stored procedure's callback: the call that raised it is open on this thread
+	    const bool callback = to.at ("plNested") == "TRUE";
 	    m_kind[depth] = "read";
-	    return on_s ([]
+	    return on_s ([this, callback]
 	    {
+	      if (callback)
+		{
+		  (void) cubpl::get_session ()->create_and_push_stack (m_s_entry);
+		}
 	      db_invalidate_mvcc_snapshot_before_statement ();
 	      (void) bridge_enter_server ();
 	    }, "start a nested statement", why);
@@ -379,6 +400,10 @@ namespace
 		  m_call_error = thread_kill_or_interrupt_tran (targets.data (), (int) targets.size (), false, false, &killed);
 		}, "enter", why, "call.entered");
 	      }
+	    if (kind == "commit")
+	      {
+		return on_s ([] { (void) tran_server_commit (false); }, "enter", why, "call.entered");
+	      }
 	    why = " no driver step for a call of kind " + kind;
 	    return false;
 	  }
@@ -394,8 +419,16 @@ namespace
 	  }
 	if (action == "LockWait")
 	  {
-	    return on_s ([this] { (void) lock_object (m_s_entry, &m_object, oid_Root_class_oid, S_LOCK, LK_UNCOND_LOCK); },
-			 "ask for a lock", why, "suspend.wait");
+	    if (!on_s ([this]
+	    {
+	      m_lock_result = lock_object (m_s_entry, &m_object, oid_Root_class_oid, S_LOCK, LK_UNCOND_LOCK);
+		m_lock_error = er_errid ();
+	      }, "ask for a lock", why, "suspend.wait"))
+	      {
+		why += " (the lock request returned " + std::to_string (m_lock_result) + " with error " + std::to_string (m_lock_error) + ")";
+		return false;
+	      }
+	    return true;
 	  }
 	if (action == "OtherErr")
 	  {
@@ -447,6 +480,20 @@ namespace
 		return false;
 	      }
 	    return advance_s (to.at ("waiting") == "TRUE" ? "suspend.wait" : "call.stepped", "take the RR lock", why);
+	  }
+	if (action == "CommitStep")
+	  {
+	    if (m_s_site != "call.entered")
+	      {
+		why = " s is at " + m_s_site + ", not before its server step";
+		return false;
+	      }
+	    if (!advance_s ("call.stepped", "commit", why))
+	      {
+		return false;
+	      }
+	    m_trid = LOG_FIND_TDES (m_tran)->trid;	// a commit, too, gives the index a new transaction
+	    return true;
 	  }
 	if (action == "KillStep")
 	  {
@@ -577,6 +624,9 @@ namespace
       bool m_mirror_unknown = false;
       int m_snapshots = 0;	// the snapshots the transaction built
       int m_call_error = NO_ERROR;
+      CSS_CONN_ENTRY *m_conn = nullptr;
+      int m_session_error = NO_ERROR;
+      int m_lock_result = 0, m_lock_error = NO_ERROR;	// of a lock request that did not wait
       local_state m_local;
       std::map<int, std::string> m_kind;	// the kind of the call at each depth
       std::string m_s_site = model_path::scheduler::IDLE;	// where S is parked after its last step
