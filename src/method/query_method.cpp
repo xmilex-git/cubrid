@@ -49,6 +49,7 @@
 #include "packer.hpp"		/* packing_packer */
 #include "network_callback_cl.hpp"
 #include "sp_context_rules.hpp"
+#include "fault_injection.h"
 
 #if defined (SERVER_MODE)
 #include "client_session_context.hpp"
@@ -241,6 +242,7 @@ method_dispatch (packing_unpacker &unpacker)
   csc->er_dispatch_floor = er_stack_depth ();
 
   tran_begin_libcas_function ();
+  UNIT_TEST_STEP ("dispatch.in");
   int depth = tran_get_libcas_depth ();
   if (depth > METHOD_MAX_RECURSION_DEPTH && !method_is_change_rights (unpacker))
     {
