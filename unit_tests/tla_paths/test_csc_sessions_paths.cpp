@@ -26,8 +26,8 @@
  * threads as actors with thread entries of the server:
  *   1, 2, the session threads, which do what a session thread does (driver_session_run, internal_session_run), one
  *      model step at a time: TNew a new context, TAct its bracket and a connection entry with no socket, TReg the
- *      client's boot (db_restart_ex, which registers the client and creates its session), TBootFail a boot that
- *      fails after the workspace is built (an unknown user), TAdopt session_adopt_client_context (), TStmt, TEnter1,
+ *      client's boot (db_restart_ex, which registers the client and creates its session), TBootFail a boot whose
+ *      workspace gets no memory for its table after the shared areas are there (a choice of ws_init), TAdopt session_adopt_client_context (), TStmt, TEnter1,
  *      TEnter2, TRR, TFetch and TRollback the client half's work, TEnd1 and TEnd2 db_end_session () parked under the
  *      state mutex, TUnreg boot_unregister_client () and css_free_conn (), TDeact, TUnlock and TDel
  *      csc_deactivate () parked before and after its unlock, TNotAdopted, TRAct and TRTear csc_retire_and_delete ();
@@ -339,11 +339,15 @@ namespace
 	if (action == "TReg" || action == "TBootFail")
 	  {
 	    const bool fail = action == "TBootFail";
-	    if (!post (th, [&th, &ses, fail]
+	    // a boot that fails after the shared areas are there: the workspace cannot get its table (ws_init's error path)
+	    model_path::scheduler::instance ().set_choice ([fail] (const std::string &choice, const void *, bool computed)
+	    {
+	      return choice == "ws.init.no_memory" ? fail || computed : computed;
+	    });
+	    if (!post (th, [&th, &ses]
 	    {
 	      AU_DISABLE_PASSWORDS ();
-	      th.error = db_restart_ex ("csc_paths", database (), fail ? "nobody_of_this_name" : "DBA", NULL, NULL,
-					DB_CLIENT_TYPE_DEFAULT);
+	      th.error = db_restart_ex ("csc_paths", database (), "DBA", NULL, NULL, DB_CLIENT_TYPE_DEFAULT);
 	      if (th.error == NO_ERROR)
 		{
 		  ses.state = th.conn->session_p;

@@ -36,6 +36,7 @@
 #include "error_manager.h"
 #include "oid.h"
 #include "work_space.h"
+#include "fault_injection.h"
 #include "schema_manager.h"
 #include "authenticate.h"
 #include "object_accessor.h"
@@ -2490,8 +2491,9 @@ ws_init (bool is_sub)
   allocsize = sizeof (WS_MOP_TABLE_ENTRY) * ws_Mop_table_size;
   ws_Mop_table = (WS_MOP_TABLE_ENTRY *) malloc (allocsize);
 
-  if (ws_Mop_table == NULL)
+  if (UNIT_TEST_CHOICE ("ws.init.no_memory", NULL, ws_Mop_table == NULL))
     {
+      free_and_init (ws_Mop_table);
       er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, ER_OUT_OF_VIRTUAL_MEMORY, 1, allocsize);
       error_code = ER_OUT_OF_VIRTUAL_MEMORY;
       goto error;
