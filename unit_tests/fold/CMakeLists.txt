@@ -55,9 +55,13 @@ if(NOT TARGET GTest::gtest)
   FetchContent_MakeAvailable(googletest)
 endif()
 
-# The last item of every run that has a fold item: nothing of the run is left (scripts/no_leftovers.sh).
-add_test(NAME test_fold_no_leftovers COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/scripts/no_leftovers.sh ${FOLD_TEST_RUN_DIR})
-set_tests_properties(test_fold_no_leftovers PROPERTIES TIMEOUT 30 LABELS "fold" FIXTURES_CLEANUP fold_suite)
+# The last item of every run that has a fold item: nothing of the run is left (test_fold_no_leftovers.cpp).
+add_executable(test_fold_no_leftovers test_fold_no_leftovers.cpp)
+target_link_libraries(test_fold_no_leftovers PRIVATE GTest::gtest stdc++fs util pthread)
+target_compile_features(test_fold_no_leftovers PRIVATE cxx_std_17)
+add_test(NAME test_fold_no_leftovers COMMAND test_fold_no_leftovers)
+set_tests_properties(test_fold_no_leftovers PROPERTIES TIMEOUT 30 LABELS "fold" FIXTURES_CLEANUP fold_suite
+  ENVIRONMENT "FOLD_TEST_RUN_DIR=${FOLD_TEST_RUN_DIR}")
 
 function(fold_check_test_timeouts)
   get_property(fold_tests DIRECTORY PROPERTY TESTS)
