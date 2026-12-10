@@ -128,6 +128,9 @@ TEST (FoldHa, StartsReplicatesAndReports)
   observe ("start-mode-n1", 0, C ().mode (0));
   observe ("start-mode-n2", 1, C ().mode (1));
   EXPECT_TRUE (ha::until (30, [] { return C ().registered (0) == 3 && C ().registered (1) == 3; }));
+  // (cub_master shows the master's server as to-be-active for a moment after the server itself says active)
+  EXPECT_TRUE (ha::until (30, [] { return joined (C ().processes (0)).find ("registered_and_active") != std::string::npos
+					 && joined (C ().processes (1)).find ("registered_and_standby") != std::string::npos; }));
   observe_processes ("start-procs-n1", 0);
   observe_processes ("start-procs-n2", 1);
   if (rows == 0)
@@ -249,6 +252,7 @@ TEST (FoldHa, SlaveServerDiesAndComesBack)
   ASSERT_GT (server, 0);
   kill (server, SIGKILL);
   EXPECT_TRUE (ha::until (50, [server] { const pid_t now = C ().node[1].server_pid (); return now > 0 && now != server && C ().registered (1) == 3; }));
+  EXPECT_TRUE (ha::until (30, [] { return joined (C ().processes (1)).find ("registered_and_standby") != std::string::npos; }));
   observe_processes ("crash-procs-n2", 1);
   one_more_row_reaches (0, 1, "after-crash");
 }
@@ -269,6 +273,7 @@ TEST (FoldHa, MasterNodeDiesAndComesBackAsSlave)
   observe ("failback-mode-n1", 0, C ().mode (0));
   EXPECT_TRUE (ha::until (40, [] { return C ().count (0, "t") == rows; })) << C ().count (0, "t") << " of " << rows;
   EXPECT_TRUE (ha::until (30, [] { return C ().registered (0) == 3; }));
+  EXPECT_TRUE (ha::until (30, [] { return joined (C ().processes (0)).find ("registered_and_standby") != std::string::npos; }));
   observe_processes ("failback-procs-n1", 0);
 }
 
