@@ -738,7 +738,9 @@ namespace
 		   + (ses.in_tran ? "TRUE" : "FALSE") + " casDefAC=" + (ses.def_ac ? "TRUE" : "FALSE") + " casRelAC="
 		   + (ses.rel_ac ? "TRUE" : "FALSE") + " casBeforeUp=" + before + " srvUp=" + (srv_up ? "TRUE" : "FALSE")
 		   + " ended=" + (ended ? "TRUE" : "FALSE") + " handles=" + std::to_string (handles);
-	    want = "clUp=" + at (model, "clUp", s) + " clDl=" + (at (model, "clDl", s).empty () ? "none" : "some") + " inTran="
+	    // on a path of the mutant with one client state for every session, a session reads the first one's
+	    const int c = m_path.constant ("Mutant") == "\"shared_cl_state\"" ? 1 : s;
+	    want = "clUp=" + at (model, "clUp", c) + " clDl=" + (at (model, "clDl", c).empty () ? "none" : "some") + " inTran="
 		   + at (model, "inTran", s) + " casDefAC=" + at (model, "casDefAC", s) + " casRelAC=" + at (model, "casRelAC", s)
 		   + " casBeforeUp=" + at (model, "casBeforeUp", s) + " srvUp=" + at (model, "srvUp", s) + " ended="
 		   + (at (from, "trid", s) != at (model, "trid", s) && at (from, "st", s) == "run" ? "TRUE" : "FALSE")
