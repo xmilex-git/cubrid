@@ -490,7 +490,9 @@ namespace fold_test
 	text << "[%" << name << "]\nSERVICE=ON\nBROKER_PORT=" << broker_port + index
 	     << "\nMIN_NUM_APPL_SERVER=4\nMAX_NUM_APPL_SERVER=8\nAPPL_SERVER_SHM_ID=" << broker_port + 91 + index
 	     << "\nLOG_DIR=log/broker/sql_log\nERROR_LOG_DIR=log/broker/error_log\nSQL_LOG=OFF\n"
-	     "SESSION_TIMEOUT=300\nKEEP_CONNECTION=ON\nDIRECT_HANDOFF=ON\n" << more;
+	     "SESSION_TIMEOUT=300\nKEEP_CONNECTION=ON\n"
+	     // (a run on a main line install, whose broker has CAS processes and no such line: fold_test_golden.hpp)
+	     << (env_or ("FOLD_TEST_GOLDEN_BASELINE", "").empty () ? "DIRECT_HANDOFF=ON\n" : "") << more;
 	return text.str ();
       }
 

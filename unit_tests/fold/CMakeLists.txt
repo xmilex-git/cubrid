@@ -359,3 +359,10 @@ foreach(test WithoutDbaPassword WithDbaPassword InterruptFromAnotherHost LoadAnd
   string(TOLOWER ${test} lower)
   fold_item(test_fold_remote_admission_${lower} test_fold_remote_admission 60 "FoldRemoteAdmission.${test}")
 endforeach()
+
+# The plans of a session under four confs of the server: test_fold_planner_conf.cpp, golden/planner_conf/.
+fold_binary(test_fold_planner_conf CCI)
+foreach(conf tm_no tm_yes tm_no_conf16 tm_yes_conf16)
+  fold_item(test_fold_planner_conf_${conf} test_fold_planner_conf 60 "FoldPlannerConf.PlansOfSessionUnderServerConf"
+    "FOLD_TEST_PLANNER_CONF=${conf}")
+endforeach()
