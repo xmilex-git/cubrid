@@ -122,6 +122,7 @@ namespace fold_test
       int broker_port = 0;
       bool memcheck = false;
       std::map<std::string, std::string> server_extra;	// added to the environment of the server
+      bool foreign = false;	// a root over another install: see create_over
 
       // Builds the root and creates the database. extra_conf: lines added to [common].
       void create (const std::string &name, const std::string &extra_conf = SESSION_PARAMETERS)
@@ -181,6 +182,23 @@ namespace fold_test
 	const auto started = run ({"cubrid", "server", "start", db}, "", 120, fs::path (), server_extra);
 	ASSERT_EQ (started.status, 0) << started.output;
 	ASSERT_GT (server_pid (), 0) << started.output;
+      }
+
+      // A root over another install (an earlier release as the far end of a link): its own cubrid_port_id and
+      // broker port, and the install's libraries by LD_LIBRARY_PATH (a release archive is not built for its place).
+      void create_over (const fs::path &other_install, const std::string &name, int engine_port, int broker)
+      {
+	const std::string cubrid = env_or ("CUBRID", ""), engine = env_or ("FOLD_TEST_PORT", ""),
+			  brokers = env_or ("FOLD_TEST_BROKER_PORT", "");
+	foreign = true;
+	install = other_install;
+	setenv ("CUBRID", other_install.c_str (), 1);
+	setenv ("FOLD_TEST_PORT", std::to_string (engine_port).c_str (), 1);
+	setenv ("FOLD_TEST_BROKER_PORT", std::to_string (broker).c_str (), 1);
+	create (name, "");
+	setenv ("CUBRID", cubrid.c_str (), 1);
+	setenv ("FOLD_TEST_PORT", engine.c_str (), 1);
+	setenv ("FOLD_TEST_BROKER_PORT", brokers.c_str (), 1);
       }
 
       // A second database of this root, its server started.
@@ -421,6 +439,7 @@ namespace fold_test
 	    || setenv ("CUBRID_TMP", (dir / "tmp").c_str (), 1) != 0
 	    || setenv ("PATH", path.c_str (), 1) != 0
 	    || setenv ("LC_ALL", "C", 1) != 0
+	    || (foreign && setenv ("LD_LIBRARY_PATH", ((install / "lib").string () + ":" + (install / "cci" / "lib").string ()).c_str (), 1) != 0)
 	    || (memcheck && (setenv ("MALLOC_CHECK_", "3", 1) != 0 || setenv ("MALLOC_PERTURB_", "165", 1) != 0)))
 	  {
 	    return false;

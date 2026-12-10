@@ -323,3 +323,13 @@ foreach(test SessionsResolveObjectDomains SurvivorOfBrokerRestartHoldsItsSlot Da
   string(TOLOWER ${test} lower)
   fold_item(test_fold_two_databases_${lower} test_fold_two_databases 60 "FoldTwoDatabases.${test}")
 endforeach()
+
+# DBLINK to a CUBRID of the same and of an earlier release: test_fold_dblink_release.cpp. The earlier release is an
+# install the build is given: -DFOLD_TEST_OLD_RELEASE=<install>; without it, that item is not registered.
+set(FOLD_TEST_OLD_RELEASE "" CACHE PATH "an install of an earlier CUBRID release, the far end of a DBLINK test")
+fold_binary(test_fold_dblink_release)
+fold_item(test_fold_dblink_release_same test_fold_dblink_release 60 "FoldDblinkRelease.SameReleaseIsLinked")
+if(FOLD_TEST_OLD_RELEASE)
+  fold_item(test_fold_dblink_release_earlier test_fold_dblink_release 60 "FoldDblinkRelease.EarlierReleaseIsRefused"
+    "FOLD_TEST_OLD_RELEASE=${FOLD_TEST_OLD_RELEASE}")
+endif()
