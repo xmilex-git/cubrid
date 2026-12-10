@@ -321,10 +321,37 @@ namespace
 	return true;
       }
 
+      // a recorded run names its steps by its events; a step the run did not log (Hidden) is told by where it takes
+      // its thread
+      std::string action_of (std::size_t i) const
+      {
+	static const std::map<std::string, std::string> event =
+	{
+	  { "Fail", "MallocFail" }, { "Gate", "Callback" }, { "Ret", "Return" }, { "Enter", "EnterServer" },
+	  { "Exit", "ExitServer" }
+	};
+	const std::string &action = m_path.steps[i].action;
+	if (event.count (action) != 0)
+	  {
+	    return event.at (action);
+	  }
+	if (action != "Hidden" || m_path.steps[i].keys.empty ())
+	  {
+	    return action;
+	  }
+	const int t = std::stoi (m_path.steps[i].keys[0]);
+	const std::string from = at (m_path.steps[i - 1].state, "ip", t), to = at (m_path.steps[i].state, "ip", t);
+	if (from == to)
+	  {
+	    return at (m_path.steps[i].state, "ap", t) == "malloc" ? "Lock" : "MallocOk";
+	  }
+	return from == "start" ? "AbortAlloc" : from == "cb" ? "AbortCallback" : to == "cb" ? "AbortMallocFail" : "AbortMallocOk";
+      }
+
       bool take (std::size_t i, std::string &why)
       {
 	static const char *IDLE = model_path::scheduler::IDLE;
-	const std::string &action = m_path.steps[i].action;
+	const std::string action = action_of (i);
 	const std::map<std::string, std::string> &to = m_path.steps[i].state;
 	if (action == "Terminating")
 	  {
@@ -510,7 +537,8 @@ TEST (FoldOomPath, Follow)
   }
   (void) xboot_shutdown_server (g_boot_thread, ER_THREAD_FINAL);
 
-  if (p.is_mutant () || p.expect.compare (0, 6, "reject") == 0)
+  // the recorded run of a build with the old gate (Mutant = "old_a8") is a defect's path too
+  if (p.is_mutant () || p.expect.compare (0, 6, "reject") == 0 || p.constant ("Mutant") != "\"none\"")
     {
       // the defect's path must be left before its last state, with the invariants kept where the code left it
       EXPECT_LT (followed, p.steps.size ()) << p.cfg << ": the code followed the mutant path to the end";
