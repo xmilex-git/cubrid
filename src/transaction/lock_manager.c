@@ -43,6 +43,7 @@
 #include "critical_section.h"
 #include "environment_variable.h"
 #include "event_log.h"
+#include "fault_injection.h"
 #include "locator.h"
 #include "lock_free.h"
 #include "lock_manager.h"
@@ -490,6 +491,13 @@ class lk_tran_deferred_wake
     {
       __atomic_store_n (&m_asked_row, packed_row, __ATOMIC_RELAXED);
     }
+
+#if defined (CUBRID_UNIT_TEST_ENABLED)
+    UINT64 bridge_last_epoch () const
+    {
+      return m_last_epoch;
+    }
+#endif
 
   private:
     UINT64 m_epoch;
@@ -8458,6 +8466,7 @@ lock_deferred_wake_on_row_write (THREAD_ENTRY * thread_p)
       return;
     }
   due = lk_Gl.tran_lock_table[tdes->tran_index].deferred_wake.due_epoch ();
+  UNIT_TEST_STEP ("reqend.write.read");
   /* none due: the CAS would only fence every row write */
   if (due != 0)
     {
@@ -8480,8 +8489,10 @@ lock_deferred_wake_on_request_end (THREAD_ENTRY * thread_p)
   UINT64 epoch = __atomic_exchange_n (&thread_p->deferred_wake.request.epoch_seen, (UINT64) 0, __ATOMIC_SEQ_CST);
   LOG_TDES *tdes;
 
+  UNIT_TEST_STEP ("reqend.end.exchanged");
   if (epoch == 0)
     {
+      UNIT_TEST_STEP ("reqend.end.sent");
       return;
     }
   tdes = LOG_FIND_TDES (LOG_FIND_THREAD_TRAN_INDEX (thread_p));
@@ -8489,6 +8500,7 @@ lock_deferred_wake_on_request_end (THREAD_ENTRY * thread_p)
     {
       (void) lock_deferred_wake_send (thread_p, tdes->tran_index, tdes->mvccinfo.id, epoch);
     }
+  UNIT_TEST_STEP ("reqend.end.sent");
 #endif /* SERVER_MODE */
 }
 
@@ -8567,11 +8579,29 @@ lock_end_parallel_task (THREAD_ENTRY * thread_p, THREAD_ENTRY * reserver_p)
       return;
     }
   epoch = __atomic_exchange_n (&thread_p->deferred_wake.request.epoch_seen, (UINT64) 0, __ATOMIC_SEQ_CST);
+  UNIT_TEST_STEP ("reqend.task.exchanged");
   /* an epoch the reserver already saw stays: a request keeps the first it sees */
   (void) __atomic_compare_exchange_n (&reserver_p->deferred_wake.request.epoch_seen, &none, epoch, false,
 				      __ATOMIC_SEQ_CST, __ATOMIC_RELAXED);
 #endif /* SERVER_MODE */
 }
+
+#if defined (SERVER_MODE) && defined (CUBRID_UNIT_TEST_ENABLED)
+/* a unit test reads a transaction's due epoch and the last one it marked */
+void
+bridge_lock_deferred_wake_epochs (int tran_index, UINT64 * due, UINT64 * last)
+{
+  *due = lk_Gl.tran_lock_table[tran_index].deferred_wake.due_epoch ();
+  *last = lk_Gl.tran_lock_table[tran_index].deferred_wake.bridge_last_epoch ();
+}
+
+/* a unit test's thread comes back from a self-lock wait for a recheck: its request holds the time it waited */
+void
+bridge_lock_recheck_add_waited (THREAD_ENTRY * thread_p, MVCCID mvccid)
+{
+  lock_recheck_add_waited (thread_p, mvccid, LOG_FIND_CURRENT_TDES (thread_p)->trid, 1000, 0, lock_monotonic_msecs ());
+}
+#endif /* SERVER_MODE && CUBRID_UNIT_TEST_ENABLED */
 
 #if defined (SERVER_MODE)
 /*

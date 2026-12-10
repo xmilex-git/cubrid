@@ -531,7 +531,7 @@ TEST (KillWakePath, Follow)
   model_path::path p = model_path::load (g_path_file);
   ASSERT_FALSE (p.steps.empty ()) << g_path_file;
   ASSERT_NO_FATAL_FAILURE (boot ());
-  model_path::scheduler::instance ().install ();
+  model_path::scheduler::instance ().install ({ "kill.", "suspend.", "interrupt.", "wakeup." });
 
   std::string why;
   std::size_t followed;

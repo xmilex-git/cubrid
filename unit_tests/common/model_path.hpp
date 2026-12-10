@@ -206,8 +206,14 @@ namespace model_path
 	return s;
       }
 
-      void install ()
+      // sites: the prefixes of the step sites this test's spec maps ("kill.", "suspend."); the actors pass every
+      // other site of the engine without parking. None given: every site parks.
+      void install (std::vector<std::string> sites = {})
       {
+	{
+	  std::lock_guard<std::mutex> lock (m_mutex);
+	  m_sites = std::move (sites);
+	}
 	unit_test_set_step_hook (&scheduler::on_step);
 	unit_test_set_choice_hook (&scheduler::on_choice);
       }
@@ -299,10 +305,27 @@ namespace model_path
 
       static void on_step (const char *site)
       {
-	if (!t_actor.empty ())
+	if (!t_actor.empty () && instance ().parks_at (site))
 	  {
 	    instance ().park (site);
 	  }
+      }
+
+      // written by install () before any actor runs
+      bool parks_at (const char *site) const
+      {
+	if (m_sites.empty ())
+	  {
+	    return true;
+	  }
+	for (const std::string &prefix : m_sites)
+	  {
+	    if (prefix.compare (0, prefix.size (), site, prefix.size ()) == 0)
+	      {
+		return true;
+	      }
+	  }
+	return false;
       }
 
       static bool on_choice (const char *choice, const void *subject, bool computed)
@@ -319,6 +342,7 @@ namespace model_path
       std::mutex m_mutex;
       std::condition_variable m_cv;
       std::map<std::string, actor_state> m_actors;
+      std::vector<std::string> m_sites;
       std::function<bool (const std::string &, const void *, bool)> m_choice;
       static inline thread_local std::string t_actor;
   };

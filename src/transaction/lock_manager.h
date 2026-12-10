@@ -282,6 +282,10 @@ extern void lock_deferred_wake_on_request_end (THREAD_ENTRY * thread_p);
 extern void lock_nested_request_begin (THREAD_ENTRY * thread_p);
 extern void lock_nested_request_end (THREAD_ENTRY * thread_p);
 extern void lock_end_parallel_task (THREAD_ENTRY * thread_p, THREAD_ENTRY * reserver_p);
+#if defined (SERVER_MODE) && defined (CUBRID_UNIT_TEST_ENABLED)
+extern void bridge_lock_deferred_wake_epochs (int tran_index, UINT64 * due, UINT64 * last);
+extern void bridge_lock_recheck_add_waited (THREAD_ENTRY * thread_p, MVCCID mvccid);
+#endif
 extern bool lock_has_xlock_or_self_lock (THREAD_ENTRY * thread_p, const OID * oid, const OID * class_oid);
 extern int lock_subclass (THREAD_ENTRY * thread_p, const OID * subclass_oid, const OID * superclass_oid, LOCK lock,
 			  int cond_flag);

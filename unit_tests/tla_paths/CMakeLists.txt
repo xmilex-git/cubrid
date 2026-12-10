@@ -123,3 +123,32 @@ foreach(recv_test IN LISTS recv_tests)
     set_tests_properties(${recv_test} PROPERTIES FIXTURES_REQUIRED RECV_PATHS_DB RESOURCE_LOCK RECV_PATHS_DB_BOOT)
   endif()
 endforeach()
+
+# CBRD-27430-reqend (docs/tla/CBRD-27430-reqend in the tooling repository): the request boundary of a fold session
+# thread and the deferred wake of its transaction's self-lock waiters. The server is booted in-process (SERVER_MODE)
+# on a database of the test's own; the session thread and a pool thread of its transaction are the model's processes.
+add_executable(test_req_end_paths test_req_end_paths.cpp)
+target_link_libraries(test_req_end_paths PRIVATE ${EP_LIBS} cubrid GTest::gtest)
+target_compile_definitions(test_req_end_paths PRIVATE ${COMMON_DEFS} SERVER_MODE)
+target_include_directories(test_req_end_paths PRIVATE ${TEST_INCLUDES})
+
+tla_path_items(test_req_end_paths CBRD-27430-reqend)
+
+add_test(NAME tla_reqend_setup_db
+  COMMAND ${CMAKE_COMMAND} -E env "CUBRID=$ENV{CUBRID}" "CUBRID_DATABASES=$ENV{CUBRID_DATABASES}" "PATH=$ENV{PATH}"
+    bash "${KILL_PATHS_DB_SCRIPTS}/setup_isolated_db.sh" reqendpathsdb)
+set_tests_properties(tla_reqend_setup_db PROPERTIES FIXTURES_SETUP REQEND_PATHS_DB RESOURCE_LOCK OOS_DATABASES_REGISTRY
+  TIMEOUT 60 LABELS "tla;CBRD-27430-reqend")
+add_test(NAME tla_reqend_cleanup_db
+  COMMAND ${CMAKE_COMMAND} -E env "CUBRID=$ENV{CUBRID}" "CUBRID_DATABASES=$ENV{CUBRID_DATABASES}" "PATH=$ENV{PATH}"
+    bash "${KILL_PATHS_DB_SCRIPTS}/cleanup_isolated_db.sh" reqendpathsdb)
+set_tests_properties(tla_reqend_cleanup_db PROPERTIES FIXTURES_CLEANUP REQEND_PATHS_DB RESOURCE_LOCK OOS_DATABASES_REGISTRY
+  TIMEOUT 60 LABELS "tla;CBRD-27430-reqend")
+get_property(reqend_tests DIRECTORY PROPERTY TESTS)
+foreach(reqend_test IN LISTS reqend_tests)
+  if(reqend_test MATCHES "^tla_ReqEnd")
+    set_property(TEST ${reqend_test} APPEND PROPERTY ENVIRONMENT
+      "CUBRID=$ENV{CUBRID}" "CUBRID_DATABASES=$ENV{CUBRID_DATABASES}" "REQEND_PATHS_DB=reqendpathsdb")
+    set_tests_properties(${reqend_test} PROPERTIES FIXTURES_REQUIRED REQEND_PATHS_DB RESOURCE_LOCK REQEND_PATHS_DB_BOOT)
+  endif()
+endforeach()
