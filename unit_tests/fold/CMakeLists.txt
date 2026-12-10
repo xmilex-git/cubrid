@@ -25,9 +25,25 @@ project(test_fold_project)
 #   FOLD_TEST_BROKER_BASE  first broker port of slot 0; slot n uses base + 100 * n (100 ports each)
 #   FOLD_TEST_PORT_SLOTS   number of slots
 #   FOLD_TEST_RUN_DIR      where the roots are made; keep it short (unix socket paths hold 108 bytes)
-set(FOLD_TEST_PORT_BASE 41500 CACHE STRING "cubrid_port_id of the first port slot of unit_tests/fold")
-set(FOLD_TEST_BROKER_BASE 42000 CACHE STRING "first broker port of the first port slot of unit_tests/fold")
+# The ports must lie outside the range the kernel takes outgoing ports from (net.ipv4.ip_local_port_range): inside
+# it, a connection of this host may hold a port for a moment and a broker or a server fails to listen on it.
+set(FOLD_TEST_PORT_BASE 21500 CACHE STRING "cubrid_port_id of the first port slot of unit_tests/fold")
+set(FOLD_TEST_BROKER_BASE 22000 CACHE STRING "first broker port of the first port slot of unit_tests/fold")
 set(FOLD_TEST_PORT_SLOTS 4 CACHE STRING "number of port slots of unit_tests/fold")
+if(EXISTS /proc/sys/net/ipv4/ip_local_port_range)
+  file(READ /proc/sys/net/ipv4/ip_local_port_range fold_outgoing_ports)
+  string(REGEX MATCHALL "[0-9]+" fold_outgoing_ports "${fold_outgoing_ports}")
+  list(GET fold_outgoing_ports 0 fold_outgoing_first)
+  list(GET fold_outgoing_ports 1 fold_outgoing_last)
+  math(EXPR fold_port_last "${FOLD_TEST_PORT_BASE} + ${FOLD_TEST_PORT_SLOTS} - 1")
+  math(EXPR fold_broker_last "${FOLD_TEST_BROKER_BASE} + 100 * ${FOLD_TEST_PORT_SLOTS} - 1")
+  if((NOT fold_port_last LESS fold_outgoing_first AND NOT FOLD_TEST_PORT_BASE GREATER fold_outgoing_last)
+      OR (NOT fold_broker_last LESS fold_outgoing_first AND NOT FOLD_TEST_BROKER_BASE GREATER fold_outgoing_last))
+    message(FATAL_ERROR "unit_tests/fold: ports ${FOLD_TEST_PORT_BASE}-${fold_port_last} or "
+      "${FOLD_TEST_BROKER_BASE}-${fold_broker_last} lie inside the outgoing port range "
+      "${fold_outgoing_first}-${fold_outgoing_last}; set FOLD_TEST_PORT_BASE / FOLD_TEST_BROKER_BASE below it")
+  endif()
+endif()
 set(FOLD_TEST_RUN_DIR "${CMAKE_BINARY_DIR}/ft" CACHE PATH "directory of the CUBRID roots of unit_tests/fold")
 
 if(NOT TARGET GTest::gtest)

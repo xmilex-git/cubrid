@@ -445,15 +445,7 @@ namespace fold_test
 	     << sections;
 	conf.close ();
 	ASSERT_TRUE (conf);
-	// a broker port lies in the range the kernel takes outgoing ports from: another connection of this host may
-	// hold it for a moment
-	auto started = run ({"cubrid", "broker", "start"});
-	for (int i = 0; i < 10 && started.status != 0 && started.output.find ("Address already in use") != std::string::npos; i++)
-	  {
-	    run ({"cubrid", "broker", "stop"});
-	    sleep (1);
-	    started = run ({"cubrid", "broker", "start"});
-	  }
+	const auto started = run ({"cubrid", "broker", "start"});
 	ASSERT_EQ (started.status, 0) << started.output;
 	m_broker = true;
       }
