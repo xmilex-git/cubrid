@@ -64,3 +64,33 @@ target_compile_definitions(test_slot_lend_paths PRIVATE ${COMMON_DEFS} SERVER_MO
 target_include_directories(test_slot_lend_paths PRIVATE ${TEST_INCLUDES})
 
 tla_path_items(test_slot_lend_paths CBRD-27430-slot)
+
+# CBRD-27430-kill (docs/tla/CBRD-27430-kill in the tooling repository): a fold session thread, KILL TRANSACTION against
+# it and the count of the shutdown's abort. The server is booted in-process (SERVER_MODE) on a database of the test's
+# own, which every path uses in turn.
+add_executable(test_kill_wake_paths test_kill_wake_paths.cpp)
+target_link_libraries(test_kill_wake_paths PRIVATE ${EP_LIBS} cubrid GTest::gtest)
+target_compile_definitions(test_kill_wake_paths PRIVATE ${COMMON_DEFS} SERVER_MODE)
+target_include_directories(test_kill_wake_paths PRIVATE ${TEST_INCLUDES})
+
+tla_path_items(test_kill_wake_paths CBRD-27430-kill)
+
+set(KILL_PATHS_DB_SCRIPTS ${CMAKE_CURRENT_SOURCE_DIR}/../oos/scripts)
+add_test(NAME tla_kill_setup_db
+  COMMAND ${CMAKE_COMMAND} -E env "CUBRID=$ENV{CUBRID}" "CUBRID_DATABASES=$ENV{CUBRID_DATABASES}" "PATH=$ENV{PATH}"
+    bash "${KILL_PATHS_DB_SCRIPTS}/setup_isolated_db.sh" killpathsdb)
+set_tests_properties(tla_kill_setup_db PROPERTIES FIXTURES_SETUP KILL_PATHS_DB RESOURCE_LOCK OOS_DATABASES_REGISTRY
+  TIMEOUT 60 LABELS "tla;CBRD-27430-kill")
+add_test(NAME tla_kill_cleanup_db
+  COMMAND ${CMAKE_COMMAND} -E env "CUBRID=$ENV{CUBRID}" "CUBRID_DATABASES=$ENV{CUBRID_DATABASES}" "PATH=$ENV{PATH}"
+    bash "${KILL_PATHS_DB_SCRIPTS}/cleanup_isolated_db.sh" killpathsdb)
+set_tests_properties(tla_kill_cleanup_db PROPERTIES FIXTURES_CLEANUP KILL_PATHS_DB RESOURCE_LOCK OOS_DATABASES_REGISTRY
+  TIMEOUT 60 LABELS "tla;CBRD-27430-kill")
+get_property(kill_tests DIRECTORY PROPERTY TESTS)
+foreach(kill_test IN LISTS kill_tests)
+  if(kill_test MATCHES "^tla_KillWake")
+    set_property(TEST ${kill_test} APPEND PROPERTY ENVIRONMENT
+      "CUBRID=$ENV{CUBRID}" "CUBRID_DATABASES=$ENV{CUBRID_DATABASES}" "KILL_PATHS_DB=killpathsdb")
+    set_tests_properties(${kill_test} PROPERTIES FIXTURES_REQUIRED KILL_PATHS_DB RESOURCE_LOCK KILL_PATHS_DB_BOOT)
+  endif()
+endforeach()
