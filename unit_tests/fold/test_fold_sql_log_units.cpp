@@ -26,6 +26,11 @@
 #include <sys/resource.h>
 #include <sys/wait.h>
 
+#include <sys/ptrace.h>
+#include <sys/syscall.h>
+#include <sys/user.h>
+#include <sys/wait.h>
+
 using namespace fold_test;
 
 namespace
@@ -149,16 +154,37 @@ namespace
 
   // SIGABRT ends the server; what its crash callstack file holds. (A release server writes the file at the first
   // SIGABRT and runs on: a second one ends it.)
-  std::string dump_of_killed_server ()
+  // The thread goes on at address 0: a segmentation fault of its own, as a wild jump gives. (A SIGSEGV sent to
+  // the thread is no fault: the handler returns into the statement.)
+  bool fault_thread (pid_t thread)
+  {
+    int status = 0;
+    struct user_regs_struct registers;
+    if (ptrace (PTRACE_ATTACH, thread, nullptr, nullptr) != 0 || waitpid (thread, &status, __WALL) != thread
+	|| ptrace (PTRACE_GETREGS, thread, nullptr, &registers) != 0)
+      {
+	return false;
+      }
+    registers.rip = 0;
+    registers.orig_rax = (unsigned long long) -1;	// no restart of the system call it was in
+    return ptrace (PTRACE_SETREGS, thread, nullptr, &registers) == 0 && ptrace (PTRACE_DETACH, thread, nullptr, nullptr) == 0;
+  }
+
+  // thread: the server's thread that faults (0: SIGABRT to the process).
+  std::string dump_of_killed_server (pid_t thread = 0)
   {
     const pid_t server = R ().server_pid ();
     EXPECT_GT (server, 0);
-    kill (server, SIGABRT);
+    const auto send = [server, thread]
+    {
+      return thread > 0 ? (fault_thread (thread) ? 0 : -1) : kill (server, SIGABRT);
+    };
+    EXPECT_EQ (send (), 0) << strerror (errno);
     for (int i = 0; i < 600 && kill (server, 0) == 0; i++)
       {
-	if (i == 75)
+	if (i == 75 && thread == 0)
 	  {
-	    kill (server, SIGABRT);
+	    send ();
 	  }
 	usleep (200 * 1000);
       }
@@ -169,6 +195,31 @@ namespace
 	text += read_file (file);
       }
     return text;
+  }
+
+  // The session thread of the server that is inside a statement: of the threads named "session", the one that
+  // does not wait on its client's socket. 0 when there is not exactly one.
+  pid_t thread_in_statement (std::string &seen)
+  {
+    std::vector<pid_t> found;
+    const fs::path tasks = fs::path ("/proc") / std::to_string (R ().server_pid ()) / "task";
+    for (const auto &entry : fs::directory_iterator (tasks))
+      {
+	if (read_file (entry.path () / "comm") != "session\n")
+	  {
+	    continue;
+	  }
+	const std::string call = read_file (entry.path () / "syscall");
+	const long number = strtol (call.c_str (), nullptr, 10);
+	seen += entry.path ().filename ().string () + ":" + std::to_string (number) + " ";
+	// read, poll, recvfrom, recvmsg, epoll_wait, ppoll, epoll_pwait: an idle session waits for its next request
+	if (number != SYS_read && number != SYS_poll && number != SYS_recvfrom && number != SYS_recvmsg && number != SYS_epoll_wait
+	    && number != SYS_ppoll && number != SYS_epoll_pwait)
+	  {
+	    found.push_back ((pid_t) std::stoi (entry.path ().filename ().string ()));
+	  }
+      }
+    return found.size () == 1 ? found[0] : 0;
   }
 
   // The test's end stops a server: one is there again, registered with cub_master (which may itself start a
@@ -300,6 +351,29 @@ TEST_F (FoldSqlLogUnits, DyingServerLeavesStatementsInExecution)
   EXPECT_NE (dump.find ("bind 2 : INT 4711"), std::string::npos) << dump;
   EXPECT_NE (dump.find ("bindtext-r677"), std::string::npos) << dump;
   EXPECT_TRUE (std::regex_search (dump, std::regex ("bind 4 : (DATETIME|TIMESTAMP) 2026-12-9 1:2:3"))) << dump;
+  EXPECT_EQ (dump.find ("idle-marker"), std::string::npos) << dump;
+}
+
+// The same when the thread that runs the statement faults (a segmentation fault at address 0).
+TEST_F (FoldSqlLogUnits, CrashOfStatementThreadLeavesStatementsInExecution)
+{
+  driver idle;
+  ASSERT_TRUE (idle.connect (R ().db, R ().broker_port, "u2", ""));
+  ASSERT_TRUE (idle.sql ("SELECT 'c5-idle-marker' FROM db_root"));
+  const pid_t sleeper = sleeper_with_binds ();
+  sleep (3);
+  std::string seen;
+  const pid_t thread = thread_in_statement (seen);
+  ASSERT_GT (thread, 0) << "session threads and their system calls: " << seen;
+  const std::string dump = dump_of_killed_server (thread);
+  end_child (sleeper);
+  server_again ();
+  EXPECT_NE (dump.find ("SQL in execution"), std::string::npos) << dump;
+  EXPECT_NE (dump.find ("SELECT SLEEP(?), ?, ?, ? FROM db_root"), std::string::npos) << dump;
+  EXPECT_TRUE (std::regex_search (dump, std::regex ("(^|\n)session [0-9]+ tran [0-9]+ user u1 client 127\\.0\\.0\\.1 broker FUNIT id [0-9]+ sql ",
+						   std::regex::icase))) << dump;
+  EXPECT_NE (dump.find ("bind 2 : INT 4711"), std::string::npos) << dump;
+  EXPECT_NE (dump.find ("bindtext-r677"), std::string::npos) << dump;
   EXPECT_EQ (dump.find ("idle-marker"), std::string::npos) << dump;
 }
 
