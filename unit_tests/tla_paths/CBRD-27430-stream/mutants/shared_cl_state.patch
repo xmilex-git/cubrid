@@ -1,0 +1,14 @@
+diff --git a/src/communication/network_interface_cl.c b/src/communication/network_interface_cl.c
+index f96dfb04c9..8eedb78649 100644
+--- a/src/communication/network_interface_cl.c
++++ b/src/communication/network_interface_cl.c
+@@ -13761,7 +13761,8 @@ static CUB_THREAD_LOCAL int stream_Download_capacity = 0;
+ #else /* SERVER_MODE */
+ /* In a folded session, client-half stream state lives in client_session_context so concurrent
+  * sessions stay isolated and a yielded/expired session retires its own download list. */
+-#define stream_Is_open (csc_current ()->stream_is_open)
++static bool mutant_stream_is_open = false;	/* mutant shared_cl_state: one flag for every session */
++#define stream_Is_open mutant_stream_is_open
+ #define stream_Savepoint (csc_current ()->stream_savepoint)
+ #define stream_Downloads (csc_current ()->stream_downloads)
+ #define stream_Download_count (csc_current ()->stream_download_count)
