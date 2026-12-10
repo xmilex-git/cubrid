@@ -38,6 +38,7 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <iterator>
 #include <fcntl.h>
 #include <map>
@@ -595,9 +596,16 @@ namespace fold_test
       {
       }
 
+      // The files a server or a broker reads at its start, written into the root once it exists.
+      std::function<void (root &)> before_start;
+
       void SetUp () override
       {
 	ASSERT_NO_FATAL_FAILURE (instance ().create (m_name, m_extra_conf));
+	if (before_start)
+	  {
+	    ASSERT_NO_FATAL_FAILURE (before_start (instance ()));
+	  }
 	ASSERT_NO_FATAL_FAILURE (instance ().start_server ());
 	if (m_broker_sections != nullptr)
 	  {

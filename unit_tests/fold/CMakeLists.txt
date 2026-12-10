@@ -333,3 +333,12 @@ if(FOLD_TEST_OLD_RELEASE)
   fold_item(test_fold_dblink_release_earlier test_fold_dblink_release 60 "FoldDblinkRelease.EarlierReleaseIsRefused"
     "FOLD_TEST_OLD_RELEASE=${FOLD_TEST_OLD_RELEASE}")
 endif()
+
+# What a CAS did for its connection, done by the server's session: test_fold_session_logs.cpp, java/SessionLogs.java.
+fold_binary(test_fold_session_logs CCI)
+foreach(test SqlLogSlowLogAndAccessLogOfConnection EverySessionWritesLogOfItsIndex ClientAddressOutsideAccessFileIsRejected
+    BrokerChangerReachesLiveSession BrokerResetYieldsIdleSession StatusRowAndKilltranOfSession TlsClientIsServedByServer
+    DdlAuditLogIsWrittenBySession GeneratedKeysAndBatchBindsInSlowLog BrokerCapsPreparedStatements)
+  string(TOLOWER ${test} lower)
+  fold_item(test_fold_session_logs_${lower} test_fold_session_logs 60 "FoldSessionLogs.${test}")
+endforeach()
