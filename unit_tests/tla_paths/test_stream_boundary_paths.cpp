@@ -770,7 +770,13 @@ namespace
 	    // between two requests: the client's mirror and the request's error
 	    bool cl_up = false, cl_dl = false;
 	    (void) ses.actor->post ([&cl_up, &cl_dl] { cl_up = stream_from_is_open (); cl_dl = stream_from_holds_download (); });
-	    const int er = result_of (ses.reply) < 0 ? ses.error : NO_ERROR;
+	    // the error the reply tells the client: its code follows the error indicator
+	    uint32_t told = 0;
+	    if (result_of (ses.reply) < 0 && ses.reply.size () >= 8)
+	      {
+		memcpy (&told, ses.reply.data () + 4, 4);
+	      }
+	    const int er = result_of (ses.reply) < 0 ? (int) ntohl (told) : NO_ERROR;
 	    code += std::string (" clUp=") + (cl_up ? "TRUE" : "FALSE") + " er="
 		    + (er == NO_ERROR ? "ok" : er == ER_LK_UNILATERALLY_ABORTED ? "unilat" : er == ER_INTERRUPTED ? "intr"
 		       : er == ER_DB_NO_MODIFICATIONS ? "ro" : "other") + " clDl=" + (cl_dl ? "TRUE" : "FALSE");
