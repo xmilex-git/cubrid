@@ -278,6 +278,23 @@ namespace fold_test
       void destroy ()
       {
 	destroy_processes ();
+	// No program of this root is left and none comes back (a server its cub_master starts again): watched until
+	// no process at all carries this root (nothing is left to start one), for 3 seconds at most.
+	for (int looks = 0; looks < 15; looks++)
+	  {
+	    const pid_t any = find_process ("");
+	    if (any == 0)
+	      {
+		break;
+	      }
+	    const pid_t left = find_process ("cub_");
+	    if (left > 0)
+	      {
+		ADD_FAILURE () << "a process of " << dir << " is left: " << read_file ("/proc/" + std::to_string (left) + "/cmdline");
+		break;
+	      }
+	    usleep (200 * 1000);
+	  }
 	// a failed run keeps its root (the outputs of its programs are in tmp/)
 	if (::testing::UnitTest::GetInstance ()->failed_test_count () == 0 && !::testing::Test::HasFailure ()
 	    && env_or ("FOLD_TEST_KEEP", "0") != "1")
@@ -572,7 +589,8 @@ namespace fold_test
 	  {
 	    return;
 	  }
-	for (const char *program : {"cub_broker", "cub_cas", "cub_server", "cub_pl", "cub_master"})
+	// cub_master first: it starts a server that was killed again (auto_restart_server)
+	for (const char *program : {"cub_master", "cub_broker", "cub_cas", "cub_server", "cub_pl"})
 	  {
 	    pid_t pid;
 	    for (int tries = 0; tries < 100 && (pid = find_process (program)) > 0; tries++)
