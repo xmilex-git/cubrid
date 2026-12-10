@@ -45,6 +45,7 @@
 #include <pty.h>
 #include <poll.h>
 #include <regex>
+#include <sys/shm.h>
 #include <sstream>
 #include <string>
 #include <chrono>
@@ -349,6 +350,7 @@ namespace fold_test
       void destroy ()
       {
 	destroy_processes ();
+	remove_broker_memory ();
 	// No program of this root is left and none comes back (a server its cub_master starts again): watched until
 	// no process at all carries this root (nothing is left to start one), for 3 seconds at most.
 	for (int looks = 0; looks < 15; looks++)
@@ -549,6 +551,21 @@ namespace fold_test
       // Brokers of this root. `sections` are the [%NAME] sections; the shared memory keys of the
       // broker master and of the n-th section are broker_port + 90 and broker_port + 91 + n, so a
       // section writes APPL_SERVER_SHM_ID = broker_port + 91 + n itself.
+      // The shared memory of this slot's brokers that no process is attached to: brokers that were killed leave it,
+      // and `cubrid broker start` takes it for a running broker. (The conf's ids are read as hexadecimal keys.)
+      void remove_broker_memory () const
+      {
+	for (int n = 0; broker_port > 0 && n < 10; n++)
+	  {
+	    const int id = shmget ((key_t) std::stol (std::to_string (broker_port + 90 + n), nullptr, 16), 0, 0);
+	    struct shmid_ds state;
+	    if (id >= 0 && shmctl (id, IPC_STAT, &state) == 0 && state.shm_nattch == 0)
+	      {
+		shmctl (id, IPC_RMID, nullptr);
+	      }
+	  }
+      }
+
       void start_broker (const std::string &sections)
       {
 	std::ofstream conf (dir / "conf" / "cubrid_broker.conf");
@@ -556,6 +573,7 @@ namespace fold_test
 	     << sections;
 	conf.close ();
 	ASSERT_TRUE (conf);
+	remove_broker_memory ();
 	const auto started = run ({"cubrid", "broker", "start"});
 	ASSERT_EQ (started.status, 0) << started.output;
 	m_broker = true;

@@ -50,6 +50,22 @@ TEST (FoldNoLeftovers, NothingOfTheRunIsLeft)
 	    }
 	}
     }
+  // the shared memory of the slots' brokers (a broker that was killed leaves it)
+  const int base = std::stoi (env_or ("FOLD_TEST_BROKER_BASE", "0")), slots = std::stoi (env_or ("FOLD_TEST_PORT_SLOTS", "0"));
+  for (int slot = 0; base > 0 && slot < slots; slot++)
+    {
+      root of_slot;
+      of_slot.broker_port = base + 100 * slot;
+      for (int n = 0; n < 10; n++)
+	{
+	  const std::string id = std::to_string (of_slot.broker_port + 90 + n);
+	  if (shmget ((key_t) std::stol (id, nullptr, 16), 0, 0) >= 0)
+	    {
+	      ADD_FAILURE () << "left: shared memory of a broker, id " << id;
+	    }
+	}
+      of_slot.remove_broker_memory ();
+    }
   if (!fs::is_directory (run_dir))
     {
       return;

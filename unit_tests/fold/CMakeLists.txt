@@ -61,7 +61,7 @@ target_link_libraries(test_fold_no_leftovers PRIVATE GTest::gtest stdc++fs util 
 target_compile_features(test_fold_no_leftovers PRIVATE cxx_std_17)
 add_test(NAME test_fold_no_leftovers COMMAND test_fold_no_leftovers)
 set_tests_properties(test_fold_no_leftovers PROPERTIES TIMEOUT 30 LABELS "fold" FIXTURES_CLEANUP fold_suite
-  ENVIRONMENT "FOLD_TEST_RUN_DIR=${FOLD_TEST_RUN_DIR}")
+  ENVIRONMENT "FOLD_TEST_RUN_DIR=${FOLD_TEST_RUN_DIR};FOLD_TEST_BROKER_BASE=${FOLD_TEST_BROKER_BASE};FOLD_TEST_PORT_SLOTS=${FOLD_TEST_PORT_SLOTS}")
 
 function(fold_check_test_timeouts)
   get_property(fold_tests DIRECTORY PROPERTY TESTS)
