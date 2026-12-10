@@ -342,3 +342,11 @@ foreach(test SqlLogSlowLogAndAccessLogOfConnection EverySessionWritesLogOfItsInd
   string(TOLOWER ${test} lower)
   fold_item(test_fold_session_logs_${lower} test_fold_session_logs 60 "FoldSessionLogs.${test}")
 endforeach()
+
+# Which sessions write the SQL log, and the SQL a dying server leaves: test_fold_sql_log_units.cpp.
+fold_binary(test_fold_sql_log_units CCI)
+foreach(test OnlyNamedUsersAreLogged OnlyNamedClientAddressesAreLogged OneSessionIsTurnedOnByItsLogFileNumber
+    DyingServerLeavesStatementsInExecution DyingServerDoesNotWritePasswordStatement)
+  string(TOLOWER ${test} lower)
+  fold_item(test_fold_sql_log_units_${lower} test_fold_sql_log_units 60 "FoldSqlLogUnits.${test}")
+endforeach()
