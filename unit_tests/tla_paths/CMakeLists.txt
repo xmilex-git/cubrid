@@ -152,3 +152,32 @@ foreach(reqend_test IN LISTS reqend_tests)
     set_tests_properties(${reqend_test} PROPERTIES FIXTURES_REQUIRED REQEND_PATHS_DB RESOURCE_LOCK REQEND_PATHS_DB_BOOT)
   endif()
 endforeach()
+
+# CBRD-27430-A3 (docs/tla/CBRD-27430-A3 in the tooling repository): what enter_server () and exit_server () do around
+# the calls of a folded session's client half. The server is booted in-process (SERVER_MODE) on a database of the
+# test's own; the session thread is the model's process, a second thread holds the locks it waits for.
+add_executable(test_fold_boundary_paths test_fold_boundary_paths.cpp)
+target_link_libraries(test_fold_boundary_paths PRIVATE ${EP_LIBS} cubrid GTest::gtest)
+target_compile_definitions(test_fold_boundary_paths PRIVATE ${COMMON_DEFS} SERVER_MODE)
+target_include_directories(test_fold_boundary_paths PRIVATE ${TEST_INCLUDES})
+
+tla_path_items(test_fold_boundary_paths CBRD-27430-A3)
+
+add_test(NAME tla_a3_setup_db
+  COMMAND ${CMAKE_COMMAND} -E env "CUBRID=$ENV{CUBRID}" "CUBRID_DATABASES=$ENV{CUBRID_DATABASES}" "PATH=$ENV{PATH}"
+    bash "${KILL_PATHS_DB_SCRIPTS}/setup_isolated_db.sh" a3pathsdb)
+set_tests_properties(tla_a3_setup_db PROPERTIES FIXTURES_SETUP A3_PATHS_DB RESOURCE_LOCK OOS_DATABASES_REGISTRY
+  TIMEOUT 60 LABELS "tla;CBRD-27430-A3")
+add_test(NAME tla_a3_cleanup_db
+  COMMAND ${CMAKE_COMMAND} -E env "CUBRID=$ENV{CUBRID}" "CUBRID_DATABASES=$ENV{CUBRID_DATABASES}" "PATH=$ENV{PATH}"
+    bash "${KILL_PATHS_DB_SCRIPTS}/cleanup_isolated_db.sh" a3pathsdb)
+set_tests_properties(tla_a3_cleanup_db PROPERTIES FIXTURES_CLEANUP A3_PATHS_DB RESOURCE_LOCK OOS_DATABASES_REGISTRY
+  TIMEOUT 60 LABELS "tla;CBRD-27430-A3")
+get_property(a3_tests DIRECTORY PROPERTY TESTS)
+foreach(a3_test IN LISTS a3_tests)
+  if(a3_test MATCHES "^tla_FoldBoundary")
+    set_property(TEST ${a3_test} APPEND PROPERTY ENVIRONMENT
+      "CUBRID=$ENV{CUBRID}" "CUBRID_DATABASES=$ENV{CUBRID_DATABASES}" "A3_PATHS_DB=a3pathsdb")
+    set_tests_properties(${a3_test} PROPERTIES FIXTURES_REQUIRED A3_PATHS_DB RESOURCE_LOCK A3_PATHS_DB_BOOT)
+  endif()
+endforeach()

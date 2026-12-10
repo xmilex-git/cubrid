@@ -283,6 +283,7 @@ extern void lock_nested_request_begin (THREAD_ENTRY * thread_p);
 extern void lock_nested_request_end (THREAD_ENTRY * thread_p);
 extern void lock_end_parallel_task (THREAD_ENTRY * thread_p, THREAD_ENTRY * reserver_p);
 #if defined (SERVER_MODE) && defined (CUBRID_UNIT_TEST_ENABLED)
+extern bool bridge_lock_wakeup_deadlock_victim_aborted (int tran_index);
 extern void bridge_lock_deferred_wake_epochs (int tran_index, UINT64 * due, UINT64 * last);
 extern void bridge_lock_recheck_add_waited (THREAD_ENTRY * thread_p, MVCCID mvccid);
 #endif

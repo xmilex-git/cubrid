@@ -34,6 +34,7 @@
 #include "porting.h"
 #include "network.h"
 #include "network_interface_cl.h"
+#include "fault_injection.h"
 #include "memory_alloc.h"
 #include "mem_block.hpp"
 #include "storage_common.h"
@@ -1830,6 +1831,7 @@ locator_find_lockhint_class_oids (int num_classes, const char **many_classnames,
 
   THREAD_ENTRY *thread_p = enter_server (NET_SERVER_LC_FIND_LOCKHINT_CLASSOIDS);
 
+  UNIT_TEST_STEP ("call.entered");
   allfind =
     xlocator_find_lockhint_class_oids (thread_p, num_classes, many_classnames, many_locks, many_need_subclasses,
 				       many_flags, guessed_class_oids, guessed_class_chns, quit_on_errors, lockhint,
@@ -1842,9 +1844,11 @@ locator_find_lockhint_class_oids (int num_classes, const char **many_classnames,
       && LOG_FIND_CURRENT_TDES (thread_p)->tran_abort_reason == TRAN_NORMAL
       && xtran_lock_rep_read (thread_p, lock_rr_tran) != NO_ERROR)
     {
+      UNIT_TEST_STEP ("call.lock_failed");
       allfind = LC_CLASSNAME_ERROR;
       er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, ER_GENERIC_ERROR, 0);
     }
+  UNIT_TEST_STEP ("call.stepped");
   tm_Tran_rep_read_lock = lock_rr_tran;
 #endif /* SERVER_MODE */
 
@@ -9843,6 +9847,7 @@ thread_kill_or_interrupt_tran (int *tran_index_list, int num_tran_index, bool is
 
   THREAD_ENTRY *thread_p = enter_server (NET_SERVER_CSS_KILL_OR_INTERRUPT_TRANSACTION);
 
+  UNIT_TEST_STEP ("call.entered");
   *num_killed = 0;
   for (i = 0; i < num_tran_index; i++)
     {
@@ -9859,8 +9864,10 @@ thread_kill_or_interrupt_tran (int *tran_index_list, int num_tran_index, bool is
 	  killed_self = killed_self || (is_csql && !interrupt_only && tran_index_list[i] == thread_p->tran_index);
 	}
       er_clear ();
+      UNIT_TEST_STEP ("call.killed");
     }
 
+  UNIT_TEST_STEP ("call.stepped");
   if (killed_self && success == NO_ERROR)
     {
       success = ER_TM_SERVER_DOWN_UNILATERALLY_ABORTED;
@@ -12066,8 +12073,10 @@ tran_lock_rep_read (LOCK lock_rr_tran)
   /* other sessions share the lock space, so the lock is really taken */
   THREAD_ENTRY *thread_p = enter_server (NET_SERVER_LOCK_RR);
 
+  UNIT_TEST_STEP ("call.entered");
   int req_error = xtran_lock_rep_read (thread_p, lock_rr_tran);
 
+  UNIT_TEST_STEP ("call.stepped");
   exit_server (*thread_p);
 
   if (req_error == NO_ERROR)

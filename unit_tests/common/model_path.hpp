@@ -256,7 +256,26 @@ namespace model_path
 	a.go = false;
 	a.parks++;
 	m_cv.notify_all ();
-	m_cv.wait (lock, [&a] { return a.go; });
+	while (true)
+	  {
+	    m_cv.wait (lock, [&a] { return a.go; });
+	    if (!a.injected)
+	      {
+		break;
+	      }
+	    // work the test gives the thread at this site (see inject ()); it may park at sites of its own
+	    std::function<void ()> work = std::move (a.injected);
+	    a.injected = nullptr;
+	    a.parked = false;
+	    lock.unlock ();
+	    work ();
+	    lock.lock ();
+	    a.site = site;
+	    a.parked = true;
+	    a.go = false;
+	    a.parks++;
+	    m_cv.notify_all ();
+	  }
 	a.parked = false;
       }
 
@@ -274,6 +293,19 @@ namespace model_path
 	    return "";
 	  }
 	return a.site;
+      }
+
+      // has the actor, parked at a site, run work in its own thread there (what its thread does inside the model
+      // step it is in: a lock request of the call, an error it sets, a read of its thread-local state) and returns
+      // the next site it parks at: a site of the work, or the same site again when the work is done
+      std::string inject (const std::string &name, std::function<void ()> work,
+			  std::chrono::milliseconds timeout = std::chrono::seconds (5))
+      {
+	{
+	  std::lock_guard<std::mutex> lock (m_mutex);
+	  m_actors[name].injected = std::move (work);
+	}
+	return advance (name, timeout);
       }
 
       // the actor of the calling thread ("" for a thread the test did not start)
@@ -301,6 +333,7 @@ namespace model_path
 	bool parked = false;
 	bool go = false;
 	unsigned long parks = 0;
+	std::function<void ()> injected;
       };
 
       static void on_step (const char *site)

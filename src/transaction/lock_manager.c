@@ -8587,6 +8587,13 @@ lock_end_parallel_task (THREAD_ENTRY * thread_p, THREAD_ENTRY * reserver_p)
 }
 
 #if defined (SERVER_MODE) && defined (CUBRID_UNIT_TEST_ENABLED)
+/* a unit test's thread is the deadlock detector that picked the waiting transaction as its victim */
+bool
+bridge_lock_wakeup_deadlock_victim_aborted (int tran_index)
+{
+  return lock_wakeup_deadlock_victim_aborted (tran_index);
+}
+
 /* a unit test reads a transaction's due epoch and the last one it marked */
 void
 bridge_lock_deferred_wake_epochs (int tran_index, UINT64 * due, UINT64 * last)
