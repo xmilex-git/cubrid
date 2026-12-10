@@ -80,7 +80,7 @@ class FoldKeptSession : public ::testing::Test
 TEST_F (FoldKeptSession, TransactionSettingsSurviveResume)
 {
   expect_scenario (AUTO, {"tran"},
-		   "before rc wait 10s OK\\|set OK OK\\|set_sql rr wait 3s ERR [-0-9]+\\|resumed rr wait 3s ERR [-0-9]+\\| 1");
+		   "before rc wait 5s OK\\|set OK OK\\|set_sql rr wait 3s ERR [-0-9]+\\|resumed rr wait 3s ERR [-0-9]+\\| 1");
 }
 
 TEST_F (FoldKeptSession, ClientParametersSurviveResume)

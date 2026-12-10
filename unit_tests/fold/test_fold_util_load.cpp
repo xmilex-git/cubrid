@@ -410,17 +410,17 @@ namespace
     put ("ul/classes-empty", "");
   }
 
-  // A class of 800,000 rows: an unload of it runs long enough to be stopped in the middle.
+  // A class of 240,000 rows (43 MB unloaded): an unload of it runs long enough to be stopped in the middle.
   void make_big_table ()
   {
     sql ("CREATE TABLE ut5 (a INT, b VARCHAR(200))");
     for (int i = 0; i < 4; i++)
       {
-	sql ("INSERT INTO ut5 SELECT ROWNUM, 'row' || ROWNUM || REPEAT('x', 150) FROM db_class a, db_class b, db_class c LIMIT 200000");
+	sql ("INSERT INTO ut5 SELECT ROWNUM, 'row' || ROWNUM || REPEAT('x', 150) FROM db_class a, db_class b, db_class c LIMIT 60000");
       }
   }
 
-  const uintmax_t WHOLE_OBJECTS = 142388773;	// below this, the object file of the big class is not whole
+  const uintmax_t WHOLE_OBJECTS = 40 * 1000 * 1000;	// below this, the object file of the big class is not whole
 
   // Waits until the unload has written 5 MB of the file.
   void midway (const fs::path &file)

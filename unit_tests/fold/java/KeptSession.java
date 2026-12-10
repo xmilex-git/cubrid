@@ -41,7 +41,7 @@ public class KeptSession {
         try (Statement st = c.createStatement()) { st.execute(q); return "OK"; } catch (SQLException e) { return "ERR " + e.getErrorCode(); }
     }
     /* the isolation and the lock timeout of A's transaction, by what they do: "rr" when a row another connection
-     * commits after A's first read stays unseen, and the seconds A's UPDATE waits for a row lock (10: not timed out) */
+     * commits after A's first read stays unseen, and the seconds A's UPDATE waits for a row lock (5: not timed out) */
     static String probe(Connection A) throws Exception {
         final Connection C = DriverManager.getConnection(url.replace(":" + port + ":", ":" + (port + 1) + ":"), "dba", "");
         upd(C, "DELETE FROM m653_i"); upd(C, "INSERT INTO m653_i VALUES (0)");
@@ -52,7 +52,7 @@ public class KeptSession {
         A.commit();
         C.setAutoCommit(false);
         upd(C, "UPDATE m653_i SET i = i + 1");
-        Thread w = new Thread(() -> { try { Thread.sleep(10000); C.rollback(); } catch (Exception e) { } });
+        Thread w = new Thread(() -> { try { Thread.sleep(5000); C.rollback(); } catch (Exception e) { } });
         w.start();
         long t0 = System.currentTimeMillis();
         String r = upd(A, "UPDATE m653_i SET i = i + 1");
