@@ -14005,6 +14005,7 @@ stream_request_error (int req_error, int reply_code)
 static int
 stream_fold_error (int rc)
 {
+  UNIT_TEST_STEP ("stream.cl_post");
   if (rc != NO_ERROR && er_errid () == ER_LK_UNILATERALLY_ABORTED)
     {
       rc = ER_LK_UNILATERALLY_ABORTED;
@@ -14106,6 +14107,7 @@ stream_from_init (int stream_kind, const char *config, int config_len, int flags
   bool ends = false;
   INT64 final_count = 0;
 
+  UNIT_TEST_STEP ("stream.call");
   THREAD_ENTRY *thread_p = enter_server (NET_SERVER_STREAM_INIT);
 
   if (modification_is_refused (thread_p))
@@ -14117,6 +14119,7 @@ stream_from_init (int stream_kind, const char *config, int config_len, int flags
       rc = xstream_from_init (thread_p, stream_kind, flags, config, config_len, data, data_len, &final_count, &ends);
     }
 
+  UNIT_TEST_STEP ("stream.exiting");
   exit_server (*thread_p);
 
   rc = stream_fold_error (rc);
@@ -14277,6 +14280,7 @@ stream_from_send_data (const char *data, int data_len)
 #elif defined(SERVER_MODE)
   int rc = NO_ERROR;
 
+  UNIT_TEST_STEP ("stream.call");
   THREAD_ENTRY *thread_p = enter_server (NET_SERVER_STREAM_SEND_DATA);
 
   if (modification_is_refused (thread_p))
@@ -14288,6 +14292,7 @@ stream_from_send_data (const char *data, int data_len)
       rc = xstream_send_data (thread_p, data, data_len);
     }
 
+  UNIT_TEST_STEP ("stream.exiting");
   exit_server (*thread_p);
 
   rc = stream_fold_error (rc);
@@ -14347,6 +14352,7 @@ stream_from_end (INT64 * count, const char *data, int data_len)
 
   *count = 0;
 
+  UNIT_TEST_STEP ("stream.call");
   THREAD_ENTRY *thread_p = enter_server (NET_SERVER_STREAM_END);
 
   if (modification_is_refused (thread_p))
@@ -14358,6 +14364,7 @@ stream_from_end (INT64 * count, const char *data, int data_len)
       rc = xstream_end (thread_p, data, data_len, count);
     }
 
+  UNIT_TEST_STEP ("stream.exiting");
   exit_server (*thread_p);
 
   /* the server drops the session on END whether or not it reported an error */
@@ -14415,10 +14422,12 @@ stream_from_abort (void)
 #elif defined(SERVER_MODE)
   int rc = NO_ERROR;
 
+  UNIT_TEST_STEP ("stream.call");
   THREAD_ENTRY *thread_p = enter_server (NET_SERVER_STREAM_ABORT);
 
   rc = xstream_abort (thread_p);
 
+  UNIT_TEST_STEP ("stream.exiting");
   exit_server (*thread_p);
 
   /* the session is gone either way: the server dropped it, or it was never there */

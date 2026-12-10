@@ -3772,6 +3772,10 @@ session_reserve_stream_slot (THREAD_ENTRY * thread_p, struct session_state **hel
       *held = state_p;
     }
   pthread_mutex_unlock (&state_p->stream_mutex);
+  if (error_code == NO_ERROR)
+    {
+      UNIT_TEST_STEP ("stream.in_srv");
+    }
 
   return error_code;
 }
@@ -3887,6 +3891,10 @@ session_use_stream_session (THREAD_ENTRY * thread_p, REFPTR (stream_session, str
 	}
     }
   pthread_mutex_unlock (&state_p->stream_mutex);
+  if (*held != NULL)
+    {
+      UNIT_TEST_STEP ("stream.in_srv");
+    }
 
   return error_code;
 }
@@ -3908,6 +3916,7 @@ session_unuse_stream_session (THREAD_ENTRY * thread_p, struct session_state *hel
       return;
     }
 
+  UNIT_TEST_STEP ("stream.unusing");
   pthread_mutex_lock (&held->stream_mutex);
   if (held->stream_user == thread_p)
     {

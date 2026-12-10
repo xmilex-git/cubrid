@@ -787,7 +787,8 @@ TEST (StreamOwnershipPath, Follow)
   setenv ("CUBRID_UNIT_TEST_SESSION_CONTROL_PERIOD", "3600", 1);
   ASSERT_NO_FATAL_FAILURE (register_kinds ());
   ASSERT_NO_FATAL_FAILURE (boot ());
-  model_path::scheduler::instance ().install ({ "stream." });
+  // no thread parks: a request is one step of this model
+  model_path::scheduler::instance ().install ({ "none." });
 
   std::string why;
   std::size_t followed;

@@ -270,3 +270,30 @@ foreach(so_test IN LISTS so_tests)
     set_tests_properties(${so_test} PROPERTIES FIXTURES_REQUIRED STREAM_PATHS_DB RESOURCE_LOCK STREAM_PATHS_DB_BOOT)
   endif()
 endforeach()
+
+# CBRD-27430-stream, StreamBoundary: one stream request from the request frame to its reply, parked at its steps.
+add_executable(test_stream_boundary_paths test_stream_boundary_paths.cpp)
+target_link_libraries(test_stream_boundary_paths PRIVATE ${EP_LIBS} cubrid GTest::gtest)
+target_compile_definitions(test_stream_boundary_paths PRIVATE ${COMMON_DEFS} SERVER_MODE)
+target_include_directories(test_stream_boundary_paths PRIVATE ${TEST_INCLUDES} ${CMAKE_SOURCE_DIR}/src/broker)
+
+tla_path_items(test_stream_boundary_paths CBRD-27430-stream StreamBoundary)
+
+add_test(NAME tla_sb_setup_db
+  COMMAND ${CMAKE_COMMAND} -E env "CUBRID=$ENV{CUBRID}" "CUBRID_DATABASES=$ENV{CUBRID_DATABASES}" "PATH=$ENV{PATH}"
+    bash "${KILL_PATHS_DB_SCRIPTS}/setup_isolated_db.sh" sbpathsdb)
+set_tests_properties(tla_sb_setup_db PROPERTIES FIXTURES_SETUP STREAM_PATHS_DB RESOURCE_LOCK OOS_DATABASES_REGISTRY
+  TIMEOUT 60 LABELS "tla;CBRD-27430-stream")
+add_test(NAME tla_sb_cleanup_db
+  COMMAND ${CMAKE_COMMAND} -E env "CUBRID=$ENV{CUBRID}" "CUBRID_DATABASES=$ENV{CUBRID_DATABASES}" "PATH=$ENV{PATH}"
+    bash "${KILL_PATHS_DB_SCRIPTS}/cleanup_isolated_db.sh" sbpathsdb)
+set_tests_properties(tla_sb_cleanup_db PROPERTIES FIXTURES_CLEANUP STREAM_PATHS_DB RESOURCE_LOCK OOS_DATABASES_REGISTRY
+  TIMEOUT 60 LABELS "tla;CBRD-27430-stream")
+get_property(sb_tests DIRECTORY PROPERTY TESTS)
+foreach(sb_test IN LISTS sb_tests)
+  if(sb_test MATCHES "^tla_StreamBoundary")
+    set_property(TEST ${sb_test} APPEND PROPERTY ENVIRONMENT
+      "CUBRID=$ENV{CUBRID}" "CUBRID_DATABASES=$ENV{CUBRID_DATABASES}" "STREAM_PATHS_DB=sbpathsdb")
+    set_tests_properties(${sb_test} PROPERTIES FIXTURES_REQUIRED STREAM_PATHS_DB RESOURCE_LOCK STREAM_PATHS_DB_BOOT)
+  endif()
+endforeach()
