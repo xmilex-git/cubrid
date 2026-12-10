@@ -105,7 +105,7 @@ TEST_F (FoldRequestSlot, SleepingStatementsHoldUpNobody)
   EXPECT_GE (busy, 6);
   for (auto &s : sleepers)
     {
-      EXPECT_LT (s.finish (), 5000);
+      EXPECT_LT (s.finish (), 7000);	// 4 seconds of sleep each; one that waited for another's slot takes 8
     }
   sleep (3);
   EXPECT_EQ (statistic ("concurrency_total"), 2);

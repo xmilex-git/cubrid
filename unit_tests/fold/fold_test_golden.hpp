@@ -68,6 +68,7 @@ namespace fold_test
       static const std::regex dashes ("-{3,}");
       static const std::regex equals ("={3,}");
       static const std::regex hashes ("#{3,}");
+      static const std::regex sort_method ("index_sort_method=\"(auto|compare)\" \\(\"(auto|compare)\"\\)");
       std::vector<std::string> kept;
       for (auto line : lines (text))
 	{
@@ -75,6 +76,8 @@ namespace fold_test
 	  line = std::regex_replace (line, timestamp, "\tTIMESTAMP");
 	  line = std::regex_replace (line, date, "TIMESTAMP");
 	  line = std::regex_replace (line, key, "Key: HEX");
+	  // (this parameter's default is another one in a release build)
+	  line = std::regex_replace (line, sort_method, "index_sort_method=\"BY_BUILD\" (\"BY_BUILD\")");
 	  line = std::regex_replace (line, number, "N");
 	  line = std::regex_replace (line, blanks, " ");
 	  line = std::regex_replace (line, dashes, "---");
