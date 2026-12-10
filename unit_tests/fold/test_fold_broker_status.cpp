@@ -83,6 +83,7 @@ TEST (FoldBrokerStatus, SessionsAreShownAsRows)
   sleep (2);
   const auto brief = R ().run ({"cubrid", "broker", "status"});
   const auto full = R ().run ({"cubrid", "broker", "status", "-f"});
+  const auto brokers_only = R ().run ({"cubrid", "broker", "status", "-b"});
   running.join ();
   EXPECT_TRUE (in_transaction.rollback ());
   busy.disconnect ();
@@ -101,6 +102,12 @@ TEST (FoldBrokerStatus, SessionsAreShownAsRows)
   EXPECT_EQ (lines_like (full.output, "SQL: .*"), 3) << full.output;	// a SQL line under each row
   EXPECT_EQ (lines_like (full.output, "SQL: "), 2) << full.output;	// empty under the two waiting rows
   EXPECT_EQ (lines_like (full.output, ".*(ACCEPTED|HANDOFFS|SLOTS).*"), 0) << full.output;
+  // -b: one line for the broker, with the main line's columns and no row of a session
+  EXPECT_EQ (brokers_only.status, 0);
+  EXPECT_EQ (lines_like (brokers_only.output, " *NAME +PID +PORT +AS +JQ +TPS +QPS +SELECT +INSERT +UPDATE +DELETE +OTHERS +LONG-T +LONG-Q +ERR-Q +UNIQUE-ERR-Q +#CONNECT +#REJECT *"), 1)
+      << brokers_only.output;
+  EXPECT_EQ (lines_like (brokers_only.output, "\\* +fbstat +[0-9]+ +[0-9]+ +[0-9]+ .*"), 1) << brokers_only.output;
+  EXPECT_EQ (lines_like (brokers_only.output, ".*(BUSY|_WAIT).*"), 0) << brokers_only.output;
 
   sleep (1);
   const auto after = R ().run ({"cubrid", "broker", "status", "-f"});

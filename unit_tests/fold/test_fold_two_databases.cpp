@@ -111,7 +111,8 @@ TEST_F (FoldTwoDatabases, SessionsResolveObjectDomains)
 	return std::string ("no connection");
       }
     d.autocommit (false);
-    for (const std::string &statement : {std::string ("SELECT o.a FROM b4o"), "CREATE TABLE " + x + " (o b4c, s SET OF b4c)",
+    for (const std::string &statement : {std::string ("SELECT o.a FROM b4o"), std::string ("SELECT o, s, q FROM b4o"),
+					  "CREATE TABLE " + x + " (o b4c, s SET OF b4c)",
 					  "INSERT INTO " + x + " (o) SELECT b4c FROM b4c",
 					  "SELECT COUNT(*) FROM " + x + " WHERE o IS NOT NULL", "SELECT o.a FROM " + x, "DROP TABLE " + x})
       {
@@ -134,6 +135,7 @@ TEST_F (FoldTwoDatabases, SessionsResolveObjectDomains)
   other.join ();
   EXPECT_EQ (seventh, first);
   EXPECT_EQ (eighth, first);
+  EXPECT_GT (R ().server_pid_of (A ()), 0);	// a session's cached domain of a class of its workspace outlived no session
 }
 
 // One slot: a session of B that stays open over a broker restart holds the slot a connect to A
