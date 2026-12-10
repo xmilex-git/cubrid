@@ -72,6 +72,7 @@ namespace fold_test
 	// extra_ha: lines added to [common] of cubrid_ha.conf (shorter timers of an item).
 	void create (const std::string &extra_ha = "")
 	{
+	  root::sweep_port_slot ();	// before this item's own files appear in the run directory
 	  holder[0] = hold ({"unshare", "-r", "-n", "-m", "-u", "-i", "sleep", "600"});
 	  ASSERT_GT (holder[0], 0);
 	  holder[1] = hold ({"nsenter", "-U", "--preserve-credentials", "-t", std::to_string (holder[0]),

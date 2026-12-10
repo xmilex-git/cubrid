@@ -144,6 +144,7 @@ namespace fold_test
 	dir = fs::path (env_or ("FOLD_TEST_RUN_DIR", "")) / ((directory_stem.empty () ? name : directory_stem) + "-" + std::to_string (port));
 	// a unix socket path holds 108 bytes, and the socket files live under tmp/ and var/CUBRID_SOCK/
 	ASSERT_LT (dir.string ().size (), 60u) << "FOLD_TEST_RUN_DIR is too long: " << dir;
+	sweep_port_slot ();
 	destroy_processes ();
 	fs::remove_all (dir);
 	for (const char *own : {"conf", "var", "log", "tmp", "databases"})
@@ -275,6 +276,68 @@ namespace fold_test
 	EXPECT_GT (server_pid (), 0) << "the server is gone before its stop";
 	const auto stopped = run ({"cubrid", "server", "stop", db}, "", 120);
 	EXPECT_EQ (stopped.status, 0) << stopped.output;
+      }
+
+      // What an item that was killed at its TIMEOUT left on this item's port slot: the processes of every root of
+      // the slot, whatever its name, end and the roots go. Once per test binary (its own roots come after).
+      static void sweep_port_slot ()
+      {
+	static bool swept = false;
+	const fs::path run_dir = env_or ("FOLD_TEST_RUN_DIR", "");
+	const std::string slot = "-" + env_or ("FOLD_TEST_PORT", "0");
+	if (swept || run_dir.empty () || !fs::is_directory (run_dir))
+	  {
+	    return;
+	  }
+	swept = true;
+	std::vector<fs::path> left;
+	for (const auto &entry : fs::directory_iterator (run_dir))
+	  {
+	    const std::string name = entry.path ().filename ().string ();
+	    if (name.size () > slot.size () && name.compare (name.size () - slot.size (), slot.size (), slot) == 0)
+	      {
+		left.push_back (entry.path ());
+	      }
+	  }
+	// a namespace holder of a killed test binary (fold_test_remote.hpp, fold_test_ha.hpp) carries the item's
+	// environment
+	const std::string port_mark = "FOLD_TEST_PORT=" + env_or ("FOLD_TEST_PORT", "0"), dir_mark = "FOLD_TEST_RUN_DIR=" + run_dir.string ();
+	for (const auto &entry : fs::directory_iterator ("/proc"))
+	  {
+	    const std::string name = entry.path ().filename ().string ();
+	    if (name.find_first_not_of ("0123456789") != std::string::npos || std::stoi (name) == getpid ()
+		|| read_file (entry.path () / "comm") != "sleep\n")
+	      {
+		continue;
+	      }
+	    // (not a holder this binary made before its first root: that one is a child of this process)
+	    const std::string stat = read_file (entry.path () / "stat");
+	    const size_t after_name = stat.rfind (')');
+	    int parent = 0;
+	    if (after_name == std::string::npos || sscanf (stat.c_str () + after_name + 1, " %*c %d", &parent) != 1 || parent == getpid ())
+	      {
+		continue;
+	      }
+	    const std::string environment = std::string (1, '\0') + read_file (entry.path () / "environ");
+	    if (environment.find (std::string (1, '\0') + port_mark + std::string (1, '\0')) != std::string::npos
+		&& environment.find (std::string (1, '\0') + dir_mark + std::string (1, '\0')) != std::string::npos)
+	      {
+		kill ((pid_t) std::stoi (name), SIGKILL);
+	      }
+	  }
+	for (const auto &path : left)
+	  {
+	    root old;
+	    old.dir = path;
+	    pid_t pid;
+	    for (int tries = 0; tries < 200 && (pid = old.find_process ("")) > 0; tries++)
+	      {
+		kill (pid, SIGKILL);
+		usleep (20 * 1000);
+	      }
+	    std::error_code ignored;
+	    fs::remove_all (path, ignored);
+	  }
       }
 
       // Every program of this root dies at once (a node that loses power).

@@ -55,6 +55,10 @@ if(NOT TARGET GTest::gtest)
   FetchContent_MakeAvailable(googletest)
 endif()
 
+# The last item of every run that has a fold item: nothing of the run is left (scripts/no_leftovers.sh).
+add_test(NAME test_fold_no_leftovers COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/scripts/no_leftovers.sh ${FOLD_TEST_RUN_DIR})
+set_tests_properties(test_fold_no_leftovers PROPERTIES TIMEOUT 30 LABELS "fold" FIXTURES_CLEANUP fold_suite)
+
 function(fold_check_test_timeouts)
   get_property(fold_tests DIRECTORY PROPERTY TESTS)
   foreach(fold_test IN LISTS fold_tests)
@@ -98,6 +102,7 @@ function(fold_item item binary timeout filter)
       TIMEOUT ${timeout}
       RESOURCE_LOCK fold_port_slot_${slot}
       LABELS "fold"
+      FIXTURES_REQUIRED fold_suite
       ENVIRONMENT "CUBRID=$ENV{CUBRID};FOLD_TEST_PORT=${port};FOLD_TEST_BROKER_PORT=${broker_port};FOLD_TEST_MEMCHECK=${memcheck};FOLD_TEST_RUN_DIR=${FOLD_TEST_RUN_DIR};FOLD_TEST_SOURCE_DIR=${CMAKE_CURRENT_SOURCE_DIR};${ARGN}"
     )
   endforeach()
