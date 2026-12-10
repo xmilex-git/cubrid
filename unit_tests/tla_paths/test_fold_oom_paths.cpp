@@ -34,7 +34,8 @@
  *   when its gate lets the abort go and after the callback's return when it does not; AbortAlloc, AbortMallocOk,
  *   AbortMallocFail and AbortCallback are an allocation from the area the test has the thread make where the abort
  *   starts; AbortEffect is tran_unilaterally_abort (), parked after it; Return the allocation's return.
- *   EnterServer and ExitServer are enter_server () / exit_server () (through their bridges).
+ *   EnterServer and ExitServer are enter_server () / exit_server () (through their bridges); DispatchIn is
+ *   method_dispatch () of a request with nothing to do, parked inside it, and DispatchOut its return.
  * Terminating has no code and is a mark of the test.
  * After every step the code's state is compared with the model's: where each thread is in its allocation (ap, ip, by
  * the site it is parked at), whether the area's mutex is held (mutex), each thread's error while it allocates (err),
@@ -56,8 +57,12 @@
 #include "error_manager.h"
 #include "log_impl.h"
 #include "log_manager.h"
+#include "mem_block.hpp"
 #include "message_catalog.h"
+#include "method_struct_invoke.hpp"
 #include "network_interface_cl.h"
+#include "packer.hpp"
+#include "query_method.hpp"
 #include "session.h"
 #include "system_parameter.h"
 #include "thread_entry.hpp"
@@ -109,6 +114,7 @@ namespace
     std::unique_ptr<model_path::actor> actor;
     std::string name;
     std::string site = model_path::scheduler::IDLE;	// where it is parked after its last step
+    std::string home = model_path::scheduler::IDLE;	// where it is between two steps: idle, or inside a method dispatch
     THREAD_ENTRY *entry = nullptr;
     CSS_CONN_ENTRY *conn = nullptr;
     client_session_context *ctx = nullptr;
@@ -288,13 +294,15 @@ namespace
 
       bool post (thread_of_model &th, std::function<void ()> work, const char *until, const char *what, std::string &why)
       {
-	if (th.site != model_path::scheduler::IDLE)
+	if (th.site != th.home)
 	  {
 	    why = " " + th.name + " is at " + (th.site.empty () ? "no site" : th.site) + ", not free to " + what;
 	    return false;
 	  }
-	th.site = th.actor->post (std::move (work));
-	return arrived (th, until, what, why);
+	// a thread inside a method dispatch does its work where the dispatch is parked
+	th.site = th.home == model_path::scheduler::IDLE ? th.actor->post (std::move (work))
+		  : model_path::scheduler::instance ().inject (th.name, std::move (work));
+	return arrived (th, until == std::string (model_path::scheduler::IDLE) ? th.home.c_str () : until, what, why);
       }
 
       // lets the thread go on to the site named; the sites it passes on its way are not its stops
@@ -303,12 +311,12 @@ namespace
 	for (int k = 0; k < 8; k++)
 	  {
 	    th.site = model_path::scheduler::instance ().advance (th.name);
-	    if (th.site == until || th.site.empty () || th.site == model_path::scheduler::IDLE)
+	    if (th.site == until || th.site.empty () || th.site == th.home)
 	      {
 		break;
 	      }
 	  }
-	return arrived (th, until, what, why);
+	return arrived (th, until == std::string (model_path::scheduler::IDLE) ? th.home.c_str () : until, what, why);
       }
 
       static bool arrived (thread_of_model &th, const char *until, const char *what, std::string &why)
@@ -343,7 +351,8 @@ namespace
 	const std::string from = at (m_path.steps[i - 1].state, "ip", t), to = at (m_path.steps[i].state, "ip", t);
 	if (from == to)
 	  {
-	    return at (m_path.steps[i].state, "ap", t) == "malloc" ? "Lock" : "MallocOk";
+	    return at (m_path.steps[i].state, "ap", t) == "malloc" ? "Lock"
+		   : at (m_path.steps[i - 1].state, "ap", t) == "none" ? "FastAlloc" : "MallocOk";
 	  }
 	return from == "start" ? "AbortAlloc" : from == "cb" ? "AbortCallback" : to == "cb" ? "AbortMallocFail" : "AbortMallocOk";
       }
@@ -372,6 +381,32 @@ namespace
 	if (action == "ExitServer")
 	  {
 	    return post (th, [&th] { bridge_exit_server (th.entry); }, IDLE, "leave the server half", why);
+	  }
+	if (action == "DispatchIn")
+	  {
+	    // a request no reply waits for, with nothing to free: the dispatch itself is what the step is
+	    const bool ok = post (th, [&th]
+	    {
+	      packing_packer packer;
+	      cubmem::extensible_block eb;
+	      cubmethod::header header (0, METHOD_REQUEST_END);
+	      std::vector<int> handlers;
+	      packer.set_buffer_and_pack_all (eb, header, handlers);
+	      packing_unpacker unpacker (eb.get_ptr (), packer.get_current_size ());
+	      (void) method_dispatch (unpacker);
+	    }, "dispatch.in", "enter a method dispatch", why);
+	    th.home = "dispatch.in";
+	    return ok;
+	  }
+	if (action == "DispatchOut")
+	  {
+	    th.home = model_path::scheduler::IDLE;
+	    return go (th, model_path::scheduler::IDLE, "leave the method dispatch", why);
+	  }
+	if (action == "FastAlloc")
+	  {
+	    // an entry of a block the area has: no mutex, no site
+	    return post (th, [this] { (void) area_alloc (m_area); }, IDLE, "take a free entry", why);
 	  }
 	if (action == "Lock")
 	  {
@@ -445,7 +480,7 @@ namespace
 	  {
 	    thread_of_model &th = m_thread[t];
 	    const std::string ap = at (model, "ap", t), ip = at (model, "ip", t);
-	    const std::string want = ap == "none" ? model_path::scheduler::IDLE
+	    const std::string want = ap == "none" ? th.home
 				     : ap == "malloc" ? "area.locked" : ap == "cb" ? "area.failed"
 				     : ap == "ret" ? (th.site == "ws.abort.done" ? "ws.abort.done" : "area.called")
 				     : ip == "malloc" ? "area.locked" : ip == "cb" ? "area.failed" : "ws.abort.begin";
@@ -464,7 +499,7 @@ namespace
 	      {
 		aborted.insert (std::to_string (t));
 	      }
-	    if (ap != "none" && !th.site.empty () && th.site != model_path::scheduler::IDLE)
+	    if (ap != "none" && !th.site.empty () && th.site != th.home)
 	      {
 		// the thread's own error, read by the thread where it is parked
 		(void) model_path::scheduler::instance ().inject (th.name, [&th] { th.er = er_errid (); });
@@ -520,7 +555,7 @@ TEST (FoldOomPath, Follow)
   model_path::path p = model_path::load (g_path_file);
   ASSERT_FALSE (p.steps.empty ()) << g_path_file;
   ASSERT_NO_FATAL_FAILURE (boot ());
-  model_path::scheduler::instance ().install ({ "area.", "ws.abort." });
+  model_path::scheduler::instance ().install ({ "area.", "ws.abort.", "dispatch." });
 
   std::string why;
   std::size_t followed;
