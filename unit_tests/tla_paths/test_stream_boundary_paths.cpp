@@ -47,12 +47,6 @@
 #include "authenticate.h"
 #include "boot_cl.h"
 #include "boot_sr.h"
-#include "cas.h"
-#include "cas_common_vars.h"
-#include "cas_dispatch.h"
-#include "cas_execute.h"
-#include "cas_net_buf.h"
-#include "cas_protocol.h"
 #include "client_session_context.hpp"
 #include "connection_sr.h"
 #include "critical_section.h"
@@ -72,6 +66,18 @@
 #include "transaction_cl.h"
 #include "tz_support.h"
 
+// the CAS headers last: they name FREE, which page_buffer.h names too, and declare again what db.h declares
+#undef FREE
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wredundant-decls"
+#include "cas.h"
+#include "cas_common_vars.h"
+#include "cas_dispatch.h"
+#include "cas_execute.h"
+#include "cas_net_buf.h"
+#include "cas_protocol.h"
+#pragma GCC diagnostic pop
+
 #include "gtest/gtest.h"
 
 #include <arpa/inet.h>
@@ -89,7 +95,6 @@ extern bool bridge_session_stream_peek (struct session_state *state_p, bool *has
 					bool *abort_pending, int *handles);
 extern int bridge_stream_download_lists (void);
 extern int bridge_ux_resume_client (int client_type, const char *db_name, const char *db_user, const char *program_name);
-extern int bridge_session_remove_expired_sessions (THREAD_ENTRY *thread_p);
 // network_interface_sr.cpp: how deep the thread is in the server half
 extern thread_local unsigned int db_on_server;
 
