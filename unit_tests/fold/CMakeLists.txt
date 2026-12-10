@@ -350,3 +350,11 @@ foreach(test OnlyNamedUsersAreLogged OnlyNamedClientAddressesAreLogged OneSessio
   string(TOLOWER ${test} lower)
   fold_item(test_fold_sql_log_units_${lower} test_fold_sql_log_units 60 "FoldSqlLogUnits.${test}")
 endforeach()
+
+# db@host connections by where they come from and whether they carry the password: test_fold_remote_admission.cpp,
+# golden/remote_admission/.
+fold_binary(test_fold_remote_admission)
+foreach(test WithoutDbaPassword WithDbaPassword InterruptFromAnotherHost LoadAndUnloadOfPublicUser)
+  string(TOLOWER ${test} lower)
+  fold_item(test_fold_remote_admission_${lower} test_fold_remote_admission 60 "FoldRemoteAdmission.${test}")
+endforeach()

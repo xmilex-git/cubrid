@@ -124,6 +124,7 @@ namespace fold_test
       bool memcheck = false;
       std::map<std::string, std::string> server_extra;	// added to the environment of the server
       bool foreign = false;	// a root over another install: see create_over
+      std::vector<std::string> wrap;	// put before every command line of this root (a namespace to run in)
 
       // Builds the root and creates the database. extra_conf: lines added to [common].
       void create (const std::string &name, const std::string &extra_conf = SESSION_PARAMETERS)
@@ -343,6 +344,7 @@ namespace fold_test
 		   bool split = false) const
       {
 	static int sequence = 0;
+	args.insert (args.begin (), wrap.begin (), wrap.end ());
 	const auto stem = dir / "tmp" / ("run" + std::to_string (++sequence));
 	const std::string in = stem.string () + ".in";
 	out = stem.string () + ".out";
@@ -381,6 +383,7 @@ namespace fold_test
       pid_t spawn_piped (std::vector<std::string> args, std::string &out, int &write_fd, int seconds = 60) const
       {
 	static int sequence = 0;
+	args.insert (args.begin (), wrap.begin (), wrap.end ());
 	out = (dir / "tmp" / ("piped" + std::to_string (++sequence) + ".out")).string ();
 	fs::create_directories (dir / "tmp" / "cwd");
 	std::vector<char *> argv;
