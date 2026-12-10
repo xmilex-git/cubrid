@@ -181,3 +181,32 @@ foreach(a3_test IN LISTS a3_tests)
     set_tests_properties(${a3_test} PROPERTIES FIXTURES_REQUIRED A3_PATHS_DB RESOURCE_LOCK A3_PATHS_DB_BOOT)
   endif()
 endforeach()
+
+# CBRD-27430-A4 (docs/tla/CBRD-27430-A4 in the tooling repository): the life of a session's client context. The
+# server is booted in-process (SERVER_MODE) on a database of the test's own; two session threads boot the in-process
+# client as a driver session does, a third comes to a session, a fourth runs the session control daemon's rounds.
+add_executable(test_csc_sessions_paths test_csc_sessions_paths.cpp)
+target_link_libraries(test_csc_sessions_paths PRIVATE ${EP_LIBS} cubrid GTest::gtest)
+target_compile_definitions(test_csc_sessions_paths PRIVATE ${COMMON_DEFS} SERVER_MODE)
+target_include_directories(test_csc_sessions_paths PRIVATE ${TEST_INCLUDES})
+
+tla_path_items(test_csc_sessions_paths CBRD-27430-A4)
+
+add_test(NAME tla_a4_setup_db
+  COMMAND ${CMAKE_COMMAND} -E env "CUBRID=$ENV{CUBRID}" "CUBRID_DATABASES=$ENV{CUBRID_DATABASES}" "PATH=$ENV{PATH}"
+    bash "${KILL_PATHS_DB_SCRIPTS}/setup_isolated_db.sh" a4pathsdb)
+set_tests_properties(tla_a4_setup_db PROPERTIES FIXTURES_SETUP A4_PATHS_DB RESOURCE_LOCK OOS_DATABASES_REGISTRY
+  TIMEOUT 60 LABELS "tla;CBRD-27430-A4")
+add_test(NAME tla_a4_cleanup_db
+  COMMAND ${CMAKE_COMMAND} -E env "CUBRID=$ENV{CUBRID}" "CUBRID_DATABASES=$ENV{CUBRID_DATABASES}" "PATH=$ENV{PATH}"
+    bash "${KILL_PATHS_DB_SCRIPTS}/cleanup_isolated_db.sh" a4pathsdb)
+set_tests_properties(tla_a4_cleanup_db PROPERTIES FIXTURES_CLEANUP A4_PATHS_DB RESOURCE_LOCK OOS_DATABASES_REGISTRY
+  TIMEOUT 60 LABELS "tla;CBRD-27430-A4")
+get_property(a4_tests DIRECTORY PROPERTY TESTS)
+foreach(a4_test IN LISTS a4_tests)
+  if(a4_test MATCHES "^tla_CscSessions")
+    set_property(TEST ${a4_test} APPEND PROPERTY ENVIRONMENT
+      "CUBRID=$ENV{CUBRID}" "CUBRID_DATABASES=$ENV{CUBRID_DATABASES}" "A4_PATHS_DB=a4pathsdb")
+    set_tests_properties(${a4_test} PROPERTIES FIXTURES_REQUIRED A4_PATHS_DB RESOURCE_LOCK A4_PATHS_DB_BOOT)
+  endif()
+endforeach()

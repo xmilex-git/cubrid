@@ -4164,6 +4164,15 @@ ws_area_final (void)
     }
 }
 
+#if defined (CUBRID_UNIT_TEST_ENABLED)
+/* a unit test reads whether the process-shared area of object list links exists */
+bool
+bridge_ws_area_is_live (void)
+{
+  return Objlist_area != NULL;
+}
+#endif /* CUBRID_UNIT_TEST_ENABLED */
+
 /*
  * LIST UTILITIES
  */

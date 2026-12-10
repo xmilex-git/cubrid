@@ -32,6 +32,7 @@
 #include "network_interface_cl.h"	// stream_from_final
 #include "storage_common.h"	// DB_PAGESIZE
 
+#include <atomic>
 #include <cassert>
 #include <cstddef>
 #include <cstdlib>
@@ -49,8 +50,16 @@ static thread_local client_session_context *tl_Csc_active = NULL;
 
 static void csc_teardown (client_session_context *ctx);
 
+#if defined (CUBRID_UNIT_TEST_ENABLED)
+/* the contexts that exist, for a unit test to see a delete */
+static std::atomic<int> csc_Live_count { 0 };
+#endif
+
 client_session_context::client_session_context ()
 {
+#if defined (CUBRID_UNIT_TEST_ENABLED)
+  csc_Live_count++;
+#endif
   /* the CS build's static initializer of the credential; boot_client_common
    * fills it at registration */
   memset (&boot_server_credential, 0, sizeof (boot_server_credential));
@@ -66,6 +75,9 @@ client_session_context::client_session_context ()
 
 client_session_context::~client_session_context ()
 {
+#if defined (CUBRID_UNIT_TEST_ENABLED)
+  csc_Live_count--;
+#endif
   for (int i = 0; i < FIRST_PAGE_SLOTS; i++)
     {
       if (!first_page_slot_busy[i])
@@ -379,6 +391,12 @@ bool
 bridge_csc_is_orphaned (client_session_context *ctx)
 {
   return ctx->orphaned;
+}
+
+int
+bridge_csc_live_count (void)
+{
+  return csc_Live_count.load ();
 }
 #endif /* CUBRID_UNIT_TEST_ENABLED */
 
