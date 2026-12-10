@@ -45,6 +45,7 @@
 #include "error_manager.h"
 #include "system_parameter.h"
 #include "environment_variable.h"
+#include "fault_injection.h"
 #if defined(SERVER_MODE)
 #include "connection_sr.h"
 #else /* !defined (SERVER_MODE) = defined (SA_MODE) */
@@ -444,6 +445,7 @@ session_state_uninit (void *st)
       csc_retire_and_delete (session->csc_p);
       session->csc_p = NULL;
     }
+  UNIT_TEST_STEP ("session.uninit.csc_done");
 #endif
 
   if (session->pl_session_p)
@@ -920,6 +922,8 @@ session_state_destroy (THREAD_ENTRY * thread_p, const SESSION_ID id, bool is_kee
     }
 #endif
 
+  UNIT_TEST_STEP ("session.destroy.locked");
+
   if (is_keep_session == true)
     {
       /* the client leaves the session for now (CAS restart, RESET, ...). session_state_timeout runs from here, not
@@ -1148,6 +1152,7 @@ session_remove_expired_sessions (THREAD_ENTRY * thread_p)
 	    }
 
 	  assert (state->ref_count == 0);
+	  UNIT_TEST_STEP ("session.expire.locked");
 
 	  /* Destroy the session related resources like session parameters */
 	  (void) session_state_uninit (state);
@@ -1160,6 +1165,7 @@ session_remove_expired_sessions (THREAD_ENTRY * thread_p)
 	      err = ER_FAILED;
 	      goto exit_on_end;
 	    }
+	  UNIT_TEST_STEP ("session.expire.erased");
 	}
       n_expired_sids = 0;
     }
@@ -1175,6 +1181,36 @@ exit_on_end:
 
 #undef EXPIRED_SESSION_BUFFER_SIZE
 }
+
+#if defined (SERVER_MODE) && defined (CUBRID_UNIT_TEST_ENABLED)
+/* a unit test's thread runs one round of the session control daemon */
+int
+bridge_session_remove_expired_sessions (THREAD_ENTRY * thread_p)
+{
+  return session_remove_expired_sessions (thread_p);
+}
+
+/*
+ * bridge_session_peek () - a unit test reads a session state it holds a pointer to (session_get_session_state of
+ *   the thread that created it), valid until the session is erased
+ *   return : false when another thread holds the state mutex; the values are then read without it, which is
+ *            stable only while the asking test has that thread parked
+ */
+bool
+bridge_session_peek (struct session_state *state_p, int *ref_count, client_session_context ** csc, bool * kept)
+{
+  const bool locked = pthread_mutex_trylock (&state_p->mutex) == 0;
+
+  *ref_count = state_p->ref_count;
+  *csc = state_p->csc_p;
+  *kept = state_p->csc_kept;
+  if (locked)
+    {
+      pthread_mutex_unlock (&state_p->mutex);
+    }
+  return locked;
+}
+#endif /* SERVER_MODE && CUBRID_UNIT_TEST_ENABLED */
 
 /*
  * session_check_timeout  () - verify if a session timeout expired

@@ -85,6 +85,11 @@ extern int session_adopt_client_context (THREAD_ENTRY * thread_p, client_session
 extern int session_claim_kept_context (THREAD_ENTRY * thread_p, const SESSION_ID id, const char *server_key,
 				       const char *secret, client_session_context ** csc);
 extern void session_rekeep_client_context (THREAD_ENTRY * thread_p);
+#if defined (CUBRID_UNIT_TEST_ENABLED)
+extern int bridge_session_remove_expired_sessions (THREAD_ENTRY * thread_p);
+extern bool bridge_session_peek (struct session_state *state_p, int *ref_count, client_session_context ** csc,
+				 bool * kept);
+#endif
 #endif
 extern int session_get_trace_stats (THREAD_ENTRY * thread_p, DB_VALUE * result);
 extern int session_set_trace_stats (THREAD_ENTRY * thread_p, char *scan_stats, int format);

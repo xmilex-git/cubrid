@@ -27,6 +27,7 @@
 #include "parser.h"		// pt_free_label_table
 #include "authenticate.h"	// au_final
 #include "db_query.h"		// db_final_client_query_result
+#include "fault_injection.h"	// UNIT_TEST_STEP
 #include "method_callback.hpp"	// cubmethod::callback_handler
 #include "network_interface_cl.h"	// stream_from_final
 #include "storage_common.h"	// DB_PAGESIZE
@@ -158,7 +159,9 @@ csc_deactivate (void)
       csc_teardown (ctx);
     }
   tl_Csc_active = NULL;
+  UNIT_TEST_STEP ("csc.deact");
   ctx->bracket_mutex.unlock ();
+  UNIT_TEST_STEP ("csc.unlocked");
   if (orphaned)
     {
       /* the session is gone, so no other thread can reach this context */
@@ -341,11 +344,42 @@ csc_retire_and_delete (client_session_context *ctx)
       return;
     }
 
+  UNIT_TEST_STEP ("csc.retire");
   csc_activate (ctx);
+  UNIT_TEST_STEP ("csc.retire.active");
   csc_teardown (ctx);
   tl_Csc_active = NULL;
   ctx->bracket_mutex.unlock ();
+  UNIT_TEST_STEP ("csc.retire.torn");
   delete ctx;
 }
+
+#if defined (CUBRID_UNIT_TEST_ENABLED)
+/* a unit test reads a context's bracket state: the context of the calling thread's bracket, whether a thread holds
+ * the bracket of ctx (not to be asked by the holder itself), and the orphan mark (stable while the asking test has
+ * every thread that can write it parked) */
+client_session_context *
+bridge_csc_active (void)
+{
+  return tl_Csc_active;
+}
+
+bool
+bridge_csc_bracket_is_held (client_session_context *ctx)
+{
+  if (ctx->bracket_mutex.try_lock ())
+    {
+      ctx->bracket_mutex.unlock ();
+      return false;
+    }
+  return true;
+}
+
+bool
+bridge_csc_is_orphaned (client_session_context *ctx)
+{
+  return ctx->orphaned;
+}
+#endif /* CUBRID_UNIT_TEST_ENABLED */
 
 #endif /* SERVER_MODE */
