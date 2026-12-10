@@ -1686,6 +1686,25 @@ logwr_peer_read (void *buf, size_t size)
 }
 
 /*
+ * logwr_peer_lost () - the exchange with the peer broke
+ *   return: ER_NET_SERVER_CRASHED, or NO_ERROR when this receiver is told to stop
+ *
+ * A stop request shuts the socket down to end the wait for the peer's log, and the flag is set before that: the
+ * peer's server is not dead then, and the copy log's header must not say so to the applier, which would take the
+ * log as ended (the copylogdb process left its wait on the peer's next answer and wrote nothing).
+ */
+static int
+logwr_peer_lost (void)
+{
+  if (logwr_need_shutdown)
+    {
+      return NO_ERROR;
+    }
+  er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, ER_NET_SERVER_CRASHED, 0);
+  return ER_NET_SERVER_CRASHED;
+}
+
+/*
  * logwr_peer_connect () - open the receiver's session on the peer's server
  *   return: NO_ERROR, or ER_NET_CANT_CONNECT_SERVER (the peer's cub_master or server is not there, or refuses)
  */
@@ -1886,8 +1905,7 @@ logwr_get_log_pages (LOGWR_CONTEXT * ctx_ptr)
 
   if (!sent || !logwr_peer_read (reply, OR_ALIGNED_BUF_SIZE (a_reply)))
     {
-      er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, ER_NET_SERVER_CRASHED, 0);
-      error = ER_NET_SERVER_CRASHED;
+      error = logwr_peer_lost ();
     }
   else
     {
@@ -1899,8 +1917,7 @@ logwr_get_log_pages (LOGWR_CONTEXT * ctx_ptr)
 	  /* a peer whose log pages or log buffer are of another size cannot be copied from */
 	  if (length < 0 || logwr_Gl.logpg_area_size < length || !logwr_peer_read (logwr_Gl.logpg_area, length))
 	    {
-	      er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, ER_NET_SERVER_CRASHED, 0);
-	      error = ER_NET_SERVER_CRASHED;
+	      error = logwr_peer_lost ();
 	    }
 	  else
 	    {
