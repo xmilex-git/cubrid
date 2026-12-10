@@ -83,6 +83,7 @@
 #include "connection_sr.h"
 #include "adoption.hpp"
 #include "network_interface_sr.h"	// for net_server_wakeup_workers
+#include "fault_injection.h"	// for UNIT_TEST_STEP
 #include "intl_support.h"
 #include "server_support.h"
 #include "thread_manager.hpp"	// for thread_get_thread_entry_info
@@ -152,6 +153,7 @@ static char **css_Server_argv;
 #define CSS_ACTIVE_CONN_ARGS css_Num_active_conn, CSS_CONN_IDX (css_Active_conn_anchor)
 
 static int css_get_next_client_id (void);
+static void css_wake_session_of_tran (int tran_index, int client_id);
 static CSS_CONN_ENTRY *css_common_connect (CSS_CONN_ENTRY * conn, unsigned short *rid, const char *host_name,
 					   int connect_type, const char *server_name, int server_name_length, int port);
 static void css_dealloc_conn (CSS_CONN_ENTRY * conn);
@@ -1393,17 +1395,39 @@ css_shutdown_conn_by_tran_index (int tran_index, int wait_time)
 
   if (wake_session)
     {
-      /* what the connection worker does when it closes a connection: the session thread is inside a statement, or
-       * suspended in one, and reads its socket only after it. The interrupt whatever the thread does now: it may
-       * have read a request it has not entered yet, which no count of running threads sees. */
-      THREAD_ENTRY *thread_p = thread_get_thread_entry_info ();
-
-      (void) logtb_set_tran_index_interrupt (thread_p, tran_index, true);
-      net_server_wakeup_workers (thread_p, tran_index, client_id);
+      css_wake_session_of_tran (tran_index, client_id);
     }
 
   return error;
 }
+
+/*
+ * css_wake_session_of_tran() - the interrupt and the wake of a session whose socket a kill has shut
+ *   tran_index(in): the session's transaction
+ *   client_id(in): the client id of its connection entry
+ *
+ * Note: what the connection worker does when it closes a connection: the session thread is inside a statement, or
+ *       suspended in one, and reads its socket only after it. The interrupt whatever the thread does now: it may
+ *       have read a request it has not entered yet, which no count of running threads sees.
+ */
+static void
+css_wake_session_of_tran (int tran_index, int client_id)
+{
+  THREAD_ENTRY *thread_p = thread_get_thread_entry_info ();
+
+  UNIT_TEST_STEP ("kill.shut");
+  (void) logtb_set_tran_index_interrupt (thread_p, tran_index, true);
+  UNIT_TEST_STEP ("kill.woke");
+  net_server_wakeup_workers (thread_p, tran_index, client_id);
+}
+
+#if defined (CUBRID_UNIT_TEST_ENABLED)
+void
+bridge_css_wake_session_of_tran (int tran_index, int client_id)
+{
+  css_wake_session_of_tran (tran_index, client_id);
+}
+#endif /* CUBRID_UNIT_TEST_ENABLED */
 
 /*
  * css_get_request_id() - return the next valid request id

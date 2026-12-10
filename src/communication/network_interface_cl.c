@@ -354,6 +354,21 @@ exit_server (const THREAD_ENTRY & thread_ref, bool aborted)
 #endif
 }
 
+#if defined (SERVER_MODE) && defined (CUBRID_UNIT_TEST_ENABLED)
+/* a unit test's thread enters and leaves the server half as a session thread's request does */
+THREAD_ENTRY *
+bridge_enter_server (void)
+{
+  return enter_server ();
+}
+
+void
+bridge_exit_server (THREAD_ENTRY * thread_p)
+{
+  exit_server (*thread_p);
+}
+#endif /* SERVER_MODE && CUBRID_UNIT_TEST_ENABLED */
+
 #if defined (SERVER_MODE)
 /*
  * modification_is_refused () - the check net_server_request makes before a request marked CHECK_DB_MODIFICATION

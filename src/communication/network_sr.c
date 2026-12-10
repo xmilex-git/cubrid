@@ -35,6 +35,7 @@
 #endif
 #include "boot_sr.h"
 #include "connection_error.h"
+#include "fault_injection.h"
 #include "connection_sr.h"
 #include "critical_section.h"
 #include "event_log.h"
@@ -1059,6 +1060,7 @@ net_server_wakeup_workers (THREAD_ENTRY * thread_p, int tran_index, int client_i
 
   /* count and interrupt if possible */
   active_workers = css_count_transaction_worker_threads (thread_p, tran_index, client_id);
+  UNIT_TEST_STEP ("wakeup.counted");
   if (active_workers > 0)
     {
       if (!logtb_is_interrupted_tran (thread_p, false, &continue_check, tran_index))

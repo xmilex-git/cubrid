@@ -694,6 +694,7 @@ thread_suspend_timeout_wakeup_and_unlock_entry (cubthread::entry *thread_p, stru
 
   // TODO: there may be no need to call the start_waiting when the steal threshold is shorter than time_p
   thread_prepare_suspension (thread_p, status, suspended_reason, start_time, holder);
+  UNIT_TEST_STEP_UNLOCKED ("suspend.wait", &thread_p->th_entry_lock);
 
   // wait until timeout or the wakeup predicate changes
   while (thread_p->resume_status == suspended_reason)
@@ -711,6 +712,7 @@ thread_suspend_timeout_wakeup_and_unlock_entry (cubthread::entry *thread_p, stru
 	  break;
 	}
     }
+  UNIT_TEST_STEP_UNLOCKED ("suspend.woken", &thread_p->th_entry_lock);
 
   thread_prepare_resumption (thread_p, status, suspended_reason, error == ER_CSS_PTHREAD_COND_TIMEDOUT,
 			     start_time, holder);

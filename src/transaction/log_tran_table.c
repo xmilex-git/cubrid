@@ -75,6 +75,7 @@
 #include "transaction_cl.h"	/* for interrupt */
 #endif /* defined (SA_MODE) */
 #include "thread_entry.hpp"
+#include "fault_injection.h"
 #include "thread_manager.hpp"
 #include "xasl.h"
 #include "xasl_cache.h"
@@ -3022,6 +3023,7 @@ logtb_set_tran_index_interrupt (THREAD_ENTRY * thread_p, int tran_index, bool se
 
 	  if (set == true)
 	    {
+	      UNIT_TEST_STEP ("interrupt.raised");
 	      pgbuf_force_to_check_for_interrupts ();
 	      er_set (ER_NOTIFICATION_SEVERITY, ARG_FILE_LINE, ER_INTERRUPTING, 1, tran_index);
 
