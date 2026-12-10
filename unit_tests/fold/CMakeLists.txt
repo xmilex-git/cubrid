@@ -309,6 +309,14 @@ foreach(test WaiterWakesAtEndOfNextRequest NextStatementWaitsWholeLockTimeout Wa
   fold_item(test_fold_request_boundary_${lower} test_fold_request_boundary 60 "FoldRequestBoundary.${test}")
 endforeach()
 
+# KILL TRANSACTION against a driver session, and the names of the session threads: test_fold_kill_transaction.cpp.
+fold_binary(test_fold_kill_transaction CCI)
+foreach(test KillEndsSleepingStatement KillEndsStatementWaitingForRowLock KillOfIdleSessionReleasesItsRow
+    SessionAndAdoptionThreadsAreNamed)
+  string(TOLOWER ${test} lower)
+  fold_item(test_fold_kill_transaction_${lower} test_fold_kill_transaction 60 "FoldKillTransaction.${test}")
+endforeach()
+
 # 'cubrid broker status' rows of a DIRECT_HANDOFF broker's sessions: test_fold_broker_status.cpp.
 fold_binary(test_fold_broker_status CCI)
 fold_item(test_fold_broker_status_rows test_fold_broker_status 60 "FoldBrokerStatus.SessionsAreShownAsRows")
