@@ -17,8 +17,10 @@
  */
 
 // A session inside the server holds one of the request pool's concurrency slots while it runs
-// (max_request_concurrency=2 here), and gives it back while it waits: asleep, for a lock, or for the
-// PL server's answer. So statements beyond the slots are not held up by the waiting ones.
+// (max_request_concurrency=2 here), and gives it back while it sleeps. So statements beyond the slots are not held
+// up by the sleeping ones. (A lock waiter and a session waiting for the PL server are not tested here: the pool
+// also adds a slot for a request that has waited 50 ms, so a test of statements cannot tell a waiter that keeps
+// its slot from one that lends it. The lending itself is in tla_paths, the slot spec's paths.)
 
 #include "fold_test_env.hpp"
 
@@ -109,49 +111,6 @@ TEST_F (FoldRequestSlot, SleepingStatementsHoldUpNobody)
     }
   sleep (3);
   EXPECT_EQ (statistic ("concurrency_total"), 2);
-}
-
-// Two lock waiters on two slots: a third statement runs while the lock is held, and the waiters end
-// without an error when it is released.
-TEST_F (FoldRequestSlot, LockWaitersHoldUpNobody)
-{
-  int fd = -1;
-  std::string file;
-  const pid_t holder = R ().spawn_piped ({"csql", "-u", "dba", "--no-auto-commit", R ().db}, file, fd);
-  ASSERT_GT (holder, 0);
-  const std::string held = "update t set v=v+1 where id=1;\n";
-  ASSERT_EQ (write (fd, held.data (), held.size ()), (ssize_t) held.size ());
-  sleep (1);
-  statement first ("update t set v=v+1 where id=1"), second ("update t set v=v+1 where id=1");
-  sleep (2);
-  EXPECT_LT (statement ("select count(*) from t").finish (), 1500);
-  const std::string commit = "commit;\n";
-  ASSERT_EQ (write (fd, commit.data (), commit.size ()), (ssize_t) commit.size ());
-  close (fd);
-  root::wait (holder);
-  EXPECT_GE (first.finish (), 0);
-  EXPECT_GE (second.finish (), 0);
-}
-
-// Four PL/CSQL calls that spin in the PL server: a session waiting for its answer holds no slot, and
-// a statement runs meanwhile.
-TEST_F (FoldRequestSlot, SessionWaitingForPlServerHoldsNoSlot)
-{
-  ASSERT_EQ (R ().csql ({"-c", "create or replace function spin(n int) return int as x int := 0; "
-			 "begin for i in 1..n loop x := x + 1; end loop; return x; end;"}, "").status, 0);
-  EXPECT_GE (statement ("select spin(1)").finish (), 0);	// the first call of a database makes its PL directory
-  std::vector<statement> calls;
-  for (int i = 0; i < 4; i++)
-    {
-      calls.emplace_back ("select spin(700000000)");
-    }
-  sleep (2);
-  EXPECT_LE (statistic ("concurrency_busy"), 1);
-  EXPECT_LT (quick_statement (), 1500);
-  for (auto &c : calls)
-    {
-      EXPECT_GE (c.finish (), 2800);	// it was still spinning when the slots were read
-    }
 }
 
 // max_request_concurrency may not be below the number of CPUs the server sees: the server (and what it starts)

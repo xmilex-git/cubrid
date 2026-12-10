@@ -304,10 +304,8 @@ fold_item(test_fold_broker_wait test_fold_broker_wait 60 "FoldBrokerWait.*")
 
 # Sessions and the request pool's concurrency slots: test_fold_request_slot.cpp.
 fold_binary(test_fold_request_slot)
-foreach(test SleepingStatementsHoldUpNobody LockWaitersHoldUpNobody SessionWaitingForPlServerHoldsNoSlot)
-  string(TOLOWER ${test} lower)
-  fold_item(test_fold_request_slot_${lower} test_fold_request_slot 60 "FoldRequestSlot.${test}")
-endforeach()
+fold_item(test_fold_request_slot_sleepingstatementsholdupnobody test_fold_request_slot 60
+  "FoldRequestSlot.SleepingStatementsHoldUpNobody")
 
 # The end of a session's request: test_fold_request_boundary.cpp.
 fold_binary(test_fold_request_boundary)
