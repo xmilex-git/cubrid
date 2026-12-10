@@ -168,7 +168,8 @@ namespace
 	    // as the lock manager for a deadlock victim
 	    er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, ER_LK_UNILATERALLY_ABORTED, 4, LOG_FIND_THREAD_TRAN_INDEX (thread_p),
 		    "dba", "localhost", 0);
-	    return ER_LK_UNILATERALLY_ABORTED;
+	    // the consumer's own code for a failed chunk: the victim's error is the thread's
+	    return ER_FAILED;
 	  }
 	return NO_ERROR;
       }
@@ -682,6 +683,10 @@ namespace
 	      }
 	    m_site = model_path::scheduler::instance ().inject (ses.name, [&ses] { session_end_stream_session (ses.entry); },
 								std::chrono::seconds (3));
+	    if (m_site.empty () && to.at ("badSelfWait") == "TRUE")
+	      {
+		return true;	// the model's thread waits for the slot it holds: so does the code's
+	      }
 	    if (m_site != "stream.body")
 	      {
 		why = std::string (" the nested abort went to ") + (m_site.empty () ? "no site (it waits)" : m_site);
