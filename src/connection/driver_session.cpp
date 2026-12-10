@@ -549,6 +549,14 @@ namespace cubconn
       struct timeval session_start;
       session_stat_row stats;
 
+#if defined (CUBRID_UNIT_TEST_ENABLED)
+      /* a login that takes long: what a client's connection_timeout covers ends before it */
+      if (getenv ("CUBRID_UNIT_TEST_LOGIN_HOLD_MSECS") != NULL)
+	{
+	  thread_sleep (atoi (getenv ("CUBRID_UNIT_TEST_LOGIN_HOLD_MSECS")));
+	}
+#endif
+
       gettimeofday (&session_start, NULL);	/* the access log's time of the connection */
       ut_get_ipv4_string (client_ip_str, sizeof (client_ip_str), client_ip);
 

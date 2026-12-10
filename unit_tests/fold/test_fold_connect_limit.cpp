@@ -121,6 +121,34 @@ TEST (FoldConnectLimit, ServerThatDoesNotAnswer)
   EXPECT_EQ (timed ({"cubrid", "lockdb", far}, true).status, 0);
 }
 
+// A port nobody listens on refuses the connection: the tools fail at once, without waiting for the limit.
+TEST (FoldConnectLimit, PortThatRefuses)
+{
+  // the namespace's own address: no cub_master there
+  for (const auto &t : tools_for (R ().db + "@10.0.2.100"))
+    {
+      const outcome o = timed (t, true);
+      EXPECT_NE (o.status, 0) << t[0] << " " << t[1];
+      EXPECT_NE (o.output.find ("Failed to connect to database server"), std::string::npos) << t[0] << " " << t[1] << ": " << o.output;
+      EXPECT_LT (o.seconds, LIMIT - 0.5) << t[0] << " " << t[1] << ": " << o.output;
+    }
+}
+
+// The limit ends when the server has taken the connection: a login that then takes twice the limit succeeds.
+// (The item of this test starts the server with a held login: FOLD_TEST_LOGIN_HOLD_MSECS.)
+TEST (FoldConnectLimit, LoginThatTakesLongerThanTheLimit)
+{
+  const double held = std::stod (env_or ("FOLD_TEST_LOGIN_HOLD_MSECS", "0")) / 1000;
+  ASSERT_GT (held, LIMIT) << "an item with a held login";
+  for (const bool far : {false, true})
+    {
+      const outcome o = far ? timed ({"cubrid", "lockdb", R ().db + "@" + remote::HOST_FROM_NAMESPACE}, true)
+			: timed ({"csql", "-u", "dba", "-c", "select 1", R ().db});
+      EXPECT_EQ (o.status, 0) << far << ": " << o.output;
+      EXPECT_GE (o.seconds, held - 0.2) << far;
+    }
+}
+
 TEST (FoldConnectLimit, MasterThatDoesNotAnswer)
 {
   const std::string far = R ().db + "@" + remote::HOST_FROM_NAMESPACE;
@@ -141,5 +169,14 @@ TEST (FoldConnectLimit, MasterThatDoesNotAnswer)
 int
 main (int argc, char **argv)
 {
-  return fold_test::run_all (argc, argv, new server_environment ("fclim", "connection_timeout=2\n"));
+  auto *environment = new server_environment ("fclim", "connection_timeout=2\n");
+  const std::string hold = env_or ("FOLD_TEST_LOGIN_HOLD_MSECS", "");
+  if (!hold.empty ())
+    {
+      environment->before_start = [hold] (root &r)
+      {
+	r.server_extra["CUBRID_UNIT_TEST_LOGIN_HOLD_MSECS"] = hold;
+      };
+    }
+  return fold_test::run_all (argc, argv, environment);
 }

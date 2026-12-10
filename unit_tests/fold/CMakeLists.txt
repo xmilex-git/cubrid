@@ -290,10 +290,12 @@ fold_item(test_fold_remote_client test_fold_remote_client 60 "FoldRemoteClient.*
 
 # A tool's connect is bounded by connection_timeout: test_fold_connect_limit.cpp.
 fold_binary(test_fold_connect_limit)
-foreach(test HostThatCannotBeReached ServerThatDoesNotAnswer MasterThatDoesNotAnswer)
+foreach(test HostThatCannotBeReached ServerThatDoesNotAnswer MasterThatDoesNotAnswer PortThatRefuses)
   string(TOLOWER ${test} lower)
   fold_item(test_fold_connect_limit_${lower} test_fold_connect_limit 60 "FoldConnectLimit.${test}")
 endforeach()
+fold_item(test_fold_connect_limit_loginthattakeslonger test_fold_connect_limit 60
+  "FoldConnectLimit.LoginThatTakesLongerThanTheLimit" "FOLD_TEST_LOGIN_HOLD_MSECS=4000")
 
 # A broker's wait for the server to take a handed-over connection: test_fold_broker_wait.cpp.
 fold_binary(test_fold_broker_wait CCI)
