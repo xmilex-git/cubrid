@@ -60,6 +60,7 @@
 #include "log_append.hpp"
 #include "log_manager.h"
 #include "network.h"
+#include "fault_injection.h"	// for UNIT_TEST_STEP
 #include "server_support.h"
 #include "network_interface_sr.h"
 #include "tcp.h"
@@ -1696,6 +1697,7 @@ logwr_peer_read (void *buf, size_t size)
 static int
 logwr_peer_lost (void)
 {
+  UNIT_TEST_STEP ("recvstop.failed");
   if (logwr_need_shutdown)
     {
       return NO_ERROR;
@@ -1903,6 +1905,7 @@ logwr_get_log_pages (LOGWR_CONTEXT * ctx_ptr)
     }
   sent = sent && logwr_peer_send_request (first_pageid_torecv, mode, ctx_ptr->last_error);
 
+  UNIT_TEST_STEP ("recvstop.wait");
   if (!sent || !logwr_peer_read (reply, OR_ALIGNED_BUF_SIZE (a_reply)))
     {
       error = logwr_peer_lost ();
@@ -1923,6 +1926,10 @@ logwr_get_log_pages (LOGWR_CONTEXT * ctx_ptr)
 	    {
 	      logwr_Gl.logpg_fill_size = length;
 	      error = logwr_set_hdr_and_flush_info ();
+	      if (logwr_Gl.num_toflush > 0)
+		{
+		  UNIT_TEST_STEP ("recvstop.got");
+		}
 	      if (error == NO_ERROR)
 		{
 		  if (logwr_Gl.mode == LOGWR_MODE_ASYNC)
@@ -2161,6 +2168,9 @@ logwr_copy_log_file (const char *db_name, const char *log_path, int mode, INT64 
 	    }
 	}
       logwr_Gl.action = (LOGWR_ACTION) (logwr_Gl.action & LOGWR_ACTION_DELAYED_WRITE);
+#if defined(SERVER_MODE)
+      UNIT_TEST_STEP ("recvstop.loop");
+#endif /* SERVER_MODE */
     }
 
 #if !defined(WINDOWS) && !defined(SERVER_MODE)
@@ -2203,6 +2213,7 @@ end:
   logwr_finalize ();
 #if defined(SERVER_MODE)
   logwr_Run = NULL;
+  UNIT_TEST_STEP ("recvstop.ended");
 #endif /* SERVER_MODE */
   return error;
 }
@@ -3325,6 +3336,40 @@ logwr_get_min_copied_fpageid (void)
   return (min_fpageid);
 }
 
+#if defined (CUBRID_UNIT_TEST_ENABLED)
+/*
+ * bridge_logwr_pack_log_pages () - what this server's log writer sends a receiver that asks for first_pageid
+ *   return: error code
+ *   logpg_area(out): LOGWR_COPY_LOG_BUFFER_NPAGES pages: the header page, then the pages
+ *   logpg_used_size(out): bytes of it
+ */
+int
+bridge_logwr_pack_log_pages (THREAD_ENTRY * thread_p, LOG_PAGEID first_pageid, int mode, char *logpg_area,
+			     int *logpg_used_size)
+{
+  LOGWR_ENTRY entry;
+  int status, error;
+
+  memset (&entry, 0, sizeof (entry));
+  entry.thread_p = thread_p;
+  entry.fpageid = first_pageid;
+  entry.mode = (LOGWR_MODE) (mode & ~LOGWR_COPY_FROM_FIRST_PHY_PAGE_MASK);
+  entry.status = LOGWR_STATUS_DELAY;
+  LSA_SET_NULL (&entry.eof_lsa);
+  entry.copy_from_first_phy_page = (mode & LOGWR_COPY_FROM_FIRST_PHY_PAGE_MASK) != 0;
+
+  LOG_CS_ENTER (thread_p);
+  error = logwr_pack_log_pages (thread_p, logpg_area, logpg_used_size, &status, &entry, true);
+  LOG_CS_EXIT (thread_p);
+  return error;
+}
+
+int
+bridge_logwr_copy_log_buffer_npages (void)
+{
+  return (int) LOGWR_COPY_LOG_BUFFER_NPAGES;
+}
+#endif /* CUBRID_UNIT_TEST_ENABLED */
 #endif /* SERVER_MODE */
 
 

@@ -1947,6 +1947,29 @@ css_ha_group_stop_all (void)
   pthread_mutex_unlock (&css_Ha_group_mutex);
 }
 
+#if defined (CUBRID_UNIT_TEST_ENABLED)
+/* the stop flag of the group with these arguments: 1 or 0, -1 when the server has no such group */
+int
+bridge_css_ha_group_stop_flag (const char *args)
+{
+  CSS_HA_GROUP *g;
+  int flag = -1;
+
+  pthread_mutex_lock (&css_Ha_group_mutex);
+  for (g = css_Ha_groups; g != NULL; g = g->next)
+    {
+      if (strcmp (g->args, args) == 0)
+	{
+	  pthread_mutex_lock (&g->mutex);
+	  flag = g->stop ? 1 : 0;
+	  pthread_mutex_unlock (&g->mutex);
+	}
+    }
+  pthread_mutex_unlock (&css_Ha_group_mutex);
+  return flag;
+}
+#endif /* CUBRID_UNIT_TEST_ENABLED */
+
 bool
 css_ha_group_stop_requested (void)
 {
