@@ -238,8 +238,71 @@ TEST_F (FoldRequestBoundary, ShowThreadsNamesRequestOfSession)
   root::wait (sleeper);
 }
 
+// The private heap of a session's thread is cleared at the end of each request: after 2000 statements and a
+// GROUP BY over 100000 rows of 200 bytes it is no larger than after the first statement. (The server writes the
+// heap's size at each request end where CUBRID_UNIT_TEST_REQUEST_END_HEAP_FILE says; under use_system_malloc a
+// thread has no private heap and every size is 0.)
+TEST_F (FoldRequestBoundary, PrivateHeapIsClearedAtRequestEnd)
+{
+  const std::string sizes = env_or ("CUBRID_UNIT_TEST_REQUEST_END_HEAP_FILE", "");
+  const auto last_size = [&sizes]
+  {
+    const auto all = lines (read_file (sizes));
+    return all.empty () ? -1L : atol (all.back ().c_str ());
+  };
+  const auto wait_for_output = [] (const std::string &file, const std::string &mark)
+  {
+    for (int i = 0; i < 400 && read_file (file).find (mark) == std::string::npos; i++)
+      {
+	usleep (100 * 1000);
+      }
+    return read_file (file).find (mark) != std::string::npos;
+  };
+  int fd = -1;
+  std::string file;
+  const pid_t csql = R ().spawn_piped ({"csql", "-u", "dba", R ().db}, file, fd);
+  ASSERT_GT (csql, 0);
+  const auto say = [fd] (const std::string &text)
+  {
+    EXPECT_EQ (write (fd, text.data (), text.size ()), (ssize_t) text.size ());
+  };
+  say ("select 'mark0';\n");
+  ASSERT_TRUE (wait_for_output (file, "mark0"));
+  usleep (300 * 1000);
+  const long after_first = last_size ();
+  std::string many;
+  for (int i = 1; i <= 2000; i++)
+    {
+      many += "select v from t where id = " + std::to_string (i % 3 + 1) + ";\n";
+    }
+  say (many + "select count(*) from (select level l, lpad(cast(level as varchar), 200, 'x') s from db_root "
+       "connect by level <= 100000) x group by mod(l, 1000) order by 1 limit 1;\nselect 'mark1';\n");
+  ASSERT_TRUE (wait_for_output (file, "mark1"));
+  usleep (300 * 1000);
+  const long after_all = last_size ();
+  close (fd);
+  root::wait (csql);
+  EXPECT_GT ((long) lines (read_file (sizes)).size (), 2000);
+  if (R ().memcheck)
+    {
+      EXPECT_EQ (after_first, 0);
+      EXPECT_EQ (after_all, 0);
+    }
+  else
+    {
+      EXPECT_GT (after_first, 0);
+      EXPECT_LE (after_all, after_first);
+    }
+}
+
 int
 main (int argc, char **argv)
 {
-  return fold_test::run_all (argc, argv, new server_environment ("freqb", "stored_procedure=yes\n"));
+  const std::string sizes = env_or ("FOLD_TEST_RUN_DIR", ".") + "/freqb-heap-" + env_or ("FOLD_TEST_PORT", "0") + ".txt";
+  fs::remove (sizes);
+  setenv ("CUBRID_UNIT_TEST_REQUEST_END_HEAP_FILE", sizes.c_str (), 1);
+  server_environment::instance ().server_extra["CUBRID_UNIT_TEST_REQUEST_END_HEAP_FILE"] = sizes;
+  const int status = fold_test::run_all (argc, argv, new server_environment ("freqb", "stored_procedure=yes\n"));
+  fs::remove (sizes);
+  return status;
 }

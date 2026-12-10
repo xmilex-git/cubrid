@@ -193,6 +193,32 @@ static thread_local int fold_exec_token_depth = 0;
 /* the outermost in-process request holds a concurrency slot of the request worker pool, as the task of a request
  * off the wire does: max_request_concurrency bounds both, and a lock wait lends the slot */
 static thread_local int fold_request_depth = 0;
+
+#if defined (CUBRID_UNIT_TEST_ENABLED)
+#include "customheaps.h"
+
+/*
+ * bridge_request_end_heap_footprint () - a unit test reads how large a session thread's private heap is at the end
+ *   of each of its outermost requests: one line in the file CUBRID_UNIT_TEST_REQUEST_END_HEAP_FILE names
+ *   (0 when the thread has no private heap, as under use_system_malloc)
+ */
+static void
+bridge_request_end_heap_footprint (THREAD_ENTRY * thread_p)
+{
+  static const char *path = getenv ("CUBRID_UNIT_TEST_REQUEST_END_HEAP_FILE");
+  if (path == NULL)
+    {
+      return;
+    }
+  FILE *file = fopen (path, "a");
+  if (file != NULL)
+    {
+      HL_HEAPID heap_id = thread_p->private_heap_id;
+      fprintf (file, "%zu\n", heap_id != 0 ? hl_lea_heap_footprint (heap_id) : (size_t) 0);
+      fclose (file);
+    }
+}
+#endif
 static thread_local void *fold_request_slot_pool = NULL;
 #endif
 
@@ -310,6 +336,9 @@ exit_server (const THREAD_ENTRY & thread_ref, bool aborted)
   if (outermost)
     {
       db_clear_private_heap (thread_p, 0);
+#if defined (CUBRID_UNIT_TEST_ENABLED)
+      bridge_request_end_heap_footprint (thread_p);
+#endif
       lock_deferred_wake_on_request_end (thread_p);
       css_set_thread_info (thread_p, thread_p->client_id, thread_p->rid, thread_p->tran_index, -1);
       css_request_slot_leave (thread_p, fold_request_slot_pool);
