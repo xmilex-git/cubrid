@@ -13768,12 +13768,29 @@ static CUB_THREAD_LOCAL int stream_Download_capacity = 0;
 #define stream_Download_capacity (csc_current ()->stream_download_capacity)
 #endif /* SERVER_MODE */
 
+#if defined (CUBRID_UNIT_TEST_ENABLED)
+/* a unit test reads how many clients have a list of download handles allocated */
+static int bridge_Stream_download_lists = 0;
+
+int
+bridge_stream_download_lists (void)
+{
+  return bridge_Stream_download_lists;
+}
+#endif /* CUBRID_UNIT_TEST_ENABLED */
+
 static int
 stream_download_add (INT64 handle)
 {
   if (stream_Download_count == stream_Download_capacity)
     {
       int capacity = stream_Download_capacity == 0 ? 16 : 2 * stream_Download_capacity;
+#if defined (CUBRID_UNIT_TEST_ENABLED)
+      if (stream_Downloads == NULL)
+	{
+	  ATOMIC_INC_32 (&bridge_Stream_download_lists, 1);
+	}
+#endif
       INT64 *grown = (INT64 *) realloc (stream_Downloads, capacity * sizeof (INT64));
 
       if (grown == NULL)
@@ -13895,6 +13912,12 @@ stream_from_final (void)
       return;
     }
 #endif /* SERVER_MODE */
+#if defined (CUBRID_UNIT_TEST_ENABLED)
+  if (stream_Downloads != NULL)
+    {
+      ATOMIC_INC_32 (&bridge_Stream_download_lists, -1);
+    }
+#endif
   free_and_init (stream_Downloads);
   stream_Download_count = 0;
   stream_Download_capacity = 0;

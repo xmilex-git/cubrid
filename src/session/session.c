@@ -3578,6 +3578,26 @@ static const int SESSION_STREAM_ALL_CLIENTS = -1;
 /* session_take_stream_session () for a stream of any transaction; no transaction has this index */
 static const int SESSION_STREAM_ANY_TRAN = -2;
 
+#if defined (CUBRID_UNIT_TEST_ENABLED)
+/* a unit test reads a session's upload slot; false while a thread holds stream_mutex */
+bool
+bridge_session_stream_peek (struct session_state *state_p, bool * has_upload, int *client_id, bool * in_use,
+			    bool * abort_pending, int *handles)
+{
+  if (pthread_mutex_trylock (&state_p->stream_mutex) != 0)
+    {
+      return false;
+    }
+  *has_upload = state_p->stream_session_p != NULL;
+  *client_id = state_p->stream_session_client_id;
+  *in_use = state_p->stream_user != NULL;
+  *abort_pending = state_p->stream_abort_pending;
+  *handles = state_p->stream_handles_p != NULL ? state_p->stream_handles_p->bridge_size () : 0;
+  pthread_mutex_unlock (&state_p->stream_mutex);
+  return true;
+}
+#endif /* CUBRID_UNIT_TEST_ENABLED */
+
 /*
  * session_stream_client_id () - The connection a stream session or a handle belongs to
  *

@@ -42,8 +42,9 @@ cmake_language(DEFER CALL tla_paths_check_test_timeouts)
 
 # tla_path_items(<binary> <spec dir>): one ctest item per path file of the spec directory, tla_<cfg>, and
 # tla_<cfg>_mc, the same path under glibc's MALLOC_CHECK_=3 MALLOC_PERTURB_=165 (the memory check variant).
+# an optional third argument is the spec module of a directory that holds two: only its path files are the binary's
 function(tla_path_items binary spec_dir)
-  file(GLOB path_files RELATIVE ${CMAKE_CURRENT_SOURCE_DIR}/${spec_dir} ${CMAKE_CURRENT_SOURCE_DIR}/${spec_dir}/*.path)
+  file(GLOB path_files RELATIVE ${CMAKE_CURRENT_SOURCE_DIR}/${spec_dir} ${CMAKE_CURRENT_SOURCE_DIR}/${spec_dir}/${ARGV2}*.path)
   foreach(path_file ${path_files})
     string(REGEX REPLACE "[.]path$" "" cfg ${path_file})
     foreach(variant "" "_mc")
@@ -238,5 +239,34 @@ foreach(a8_test IN LISTS a8_tests)
     set_property(TEST ${a8_test} APPEND PROPERTY ENVIRONMENT
       "CUBRID=$ENV{CUBRID}" "CUBRID_DATABASES=$ENV{CUBRID_DATABASES}" "A8_PATHS_DB=a8pathsdb")
     set_tests_properties(${a8_test} PROPERTIES FIXTURES_REQUIRED A8_PATHS_DB RESOURCE_LOCK A8_PATHS_DB_BOOT)
+  endif()
+endforeach()
+
+# CBRD-27430-stream (docs/tla/CBRD-27430-stream in the tooling repository), StreamOwnership: what a stream leaves
+# between two requests of a connection. The server is booted in-process (SERVER_MODE) on a database of the test's
+# own; the session threads serve requests the test writes on a socket pair with the request frame of their loop.
+add_executable(test_stream_ownership_paths test_stream_ownership_paths.cpp)
+target_link_libraries(test_stream_ownership_paths PRIVATE ${EP_LIBS} cubrid GTest::gtest)
+target_compile_definitions(test_stream_ownership_paths PRIVATE ${COMMON_DEFS} SERVER_MODE)
+target_include_directories(test_stream_ownership_paths PRIVATE ${TEST_INCLUDES} ${CMAKE_SOURCE_DIR}/src/broker)
+
+tla_path_items(test_stream_ownership_paths CBRD-27430-stream StreamOwnership)
+
+add_test(NAME tla_so_setup_db
+  COMMAND ${CMAKE_COMMAND} -E env "CUBRID=$ENV{CUBRID}" "CUBRID_DATABASES=$ENV{CUBRID_DATABASES}" "PATH=$ENV{PATH}"
+    bash "${KILL_PATHS_DB_SCRIPTS}/setup_isolated_db.sh" sopathsdb)
+set_tests_properties(tla_so_setup_db PROPERTIES FIXTURES_SETUP STREAM_PATHS_DB RESOURCE_LOCK OOS_DATABASES_REGISTRY
+  TIMEOUT 60 LABELS "tla;CBRD-27430-stream")
+add_test(NAME tla_so_cleanup_db
+  COMMAND ${CMAKE_COMMAND} -E env "CUBRID=$ENV{CUBRID}" "CUBRID_DATABASES=$ENV{CUBRID_DATABASES}" "PATH=$ENV{PATH}"
+    bash "${KILL_PATHS_DB_SCRIPTS}/cleanup_isolated_db.sh" sopathsdb)
+set_tests_properties(tla_so_cleanup_db PROPERTIES FIXTURES_CLEANUP STREAM_PATHS_DB RESOURCE_LOCK OOS_DATABASES_REGISTRY
+  TIMEOUT 60 LABELS "tla;CBRD-27430-stream")
+get_property(so_tests DIRECTORY PROPERTY TESTS)
+foreach(so_test IN LISTS so_tests)
+  if(so_test MATCHES "^tla_StreamOwnership")
+    set_property(TEST ${so_test} APPEND PROPERTY ENVIRONMENT
+      "CUBRID=$ENV{CUBRID}" "CUBRID_DATABASES=$ENV{CUBRID_DATABASES}" "STREAM_PATHS_DB=sopathsdb")
+    set_tests_properties(${so_test} PROPERTIES FIXTURES_REQUIRED STREAM_PATHS_DB RESOURCE_LOCK STREAM_PATHS_DB_BOOT)
   endif()
 endforeach()
