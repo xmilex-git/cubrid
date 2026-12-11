@@ -1,0 +1,22 @@
+diff --git a/src/executables/unload_object.c b/src/executables/unload_object.c
+--- a/src/executables/unload_object.c
++++ b/src/executables/unload_object.c
+@@ -441,7 +441,7 @@
+ 
+     pthread_mutex_lock (&m_cs_lock);
+     /* a list that stays full is no longer read: every extractor ended with an error */
+-    while (m_max <= m_used && !error_occurred)
++    while (UNIT_TEST_CHOICE ("unload.list_full", this, m_max <= m_used))	/* mutant self_waits: the old wait */
+       {
+ 	pthread_mutex_unlock (&m_cs_lock);
+ 	if (!tm_chk_flag)
+@@ -1870,8 +1870,7 @@
+ 		    }
+ 		}
+ #if defined (SERVER_MODE)
+-	      else if (UNIT_TEST_STEP ("unload.s.add"),
+-		       UNIT_TEST_CHOICE ("unload.list_full", g_uci->cparea_lst_ref, g_uci->cparea_lst_ref->is_full ()))
++	      else if (UNIT_TEST_STEP ("unload.s.add"), false)	/* mutant self_waits: never prints itself */
+ 		{
+ 		  /* the extractors are behind: rather than wait for room, this thread prints the area itself */
+ 		  if (desc_obj == NULL)

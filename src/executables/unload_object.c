@@ -79,6 +79,7 @@
 #include "dbtype.h"
 
 #include "error_context.hpp"
+#include "fault_injection.h"
 #if defined (SERVER_MODE)
 #include "csql.h"
 #define UTIL_SERVER_TOOL_CONSOLE
@@ -480,6 +481,16 @@ public:
     pthread_mutex_unlock (&m_cs_lock);
     return full;
   }
+
+#if defined (CUBRID_UNIT_TEST_ENABLED)
+  int bridge_used ()
+  {
+    pthread_mutex_lock (&m_cs_lock);
+    int used = m_used;
+    pthread_mutex_unlock (&m_cs_lock);
+    return used;
+  }
+#endif
 
   LC_COPYAREA_NODE *get ()
   {
@@ -1552,6 +1563,7 @@ unload_printer (LC_COPYAREA * fetch_area, DESC_OBJ * desc_obj, TEXT_OUTPUT * obj
 
   for (i = 0; i < mobjs->num_objs; ++i)
     {
+      UNIT_TEST_STEP ("unload.p.row");
       /*
        * Process all objects for a requested class, but
        * only referenced objects for a referenced class.
@@ -1564,7 +1576,8 @@ unload_printer (LC_COPYAREA * fetch_area, DESC_OBJ * desc_obj, TEXT_OUTPUT * obj
       TIMER_END ((g_sampling_records >= 0), &(g_thr_param[obj_out->ref_thread_param_idx].wi_to_obj_str[0]));
       if (error == NO_ERROR)
 	{
-	  error = process_object (desc_obj, &obj->oid, g_uci->referenced_class, obj_out);
+	  error = UNIT_TEST_CHOICE ("unload.print_error", obj_out, false) ? ER_FAILED
+	    : process_object (desc_obj, &obj->oid, g_uci->referenced_class, obj_out);
 	  if (error != NO_ERROR)
 	    {
 	      if (!ignore_err_flag)
@@ -1580,6 +1593,7 @@ unload_printer (LC_COPYAREA * fetch_area, DESC_OBJ * desc_obj, TEXT_OUTPUT * obj
 	       * releases them all when it cannot compress them, see binary_compress_output (). So it is never
 	       * ignored as the error of one object is.
 	       */
+	      UNIT_TEST_STEP (i + 1 < mobjs->num_objs ? "unload.p.flush_mid" : "unload.p.flush_last");
 	      error = text_print_request_flush (obj_out, false);
 	      if (error != NO_ERROR)
 		{
@@ -1648,8 +1662,9 @@ unload_extractor_thread (void *param)
       er_context_p->register_thread_local ();
 #endif
 
-      while (extractor_thread_proc_terminate == false)
+      while (UNIT_TEST_STEP ("unload.e.loop"), extractor_thread_proc_terminate == false)
 	{
+	  UNIT_TEST_STEP ("unload.e.get");
 	  node = g_uci->cparea_lst_ref->get ();
 	  if (node)
 	    {
@@ -1660,8 +1675,9 @@ unload_extractor_thread (void *param)
 		  break;
 		}
 	    }
-	  else if (extractor_thread_proc_terminate == false)
+	  else if (UNIT_TEST_STEP ("unload.e.recheck"), extractor_thread_proc_terminate == false)
 	    {
+	      UNIT_TEST_STEP ("unload.e.wait");
 	      TIMER_BEGIN ((g_sampling_records >= 0), &(parg->wi_get_list));
 
 	      pthread_mutex_lock (&g_uci->mtx);
@@ -1676,6 +1692,7 @@ unload_extractor_thread (void *param)
 	    }
 	}
 
+      UNIT_TEST_STEP ("unload.e.drain");
       node = g_uci->cparea_lst_ref->get ();
       while (node)
 	{
@@ -1684,6 +1701,7 @@ unload_extractor_thread (void *param)
 	      thr_ret = unload_printer (node->lc_copy_area, desc_obj, obj_out);
 	    }
 	  g_uci->cparea_lst_ref->add_freelist (node);
+	  UNIT_TEST_STEP ("unload.e.drain");
 	  node = g_uci->cparea_lst_ref->get ();
 	}
 
@@ -1696,6 +1714,7 @@ unload_extractor_thread (void *param)
       desc_free (desc_obj);
     }
 
+  UNIT_TEST_STEP ("unload.e.exit");
   if (thr_ret != NO_ERROR)
     {
       error_occurred = true;
@@ -1794,6 +1813,7 @@ unload_server_thread (void *param)
       entry_p->unregister_id ();
       cubthread::get_manager ()->retire_entry (*entry_p);
     }
+  UNIT_TEST_STEP ("unload.t.end");
   return NULL;
 }
 #endif /* SERVER_MODE */
@@ -1820,13 +1840,22 @@ unload_fetcher (LC_FETCH_VERSION_TYPE fetch_type)
       desc_obj = make_desc_obj (g_uci->class_ptr, g_pre_alloc_varchar_size);
     }
 
-  while ((nobjects != nfetched) && (error_occurred == false))
+  while ((UNIT_TEST_STEP ("unload.s.fetch"), nobjects != nfetched) && (error_occurred == false))
     {
+      UNIT_TEST_STEP ("unload.s.fetching");
       TIMER_BEGIN ((g_sampling_records >= 0), &(g_uci->wi_fetch));
       error = locator_fetch_all (hfid, &lock, fetch_type, class_oid, &nobjects, &nfetched, &last_oid, &fetch_area,
 				 g_request_pages, g_parallel_process_cnt,
 				 (g_parallel_process_idx - 1) /* to zero base */ );
       TIMER_END ((g_sampling_records >= 0), &(g_uci->wi_fetch));
+      if (error == NO_ERROR && UNIT_TEST_CHOICE ("unload.fetch_error", NULL, false))
+	{
+	  if (fetch_area != NULL)
+	    {
+	      locator_free_copy_area (fetch_area);
+	    }
+	  error = ER_FAILED;
+	}
       if (error == NO_ERROR)
 	{
 	  if (fetch_area != NULL)
@@ -1841,7 +1870,8 @@ unload_fetcher (LC_FETCH_VERSION_TYPE fetch_type)
 		    }
 		}
 #if defined (SERVER_MODE)
-	      else if (g_uci->cparea_lst_ref->is_full ())
+	      else if (UNIT_TEST_STEP ("unload.s.add"),
+		       UNIT_TEST_CHOICE ("unload.list_full", g_uci->cparea_lst_ref, g_uci->cparea_lst_ref->is_full ()))
 		{
 		  /* the extractors are behind: rather than wait for room, this thread prints the area itself */
 		  if (desc_obj == NULL)
@@ -1862,6 +1892,7 @@ unload_fetcher (LC_FETCH_VERSION_TYPE fetch_type)
 		{
 		  g_uci->cparea_lst_ref->add (fetch_area, true);
 		  fetch_area = NULL;
+		  UNIT_TEST_STEP ("unload.s.signal");
 		  pthread_mutex_lock (&g_uci->mtx);
 		  g_uci->signaled = true;
 		  pthread_cond_signal (&g_uci->cond);
@@ -1902,6 +1933,7 @@ unload_fetcher (LC_FETCH_VERSION_TYPE fetch_type)
 
   if (error != NO_ERROR)
     {
+      UNIT_TEST_STEP ("unload.s.sfail");
       error_occurred = true;
     }
 
@@ -1915,7 +1947,7 @@ unload_writer_thread (void *param)
   int thr_ret = NO_ERROR;
   int ret;
 
-  while (writer_thread_proc_terminate == false)
+  while (UNIT_TEST_STEP ("unload.w.loop"), writer_thread_proc_terminate == false)
     {
       ret = flushing_write_blk_queue ();
       if (ret < 0)
@@ -1944,6 +1976,7 @@ unload_writer_thread (void *param)
 	}
     }
 
+  UNIT_TEST_STEP ("unload.w.exit");
   if (thr_ret != NO_ERROR)
     {
       error_occurred = true;
@@ -2377,6 +2410,7 @@ process_class (extract_context & ctxt, int cl_no, int nthreads, int data_format)
 	{
 	  server_threads[i].tid = INVALID_THREAD_ID;	/* not created */
 	}
+      UNIT_TEST_STEP ("unload.s.create");
 #endif
       for (i = 0; i < nthreads; i++)
 	{
@@ -2396,7 +2430,8 @@ process_class (extract_context & ctxt, int cl_no, int nthreads, int data_format)
 	  server_threads[i] = { unld_Main, unld_File, unld_Obj, g_thr_param + i, INVALID_THREAD_ID, NULL, 0, false,
 				csql_tool_wire_of_thread () };
 	  /* *INDENT-ON* */
-	  if (pthread_create (&server_threads[i].tid, NULL, unload_server_thread, &server_threads[i]) != 0)
+	  if (!UNIT_TEST_CHOICE ("unload.create", &server_threads[i], true)
+	      || pthread_create (&server_threads[i].tid, NULL, unload_server_thread, &server_threads[i]) != 0)
 	    {
 	      perror ("pthread_create()\n");
 	      server_threads[i].tid = INVALID_THREAD_ID;
@@ -2404,6 +2439,7 @@ process_class (extract_context & ctxt, int cl_no, int nthreads, int data_format)
 	      error_occurred = true;
 	      break;
 	    }
+	  UNIT_TEST_STEP ("unload.s.created");
 #else
 	  if (pthread_create (&(g_thr_param[i].tid), NULL, unload_extractor_thread, (void *) (g_thr_param + i)) != 0)
 	    {
@@ -2418,7 +2454,9 @@ process_class (extract_context & ctxt, int cl_no, int nthreads, int data_format)
       server_threads[nthreads] = { unld_Main, unld_File, unld_Obj, NULL, INVALID_THREAD_ID, NULL, 0, false,
 				   csql_tool_wire_of_thread () };
       /* *INDENT-ON* */
-      if (pthread_create (&server_threads[nthreads].tid, NULL, unload_server_thread, &server_threads[nthreads]) != 0)
+      UNIT_TEST_STEP ("unload.s.wcreate");
+      if (!UNIT_TEST_CHOICE ("unload.wcreate", &server_threads[nthreads], true)
+	  || pthread_create (&server_threads[nthreads].tid, NULL, unload_server_thread, &server_threads[nthreads]) != 0)
 	{
 	  perror ("pthread_create()\n");
 	  server_threads[nthreads].tid = INVALID_THREAD_ID;
@@ -2459,8 +2497,10 @@ process_class (extract_context & ctxt, int cl_no, int nthreads, int data_format)
     }
   else
     {
+      UNIT_TEST_STEP ("unload.s.term");
       extractor_thread_proc_terminate = true;
 
+      UNIT_TEST_STEP ("unload.s.bcast");
       pthread_mutex_lock (&unld_cls_info.mtx);
       unld_cls_info.broadcasted = true;
       pthread_cond_broadcast (&unld_cls_info.cond);
@@ -2478,23 +2518,29 @@ process_class (extract_context & ctxt, int cl_no, int nthreads, int data_format)
 	    }
 	  g_thr_param[i].tid = server_threads[i].tid;
 #endif
+	  UNIT_TEST_STEP ("unload.s.join");
 	  pthread_join (g_thr_param[i].tid, &retval);
+	  UNIT_TEST_STEP ("unload.s.rest");
 	  if ((_err = text_print_request_flush (&(g_thr_param[i].text_output), true)) != NO_ERROR)
 	    {
 	      error = _err;
 	    }
+	  UNIT_TEST_STEP ("unload.s.rested");
 	}
 
 #if defined (SERVER_MODE)
       /* what this thread printed itself and still holds */
+      UNIT_TEST_STEP ("unload.s.srest");
       if (text_print_request_flush (unld_cls_info.session_out, true) != NO_ERROR)
 	{
 	  error = ER_FAILED;
 	}
 #endif
 
+      UNIT_TEST_STEP ("unload.s.wterm");
       writer_thread_proc_terminate = true;
 #if defined (SERVER_MODE)
+      UNIT_TEST_STEP ("unload.s.wjoin");
       if (server_threads[nthreads].tid != INVALID_THREAD_ID)
 	{
 	  pthread_join (server_threads[nthreads].tid, &retval);
@@ -2514,6 +2560,7 @@ process_class (extract_context & ctxt, int cl_no, int nthreads, int data_format)
 
       g_multi_thread_mode = false;
 
+      UNIT_TEST_STEP ("unload.s.leave");
       pthread_cond_destroy (&unld_cls_info.cond);
       pthread_mutex_destroy (&unld_cls_info.mtx);
     }
@@ -2686,7 +2733,8 @@ process_object (DESC_OBJ * desc_obj, OID * obj_oid, int referenced_class, TEXT_O
     {
       int64_t row_size = 0;
 
-      if (binary_fill_row_size (obj_out, rec_ptr, binary_size_ptr, &row_size) != NO_ERROR)
+      if (binary_fill_row_size (obj_out, rec_ptr, binary_size_ptr, &row_size) != NO_ERROR
+	  || UNIT_TEST_CHOICE ("unload.row_too_large", obj_out, false))
 	{
 	  fprintf (stderr, msgcat_message (MSGCAT_CATALOG_UTILS, MSGCAT_UTIL_SET_UNLOADDB,
 					   UNLOADDB_MSG_BINARY_ROW_TOO_LARGE), sm_ch_name ((MOBJ) class_ptr),
@@ -3628,3 +3676,37 @@ retry:
     }
 }
 #endif
+
+#if defined (SERVER_MODE) && defined (CUBRID_UNIT_TEST_ENABLED)
+/* the run of the calling session thread, while it unloads */
+void
+bridge_unload_run (void **obj_vars, void **file_vars)
+{
+  *obj_vars = unld_Obj;
+  *file_vars = unld_File;
+}
+
+/* the state the run's threads share, read under the locks that guard it; the class's part only while its threads
+ * run (the session thread is in process_class) */
+void
+bridge_unload_state (void *obj_vars, void *file_vars, bool *ext_term, bool *wr_term, bool *err, bool *signaled,
+		     bool *broadcasted, int *used)
+{
+  unld_obj_vars *saved_obj = unld_Obj;
+  unld_file_vars *saved_file = unld_File;
+
+  /* the run's variables are the calling thread's while it reads them, as for a thread the run lends them to */
+  unld_Obj = (unld_obj_vars *) obj_vars;
+  unld_File = (unld_file_vars *) file_vars;
+  *ext_term = extractor_thread_proc_terminate;
+  *wr_term = writer_thread_proc_terminate;
+  *err = error_occurred;
+  pthread_mutex_lock (&g_uci->mtx);
+  *signaled = g_uci->signaled;
+  *broadcasted = g_uci->broadcasted;
+  pthread_mutex_unlock (&g_uci->mtx);
+  *used = g_uci->cparea_lst_ref->bridge_used ();
+  unld_Obj = saved_obj;
+  unld_File = saved_file;
+}
+#endif /* SERVER_MODE && CUBRID_UNIT_TEST_ENABLED */

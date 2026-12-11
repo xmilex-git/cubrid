@@ -423,3 +423,32 @@ foreach(u1_test IN LISTS u1_tests)
     set_tests_properties(${u1_test} PROPERTIES FIXTURES_REQUIRED U1_PATHS_DB RESOURCE_LOCK U1_PATHS_DB_BOOT)
   endif()
 endforeach()
+
+# CBRD-27430-U2 (docs/tla/CBRD-27430-U2 in the tooling repository): unloaddb's extractor and writer threads inside the
+# server. The server is booted in-process (SERVER_MODE) on a database of the test's own; the session thread boots the
+# in-process client and runs an unloaddb request, whose threads are the server threads process_class () creates.
+add_executable(test_unload_lend_paths test_unload_lend_paths.cpp)
+target_link_libraries(test_unload_lend_paths PRIVATE ${EP_LIBS} cubrid GTest::gtest)
+target_compile_definitions(test_unload_lend_paths PRIVATE ${COMMON_DEFS} SERVER_MODE)
+target_include_directories(test_unload_lend_paths PRIVATE ${TEST_INCLUDES})
+
+tla_path_items(test_unload_lend_paths CBRD-27430-U2)
+
+add_test(NAME tla_u2_setup_db
+  COMMAND ${CMAKE_COMMAND} -E env "CUBRID=$ENV{CUBRID}" "CUBRID_DATABASES=$ENV{CUBRID_DATABASES}" "PATH=$ENV{PATH}"
+    bash "${KILL_PATHS_DB_SCRIPTS}/setup_isolated_db.sh" u2pathsdb)
+set_tests_properties(tla_u2_setup_db PROPERTIES FIXTURES_SETUP U2_PATHS_DB RESOURCE_LOCK OOS_DATABASES_REGISTRY
+  TIMEOUT 60 LABELS "tla;CBRD-27430-U2")
+add_test(NAME tla_u2_cleanup_db
+  COMMAND ${CMAKE_COMMAND} -E env "CUBRID=$ENV{CUBRID}" "CUBRID_DATABASES=$ENV{CUBRID_DATABASES}" "PATH=$ENV{PATH}"
+    bash "${KILL_PATHS_DB_SCRIPTS}/cleanup_isolated_db.sh" u2pathsdb)
+set_tests_properties(tla_u2_cleanup_db PROPERTIES FIXTURES_CLEANUP U2_PATHS_DB RESOURCE_LOCK OOS_DATABASES_REGISTRY
+  TIMEOUT 60 LABELS "tla;CBRD-27430-U2")
+get_property(u2_tests DIRECTORY PROPERTY TESTS)
+foreach(u2_test IN LISTS u2_tests)
+  if(u2_test MATCHES "^tla_UnloadLend")
+    set_property(TEST ${u2_test} APPEND PROPERTY ENVIRONMENT
+      "CUBRID=$ENV{CUBRID}" "CUBRID_DATABASES=$ENV{CUBRID_DATABASES}" "U2_PATHS_DB=u2pathsdb")
+    set_tests_properties(${u2_test} PROPERTIES FIXTURES_REQUIRED U2_PATHS_DB RESOURCE_LOCK U2_PATHS_DB_BOOT)
+  endif()
+endforeach()

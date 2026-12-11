@@ -8440,6 +8440,14 @@ util_server_session_end (void)
 }
 
 #if defined (CUBRID_UNIT_TEST_ENABLED)
+/* how much the calling thread printed into the text of its own console (util_server_thread_console); -1 when it has
+ * none */
+long
+bridge_util_server_thread_console_size (void)
+{
+  return util_Sv_err != NULL ? ftell (util_Sv_err) : -1;
+}
+
 /* does a tde utility hold the key file? */
 bool
 bridge_util_sv_tde_held (void)
