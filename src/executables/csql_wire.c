@@ -2221,3 +2221,13 @@ wire_cancel_send (void)
   pthread_cond_broadcast (&wire_Cancel_cv);
   pthread_mutex_unlock (&wire_Cancel_mutex);
 }
+
+#if defined (CUBRID_UNIT_TEST_ENABLED)
+/* a file operation as the chunk loop does it, for a test that plays the server's frames */
+int
+bridge_wire_file_op (int op, int handle, int arg1, int arg2, off_t offset, const char *body, int body_size,
+		     char *answer, int *answer_size)
+{
+  return wire_file_op (op, handle, arg1, arg2, offset, body, body_size, answer, answer_size);
+}
+#endif /* CUBRID_UNIT_TEST_ENABLED */

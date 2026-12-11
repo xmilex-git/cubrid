@@ -76,6 +76,15 @@ target_include_directories(test_kill_wake_paths PRIVATE ${TEST_INCLUDES})
 
 tla_path_items(test_kill_wake_paths CBRD-27430-kill)
 
+# CBRD-27430-files, ToolPaths (docs/tla/CBRD-27430-files in the tooling repository): which file operation a thin loaddb
+# or unloaddb does for the server of another host. Code of the tool's process: linked to the tool's library, no server.
+add_executable(test_tool_paths_paths test_tool_paths_paths.cpp)
+target_link_libraries(test_tool_paths_paths PRIVATE ${EP_LIBS} cubridsa GTest::gtest)
+target_compile_definitions(test_tool_paths_paths PRIVATE ${COMMON_DEFS} SA_MODE)
+target_include_directories(test_tool_paths_paths PRIVATE ${TEST_INCLUDES})
+
+tla_path_items(test_tool_paths_paths CBRD-27430-files ToolPaths)
+
 set(KILL_PATHS_DB_SCRIPTS ${CMAKE_CURRENT_SOURCE_DIR}/../oos/scripts)
 add_test(NAME tla_kill_setup_db
   COMMAND ${CMAKE_COMMAND} -E env "CUBRID=$ENV{CUBRID}" "CUBRID_DATABASES=$ENV{CUBRID_DATABASES}" "PATH=$ENV{PATH}"
@@ -385,3 +394,4 @@ foreach(a7_test IN LISTS a7_tests)
     set_tests_properties(${a7_test} PROPERTIES FIXTURES_REQUIRED A7_PATHS_DB RESOURCE_LOCK A7_PATHS_DB_BOOT)
   endif()
 endforeach()
+
