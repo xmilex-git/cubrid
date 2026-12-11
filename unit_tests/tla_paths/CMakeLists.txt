@@ -326,3 +326,32 @@ foreach(a6_test IN LISTS a6_tests)
     set_tests_properties(${a6_test} PROPERTIES FIXTURES_REQUIRED A6_PATHS_DB RESOURCE_LOCK A6_PATHS_DB_BOOT)
   endif()
 endforeach()
+
+# CBRD-27430-A5 (docs/tla/CBRD-27430-A5 in the tooling repository): the system parameters and the client state of
+# sessions, on the life of their client contexts (the driver of CBRD-27430-A4). The server is booted in-process
+# (SERVER_MODE) on a database of the test's own, which has a user who is no DBA.
+add_executable(test_csc_params_paths test_csc_params_paths.cpp)
+target_link_libraries(test_csc_params_paths PRIVATE ${EP_LIBS} cubrid GTest::gtest)
+target_compile_definitions(test_csc_params_paths PRIVATE ${COMMON_DEFS} SERVER_MODE)
+target_include_directories(test_csc_params_paths PRIVATE ${TEST_INCLUDES})
+
+tla_path_items(test_csc_params_paths CBRD-27430-A5)
+
+add_test(NAME tla_a5_setup_db
+  COMMAND ${CMAKE_COMMAND} -E env "CUBRID=$ENV{CUBRID}" "CUBRID_DATABASES=$ENV{CUBRID_DATABASES}" "PATH=$ENV{PATH}"
+    bash -c "bash '${KILL_PATHS_DB_SCRIPTS}/setup_isolated_db.sh' a5pathsdb && csql -S -u dba a5pathsdb -c 'CREATE USER a5n'")
+set_tests_properties(tla_a5_setup_db PROPERTIES FIXTURES_SETUP A5_PATHS_DB RESOURCE_LOCK OOS_DATABASES_REGISTRY
+  TIMEOUT 60 LABELS "tla;CBRD-27430-A5")
+add_test(NAME tla_a5_cleanup_db
+  COMMAND ${CMAKE_COMMAND} -E env "CUBRID=$ENV{CUBRID}" "CUBRID_DATABASES=$ENV{CUBRID_DATABASES}" "PATH=$ENV{PATH}"
+    bash "${KILL_PATHS_DB_SCRIPTS}/cleanup_isolated_db.sh" a5pathsdb)
+set_tests_properties(tla_a5_cleanup_db PROPERTIES FIXTURES_CLEANUP A5_PATHS_DB RESOURCE_LOCK OOS_DATABASES_REGISTRY
+  TIMEOUT 60 LABELS "tla;CBRD-27430-A5")
+get_property(a5_tests DIRECTORY PROPERTY TESTS)
+foreach(a5_test IN LISTS a5_tests)
+  if(a5_test MATCHES "^tla_CscParams")
+    set_property(TEST ${a5_test} APPEND PROPERTY ENVIRONMENT
+      "CUBRID=$ENV{CUBRID}" "CUBRID_DATABASES=$ENV{CUBRID_DATABASES}" "A5_PATHS_DB=a5pathsdb")
+    set_tests_properties(${a5_test} PROPERTIES FIXTURES_REQUIRED A5_PATHS_DB RESOURCE_LOCK A5_PATHS_DB_BOOT)
+  endif()
+endforeach()

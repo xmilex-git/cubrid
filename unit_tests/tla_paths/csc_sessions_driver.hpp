@@ -522,12 +522,43 @@ namespace csc_paths
 	      }
 	    if (th.site == "session.expire.erased")
 	      {
-		return go (th, "session.expire.locked", "find the next expired session", why);
+		// the round goes on with the sessions it found expired; when the model's next one is not among them
+		// (the test kept it alive, below) the round ends and the next one finds it
+		th.site = model_path::scheduler::instance ().advance (th.name);
+		if (th.site == "session.expire.locked")
+		  {
+		    return true;
+		  }
+		if (th.site != IDLE)
+		  {
+		    return arrived (th, "session.expire.locked", "find the next expired session", why);
+		  }
 	      }
 	    // session_state_timeout (the test's environment gives it in seconds) passes
 	    usleep (1200 * 1000);
-	    return post (th, [&th] { th.error = bridge_session_remove_expired_sessions (th.entry); }, "session.expire.locked",
-			 "find an expired session", why);
+	    // the daemon takes the expired sessions in the order of its table; the model's next one is the only one
+	    // expired when the others were just used: a connection comes to each and goes (ARef and AUnref)
+	    std::vector<session_of_model *> others;
+	    for (int o = 1; o <= m_n; o++)
+	      {
+		if (o != c && at (to, "sst", o) == "live" && at (to, "ref", o) == "0" && m_session[o].state != nullptr)
+		  {
+		    others.push_back (&m_session[o]);
+		  }
+	      }
+	    return post (th, [&th, others]
+	    {
+	      for (session_of_model *other : others)
+		{
+		  const unsigned int save_on_server = db_on_server;
+		  connect (th);
+		  db_on_server = 1;
+		  (void) session_check_session (th.entry, other->id, other->secret);
+		  disconnect (th);
+		  db_on_server = save_on_server;
+		}
+	      th.error = bridge_session_remove_expired_sessions (th.entry);
+	    }, "session.expire.locked", "find an expired session", why);
 	  }
 	if (action == "DUninit")
 	  {
