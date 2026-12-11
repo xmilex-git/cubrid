@@ -83,7 +83,7 @@ step 2 SOpen - S
   w.W=idle
   wasted=FALSE
   wterm=FALSE
-step 3 Interrupt -
+step 3 Begin - S
   closed=FALSE
   downTorn=FALSE
   ended=FALSE
@@ -91,47 +91,7 @@ step 3 Interrupt -
   fbad=FALSE
   fileBlocks=0
   hand=none
-  intr=TRUE
-  kind.S=op
-  kind.W=op
-  late=FALSE
-  logs=0
-  mid=none
-  misparse=FALSE
-  mtx=free
-  o1=none
-  o2=none
-  outs=0
-  ow1=FALSE
-  ow2=FALSE
-  pcS=open_r
-  pcW=off
-  poisoned=FALSE
-  produced=0
-  q=0
-  res.S=none
-  res.W=none
-  retS=run
-  stolen=FALSE
-  tool=up
-  torn=FALSE
-  u1=none
-  u2=none
-  ue1=FALSE
-  ue2=FALSE
-  w.S=want
-  w.W=idle
-  wasted=FALSE
-  wterm=FALSE
-step 4 Begin - S
-  closed=FALSE
-  downTorn=FALSE
-  ended=FALSE
-  err=FALSE
-  fbad=FALSE
-  fileBlocks=0
-  hand=none
-  intr=TRUE
+  intr=FALSE
   kind.S=op
   kind.W=op
   late=FALSE
@@ -163,7 +123,7 @@ step 4 Begin - S
   w.W=idle
   wasted=FALSE
   wterm=FALSE
-step 5 Head - S
+step 4 Head - S
   closed=FALSE
   downTorn=FALSE
   ended=FALSE
@@ -171,7 +131,7 @@ step 5 Head - S
   fbad=FALSE
   fileBlocks=0
   hand=none
-  intr=TRUE
+  intr=FALSE
   kind.S=op
   kind.W=op
   late=FALSE
@@ -203,7 +163,47 @@ step 5 Head - S
   w.W=idle
   wasted=FALSE
   wterm=FALSE
-step 6 Body - S
+step 5 Body - S
+  closed=FALSE
+  downTorn=FALSE
+  ended=FALSE
+  err=FALSE
+  fbad=FALSE
+  fileBlocks=0
+  hand=none
+  intr=FALSE
+  kind.S=op
+  kind.W=op
+  late=FALSE
+  logs=0
+  mid=none
+  misparse=FALSE
+  mtx=S
+  o1=S
+  o2=none
+  outs=0
+  ow1=FALSE
+  ow2=FALSE
+  pcS=open_r
+  pcW=off
+  poisoned=FALSE
+  produced=0
+  q=0
+  res.S=none
+  res.W=none
+  retS=run
+  stolen=FALSE
+  tool=up
+  torn=FALSE
+  u1=none
+  u2=none
+  ue1=FALSE
+  ue2=FALSE
+  w.S=wait
+  w.W=idle
+  wasted=FALSE
+  wterm=FALSE
+step 6 Interrupt -
   closed=FALSE
   downTorn=FALSE
   ended=FALSE

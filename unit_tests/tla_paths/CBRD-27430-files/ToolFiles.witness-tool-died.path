@@ -83,7 +83,7 @@ step 2 SOpen - S
   w.W=idle
   wasted=FALSE
   wterm=FALSE
-step 3 ToolDie -
+step 3 Begin - S
   closed=FALSE
   downTorn=FALSE
   ended=FALSE
@@ -98,7 +98,7 @@ step 3 ToolDie -
   logs=0
   mid=none
   misparse=FALSE
-  mtx=free
+  mtx=S
   o1=none
   o2=none
   outs=0
@@ -113,17 +113,17 @@ step 3 ToolDie -
   res.W=none
   retS=run
   stolen=FALSE
-  tool=dead
+  tool=up
   torn=FALSE
   u1=none
   u2=none
   ue1=FALSE
   ue2=FALSE
-  w.S=want
+  w.S=locked
   w.W=idle
   wasted=FALSE
   wterm=FALSE
-step 4 Begin - S
+step 4 ToolDie -
   closed=FALSE
   downTorn=FALSE
   ended=FALSE

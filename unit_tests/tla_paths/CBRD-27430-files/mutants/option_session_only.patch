@@ -1,10 +1,10 @@
 diff --git a/src/executables/unload_object_file.c b/src/executables/unload_object_file.c
 --- a/src/executables/unload_object_file.c
 +++ b/src/executables/unload_object_file.c
-@@ -55,6 +55,33 @@
- #include "server_interface.h"
- #include "load_object.h"
- #include "unload_object_file.h"
+@@ -66,6 +66,33 @@
+ #include "unloaddb.h"
+ #include "compressor.hpp"
+ #include "fault_injection.h"
 +#include "csql.h"
 +#include <condition_variable>
 +#include <mutex>
@@ -21,7 +21,7 @@ diff --git a/src/executables/unload_object_file.c b/src/executables/unload_objec
 +unld_hand_pump (void)
 +{
 +  std::unique_lock<std::mutex> l (unld_hand_mtx);
-+  if (unld_hand_blk != NULL && !unld_hand_done)
++  if (unld_hand_blk != NULL && !unld_hand_done && UNIT_TEST_CHOICE ("unload.pump", NULL, true))
 +    {
 +      TEXT_BUFFER_BLK *tp = unld_hand_blk;
 +      l.unlock ();
@@ -32,9 +32,9 @@ diff --git a/src/executables/unload_object_file.c b/src/executables/unload_objec
 +      unld_hand_cv.notify_all ();
 +    }
 +}
- #include "db_value_printer.hpp"
- #include "network_interface_cl.h"
- #include "printer.hpp"
+ #if defined (SERVER_MODE)
+ #include "utility.h"
+ #define UTIL_SERVER_TOOL_CONSOLE
 @@ -1827,8 +1854,24 @@
  	{
  #if defined (SERVER_MODE)

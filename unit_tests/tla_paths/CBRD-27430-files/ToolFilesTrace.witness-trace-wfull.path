@@ -2463,48 +2463,7 @@ step 60 Hidden -
   w.W=idle
   wasted=FALSE
   wterm=FALSE
-step 61 Hidden -
-  closed=FALSE
-  downTorn=FALSE
-  ended=FALSE
-  err=FALSE
-  fbad=FALSE
-  fileBlocks=0
-  hand=none
-  i=32
-  intr=FALSE
-  kind.S=op
-  kind.W=op
-  late=FALSE
-  logs=7
-  mid=none
-  misparse=FALSE
-  mtx=free
-  o1=none
-  o2=none
-  outs=0
-  ow1=FALSE
-  ow2=FALSE
-  pcS=enq
-  pcW=loop
-  poisoned=FALSE
-  produced=1
-  q=1
-  res.S=ok
-  res.W=none
-  retS=run
-  stolen=FALSE
-  tool=up
-  torn=FALSE
-  u1=none
-  u2=none
-  ue1=FALSE
-  ue2=FALSE
-  w.S=idle
-  w.W=idle
-  wasted=FALSE
-  wterm=FALSE
-step 62 Hidden - W
+step 61 Hidden - W
   closed=FALSE
   downTorn=FALSE
   ended=FALSE
@@ -2526,7 +2485,7 @@ step 62 Hidden - W
   outs=0
   ow1=FALSE
   ow2=FALSE
-  pcS=enq
+  pcS=run
   pcW=wr_r
   poisoned=FALSE
   produced=1
@@ -2545,7 +2504,7 @@ step 62 Hidden - W
   w.W=want
   wasted=FALSE
   wterm=FALSE
-step 63 Begin W W
+step 62 Begin W W
   closed=FALSE
   downTorn=FALSE
   ended=FALSE
@@ -2567,7 +2526,7 @@ step 63 Begin W W
   outs=0
   ow1=FALSE
   ow2=FALSE
-  pcS=enq
+  pcS=run
   pcW=wr_r
   poisoned=FALSE
   produced=1
@@ -2586,7 +2545,7 @@ step 63 Begin W W
   w.W=locked
   wasted=FALSE
   wterm=FALSE
-step 64 Head W W
+step 63 Head W W
   closed=FALSE
   downTorn=FALSE
   ended=FALSE
@@ -2608,7 +2567,7 @@ step 64 Head W W
   outs=0
   ow1=FALSE
   ow2=FALSE
-  pcS=enq
+  pcS=run
   pcW=wr_r
   poisoned=FALSE
   produced=1
@@ -2627,7 +2586,48 @@ step 64 Head W W
   w.W=mid
   wasted=FALSE
   wterm=FALSE
-step 65 Body W W
+step 64 Body W W
+  closed=FALSE
+  downTorn=FALSE
+  ended=FALSE
+  err=FALSE
+  fbad=FALSE
+  fileBlocks=0
+  hand=none
+  i=35
+  intr=FALSE
+  kind.S=op
+  kind.W=wr
+  late=FALSE
+  logs=7
+  mid=none
+  misparse=FALSE
+  mtx=W
+  o1=W
+  o2=none
+  outs=0
+  ow1=TRUE
+  ow2=FALSE
+  pcS=run
+  pcW=wr_r
+  poisoned=FALSE
+  produced=1
+  q=0
+  res.S=ok
+  res.W=none
+  retS=run
+  stolen=FALSE
+  tool=up
+  torn=FALSE
+  u1=none
+  u2=none
+  ue1=FALSE
+  ue2=FALSE
+  w.S=idle
+  w.W=wait
+  wasted=FALSE
+  wterm=FALSE
+step 65 Hidden -
   closed=FALSE
   downTorn=FALSE
   ended=FALSE
@@ -2715,47 +2715,6 @@ step 67 Hidden -
   ended=FALSE
   err=FALSE
   fbad=FALSE
-  fileBlocks=0
-  hand=none
-  i=35
-  intr=FALSE
-  kind.S=op
-  kind.W=wr
-  late=FALSE
-  logs=7
-  mid=none
-  misparse=FALSE
-  mtx=W
-  o1=W
-  o2=none
-  outs=0
-  ow1=TRUE
-  ow2=FALSE
-  pcS=join
-  pcW=wr_r
-  poisoned=FALSE
-  produced=2
-  q=1
-  res.S=ok
-  res.W=none
-  retS=run
-  stolen=FALSE
-  tool=up
-  torn=FALSE
-  u1=none
-  u2=none
-  ue1=FALSE
-  ue2=FALSE
-  w.S=idle
-  w.W=wait
-  wasted=FALSE
-  wterm=TRUE
-step 68 Hidden -
-  closed=FALSE
-  downTorn=FALSE
-  ended=FALSE
-  err=FALSE
-  fbad=FALSE
   fileBlocks=1
   hand=none
   i=35
@@ -2772,7 +2731,7 @@ step 68 Hidden -
   outs=0
   ow1=FALSE
   ow2=FALSE
-  pcS=join
+  pcS=run
   pcW=wr_r
   poisoned=FALSE
   produced=2
@@ -2790,8 +2749,8 @@ step 68 Hidden -
   w.S=idle
   w.W=wait
   wasted=FALSE
-  wterm=TRUE
-step 69 Wait W W
+  wterm=FALSE
+step 68 Wait W W
   closed=FALSE
   downTorn=FALSE
   ended=FALSE
@@ -2813,7 +2772,7 @@ step 69 Wait W W
   outs=0
   ow1=FALSE
   ow2=FALSE
-  pcS=join
+  pcS=run
   pcW=wr_r
   poisoned=FALSE
   produced=2
@@ -2831,8 +2790,8 @@ step 69 Wait W W
   w.S=idle
   w.W=idle
   wasted=FALSE
-  wterm=TRUE
-step 70 Hidden -
+  wterm=FALSE
+step 69 Hidden -
   closed=FALSE
   downTorn=FALSE
   ended=FALSE
@@ -2854,7 +2813,7 @@ step 70 Hidden -
   outs=0
   ow1=FALSE
   ow2=FALSE
-  pcS=join
+  pcS=run
   pcW=loop
   poisoned=FALSE
   produced=2
@@ -2872,8 +2831,8 @@ step 70 Hidden -
   w.S=idle
   w.W=idle
   wasted=FALSE
-  wterm=TRUE
-step 71 Hidden - W
+  wterm=FALSE
+step 70 Hidden - W
   closed=FALSE
   downTorn=FALSE
   ended=FALSE
@@ -2895,7 +2854,7 @@ step 71 Hidden - W
   outs=0
   ow1=FALSE
   ow2=FALSE
-  pcS=join
+  pcS=run
   pcW=wr_r
   poisoned=FALSE
   produced=2
@@ -2913,8 +2872,8 @@ step 71 Hidden - W
   w.S=idle
   w.W=want
   wasted=FALSE
-  wterm=TRUE
-step 72 Begin W W
+  wterm=FALSE
+step 71 Begin W W
   closed=FALSE
   downTorn=FALSE
   ended=FALSE
@@ -2936,7 +2895,7 @@ step 72 Begin W W
   outs=0
   ow1=FALSE
   ow2=FALSE
-  pcS=join
+  pcS=run
   pcW=wr_r
   poisoned=FALSE
   produced=2
@@ -2954,8 +2913,8 @@ step 72 Begin W W
   w.S=idle
   w.W=locked
   wasted=FALSE
-  wterm=TRUE
-step 73 Head W W
+  wterm=FALSE
+step 72 Head W W
   closed=FALSE
   downTorn=FALSE
   ended=FALSE
@@ -2977,7 +2936,7 @@ step 73 Head W W
   outs=0
   ow1=FALSE
   ow2=FALSE
-  pcS=join
+  pcS=run
   pcW=wr_r
   poisoned=FALSE
   produced=2
@@ -2995,8 +2954,8 @@ step 73 Head W W
   w.S=idle
   w.W=mid
   wasted=FALSE
-  wterm=TRUE
-step 74 Body W W
+  wterm=FALSE
+step 73 Body W W
   closed=FALSE
   downTorn=FALSE
   ended=FALSE
@@ -3018,7 +2977,7 @@ step 74 Body W W
   outs=0
   ow1=TRUE
   ow2=FALSE
-  pcS=join
+  pcS=run
   pcW=wr_r
   poisoned=FALSE
   produced=2
@@ -3036,8 +2995,8 @@ step 74 Body W W
   w.S=idle
   w.W=wait
   wasted=FALSE
-  wterm=TRUE
-step 75 Hidden -
+  wterm=FALSE
+step 74 Hidden -
   closed=FALSE
   downTorn=FALSE
   ended=FALSE
@@ -3059,7 +3018,7 @@ step 75 Hidden -
   outs=0
   ow1=FALSE
   ow2=FALSE
-  pcS=join
+  pcS=run
   pcW=wr_r
   poisoned=FALSE
   produced=2
@@ -3077,8 +3036,49 @@ step 75 Hidden -
   w.S=idle
   w.W=wait
   wasted=FALSE
-  wterm=TRUE
-step 76 Wait W W
+  wterm=FALSE
+step 75 Wait W W
+  closed=FALSE
+  downTorn=FALSE
+  ended=FALSE
+  err=FALSE
+  fbad=TRUE
+  fileBlocks=1
+  hand=none
+  i=40
+  intr=FALSE
+  kind.S=op
+  kind.W=wr
+  late=FALSE
+  logs=7
+  mid=none
+  misparse=FALSE
+  mtx=free
+  o1=none
+  o2=none
+  outs=0
+  ow1=FALSE
+  ow2=FALSE
+  pcS=run
+  pcW=wr_r
+  poisoned=FALSE
+  produced=2
+  q=0
+  res.S=ok
+  res.W=err
+  retS=run
+  stolen=FALSE
+  tool=up
+  torn=FALSE
+  u1=none
+  u2=none
+  ue1=FALSE
+  ue2=FALSE
+  w.S=idle
+  w.W=idle
+  wasted=FALSE
+  wterm=FALSE
+step 76 Hidden -
   closed=FALSE
   downTorn=FALSE
   ended=FALSE

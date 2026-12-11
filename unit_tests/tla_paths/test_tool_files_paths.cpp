@@ -678,9 +678,9 @@ namespace
 	  {
 	    return true;	// the session thread prints every area itself: the blocks are its own (MAP.md)
 	  }
-	if (choice == "unload.gauge" || choice == "unload.flush")
+	if (choice == "unload.gauge" || choice == "unload.flush" || choice == "unload.pump")
 	  {
-	    return false;	// a gauge or a block only when the step shows or queues it
+	    return false;	// a gauge, a block, a pump only when the step does it
 	  }
 	return computed;
       }
@@ -821,7 +821,18 @@ namespace
 	      {
 		site = model_path::scheduler::instance ().advance ("S");
 	      }
-	    if (site == SENT)
+	    if (site == SENT && m_ack_close && m_asked.compare (0, 5, "write") == 0)
+	      {
+		// the option ack_at_close: the tool does the write and answers nothing
+		frame f = m_tool->next (m_fds[1], 2000);
+		std::string bytes;
+		if (f.file () != nullptr)
+		  {
+		    (void) m_tool->perform (f.file ()->data, bytes);
+		  }
+		site = model_path::scheduler::instance ().advance ("S");
+	      }
+	    else if (site == SENT)
 	      {
 		frame f;
 		if (!next_op (f))
@@ -982,6 +993,13 @@ namespace
 	if (name == "SRunTerm")
 	  {
 	    plan pl = with ({ { "unload.flush", { false } }, { "unload.q_room", { false } } });
+	    if (value (to, "pcS") == "close")
+	      {
+		// the mutant no_join: the session thread goes on to the object file's close without the join
+		return go ("S", { WANT }, pl, why, { "unload.s.fetch", "unload.s.fetching", "unload.s.term",
+			   "unload.s.bcast", "unload.s.join", "unload.s.rest", "unload.s.rested", "unload.s.srest",
+			   "unload.s.wterm", "unload.q.full", "unload.s.sfail", "unload.s.wjoin", "unload.s.leave" });
+	      }
 	    return go ("S", { "unload.s.wjoin" }, pl, why, { "unload.s.fetch", "unload.s.fetching", "unload.s.term",
 		       "unload.s.bcast", "unload.s.join", "unload.s.rest", "unload.s.rested", "unload.s.srest",
 		       "unload.s.wterm", "unload.q.full", "unload.s.sfail" });
@@ -1245,7 +1263,8 @@ namespace
 	      {
 		continue;
 	      }
-	    set_plan (who, with ({ { "unload.q_room", { num (steps.back ().state, "q") < m_qmax } } }));
+	    // a session thread the model leaves at enq queues its block, into the room the last state has
+	    set_plan (who, with ({ { "unload.flush", { true } }, { "unload.q_room", { num (steps.back ().state, "q") < m_qmax } } }));
 	    std::string site = from;
 	    for (int k = 0; k < 3 && (site == from || site == "unload.q.full"); k++)
 	      {
