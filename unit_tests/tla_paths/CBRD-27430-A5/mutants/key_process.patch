@@ -1,0 +1,13 @@
+diff --git a/src/base/system_parameter.c b/src/base/system_parameter.c
+index 3bfe242563..3ba455f367 100644
+--- a/src/base/system_parameter.c
++++ b/src/base/system_parameter.c
+@@ -13270,7 +13270,7 @@ sysprm_print_parameters_for_qry_string (void)
+ 	}
+ #endif
+ #if defined (SERVER_MODE)
+-      SESSION_PARAM *sprm = sysprm_get_session_value ((PARAM_ID) i, true);
++      SESSION_PARAM *sprm = NULL;	/* mutant key_process: the key prints the process values */
+       if (sprm != NULL)
+ 	{
+ 	  /* the folded client half: print the value of this thread's session, if it differs from the default value

@@ -127,12 +127,19 @@ namespace
     {
       // the boot's no_backslash_escapes is the conf's; a TSet gives the other value
       of["ss"] = prm_get_bool_value (PRM_ID_NO_BACKSLASH_ESCAPES) != boot_ss ? 1 : 0;
-      of["co"] = prm_get_integer_value (PRM_ID_MULTI_RANGE_OPT_LIMIT) == SET_CO ? 1 : 0;
-      of["cc"] = prm_get_float_value (PRM_ID_COST_SEQ_PAGE) == SET_CC ? 1 : 0;
+      // 0 is the value the conf file of the test gives, 1 any other (a TSet's, or the built-in default)
+      of["co"] = prm_get_integer_value (PRM_ID_MULTI_RANGE_OPT_LIMIT) == CONF_CO ? 0 : 1;
+      of["cc"] = prm_get_float_value (PRM_ID_COST_SEQ_PAGE) == conf_cc ? 0 : 1;
       of["cost"] = qo_plan_get_cost_fn (COST_PLAN) == 'i' ? 1 : 0;
       of["sv"] = prm_get_bigint_value (PRM_ID_GROUP_CONCAT_MAX_LEN) == SET_SV ? 1 : 0;
     }
 
+    static constexpr int CONF_CO = 55;
+    static constexpr float CONF_CC = 1.5f;
+    // cost_seq_page is in the conf only for the paths of the conf load (the plan dump's check is of the built-in
+    // default, which a conf value hides); elsewhere the conf's value is that default
+    static inline bool conf_has_cc = false;
+    static inline float conf_cc = 0;
     static constexpr int SET_CO = 77;
     static constexpr float SET_CC = 2.5f;
     static constexpr UINT64 SET_SV = 2048;
@@ -146,12 +153,30 @@ namespace
 	: csc_sessions_driver (p, database)
       {
 	values::boot_ss = prm_get_bool_value (PRM_ID_NO_BACKSLASH_ESCAPES);
+	values::conf_cc = values::conf_has_cc ? values::CONF_CC : prm_get_float_value (PRM_ID_COST_SEQ_PAGE);
+	// the model's session 2 is no DBA; that shows only when it sets the server parameter. Otherwise it is the
+	// same user as session 1, since a plan of the XASL cache is its user's
+	for (std::size_t i = 1; i < m_path.steps.size (); i++)
+	  {
+	    const std::string &action = m_path.steps[i].action;
+	    if (action == "TSet" || action == "Set")
+	      {
+		const int t = thread_of (i);
+		m_other_user = m_other_user || (t > 1 && t <= m_n && set_class (i, t) == "sv");
+	      }
+	  }
+	const std::string mutant = m_path.constant ("Mutant");
+	// the model's OnProcess: where a mutant keeps a class of the client half
+	m_on_process["sv"] = true;
+	m_on_process["co"] = mutant == "\"no_readthrough\"";
+	m_on_process["cc"] = mutant == "\"cc_process\"" || mutant == "\"cas_restore\"";
+	m_on_process["cost"] = mutant == "\"shared_cost\"";
       }
 
     protected:
       const char *user_of (int t) override
       {
-	return t == 1 ? "DBA" : "A5N";
+	return t == 1 || !m_other_user ? "DBA" : "A5N";
       }
 
       // the value of class c in a record of the model the path prints as {'sv': 0, 'ss': 1, ...}, for session s
@@ -220,7 +245,8 @@ namespace
 	if (action == "TSet")
 	  {
 	    const std::string c = set_class (i, t);
-	    if (!post (th, [&th, c]
+	    const bool parity = from.at ("parityBad") != to.at ("parityBad");
+	    if (!post (th, [&th, c, parity]
 	    {
 	      er_clear ();
 	      if (c == "cost")
@@ -230,7 +256,13 @@ namespace
 	      else
 		{
 		  char assignment[64];
-		  if (c == "ss")
+		  if (parity)
+		    {
+		      // the model's SET that the server's rules refuse and the client's apply: of a client parameter
+		      // that is no session parameter
+		      snprintf (assignment, sizeof (assignment), "auto_restart_server=no");
+		    }
+		  else if (c == "ss")
 		    {
 		      snprintf (assignment, sizeof (assignment), "no_backslash_escapes=%s", values::boot_ss ? "no" : "yes");
 		    }
@@ -254,9 +286,10 @@ namespace
 	      }
 	    // refused: a server parameter set by a user who is no DBA
 	    const bool refused = th.error != NO_ERROR;
-	    const bool model_refused = c == "sv" && t != 1 && to.at ("refusedNonDba") == "TRUE"
-				       && from.at ("wantG") == to.at ("wantG") && from.at ("authBad") == to.at ("authBad");
-	    if (refused != model_refused && from.at ("parityBad") == to.at ("parityBad"))
+	    const bool model_refused = (c == "sv" && t != 1 && to.at ("refusedNonDba") == "TRUE"
+					&& from.at ("wantG") == to.at ("wantG") && from.at ("authBad") == to.at ("authBad"))
+				       || from.at ("parityBad") != to.at ("parityBad");
+	    if (refused != model_refused)
 	      {
 		why = std::string (" the SET of ") + c + " by session " + th.name + " was " + (refused ? "refused (" : "applied (")
 		      + std::to_string (th.error) + ") in the code, " + (model_refused ? "refused" : "applied") + " in the model";
@@ -281,13 +314,16 @@ namespace
 		{
 		  sysprm_free_assign_values (&assignments);
 		}
-	      // the plan dump prints the cost parameters when one of them reads tuned
+	      // the plan dump reads the cost parameters
 	      char *text = NULL;
 	      size_t size = 0;
 	      FILE *out = open_memstream (&text, &size);
 	      bridge_qo_plan_dump_cost_params (out);
 	      fclose (out);
-	      dump_cc = size > 0;
+	      // it prints the parameters when its check reads one that is not the built-in default
+	      double seq_page = 0;
+	      const bool printed = text != NULL && sscanf (text, "\nCost parameters: cost_seq_page %lg", &seq_page) == 1;
+	      dump_cc = values::conf_has_cc ? !printed || (float) seq_page != values::conf_cc : printed;
 	      free (text);
 	      er_clear ();
 	    }, IDLE, "read its parameters", why))
@@ -443,13 +479,8 @@ namespace
 	    (void) th.actor->post ([&session] { session.read (); });
 	    for (const char *c : CLASSES)
 	      {
-		// a server parameter is the process value for every session
-		const std::string want = std::string (c) == "sv" ? model.at ("gv.sv") : in_record (model, "sv", s, c);
-		// a parameter that lives in the process in the model (a mutant) is compared above
-		if (std::to_string (session.of[c]) != want && model.at (std::string ("gv.") + c) == want)
-		  {
-		    continue;
-		  }
+		// the model's Val: the session's copy, or the process value (a server parameter; a mutant's class)
+		const std::string want = m_on_process[c] ? model.at (std::string ("gv.") + c) : in_record (model, "sv", s, c);
 		if (std::to_string (session.of[c]) != want)
 		  {
 		    why = std::string (" session ") + th.name + " reads " + c + " = " + std::to_string (session.of[c])
@@ -458,20 +489,36 @@ namespace
 		  }
 	      }
 	  }
-	// a teardown that leaks or reads freed memory, a SET the scope rules of the code refuse or apply otherwise
-	for (const char *ghost : { "leak", "tearUaf", "authBad", "parityBad" })
+	// a teardown left client state: the savepoints of a context that was torn down and still exists
+	bool left = false;
+	for (int c = 1; c <= m_n; c++)
 	  {
-	    if (model.at (ghost) == "TRUE")
+	    const std::string &site = m_thread[c].site;
+	    if (at (model, "torn", c) != "0" && at (model, "cst", c) == "live" && m_session[c].ctx != nullptr
+		&& (site == "csc.deact" || site == "csc.unlocked"))
 	      {
-		why = std::string (" the model has ") + ghost + "; the code did not";
-		return false;
+		left = left || m_session[c].ctx->tm.user_savepoint_list != NULL;
 	      }
+	  }
+	if (left != (model.at ("leak") == "TRUE"))
+	  {
+	    why = std::string (" a torn-down context ") + (left ? "kept" : "kept none of") + " its savepoints in the code, leak="
+		  + model.at ("leak") + " in the model";
+	    return false;
+	  }
+	// a teardown that reads freed memory aborts the process: the code did none
+	if (model.at ("tearUaf") == "TRUE")
+	  {
+	    why = " the model's teardown read freed memory; the code's did not";
+	    return false;
 	  }
 	return true;
       }
 
     private:
       std::map<std::string, int> m_plans;	// the plans the compiles got, and the key parameter's value of the first
+      std::map<std::string, bool> m_on_process;
+      bool m_other_user = false;	// session 2 registers as the user who is no DBA
   };
 }
 
@@ -482,6 +529,19 @@ TEST (CscParamsPath, Follow)
   // the control daemon's rounds are the test's; a session without a connection expires after a second
   setenv ("CUBRID_UNIT_TEST_SESSION_STATE_TIMEOUT", "1", 1);
   setenv ("CUBRID_UNIT_TEST_SESSION_CONTROL_PERIOD", "3600", 1);
+  // the conf of the installation, and the two client parameters the model's conf sets
+  const std::string conf = std::string (getenv ("CUBRID_DATABASES")) + "/" + database () + ".conf";
+  {
+    std::ifstream installed (std::string (getenv ("CUBRID")) + "/conf/cubrid.conf");
+    std::ofstream own (conf);
+    own << installed.rdbuf () << "\n[common]\nmulti_range_optimization_limit=" << values::CONF_CO << "\n";
+    values::conf_has_cc = p.constant ("Mutant") == "\"no_conf_load\"";
+    if (values::conf_has_cc)
+      {
+	own << "cost_seq_page=" << values::CONF_CC << "\n";
+      }
+  }
+  setenv ("CUBRID_CONF_FILE", conf.c_str (), 1);
   ASSERT_NO_FATAL_FAILURE (boot ());
   model_path::scheduler::instance ().install ({ "csc.", "session." });
 
