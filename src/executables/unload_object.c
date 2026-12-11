@@ -2629,7 +2629,10 @@ exit_on_end:
     }
 
 #if !defined(MULTI_PROCESSING_UNLOADDB_WITH_FORK)
-  fprintf (unloadlog_file, MSG_FORMAT "\n", sm_ch_name ((MOBJ) class_ptr), class_objects, 100, total);
+  if (unloadlog_file != NULL)
+    {
+      fprintf (unloadlog_file, MSG_FORMAT "\n", sm_ch_name ((MOBJ) class_ptr), class_objects, 100, total);
+    }
 #else
   unload_log_write (p_unloadlog_filename, MSG_FORMAT "\n", sm_ch_name ((MOBJ) class_ptr), class_objects, 100, total);
 #endif
