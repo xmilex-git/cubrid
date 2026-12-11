@@ -1254,6 +1254,11 @@ qmgr_process_query (THREAD_ENTRY * thread_p, XASL_NODE * xasl_tree, char *xasl_s
 
   /* execute the query with the value list, if any */
   query_p->list_id = qexec_execute_query (thread_p, xasl_p, dbval_count, dbvals_p, query_p->query_id);
+  /* a unit test's routine raises its nested callbacks here, past the execution's own error clear */
+  if (IS_IN_METHOD_OR_JSP_CALL ())
+    {
+      UNIT_TEST_STEP ("query.in");
+    }
   thread_p->no_logging = false;
   thread_p->no_supplemental_log = false;
 
@@ -1306,6 +1311,10 @@ end:
       free_xasl_unpack_info (thread_p, xasl_buf_info);
     }
   set_xasl_unpack_info_ptr (thread_p, outer_unpack_info);
+  if (IS_IN_METHOD_OR_JSP_CALL ())
+    {
+      UNIT_TEST_STEP ("query.out");
+    }
 
   return list_id;
 

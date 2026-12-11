@@ -26,6 +26,7 @@
 #include "thread_compat.hpp"
 #include "mem_block.hpp" /* cubmem::block */
 #include "packer.hpp" /* packing_packer */
+#include "fault_injection.h"
 
 #if defined (CS_MODE)
 bool xs_is_in_method_rids (unsigned short rid);
@@ -42,7 +43,8 @@ int xs_pack_and_queue (Args &&... args)
   packing_packer packer;
   cubmem::extensible_block eb;
   packer.set_buffer_and_pack_all (eb, std::forward<Args> (args)...);
-  if (packer.has_error ())
+  /* a unit test makes a response fail to pack */
+  if (UNIT_TEST_CHOICE ("callback.pack_fails", NULL, packer.has_error ()))
     {
       return er_errid ();
     }

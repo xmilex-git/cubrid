@@ -45,6 +45,23 @@
 // XXX: SHOULD BE THE LAST INCLUDE HEADER
 #include "memory_wrapper.hpp"
 
+/* the unpack info a worker clones its XASL from: the outer query's, kept in its query entry (the main thread's
+ * own pointer is a nested query's while a routine of the outer one runs a query) */
+static inline XASL_UNPACK_INFO *
+px_scan_unpack_source (const QMGR_QUERY_ENTRY * query_entry, THREAD_ENTRY * main_thread_p)
+{
+  (void) main_thread_p;
+  return query_entry->xasl_buf_info;
+}
+
+#if defined (CUBRID_UNIT_TEST_ENABLED)
+XASL_UNPACK_INFO *
+bridge_px_scan_unpack_source (QMGR_QUERY_ENTRY * query_entry, THREAD_ENTRY * main_thread_p)
+{
+  return px_scan_unpack_source (query_entry, main_thread_p);
+}
+#endif /* CUBRID_UNIT_TEST_ENABLED */
+
 namespace parallel_scan
 {
   template <RESULT_TYPE result_type, SCAN_TYPE ST>
@@ -617,8 +634,9 @@ namespace parallel_scan
     else
       {
 	pthread_mutex_lock (&main_thread_p->m_px_lock_mutex);
-	err_code = stx_map_stream_to_xasl (&thread_ref, &m_xasl_tree, false, m_query_entry->xasl_buf_info->packed_xasl,
-					   m_query_entry->xasl_buf_info->packed_size, &m_xasl_unpack_info);
+	XASL_UNPACK_INFO *source = px_scan_unpack_source (m_query_entry, main_thread_p);
+	err_code = stx_map_stream_to_xasl (&thread_ref, &m_xasl_tree, false, source->packed_xasl, source->packed_size,
+					   &m_xasl_unpack_info);
 	if (err_code != NO_ERROR)
 	  {
 	    pthread_mutex_unlock (&main_thread_p->m_px_lock_mutex);

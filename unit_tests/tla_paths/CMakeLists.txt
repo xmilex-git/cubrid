@@ -355,3 +355,33 @@ foreach(a5_test IN LISTS a5_tests)
     set_tests_properties(${a5_test} PROPERTIES FIXTURES_REQUIRED A5_PATHS_DB RESOURCE_LOCK A5_PATHS_DB_BOOT)
   endif()
 endforeach()
+
+# CBRD-27430-A7 (docs/tla/CBRD-27430-A7 in the tooling repository): the callbacks of a stored routine in a folded
+# session, on the life of the sessions' client contexts (the driver of CBRD-27430-A4). The paths are those of
+# MethodFoldPaths (one op per dispatch) and of the recorded runs. The server is booted in-process (SERVER_MODE) on a
+# database of the test's own; the session's thread plays the PL executor.
+add_executable(test_method_fold_paths test_method_fold_paths.cpp)
+target_link_libraries(test_method_fold_paths PRIVATE ${EP_LIBS} cubrid GTest::gtest)
+target_compile_definitions(test_method_fold_paths PRIVATE ${COMMON_DEFS} SERVER_MODE)
+target_include_directories(test_method_fold_paths PRIVATE ${TEST_INCLUDES})
+
+tla_path_items(test_method_fold_paths CBRD-27430-A7)
+
+add_test(NAME tla_a7_setup_db
+  COMMAND ${CMAKE_COMMAND} -E env "CUBRID=$ENV{CUBRID}" "CUBRID_DATABASES=$ENV{CUBRID_DATABASES}" "PATH=$ENV{PATH}"
+    bash "${KILL_PATHS_DB_SCRIPTS}/setup_isolated_db.sh" a7pathsdb)
+set_tests_properties(tla_a7_setup_db PROPERTIES FIXTURES_SETUP A7_PATHS_DB RESOURCE_LOCK OOS_DATABASES_REGISTRY
+  TIMEOUT 60 LABELS "tla;CBRD-27430-A7")
+add_test(NAME tla_a7_cleanup_db
+  COMMAND ${CMAKE_COMMAND} -E env "CUBRID=$ENV{CUBRID}" "CUBRID_DATABASES=$ENV{CUBRID_DATABASES}" "PATH=$ENV{PATH}"
+    bash "${KILL_PATHS_DB_SCRIPTS}/cleanup_isolated_db.sh" a7pathsdb)
+set_tests_properties(tla_a7_cleanup_db PROPERTIES FIXTURES_CLEANUP A7_PATHS_DB RESOURCE_LOCK OOS_DATABASES_REGISTRY
+  TIMEOUT 60 LABELS "tla;CBRD-27430-A7")
+get_property(a7_tests DIRECTORY PROPERTY TESTS)
+foreach(a7_test IN LISTS a7_tests)
+  if(a7_test MATCHES "^tla_MethodFold")
+    set_property(TEST ${a7_test} APPEND PROPERTY ENVIRONMENT
+      "CUBRID=$ENV{CUBRID}" "CUBRID_DATABASES=$ENV{CUBRID_DATABASES}" "A7_PATHS_DB=a7pathsdb")
+    set_tests_properties(${a7_test} PROPERTIES FIXTURES_REQUIRED A7_PATHS_DB RESOURCE_LOCK A7_PATHS_DB_BOOT)
+  endif()
+endforeach()

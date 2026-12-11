@@ -1450,6 +1450,19 @@ exit:
 }
 
 #if defined (SERVER_MODE)
+#if defined (CUBRID_UNIT_TEST_ENABLED)
+/* a unit test counts the query handles a session's handler holds and has deferred */
+void
+bridge_method_callback_handles (client_session_context *ctx, int *live, int *deferred)
+{
+  *live = *deferred = 0;
+  if (ctx->method_callback_handler != nullptr)
+    {
+      ctx->method_callback_handler->bridge_count_handles (live, deferred);
+    }
+}
+#endif /* CUBRID_UNIT_TEST_ENABLED */
+
 /* csc_teardown, in the session's bracket, before ws_final */
 void
 method_callback_session_final (void)
