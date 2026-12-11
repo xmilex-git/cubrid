@@ -545,7 +545,6 @@ namespace
 	{
 	  ses.fn_ret = cas_process_request (ses.fds[0], &ses.net_buf, &req_info, INVALID_SOCKET);
 	  is_first_request = false;
-	  ses.error = er_errid ();
 	});
 	return true;
       }
