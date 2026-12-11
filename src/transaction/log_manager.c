@@ -5514,6 +5514,7 @@ log_commit_local (THREAD_ENTRY * thread_p, LOG_TDES * tdes, bool retain_lock, bo
    * statistics for all B-trees and if an error occurs those operations and all operations of current transaction must
    * be rolled back. */
   logtb_complete_mvcc (thread_p, tdes, true);
+  UNIT_TEST_STEP ("revoke.committed");
 
   tdes->state = TRAN_UNACTIVE_WILL_COMMIT;
   /* undo_nxlsa is no longer required here and must be reset, in case checkpoint takes a snapshot of this transaction
@@ -5533,6 +5534,7 @@ log_commit_local (THREAD_ENTRY * thread_p, LOG_TDES * tdes, bool retain_lock, bo
       log_tran_do_postpone (thread_p, tdes);
 
       log_cleanup_modified_class_list (thread_p, tdes, NULL, true, false);
+      UNIT_TEST_STEP ("revoke.cleaned");
 
       if (is_local_tran)
 	{

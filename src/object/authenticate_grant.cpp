@@ -34,6 +34,7 @@
 #include "schema_manager.h" /* sm_partitioned_class_type () */
 #include "transaction_cl.h" /* tran_system_savepoint () */
 #include "execute_schema.h" /* UNIQUE_PARTITION_SAVEPOINT_GRANT */
+#include "fault_injection.h" /* UNIT_TEST_STEP */
 #include "set_object.h" /* set_free () */
 #include "object_accessor.h" /* obj_inst_lock () */
 #include "object_primitive.h"
@@ -669,7 +670,12 @@ au_revoke_class (MOP user, MOP class_mop, DB_AUTH type, MOP drop_user)
 		       * entries of other sessions' prepared statements, whose recompile checks the authorization again */
 		      if (error == NO_ERROR)
 			{
+			  UNIT_TEST_STEP ("revoke.updated");
 			  error = sm_touch_class (class_mop);
+			  if (error == NO_ERROR)
+			    {
+			      UNIT_TEST_STEP ("revoke.touched");
+			    }
 			}
 #endif /* SERVER_MODE */
 		    }

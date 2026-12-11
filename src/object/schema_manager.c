@@ -212,6 +212,8 @@ static const char *method_file_extension = ".o";
 #include <nlist.h>
 #endif /* !WINDOWS */
 
+#include "fault_injection.h"	// UNIT_TEST_STEP
+
 // XXX: SHOULD BE THE LAST INCLUDE HEADER
 #include "memory_wrapper.hpp"
 
@@ -13949,6 +13951,7 @@ sm_delete_class_mop (MOP op, bool is_cascade_constraints)
     }
 
   AU_SET_USER (save_user);
+  UNIT_TEST_STEP ("drop.revoked");
 
   /* free any indexes, unique btids, or other associated disk structures */
   error = transfer_disk_structures (op, class_, NULL);
@@ -13956,6 +13959,7 @@ sm_delete_class_mop (MOP op, bool is_cascade_constraints)
     {
       goto end;
     }
+  UNIT_TEST_STEP ("drop.freed");
 
   /* now that the class is gone, physically delete all the triggers. Note that this does not just invalidate the
    * triggers, it deletes them forever. */
