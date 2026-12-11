@@ -446,7 +446,8 @@ namespace
 	return set.find_first_of ("0123456789") == std::string::npos ? 0 : n + 1;
       }
 
-      // a row for each block an area may queue in its middle, and its last
+      // a row for each block an area may queue in its middle, one more whose rows may stay in the text when a later
+      // row fails, and its last
       int rows_per_area () const
       {
 	int most = 1, run = 0;
@@ -465,7 +466,7 @@ namespace
 		run = std::max (run, num (to, "smid"));
 	      }
 	  }
-	return std::max (2, std::max (most, run + 1));
+	return std::max (2, std::max (most, run + 2));
       }
 
       int exec (const std::string &sql)
@@ -793,11 +794,10 @@ namespace
 	// a row fails: the area's rows the thread printed before it stay in its text, or it fails at its first row
 	const int held = num (from, who == "s" ? "shold" : "hold." + who);
 	const bool kept = held > 0 && area_at (to, held) == where;
-	// past the area's block in its middle the thread is at a later row, whose rows before are in its text
-	const bool past_first_row = num (from, who == "s" ? "smid" : "mid." + who) > 0;
 	const char *fault = m_format == 0 ? "unload.print_error" : "unload.row_too_large";
 	bool went;
-	if (kept && !past_first_row)
+	// a row the thread printed since its last block stays in its text: the row after it fails
+	if (kept)
 	  {
 	    went = go (who, { fail_site }, with ({ { fault, { false, true } } }), why, { "unload.p.flush_mid", "unload.p.row" });
 	  }
