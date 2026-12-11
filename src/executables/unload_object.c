@@ -1537,7 +1537,7 @@ gauge_alarm_handler (int sig)
 static void
 gauge_show (void)
 {
-  if (verbose_flag && time (NULL) - gauge_shown_at > GAUGE_INTERVAL)
+  if (verbose_flag && UNIT_TEST_CHOICE ("unload.gauge", NULL, time (NULL) - gauge_shown_at > GAUGE_INTERVAL))
     {
       gauge_alarm_handler (SIGALRM);
       gauge_shown_at = time (NULL);

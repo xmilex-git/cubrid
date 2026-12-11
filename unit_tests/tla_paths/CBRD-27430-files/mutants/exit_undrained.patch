@@ -1,0 +1,12 @@
+diff --git a/src/executables/unload_object.c b/src/executables/unload_object.c
+--- a/src/executables/unload_object.c
++++ b/src/executables/unload_object.c
+@@ -1967,7 +1967,7 @@
+       TIMER_END ((g_sampling_records >= 0), &wi_w_blk_getQ);
+     }
+ 
+-  if (thr_ret == NO_ERROR)
++  if (false && thr_ret == NO_ERROR)	/* mutant exit_undrained */
+     {
+       ret = flushing_write_blk_queue ();
+       if (ret < 0)

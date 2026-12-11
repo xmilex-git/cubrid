@@ -68,6 +68,8 @@
 #include "utility.h"
 #include "adoption.hpp"
 // XXX: SHOULD BE THE LAST INCLUDE HEADER
+#include "fault_injection.h"
+
 #include "memory_wrapper.hpp"
 
 typedef std::vector<std::pair<char, std::string>> csql_chunk_vec;
@@ -119,6 +121,7 @@ class csql_hangup_watch
 
 	    if (poll (pfd, 2, -1) > 0 && (pfd[0].revents & (POLLRDHUP | POLLHUP | POLLERR)) != 0)
 	      {
+		UNIT_TEST_STEP ("toolwire.hangup");
 		interrupt (tran_index);
 	      }
 	  });
@@ -260,6 +263,13 @@ struct csql_tool_wire
 
 static thread_local csql_tool_wire *csql_Wire = nullptr;
 
+#if defined (CUBRID_UNIT_TEST_ENABLED)
+/* the file operation this thread asks its tool for (bridge_csql_asked) */
+static thread_local int csql_Asked_op = 0;
+static thread_local int csql_Asked_handle = -1;
+static thread_local const char *csql_Asked_path = NULL;
+#endif
+
 /* wait for the tool's side of the connection; false when the request was interrupted meanwhile (the tool hung up,
  * a kill, the server stopping): a tool that is stopped does not hold the request */
 static bool
@@ -273,6 +283,10 @@ csql_wire_wait (csql_tool_wire *w, short events)
       struct pollfd pfd = { w->fd, events, 0 };
       int n = poll (&pfd, 1, 1000);
 
+      if (n > 0 && UNIT_TEST_CHOICE ("toolwire.not_ready", w, false))
+	{
+	  n = 0;		/* what was polled for comes just after the poll's second */
+	}
       if (n > 0)
 	{
 	  return true;
@@ -296,12 +310,13 @@ csql_wire_send (csql_tool_wire *w, const struct iovec *part, int parts)
     {
       return false;
     }
+  UNIT_TEST_STEP ("toolwire.head");
   for (int i = 0; i < parts; i++)
     {
       for (size_t done = 0; done < part[i].iov_len;)
 	{
-	  ssize_t n = send (w->fd, (const char *) part[i].iov_base + done, part[i].iov_len - done,
-			    MSG_DONTWAIT | MSG_NOSIGNAL);
+	  ssize_t n = UNIT_TEST_CHOICE ("toolwire.no_room", w, false) ? (errno = EAGAIN, -1)
+	    : send (w->fd, (const char *) part[i].iov_base + done, part[i].iov_len - done, MSG_DONTWAIT | MSG_NOSIGNAL);
 
 	  if (n > 0)
 	    {
@@ -314,6 +329,7 @@ csql_wire_send (csql_tool_wire *w, const struct iovec *part, int parts)
 	    }
 	}
     }
+  UNIT_TEST_STEP ("toolwire.sent");
   return true;
 }
 
@@ -355,6 +371,35 @@ csql_tool_lost (void)
   std::lock_guard<std::recursive_mutex> hold (csql_Wire->mutex);
   return csql_Wire->gave_up;
 }
+
+#if defined (CUBRID_UNIT_TEST_ENABLED)
+/* the wire's state, read by a thread that does not use it: is its mutex held, was it given up, may a frame have
+ * gone out in part */
+void
+bridge_csql_wire_state (void *wire, bool *held, bool *gave_up, bool *torn)
+{
+  csql_tool_wire *w = (csql_tool_wire *) wire;
+
+  *held = !w->mutex.try_lock ();
+  if (!*held)
+    {
+      w->mutex.unlock ();
+    }
+  *gave_up = w->gave_up;
+  *torn = w->torn;
+}
+#endif
+
+#if defined (CUBRID_UNIT_TEST_ENABLED)
+/* the file operation the calling thread asks its tool for, read at its toolwire.want */
+void
+bridge_csql_asked (int *op, int *handle, const char **path)
+{
+  *op = csql_Asked_op;
+  *handle = csql_Asked_handle;
+  *path = csql_Asked_path;
+}
+#endif
 
 /* a thread the utility starts takes the wire of the thread that starts it */
 void *
@@ -420,7 +465,15 @@ csql_tool_file_op (int op, int handle, int arg1, int arg2, INT64 offset, const v
   put_int ((int) (offset & 0xffffffff));
   assert (p == frame + sizeof (frame));
 
+#if defined (CUBRID_UNIT_TEST_ENABLED)
+  csql_Asked_op = op;
+  csql_Asked_handle = handle;
+  csql_Asked_path = (op == CAS_CSQL_FILE_READ || op == CAS_CSQL_FILE_WRITE || op == CAS_CSQL_FILE_CLOSE)
+    ? NULL : (const char *) data;
+#endif
+  UNIT_TEST_STEP ("toolwire.want");
   std::lock_guard<std::recursive_mutex> hold (w->mutex);
+  UNIT_TEST_STEP ("toolwire.locked");
   if (!csql_wire_send (w, parts, 3) || !csql_wire_recv (w, head, sizeof (head))
       || !csql_wire_recv (w, (char *) &status, sizeof (status)))
     {
@@ -469,7 +522,9 @@ csql_send_partial (SOCKET fd, csql_chunk_vec &chunks)
   if (csql_Wire != nullptr)
     {
       const struct iovec part = { &frame[0], frame.size () };
+      UNIT_TEST_STEP ("toolwire.out");
       std::lock_guard<std::recursive_mutex> hold (csql_Wire->mutex);
+      UNIT_TEST_STEP ("toolwire.locked");
 
       if (csql_Wire->gave_up && !csql_Wire->torn)
 	{
