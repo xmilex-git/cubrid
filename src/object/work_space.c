@@ -4141,6 +4141,10 @@ ws_need_flush (void)
  * ws_area_init - initialize area for object list links.
  *    return: NO_ERROR or error code.
  */
+#if defined (CUBRID_UNIT_TEST_ENABLED)
+static int ws_Area_creations = 0;
+#endif /* CUBRID_UNIT_TEST_ENABLED */
+
 int
 ws_area_init (void)
 {
@@ -4150,6 +4154,9 @@ ws_area_init (void)
       assert (er_errid () != NO_ERROR);
       return er_errid ();
     }
+#if defined (CUBRID_UNIT_TEST_ENABLED)
+  ws_Area_creations++;
+#endif /* CUBRID_UNIT_TEST_ENABLED */
 
   return NO_ERROR;
 }
@@ -4174,6 +4181,13 @@ bool
 bridge_ws_area_is_live (void)
 {
   return Objlist_area != NULL;
+}
+
+/* ... and how many times it was created */
+int
+bridge_ws_area_creations (void)
+{
+  return ws_Area_creations;
 }
 #endif /* CUBRID_UNIT_TEST_ENABLED */
 

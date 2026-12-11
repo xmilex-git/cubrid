@@ -55,6 +55,7 @@
 extern THREAD_ENTRY *bridge_enter_server (void);
 extern void bridge_exit_server (THREAD_ENTRY * thread_p);
 extern bool bridge_ws_area_is_live (void);
+extern int bridge_ws_area_creations (void);
 // network_interface_sr.cpp: how deep the thread is in the server half
 extern thread_local unsigned int db_on_server;
 
@@ -88,6 +89,8 @@ namespace csc_paths
 	, m_database (database)
 	, m_n (std::stoi (p.constant ("N")))
 	, m_live_base (bridge_csc_live_count ())
+	, m_lazy (p.constant ("Mutant") == "\"lazy_init\"")
+	, m_area_base (bridge_ws_area_creations ())
       {
 	for (int t = 1; t <= m_n + 2; t++)
 	  {
@@ -171,6 +174,38 @@ namespace csc_paths
 	return false;
       }
 
+      // the step of thread t a recorded run did not log and that moved it nowhere: one with no code, here
+      virtual std::string hidden_work (std::size_t i, int t) const
+      {
+	return "TDoneWork";
+      }
+
+      // the client boot of session t
+      std::function<void ()> boot_work (int t, bool fail)
+      {
+	thread_of_model &th = m_thread[t];
+	session_of_model &ses = m_session[t];
+	const char *database = m_database;
+	const char *user = user_of (t);
+	return [&th, &ses, database, user]
+	{
+	  AU_DISABLE_PASSWORDS ();
+	  th.error = db_restart_ex ("csc_paths", database, user, NULL, NULL, DB_CLIENT_TYPE_DEFAULT);
+	  if (th.error == NO_ERROR)
+	    {
+	      ses.state = th.conn->session_p;
+	      ses.id = db_get_session_id ();
+	      memcpy (ses.secret, db_get_session_secret (), SESSION_SECRET_SIZE);
+	    }
+	};
+      }
+
+      // is thread t parked inside the work such a model gives it in its bracket?
+      virtual bool in_work (int t)
+      {
+	return false;
+      }
+
       // the user session t registers as
       virtual const char *user_of (int t)
       {
@@ -206,8 +241,20 @@ namespace csc_paths
 	return by_index (state.at (name))[k - 1];
       }
 
-      // the thread a step is of: the one whose pc or work count it changed
-      int thread_of (std::size_t i) const
+      // the thread a step is of: the one whose pc or work count it changed, else the session the step is about
+      virtual int thread_of (std::size_t i) const
+      {
+	const int t = thread_of_life (i);
+	if (t != 0)
+	  {
+	    return t;
+	  }
+	const std::string who = m_path.steps[i].who ();
+	return !who.empty () && who.find_first_not_of ("0123456789") == std::string::npos ? std::stoi (who) : 0;
+      }
+
+      // the thread of CscSessions a step moves (0: none)
+      int thread_of_life (std::size_t i) const
       {
 	for (const char *name : { "pc", "work" })
 	  {
@@ -226,9 +273,7 @@ namespace csc_paths
 	  {
 	    return action[0] == 'A' ? m_n + 1 : m_n + 2;
 	  }
-	// a step inside a bracket that moves neither: the session it is about
-	const std::string who = m_path.steps[i].who ();
-	return !who.empty () && who.find_first_not_of ("0123456789") == std::string::npos ? std::stoi (who) : 0;
+	return 0;
       }
 
       // a recorded run names its steps by its events; the thread tells which action of the model an event is, and a
@@ -252,10 +297,12 @@ namespace csc_paths
 	  }
 	const std::string from = at (m_path.steps[i - 1].state, "pc", t);
 	const std::string to = at (m_path.steps[i].state, "pc", t);
-	if (from != to && (action.compare (0, 5, "TStep") == 0 || action.compare (0, 5, "DStep") == 0))
+	if (from != to && (action.compare (0, 5, "TStep") == 0 || action.compare (0, 5, "DStep") == 0 || action == "NextP"
+			   || action == "Hidden"))
 	  {
 	    // a model that extends CscSessions names a step of a session's or the daemon's life by its own wrapper
-	    // (TStep5, DStep7): which step it is, is told by where it takes its thread
+	    // (TStep5, DStep7, NextP), and its recorded runs do not log it (Hidden): which step it is, is told by where
+	    // it takes its thread
 	    static const std::map<std::string, std::string> step_from =
 	    {
 	      { "new", "TNew" }, { "act", "TAct" }, { "bootlk", "TBootLock" }, { "area", "TAreaCheck" },
@@ -282,7 +329,7 @@ namespace csc_paths
 	  }
 	if (action == "Hidden")
 	  {
-	    return from == "na" ? "TNotAdopted" : "TDoneWork";
+	    return from == "na" ? "TNotAdopted" : hidden_work (i, t);
 	  }
 	if (t <= m_n && session_event.count (action) != 0)
 	  {
@@ -368,6 +415,24 @@ namespace csc_paths
 	const int c = t <= m_n ? t : std::stoi (at (to, "tgt", t));
 	session_of_model &ses = m_session[c];
 
+	if (m_lazy && (action == "TBootLock" || action == "TAreaCheck" || action == "TAreaMake"))
+	  {
+	    // the path of a session boot that creates the shared areas itself (A5 mutant lazy_init): the boot starts
+	    // here and stops where it checks for the areas and where it creates them, which only that code has
+	    if (action == "TBootLock")
+	      {
+		th.site = th.actor->post (boot_work (t, false));
+		return true;
+	      }
+	    const char *want = action == "TAreaCheck" ? "csc.area" : "csc.area2";
+	    if (th.site != want)
+	      {
+		why = " the boot of " + th.name + " is at " + (th.site.empty () ? "no site" : th.site) + ", not at " + want;
+		return false;
+	      }
+	    th.site = model_path::scheduler::instance ().advance (th.name);
+	    return true;
+	  }
 	if (action == "TBootLock" || action == "TAreaCheck" || action == "TAreaMake" || action == "TDoneWork"
 	    || action == "ARead")
 	  {
@@ -389,19 +454,16 @@ namespace csc_paths
 	    {
 	      return choice == "ws.init.no_memory" ? fail || computed : computed;
 	    });
-	    const char *database = m_database;
-	    const char *user = user_of (t);
-	    if (!post (th, [&th, &ses, database, user]
-	    {
-	      AU_DISABLE_PASSWORDS ();
-	      th.error = db_restart_ex ("csc_paths", database, user, NULL, NULL, DB_CLIENT_TYPE_DEFAULT);
-	      if (th.error == NO_ERROR)
-		{
-		  ses.state = th.conn->session_p;
-		  ses.id = db_get_session_id ();
-		  memcpy (ses.secret, db_get_session_secret (), SESSION_SECRET_SIZE);
-		}
-	    }, IDLE, "boot its client", why))
+	    if (m_lazy)
+	      {
+		// the boot started at the boot lock and ran to its end
+		if (th.site != IDLE)
+		  {
+		    why = " the boot of " + th.name + " is at " + th.site + ", not done";
+		    return false;
+		  }
+	      }
+	    else if (!post (th, boot_work (t, fail), IDLE, "boot its client", why))
 	      {
 		return false;
 	      }
@@ -596,10 +658,15 @@ namespace csc_paths
 	  {
 	    const std::string pc = at (model, "pc", t);
 	    auto it = site_of.find (pc);
-	    const std::string want = it != site_of.end () ? it->second : std::string (model_path::scheduler::IDLE);
+	    std::string want = it != site_of.end () ? it->second : std::string (model_path::scheduler::IDLE);
+	    if (m_lazy && (pc == "area" || pc == "area2"))
+	      {
+		want = "csc." + pc;	// the boot stopped where only a lazy_init build has a site
+	      }
 	    const std::string &site = m_thread[t].site;
 	    // between two rounds the daemon is where its last erase left it
-	    if (site != want && ! (t == m_n + 2 && site == "session.expire.erased" && want == model_path::scheduler::IDLE))
+	    if (site != want && ! (t == m_n + 2 && site == "session.expire.erased" && want == model_path::scheduler::IDLE)
+		&& ! (pc == "work" && in_work (t)))
 	      {
 		why = " " + m_thread[t].name + " is at " + (site.empty () ? "no site" : site) + ", the model at pc=" + pc;
 		return false;
@@ -655,6 +722,13 @@ namespace csc_paths
 		  }
 	      }
 	  }
+	// the shared areas the sessions' boots created (the server's boot creates them before the test, so none)
+	if (m_lazy && std::to_string (bridge_ws_area_creations () - m_area_base) != model.at ("areaCnt"))
+	  {
+	    why = " the sessions created the shared areas " + std::to_string (bridge_ws_area_creations () - m_area_base)
+		  + " times in the code, areaCnt=" + model.at ("areaCnt") + " in the model";
+	    return false;
+	  }
 	// since the server's boot creates them, the shared areas exist before the model's first session makes them
 	if (model.at ("areaCnt") != "0" && bridge_ws_area_is_live () != (model.at ("areaLive") == "TRUE"))
 	  {
@@ -699,6 +773,8 @@ namespace csc_paths
       const char *m_database;
       const int m_n;	// the sessions; thread n + 1 is the attacher, n + 2 the daemon
       const int m_live_base;	// the contexts that exist before the path: the server's shared one
+      const bool m_lazy;	// the path makes the session boots create the shared areas (A5 mutant lazy_init)
+      const int m_area_base;
       std::map<int, thread_of_model> m_thread;
       std::map<int, session_of_model> m_session;
   };

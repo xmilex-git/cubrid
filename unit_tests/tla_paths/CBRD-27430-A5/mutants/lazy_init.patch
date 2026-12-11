@@ -1,0 +1,48 @@
+diff --git a/src/transaction/boot_cl.c b/src/transaction/boot_cl.c
+--- a/src/transaction/boot_cl.c
++++ b/src/transaction/boot_cl.c
+@@ -1234,11 +1234,7 @@
+       snprintf (boot_Client_id_buffer, sizeof (boot_Client_id_buffer), "%s", boot_Client_id_unknown_string);
+     }
+ 
+-  error_code = ws_area_init ();	/* object lists */
+-  if (error_code != NO_ERROR)
+-    {
+-      return error_code;
+-    }
++  /* mutant lazy_init: the first session's boot creates the object list area, with no lock */
+   error_code = obt_area_init ();	/* object templates, assignment templates */
+   if (error_code != NO_ERROR)
+     {
+diff --git a/src/object/work_space.c b/src/object/work_space.c
+--- a/src/object/work_space.c
++++ b/src/object/work_space.c
+@@ -2442,6 +2442,14 @@
+ 	}
+     }
+ 
++#if defined (SERVER_MODE)
++  UNIT_TEST_STEP ("csc.area");
++  error_code = ws_area_init ();
++  if (error_code != NO_ERROR)
++    {
++      goto error;
++    }
++#endif
+ #if !defined (SERVER_MODE)
+   /*
+    * area_init() must have been called earlier.
+@@ -4148,6 +4156,13 @@
+ int
+ ws_area_init (void)
+ {
++#if defined (SERVER_MODE)
++  if (Objlist_area != NULL)
++    {
++      return NO_ERROR;
++    }
++  UNIT_TEST_STEP ("csc.area2");
++#endif
+   Objlist_area = area_create ("Object list links", sizeof (DB_OBJLIST), OBJLIST_AREA_COUNT);
+   if (Objlist_area == NULL)
+     {
