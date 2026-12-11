@@ -198,6 +198,16 @@ namespace
 	    {
 	      m_t_oid = *WS_OID (t);
 	    }
+	  // the grantees' authorization instance, read here: a grantee that read it would hold it in its workspace
+	  // before its first check does
+	  DB_VALUE value;
+	  MOP user = db_find_user ("U1");
+	  if (user != NULL && db_get (user, "authorization", &value) == NO_ERROR && db_get_object (&value) != NULL)
+	    {
+	      MOP auth = db_get_object (&value);
+	      m_auth_oid = *WS_OID (auth);
+	      m_auth_class_oid = *WS_OID (ws_class_mop (auth));
+	    }
 	  (void) db_commit_transaction ();
 	});
 	open (m_d, "d", "DBA");
@@ -205,25 +215,14 @@ namespace
 	  {
 	    session_thread &th = m_s[s];
 	    open (th, std::to_string (s), "U1");
-	    run (th, [&th]
-	    {
-	      DB_VALUE value;
-	      int save;
-	      AU_SAVE_AND_DISABLE (save);
-	      if (th.boot_error == NO_ERROR && db_get (Au_user, "authorization", &value) == NO_ERROR
-		  && db_get_object (&value) != NULL)
-		{
-		  MOP auth = db_get_object (&value);
-		  th.auth_oid = *WS_OID (auth);
-		  th.auth_class_oid = *WS_OID (ws_class_mop (auth));
-		}
-	      else
-		{
-		  th.error = er_errid ();
-		}
-	      AU_RESTORE (save);
-	      (void) db_commit_transaction ();
-	    });
+	    th.auth_oid = m_auth_oid;
+	    th.auth_class_oid = m_auth_class_oid;
+	    if (getenv ("MODEL_PATH_TRACE") != NULL)
+	      {
+		std::cerr << "grantee " << s << " authorization " << th.auth_oid.volid << "|" << th.auth_oid.pageid << "|"
+			  << th.auth_oid.slotid << " of class " << th.auth_class_oid.volid << "|" << th.auth_class_oid.pageid
+			  << "|" << th.auth_class_oid.slotid << std::endl;
+	      }
 	  }
       }
 
@@ -816,6 +815,8 @@ namespace
       const model_path::path &m_path;
       const int m_ns;
       OID m_t_oid = OID_INITIALIZER;
+      OID m_auth_oid = OID_INITIALIZER;
+      OID m_auth_class_oid = OID_INITIALIZER;
       session_thread m_r, m_d;
       std::map<int, session_thread> m_s;
       bool m_dropping = false;
