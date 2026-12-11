@@ -524,6 +524,11 @@ namespace
 	    // the depth the routine may nest to is the model's (the choices of a client's boot are over)
 	    scheduler::instance ().set_choice ([this] (const std::string &choice, const void *subject, bool computed)
 	    {
+	      if (choice == "handler.as_call")
+		{
+		  // every handle the model makes may be a CALL's: its execute leaves the call_info its handler owns
+		  return true;
+		}
 	      if (choice == "callback.pack_fails" && g_fail_pack)
 		{
 		  g_fail_pack = false;
@@ -711,6 +716,31 @@ namespace
 	return false;
       }
 
+      // the members of a set the path prints as a comma list
+      static std::vector<std::string> by_comma (const std::string &value)
+      {
+	std::vector<std::string> out;
+	std::size_t start = 0;
+	while (!value.empty () && start <= value.size ())
+	  {
+	    const std::size_t end = value.find (',', start);
+	    out.push_back (value.substr (start, end == std::string::npos ? std::string::npos : end - start));
+	    if (end == std::string::npos)
+	      {
+		break;
+	      }
+	    start = end + 1;
+	  }
+	return out;
+      }
+
+      static int bridge_count_live_and_deferred (client_session_context *ctx)
+      {
+	int live = 0, deferred = 0;
+	bridge_method_callback_handles (ctx, &live, &deferred);
+	return live + deferred;
+      }
+
       // the number of members of a set the path prints as a comma list
       static int members (const std::string &value)
       {
@@ -767,8 +797,8 @@ namespace
 		  }
 	      }
 	  }
-	// a use after free, a free of another session's handle, a double delete of a call_info: the code did none
-	for (const char *ghost : { "hUaf", "crossH", "ciBad", "plUaf" })
+	// a use after free, a double delete of a call_info: the code did none
+	for (const char *ghost : { "hUaf", "ciBad", "plUaf" })
 	  {
 	    if (model.at (ghost) == "TRUE")
 	      {
@@ -792,8 +822,36 @@ namespace
 	      {
 		bridge_method_callback_handles (m_session[s].ctx, &live, &deferred);
 		// (a prepare that failed keeps its handler, which holds no statement: the model's TErr makes no handle)
-		const int model_live = members (model.at ("hq." + std::to_string (s))) + (st.query_ahead ? 1 : 0) + st.failed;
-		const int model_deferred = members (model.at ("hd." + std::to_string (s)));
+		// the model's Loc: the session's handler, or the one process handler of the mutant process_handler
+		const std::string loc = m_process_handler ? "0" : std::to_string (s);
+		// the handler session s uses holds another session's handles (the model's crossH, read from its state)
+		int own = 0, theirs = 0;
+		for (const char *set : { "hq.", "hd." })
+		  {
+		    for (const std::string &h : by_comma (model.at (set + loc)))
+		      {
+			(h.compare (0, h.find (':'), std::to_string (s)) == 0 ? own : theirs)++;
+		      }
+		  }
+		// (plus the handles the model does not make: a prepare ahead of its execute, a failed query's)
+		int untracked = 0;
+		for (auto &kv : m_statement)
+		  {
+		    if (m_process_handler || kv.first == s)
+		      {
+			untracked += (kv.second.query_ahead ? 1 : 0) + kv.second.failed;
+		      }
+		  }
+		const int model_live = members (model.at ("hq." + loc)) + untracked;
+		const int own_untracked = (st.query_ahead ? 1 : 0) + st.failed;
+		theirs += untracked - own_untracked;
+		if ((bridge_count_live_and_deferred (m_session[s].ctx) > own + own_untracked) != (theirs > 0))
+		  {
+		    why = " the handler of " + th.name + (theirs > 0 ? " holds only" : " holds more than") + " its own session's handles"
+			  + " in the code; the model's holds " + std::to_string (theirs) + " of another session";
+		    return false;
+		  }
+		const int model_deferred = members (model.at ("hd." + loc));
 		// with no statement running, only the total counts: the end of a transaction outside a dispatch (the
 		// session's end) defers the handles the model keeps in hq until the handler retires
 		const bool total_only = sp_of (model, s) == "idle";
@@ -812,6 +870,7 @@ namespace
 
     private:
       const int m_deep_at;
+      const bool m_process_handler = m_path.constant ("Mutant") == "\"process_handler\"";
       std::map<int, statement_of_model> m_statement;
   };
 }
