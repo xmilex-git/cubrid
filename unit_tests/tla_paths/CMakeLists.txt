@@ -395,3 +395,31 @@ foreach(a7_test IN LISTS a7_tests)
   endif()
 endforeach()
 
+# CBRD-27430-U1 (docs/tla/CBRD-27430-U1 in the tooling repository): the server's flashback session when its owner can
+# be a thin command tool's session (FoldOwner), and the tde key file of tde utilities in sessions and a backup
+# (TdeKeys). The server is booted in-process (SERVER_MODE) on a database of the test's own.
+add_executable(test_u1_paths test_u1_paths.cpp)
+target_link_libraries(test_u1_paths PRIVATE ${EP_LIBS} cubrid GTest::gtest)
+target_compile_definitions(test_u1_paths PRIVATE ${COMMON_DEFS} SERVER_MODE)
+target_include_directories(test_u1_paths PRIVATE ${TEST_INCLUDES})
+
+tla_path_items(test_u1_paths CBRD-27430-U1)
+
+add_test(NAME tla_u1_setup_db
+  COMMAND ${CMAKE_COMMAND} -E env "CUBRID=$ENV{CUBRID}" "CUBRID_DATABASES=$ENV{CUBRID_DATABASES}" "PATH=$ENV{PATH}"
+    bash "${KILL_PATHS_DB_SCRIPTS}/setup_isolated_db.sh" u1pathsdb)
+set_tests_properties(tla_u1_setup_db PROPERTIES FIXTURES_SETUP U1_PATHS_DB RESOURCE_LOCK OOS_DATABASES_REGISTRY
+  TIMEOUT 60 LABELS "tla;CBRD-27430-U1")
+add_test(NAME tla_u1_cleanup_db
+  COMMAND ${CMAKE_COMMAND} -E env "CUBRID=$ENV{CUBRID}" "CUBRID_DATABASES=$ENV{CUBRID_DATABASES}" "PATH=$ENV{PATH}"
+    bash "${KILL_PATHS_DB_SCRIPTS}/cleanup_isolated_db.sh" u1pathsdb)
+set_tests_properties(tla_u1_cleanup_db PROPERTIES FIXTURES_CLEANUP U1_PATHS_DB RESOURCE_LOCK OOS_DATABASES_REGISTRY
+  TIMEOUT 60 LABELS "tla;CBRD-27430-U1")
+get_property(u1_tests DIRECTORY PROPERTY TESTS)
+foreach(u1_test IN LISTS u1_tests)
+  if(u1_test MATCHES "^tla_(FoldOwner|TdeKeys)")
+    set_property(TEST ${u1_test} APPEND PROPERTY ENVIRONMENT
+      "CUBRID=$ENV{CUBRID}" "CUBRID_DATABASES=$ENV{CUBRID_DATABASES}" "U1_PATHS_DB=u1pathsdb")
+    set_tests_properties(${u1_test} PROPERTIES FIXTURES_REQUIRED U1_PATHS_DB RESOURCE_LOCK U1_PATHS_DB_BOOT)
+  endif()
+endforeach()

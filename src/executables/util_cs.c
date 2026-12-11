@@ -90,6 +90,7 @@
 #else
 #include "csql_wire.h"
 #endif
+#include "fault_injection.h"
 // XXX: SHOULD BE THE LAST INCLUDE HEADER
 #include "memory_wrapper.hpp"
 
@@ -7254,6 +7255,7 @@ util_sv_tde (const char *name, const int *iv, const char *const *sv)
       return EXIT_FAILURE;
     }
   ATOMIC_STORE_64 (&util_Sv_tde_since, (INT64) time (NULL));
+  UNIT_TEST_STEP ("tde.locked");
 
   /* a descriptor of its own: the volume cache would hand out the one a running backup holds */
   vdes = fileio_open (mk_path, O_RDWR, 0);
@@ -7263,6 +7265,7 @@ util_sv_tde (const char *name, const int *iv, const char *const *sv)
       PRINT_AND_LOG_ERR_MSG ("%s\n", db_error_string (3));
       goto end;
     }
+  UNIT_TEST_STEP ("tde.opened");
 
   fprintf (out, "\n");
   if (iv[0] == TDE_REQ_GENERATE)
@@ -7278,6 +7281,7 @@ util_sv_tde (const char *name, const int *iv, const char *const *sv)
 	  PRINT_AND_LOG_ERR_MSG ("FAILURE: %s\n", db_error_string (3));
 	  goto end;
 	}
+      UNIT_TEST_STEP ("tde.written");
       ctime_r (&created_time, ctime_buf);
       fprintf (out, "SUCCESS: ");
       fprintf (out, msgcat_message (MSGCAT_CATALOG_UTILS, MSGCAT_UTIL_SET_TDE, TDE_MSG_MK_GENERATED), mk_index,
@@ -8434,4 +8438,26 @@ util_server_session_end (void)
   util_sv_killtran_forget ();
   util_sv_flashback_forget ();
 }
+
+#if defined (CUBRID_UNIT_TEST_ENABLED)
+/* does a tde utility hold the key file? */
+bool
+bridge_util_sv_tde_held (void)
+{
+  if (pthread_mutex_trylock (&util_Sv_tde_mutex) != 0)
+    {
+      return true;
+    }
+  pthread_mutex_unlock (&util_Sv_tde_mutex);
+  return false;
+}
+
+/* what a flashback summary request of the calling session keeps before it claims the server's session */
+void
+bridge_util_sv_flashback_keep (const char *tables)
+{
+  util_sv_flashback_forget ();
+  util_Sv_flashback.tables = util_sv_split_names (tables);
+}
+#endif /* CUBRID_UNIT_TEST_ENABLED */
 #endif /* SERVER_MODE */

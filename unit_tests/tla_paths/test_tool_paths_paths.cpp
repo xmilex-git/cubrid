@@ -169,9 +169,14 @@ namespace
 									     &m_hash[0]));
 	  }
 
+	if (op == "read" && !exists (file->second))
+	  {
+	    put (file->second, CONTENT);	// a file the server asks to read is there: only the tool's check decides
+	  }
 	const std::string verdict = decide (op, cls, file->second, why);
 	if (verdict.empty ())
 	  {
+	    broken = true;
 	    return 1;
 	  }
 	if (verdict != m_path.steps[1].state.at ("verdict"))
@@ -182,6 +187,8 @@ namespace
 	  }
 	return 2;
       }
+
+      bool broken = false;	// the operation was neither done nor refused: the driver, not the code, left the path
 
     private:
       // the operation as a file operation frame asks for it; "" when the tool neither did nor refused it
@@ -260,10 +267,13 @@ TEST (ToolPathsPath, Follow)
 
   std::string why;
   std::size_t followed;
+  bool broken;
   {
     tool_paths_driver d (p);
     followed = d.follow (why);
+    broken = d.broken;
   }
+  EXPECT_FALSE (broken) << p.cfg << ":" << why;
 
   if (p.is_mutant ())
     {
