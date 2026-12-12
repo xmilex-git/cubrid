@@ -384,8 +384,11 @@ namespace
 	    if (last.at ("ent." + g) == "dead" && bridge_hb_run_resource_job (HB_RJOB_PROC_START, args))
 	      {
 		drain ();
-		why = " cub_master starts the dead entry " + g + " again (Restart)";
-		return true;
+		if (bridge_hb_proc_state (args) != HB_PSTATE_DEAD)
+		  {
+		    why = " cub_master starts the dead entry " + g + " again (Restart)";
+		    return true;
+		  }
 	      }
 	    if (last.at ("ent." + g) == "dereg" && m_pid > 0)
 	      {
