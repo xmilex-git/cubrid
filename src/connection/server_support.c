@@ -87,6 +87,7 @@
 #include "heartbeat.h"
 #endif
 #include "dbtype.h"
+#include "fault_injection.h"	// for UNIT_TEST_STEP
 // XXX: SHOULD BE THE LAST INCLUDE HEADER
 #include "memory_wrapper.hpp"
 
@@ -1793,6 +1794,7 @@ css_ha_group_thread (void *arg)
       entry_p->get_error_context ().register_thread_local ();
 
       css_Ha_group = group;
+      UNIT_TEST_STEP ("hagroup.run");
       (void) util_server_ha_group (group->type, group->args);
       css_Ha_group = NULL;
 
@@ -1807,6 +1809,7 @@ css_ha_group_thread (void *arg)
 
   /* the group leaves the table only now, after an applier's session unregistered, and its end is told after
    * that: a group started for the same peer must not meet this one's state */
+  UNIT_TEST_STEP ("hagroup.ended");
   pthread_mutex_lock (&css_Ha_group_mutex);
   for (p = &css_Ha_groups; *p != group; p = &(*p)->next)
     ;
@@ -1937,6 +1940,7 @@ css_ha_group_stop_all (void)
     {
       css_ha_group_request_stop (g);
     }
+  UNIT_TEST_STEP_UNLOCKED ("hagroup.stopall.requested", &css_Ha_group_mutex);
   while (css_Ha_groups != NULL)
     {
       if (pthread_cond_timedwait (&css_Ha_group_cond, &css_Ha_group_mutex, &until) == ETIMEDOUT)
@@ -1967,6 +1971,40 @@ bridge_css_ha_group_stop_flag (const char *args)
     }
   pthread_mutex_unlock (&css_Ha_group_mutex);
   return flag;
+}
+/* the arguments of the group the calling thread runs, NULL for another thread */
+const char *
+bridge_css_ha_group_current_args (void)
+{
+  return css_Ha_group != NULL ? css_Ha_group->args : NULL;
+}
+
+/* whether the server stops its groups (css_ha_group_stop_all) */
+bool
+bridge_css_ha_groups_stopping (void)
+{
+  bool stopping;
+
+  pthread_mutex_lock (&css_Ha_group_mutex);
+  stopping = css_Ha_groups_stopping;
+  pthread_mutex_unlock (&css_Ha_group_mutex);
+  return stopping;
+}
+
+/* the groups of a server process that ended are gone with it: the next process starts with none and stops none */
+bool
+bridge_css_ha_groups_new_process (void)
+{
+  bool empty;
+
+  pthread_mutex_lock (&css_Ha_group_mutex);
+  empty = css_Ha_groups == NULL;
+  if (empty)
+    {
+      css_Ha_groups_stopping = false;
+    }
+  pthread_mutex_unlock (&css_Ha_group_mutex);
+  return empty;
 }
 #endif /* CUBRID_UNIT_TEST_ENABLED */
 

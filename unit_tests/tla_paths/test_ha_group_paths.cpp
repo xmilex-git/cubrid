@@ -36,6 +36,8 @@
 #include "model_path.hpp"
 
 #include "boot_sr.h"
+#include "heartbeat.h"
+#include "server_support.h"
 #include "environment_variable.h"
 #include "critical_section.h"
 #include "error_manager.h"
@@ -50,7 +52,11 @@
 
 #include "gtest/gtest.h"
 
+#include <arpa/inet.h>
 #include <fcntl.h>
+#include <ifaddrs.h>
+#include <netinet/in.h>
+#include <sys/socket.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
@@ -65,6 +71,17 @@
 // file_io.c, under CUBRID_UNIT_TEST_ENABLED
 extern bool bridge_fileio_la_dbname_mutex_held (void);
 extern int bridge_fileio_system_volume_descriptors (VOLID vol_id, int *vdes, int max);
+// server_support.c and master_connector.cpp, under CUBRID_UNIT_TEST_ENABLED
+extern int bridge_css_ha_group_stop_flag (const char *args);
+extern const char *bridge_css_ha_group_current_args (void);
+extern bool bridge_css_ha_groups_stopping (void);
+extern bool bridge_css_ha_groups_new_process (void);
+namespace cubconn::master
+{
+  int bridge_ha_group_notices (int *kinds, char (*args)[HB_MAX_SZ_PROC_ARGS], int max);
+  bool bridge_take_ha_group_notice (int *kind, char *args);
+  void bridge_clear_ha_group_notices ();
+}
 
 namespace
 {
@@ -179,9 +196,15 @@ namespace
       }
       virtual bool take (std::size_t i, std::string &why) = 0;
       virtual std::map<std::string, std::string> code_state () = 0;
-
-      bool compare (const std::map<std::string, std::string> &model, std::string &why)
+      // the model's state under the names and in the form code_state () gives (the default: as the path has it)
+      virtual std::map<std::string, std::string> model_view (const std::map<std::string, std::string> &model)
       {
+	return model;
+      }
+
+      bool compare (const std::map<std::string, std::string> &state, std::string &why)
+      {
+	const std::map<std::string, std::string> model = model_view (state);
 	for (const auto &kv : code_state ())
 	  {
 	    auto it = model.find (kv.first);
@@ -646,6 +669,402 @@ namespace
       std::set<std::string> m_ending;	// let the database go at its end, before the AppEnd of the run
   };
 
+  // an address of this host that is not the loopback (a connection to the loopback goes to cub_master's unix socket)
+  std::string host_address ()
+  {
+    struct ifaddrs *all = NULL;
+    std::string found;
+    if (getifaddrs (&all) != 0)
+      {
+	return found;
+      }
+    for (struct ifaddrs *a = all; a != NULL && found.empty (); a = a->ifa_next)
+      {
+	if (a->ifa_addr != NULL && a->ifa_addr->sa_family == AF_INET)
+	  {
+	    const struct sockaddr_in *in = (const struct sockaddr_in *) a->ifa_addr;
+	    if (ntohl (in->sin_addr.s_addr) >> 24 != 127)
+	      {
+		char text[INET_ADDRSTRLEN];
+		found = inet_ntop (AF_INET, &in->sin_addr, text, sizeof (text));
+	      }
+	  }
+      }
+    freeifaddrs (all);
+    return found;
+  }
+
+  // HaGroupImpl, the server's side: the group table, the stop flags, the queue of notices for cub_master and the
+  // server's stop of its groups. cub_master and the connection are the test: a request cub_master sends reaches the
+  // server as the call the connector makes for it (css_ha_group_start, css_ha_group_stop), a queued notice leaves as
+  // the connector's thread takes it; cub_master's own steps are marks here (test_ha_master_paths drives them).
+  // A group's thread runs a log receiver whose peer cannot be reached, so it waits in its retry loop until it is
+  // told to stop; it ends with an error when the test answers its retry choice no (GroupFails), and for good when
+  // the test also has it call css_ha_group_no_restart () there, as a receiver does on a page its peer cannot give
+  // (GroupQuits). A server process that ends is emulated: the server stops its groups, they end silently, and its
+  // queue is gone (ServerCrash, ServerExit, MasterEscalate's kill).
+  class ha_group_driver;
+  ha_group_driver *g_ha_group = nullptr;
+
+  class ha_group_driver : public driver
+  {
+    public:
+      explicit ha_group_driver (const model_path::path &p) : driver (p)
+      {
+	g_ha_group = this;
+	(void) mkdir (scratch_dir ().c_str (), 0755);
+	const bool twin = p.consts.find ("KeyTwin") != std::string::npos;
+	// a port of this host nobody listens on: the receivers' peer is never there
+	int fd = socket (AF_INET, SOCK_STREAM, 0);
+	struct sockaddr_in addr;
+	socklen_t len = sizeof (addr);
+	memset (&addr, 0, sizeof (addr));
+	addr.sin_family = AF_INET;
+	(void) bind (fd, (struct sockaddr *) &addr, sizeof (addr));
+	(void) getsockname (fd, (struct sockaddr *) &addr, &len);
+	close (fd);
+	(void) prm_set_integer_value (PRM_ID_TCP_PORT_ID, ntohs (addr.sin_port));
+	int k = 0;
+	for (const std::string &g : names ("Groups"))
+	  {
+	    // KeyTwin: every entry names one kind and copy log, with other args (a hand-run tool beside cub_master's)
+	    const std::string dir = scratch_dir () + "/" + (twin ? std::string ("k") : g);
+	    (void) mkdir (dir.c_str (), 0755);
+	    m_args[g] = std::string ("cub_admin copylogdb -L ") + dir + " -m " + (twin && k++ > 0 ? "async" : "sync") + " "
+			+ database () + "@" + host_address ();
+	    m_group_of[m_args[g]] = g;
+	  }
+	model_path::scheduler::instance ().set_choice ([this] (const std::string &choice, const void *, bool computed) {
+	  return retry_choice (choice, computed);
+	});
+      }
+
+      ~ha_group_driver ()
+      {
+	// every group ends: the server stops them as a server that stops does
+	model_path::scheduler::instance ().uninstall ();
+	css_ha_group_stop_all ();
+	m_srv.reset ();
+	cubconn::master::bridge_clear_ha_group_notices ();
+	(void) bridge_css_ha_groups_new_process ();
+	g_ha_group = nullptr;
+      }
+
+      // a group's thread at its first site: the actor of the start the test sent for its args
+      std::string actor_of (const char *args)
+      {
+	std::lock_guard<std::mutex> lock (m_mutex);
+	auto it = m_group_of.find (args);
+	return it == m_group_of.end () ? std::string () : it->second + "#" + std::to_string (m_gen[it->second]);
+      }
+
+    protected:
+      static constexpr const char *RUN = "hagroup.run";
+      static constexpr const char *ENDED = "hagroup.ended";
+      static constexpr const char *STOP_ALL = "hagroup.stopall.requested";
+
+      bool retry_choice (const std::string &choice, bool computed)
+      {
+	if (choice != "hagroup.retry")
+	  {
+	    return computed;
+	  }
+	std::lock_guard<std::mutex> lock (m_mutex);
+	const std::string &me = model_path::scheduler::current ();
+	if (m_failing.count (me) == 0)
+	  {
+	    return computed;
+	  }
+	if (m_failing[me])
+	  {
+	    css_ha_group_no_restart ();	// what a receiver does on a page its peer cannot give
+	  }
+	m_failing.erase (me);
+	return false;
+      }
+
+      // the type of each message of a sequence the path flattens ("{'t': 'start', 'n': 1}:{...}"), with its group
+      static std::vector<std::string> fields (const std::string &seq, const char *field)
+      {
+	std::vector<std::string> out;
+	const std::string key = std::string ("'") + field + "': '";
+	for (std::size_t at = seq.find (key); at != std::string::npos; at = seq.find (key, at + 1))
+	  {
+	    const std::size_t b = at + key.size ();
+	    out.push_back (seq.substr (b, seq.find ('\'', b) - b));
+	  }
+	return out;
+      }
+
+      std::string actor (const std::string &g)
+      {
+	return g + "#" + std::to_string (m_gen[g]);
+      }
+
+      // a group's thread ends: it reaches the end of its run, and its last section takes it out of the table
+      bool end_group (const std::string &g, std::string &why)
+      {
+	const std::string a = actor (g);
+	const std::string site = model_path::scheduler::instance ().site_of (a, std::chrono::seconds (10));
+	if (site != ENDED)
+	  {
+	    why = " the group " + g + " did not come to its end (" + (site.empty () ? "no site" : site) + ")";
+	    return false;
+	  }
+	(void) model_path::scheduler::instance ().advance (a, std::chrono::milliseconds (1));
+	for (int k = 0; k < 500 && bridge_css_ha_group_stop_flag (m_args[g].c_str ()) != -1; k++)
+	  {
+	    usleep (10 * 1000);
+	  }
+	m_running.erase (g);
+	return bridge_css_ha_group_stop_flag (m_args[g].c_str ()) == -1;
+      }
+
+      // the server process ends: its groups end without a word and its queue is gone
+      bool process_ends (std::string &why)
+      {
+	if (m_srv_site != STOP_ALL)
+	  {
+	    if (!m_srv)
+	      {
+		m_srv = server_actor ("srv");
+	      }
+	    m_srv_site = m_srv->post ([] { css_ha_group_stop_all (); });
+	    if (m_srv_site != STOP_ALL)
+	      {
+		why = " the server's stop of its groups did not come to its wait";
+		return false;
+	      }
+	  }
+	for (const std::string &g : std::set<std::string> (m_running))
+	  {
+	    if (!end_group (g, why))
+	      {
+		return false;
+	      }
+	  }
+	m_srv_site = model_path::scheduler::instance ().advance ("srv");
+	cubconn::master::bridge_clear_ha_group_notices ();
+	if (m_srv_site != model_path::scheduler::IDLE || !bridge_css_ha_groups_new_process ())
+	  {
+	    why = " the server's groups are not all gone with its process";
+	    return false;
+	  }
+	m_srv_site.clear ();
+	return true;
+      }
+
+      bool take (std::size_t i, std::string &why) override
+      {
+	const model_path::step &s = m_path.steps[i];
+	const std::map<std::string, std::string> &from = m_path.steps[i - 1].state, &to = s.state;
+	std::string action = s.action;
+	const std::string g = s.who ();
+
+	if (action == "ServerRegister" || action == "UserStart" || action == "Restart" || action == "UserStop"
+	    || action == "StopJob" || action == "MasterRecv" || action == "MasterSeesServerGone" || action == "MasterCrash"
+	    || action == "MasterStart" || action == "ServerSeesMasterGone" || action == "ServerStart")
+	  {
+	    return true;	// cub_master, its connection, the start of a process: marks
+	  }
+	if (action == "ServerRecv")
+	  {
+	    const std::vector<std::string> msgs = fields (from.at ("toSrv." + g), "t");
+	    if (msgs.empty ())
+	      {
+		why = " no request of cub_master for " + g + " is on the connection";
+		return false;
+	      }
+	    if (msgs[0] == "stop")
+	      {
+		css_ha_group_stop (m_args[g].c_str ());
+		return true;
+	      }
+	    {
+	      std::lock_guard<std::mutex> lock (m_mutex);
+	      m_gen[g]++;
+	    }
+	    css_ha_group_start (m_args[g].c_str ());
+	    if (bridge_css_ha_group_stop_flag (m_args[g].c_str ()) != -1 && m_running.count (g) == 0)
+	      {
+		// the group's thread: let it run its receiver, which waits for its peer until it is told to stop
+		const std::string site = model_path::scheduler::instance ().site_of (actor (g), std::chrono::seconds (10));
+		if (site != RUN)
+		  {
+		    why = " the group " + g + " started no thread";
+		    return false;
+		  }
+		m_running.insert (g);
+		(void) model_path::scheduler::instance ().advance (actor (g), std::chrono::milliseconds (1));
+	      }
+	    return true;
+	  }
+	if (action == "QSend")
+	  {
+	    int kind;
+	    char args[HB_MAX_SZ_PROC_ARGS];
+	    if (!cubconn::master::bridge_take_ha_group_notice (&kind, args))
+	      {
+		why = " no notice is queued for the connector to send";
+		return false;
+	      }
+	    return true;
+	  }
+	if (action == "ServerShutdown")
+	  {
+	    if (!m_srv)
+	      {
+		m_srv = server_actor ("srv");
+	      }
+	    m_srv_site = m_srv->post ([] { css_ha_group_stop_all (); });
+	    if (m_srv_site != STOP_ALL)
+	      {
+		why = " the server's stop of its groups did not come to its wait";
+		return false;
+	      }
+	    return true;
+	  }
+	if (action == "ServerExit" || action == "ServerCrash" || action == "MasterEscalate" || action == "Hidden")
+	  {
+	    if (action == "Hidden" && to.at ("srvUp") != "FALSE")
+	      {
+		return true;	// a hidden step of a recorded run that is not the end of the server's process
+	      }
+	    return process_ends (why);
+	  }
+	if (action == "Next" || action == "GroupEnd" || action.compare (0, 5, "Group") == 0)
+	  {
+	    // which group ended, and how: by what its end queued
+	    std::string ended;
+	    for (const auto &kv : m_args)
+	      {
+		if (!from.at ("alive." + kv.first).empty () && from.at ("alive." + kv.first) != to.at ("alive." + kv.first))
+		  {
+		    ended = kv.first;
+		  }
+	      }
+	    if (ended.empty ())
+	      {
+		why = " no group ends in the model's step";
+		return false;
+	      }
+	    const std::vector<std::string> qb = fields (from.at ("q"), "t"), qa = fields (to.at ("q"), "t");
+	    const std::string posted = qa.size () > qb.size () ? qa.back () : "";
+	    const bool told = !from.at ("stopReq." + ended).empty () || from.at ("stopping") == "TRUE";
+	    if (!told)
+	      {
+		std::lock_guard<std::mutex> lock (m_mutex);
+		m_failing[actor (ended)] = posted == "quit";
+	      }
+	    else if (posted == "quit")
+	      {
+		why = " a group told to stop is to end for good";
+		return false;
+	      }
+	    return end_group (ended, why);
+	  }
+	why = " no driver step for action " + action;
+	return false;
+      }
+
+      std::map<std::string, std::string> code_state () override
+      {
+	std::map<std::string, std::string> code;
+	const bool stopping = bridge_css_ha_groups_stopping ();
+	code["stopping"] = stopping ? "TRUE" : "FALSE";
+	for (const auto &kv : m_args)
+	  {
+	    const int flag = bridge_css_ha_group_stop_flag (kv.second.c_str ());
+	    code["alive." + kv.first] = flag == -1 ? "none" : "some";
+	    if (!stopping)
+	      {
+		code["stopReq." + kv.first] = flag == 1 ? "some" : "none";
+	      }
+	  }
+	std::string q;
+	int kinds[16];
+	char args[16][HB_MAX_SZ_PROC_ARGS];
+	const int n = cubconn::master::bridge_ha_group_notices (kinds, args, 16);
+	for (int k = 0; k < n && k < 16; k++)
+	  {
+	    auto it = m_group_of.find (args[k]);
+	    q += (q.empty () ? "" : ",") + (it == m_group_of.end () ? std::string (args[k]) : it->second) + "/"
+		 + (kinds[k] == HB_GROUP_STARTED ? "started" : kinds[k] == HB_GROUP_ENDED ? "ended" : "quit");
+	  }
+	code["q"] = q;
+	return code;
+      }
+
+      std::map<std::string, std::string> model_view (const std::map<std::string, std::string> &m) override
+      {
+	std::map<std::string, std::string> v;
+	v["stopping"] = m.at ("stopping");
+	for (const auto &kv : m_args)
+	  {
+	    v["alive." + kv.first] = m.at ("alive." + kv.first).empty () ? "none" : "some";
+	    v["stopReq." + kv.first] = m.at ("stopReq." + kv.first).empty () ? "none" : "some";
+	  }
+	const std::vector<std::string> gs = fields (m.at ("q"), "g"), ts = fields (m.at ("q"), "t");
+	std::string q;
+	for (std::size_t k = 0; k < gs.size () && k < ts.size (); k++)
+	  {
+	    q += (q.empty () ? "" : ",") + gs[k] + "/" + ts[k];
+	  }
+	v["q"] = q;
+	return v;
+      }
+
+    public:
+      bool invariants_hold (std::string &why) override
+      {
+	// C1 on the server's table: one group per kind and copy log
+	std::map<std::string, int> per_key;
+	for (const auto &kv : m_args)
+	  {
+	    if (bridge_css_ha_group_stop_flag (kv.second.c_str ()) != -1)
+	      {
+		const std::size_t l = kv.second.find ("-L ");
+		const std::string key = kv.second.substr (l, kv.second.find (' ', l + 3) - l);
+		if (++per_key[key] > 1)
+		  {
+		    why = "two groups of one kind and copy log run (OneGroup)";
+		    return false;
+		  }
+	      }
+	  }
+	return true;
+      }
+
+    private:
+      std::mutex m_mutex;			// m_gen, m_group_of, m_failing: read by the groups' threads
+      std::map<std::string, std::string> m_args;	// a model group -> its args
+      std::map<std::string, std::string> m_group_of;	// args -> the model group
+      std::map<std::string, int> m_gen;		// the starts the test sent per group
+      std::map<std::string, bool> m_failing;	// the group thread to end with an error (true: for good)
+      std::set<std::string> m_running;		// the groups whose thread runs its receiver
+      std::unique_ptr<model_path::actor> m_srv;	// the server's own thread that stops its groups
+      std::string m_srv_site;
+  };
+
+  // a thread of the engine that reaches a group's first site is that group's actor; only the sites of the drivers park
+  void on_step (const char *site)
+  {
+    model_path::scheduler &s = model_path::scheduler::instance ();
+    if (model_path::scheduler::current ().empty () && strncmp (site, "hagroup.", 8) == 0 && g_ha_group != nullptr
+	&& bridge_css_ha_group_current_args () != NULL)
+      {
+	const std::string name = g_ha_group->actor_of (bridge_css_ha_group_current_args ());
+	if (!name.empty ())
+	  {
+	    s.bind (name);
+	  }
+      }
+    if (!model_path::scheduler::current ().empty () && (strncmp (site, "hagroup.", 8) == 0 || strncmp (site, "laowner.", 8) == 0))
+      {
+	s.park (site);
+      }
+  }
+
   std::unique_ptr<driver> make_driver (const model_path::path &p)
   {
     const std::string m = module_of (p.cfg);
@@ -657,6 +1076,10 @@ namespace
       {
 	return std::unique_ptr<driver> (new apply_owner_driver (p));
       }
+    if (m == "HaGroupImpl")
+      {
+	return std::unique_ptr<driver> (new ha_group_driver (p));
+      }
     return nullptr;
   }
 }
@@ -666,7 +1089,8 @@ TEST (HaGroupPath, Follow)
   model_path::path p = model_path::load (g_path_file);
   ASSERT_FALSE (p.steps.empty ()) << g_path_file;
   ASSERT_NO_FATAL_FAILURE (boot ());
-  model_path::scheduler::instance ().install ({ "laowner." });
+  model_path::scheduler::instance ().install ({ "laowner.", "hagroup." });
+  unit_test_set_step_hook (&on_step);
 
   std::string why;
   std::size_t followed = 0;

@@ -43,16 +43,25 @@ cmake_language(DEFER CALL tla_paths_check_test_timeouts)
 # tla_path_items(<binary> <spec dir>): one ctest item per path file of the spec directory, tla_<cfg>, and
 # tla_<cfg>_mc, the same path under glibc's MALLOC_CHECK_=3 MALLOC_PERTURB_=165 (the memory check variant).
 # an optional third argument is the spec module of a directory that holds two: only its path files are the binary's
+# an optional fourth is the items' prefix (default tla_), for a second binary that drives the same paths from the other
+# process (tla_master_ for cub_master's side), and a fifth a regular expression of the cfgs the binary has no item for
 function(tla_path_items binary spec_dir)
   file(GLOB path_files RELATIVE ${CMAKE_CURRENT_SOURCE_DIR}/${spec_dir} ${CMAKE_CURRENT_SOURCE_DIR}/${spec_dir}/${ARGV2}*.path)
+  set(prefix tla_)
+  if(ARGC GREATER 3)
+    set(prefix ${ARGV3})
+  endif()
   foreach(path_file ${path_files})
     string(REGEX REPLACE "[.]path$" "" cfg ${path_file})
+    if(ARGC GREATER 4 AND cfg MATCHES "${ARGV4}")
+      continue()
+    endif()
     foreach(variant "" "_mc")
-      add_test(NAME tla_${cfg}${variant} COMMAND ${binary} ${CMAKE_CURRENT_SOURCE_DIR}/${spec_dir}/${path_file})
+      add_test(NAME ${prefix}${cfg}${variant} COMMAND ${binary} ${CMAKE_CURRENT_SOURCE_DIR}/${spec_dir}/${path_file})
       # twice the slowest item under ctest -j 8 on a loaded host (27.5 s, a MethodFold _mc item, #710)
-      set_tests_properties(tla_${cfg}${variant} PROPERTIES TIMEOUT 60 LABELS "tla;${spec_dir}")
+      set_tests_properties(${prefix}${cfg}${variant} PROPERTIES TIMEOUT 60 LABELS "tla;${spec_dir}")
       if(variant STREQUAL "_mc")
-        set_tests_properties(tla_${cfg}${variant} PROPERTIES ENVIRONMENT "MALLOC_CHECK_=3;MALLOC_PERTURB_=165")
+        set_tests_properties(${prefix}${cfg}${variant} PROPERTIES ENVIRONMENT "MALLOC_CHECK_=3;MALLOC_PERTURB_=165")
       endif()
     endforeach()
   endforeach()
@@ -148,6 +157,9 @@ target_include_directories(test_ha_group_paths PRIVATE ${TEST_INCLUDES})
 
 tla_path_items(test_ha_group_paths CBRD-27430-U3 CopyLogFd)
 tla_path_items(test_ha_group_paths CBRD-27430-U3 ApplyOwner)
+# cub_master's mutants are test_ha_master_paths' items: the server's side follows their paths
+tla_path_items(test_ha_group_paths CBRD-27430-U3 HaGroupImpl tla_
+  "[.]mutant-(stop-from-job|no-dead-on-close|no-restart|no-escalation|quit-as-ended)$")
 
 add_test(NAME tla_ha_setup_db
   COMMAND ${CMAKE_COMMAND} -E env "CUBRID=$ENV{CUBRID}" "CUBRID_DATABASES=${TLA_PATHS_DBS}/hapathsdb" "PATH=$ENV{PATH}"
@@ -161,7 +173,7 @@ set_tests_properties(tla_ha_cleanup_db PROPERTIES FIXTURES_CLEANUP HA_PATHS_DB
   TIMEOUT 60 LABELS "tla;CBRD-27430-U3")
 get_property(ha_tests DIRECTORY PROPERTY TESTS)
 foreach(ha_test IN LISTS ha_tests)
-  if(ha_test MATCHES "^tla_(CopyLogFd|ApplyOwner)")
+  if(ha_test MATCHES "^tla_(CopyLogFd|ApplyOwner|HaGroupImpl)")
     set_property(TEST ${ha_test} APPEND PROPERTY ENVIRONMENT
       "CUBRID=$ENV{CUBRID}" "CUBRID_DATABASES=${TLA_PATHS_DBS}/hapathsdb" "HA_PATHS_DB=hapathsdb")
     set_tests_properties(${ha_test} PROPERTIES FIXTURES_REQUIRED HA_PATHS_DB RESOURCE_LOCK HA_PATHS_DB_BOOT)

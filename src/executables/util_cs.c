@@ -8130,8 +8130,9 @@ util_ha_copylogdb (const char *db_host, const char *log_path, int mode, INT64 st
 	{
 	  return EXIT_SUCCESS;
 	}
-      if (!ER_IS_SERVER_DOWN_ERROR (error) && error != ERR_CSS_TCP_CANNOT_CONNECT_TO_MASTER
-	  && error != ERR_CSS_TCP_CONNECT_TIMEDOUT)
+      /* a path test decides whether the receiver's error is one it waits out (a choice the model leaves open) */
+      if (!UNIT_TEST_CHOICE ("hagroup.retry", NULL, ER_IS_SERVER_DOWN_ERROR (error)
+			     || error == ERR_CSS_TCP_CANNOT_CONNECT_TO_MASTER || error == ERR_CSS_TCP_CONNECT_TIMEDOUT))
 	{
 	  return EXIT_FAILURE;
 	}
