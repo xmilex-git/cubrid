@@ -870,6 +870,7 @@ extract_objects (extract_context & ctxt, const char *output_dirname, int nthread
   SM_CLASS *class_ptr;
   const char **cptr;
   int status = 0;
+  int vclass;
   int num_unload_classes = 0;
   DB_OBJECT **unload_class_table = NULL;
   bool has_obj_ref;
@@ -1009,13 +1010,29 @@ extract_objects (extract_context & ctxt, const char *output_dirname, int nthread
 #endif /* CUBRID_DEBUG */
   for (i = 0; i < class_table->num; i++)
     {
-      if (WS_IS_DELETED (class_table->mops[i]) || class_table->mops[i] == sm_Root_class_mop
-	  || db_is_vclass (class_table->mops[i]))
+      if (WS_IS_DELETED (class_table->mops[i]) || class_table->mops[i] == sm_Root_class_mop)
+	{
+	  continue;
+	}
+      /* the tool's Ctrl-C reaches the server as the transaction's interrupt, which the read that reports it clears:
+       * it ends the unload here as the client's interrupt handler ends it, instead of skipping a class */
+      vclass = db_is_vclass (class_table->mops[i]);
+      if (vclass < 0 && er_errid () == ER_INTERRUPTED)
+	{
+	  status = 1;
+	  goto end;
+	}
+      if (vclass != 0)
 	{
 	  continue;
 	}
 
       error = au_fetch_class (class_table->mops[i], NULL, AU_FETCH_READ, AU_SELECT);
+      if (error == ER_INTERRUPTED)
+	{
+	  status = 1;
+	  goto end;
+	}
       if (error != NO_ERROR)
 	{
 	  /* skip the class the user may not select, and clear its error so that it does not remain */
@@ -3269,6 +3286,12 @@ get_requested_classes (const char *input_filename, DB_OBJECT * class_list[])
       sm_user_specified_name (buffer, downcase_class_name, DB_MAX_IDENTIFIER_LENGTH);
 
       class_ = locator_find_class (downcase_class_name);
+      if (class_ == NULL && er_errid () == ER_INTERRUPTED)
+	{
+	  /* the tool's Ctrl-C, not a class of that name that does not exist */
+	  fclose (input_file);
+	  return ER_INTERRUPTED;
+	}
       if (class_ != NULL)
 	{
 	  class_list[i] = class_;
