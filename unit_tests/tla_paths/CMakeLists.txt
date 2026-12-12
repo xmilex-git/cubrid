@@ -49,7 +49,8 @@ function(tla_path_items binary spec_dir)
     string(REGEX REPLACE "[.]path$" "" cfg ${path_file})
     foreach(variant "" "_mc")
       add_test(NAME tla_${cfg}${variant} COMMAND ${binary} ${CMAKE_CURRENT_SOURCE_DIR}/${spec_dir}/${path_file})
-      set_tests_properties(tla_${cfg}${variant} PROPERTIES TIMEOUT 30 LABELS "tla;${spec_dir}")
+      # twice the slowest item under ctest -j 8 on a loaded host (27.5 s, a MethodFold _mc item, #710)
+      set_tests_properties(tla_${cfg}${variant} PROPERTIES TIMEOUT 60 LABELS "tla;${spec_dir}")
       if(variant STREQUAL "_mc")
         set_tests_properties(tla_${cfg}${variant} PROPERTIES ENVIRONMENT "MALLOC_CHECK_=3;MALLOC_PERTURB_=165")
       endif()
@@ -86,21 +87,24 @@ target_include_directories(test_tool_paths_paths PRIVATE ${TEST_INCLUDES})
 tla_path_items(test_tool_paths_paths CBRD-27430-files ToolPaths)
 
 set(KILL_PATHS_DB_SCRIPTS ${CMAKE_CURRENT_SOURCE_DIR}/../oos/scripts)
+# a databases.txt per database: a boot reads its file while another fixture's createdb or deletedb rewrites a shared one
+# (ER_CFG_NO_FILE)
+set(TLA_PATHS_DBS $ENV{CUBRID_DATABASES}/tla)
 add_test(NAME tla_kill_setup_db
-  COMMAND ${CMAKE_COMMAND} -E env "CUBRID=$ENV{CUBRID}" "CUBRID_DATABASES=$ENV{CUBRID_DATABASES}" "PATH=$ENV{PATH}"
+  COMMAND ${CMAKE_COMMAND} -E env "CUBRID=$ENV{CUBRID}" "CUBRID_DATABASES=${TLA_PATHS_DBS}/killpathsdb" "PATH=$ENV{PATH}"
     bash "${KILL_PATHS_DB_SCRIPTS}/setup_isolated_db.sh" killpathsdb)
-set_tests_properties(tla_kill_setup_db PROPERTIES FIXTURES_SETUP KILL_PATHS_DB RESOURCE_LOCK OOS_DATABASES_REGISTRY
+set_tests_properties(tla_kill_setup_db PROPERTIES FIXTURES_SETUP KILL_PATHS_DB
   TIMEOUT 60 LABELS "tla;CBRD-27430-kill")
 add_test(NAME tla_kill_cleanup_db
-  COMMAND ${CMAKE_COMMAND} -E env "CUBRID=$ENV{CUBRID}" "CUBRID_DATABASES=$ENV{CUBRID_DATABASES}" "PATH=$ENV{PATH}"
+  COMMAND ${CMAKE_COMMAND} -E env "CUBRID=$ENV{CUBRID}" "CUBRID_DATABASES=${TLA_PATHS_DBS}/killpathsdb" "PATH=$ENV{PATH}"
     bash "${KILL_PATHS_DB_SCRIPTS}/cleanup_isolated_db.sh" killpathsdb)
-set_tests_properties(tla_kill_cleanup_db PROPERTIES FIXTURES_CLEANUP KILL_PATHS_DB RESOURCE_LOCK OOS_DATABASES_REGISTRY
+set_tests_properties(tla_kill_cleanup_db PROPERTIES FIXTURES_CLEANUP KILL_PATHS_DB
   TIMEOUT 60 LABELS "tla;CBRD-27430-kill")
 get_property(kill_tests DIRECTORY PROPERTY TESTS)
 foreach(kill_test IN LISTS kill_tests)
   if(kill_test MATCHES "^tla_KillWake")
     set_property(TEST ${kill_test} APPEND PROPERTY ENVIRONMENT
-      "CUBRID=$ENV{CUBRID}" "CUBRID_DATABASES=$ENV{CUBRID_DATABASES}" "KILL_PATHS_DB=killpathsdb")
+      "CUBRID=$ENV{CUBRID}" "CUBRID_DATABASES=${TLA_PATHS_DBS}/killpathsdb" "KILL_PATHS_DB=killpathsdb")
     set_tests_properties(${kill_test} PROPERTIES FIXTURES_REQUIRED KILL_PATHS_DB RESOURCE_LOCK KILL_PATHS_DB_BOOT)
   endif()
 endforeach()
@@ -116,20 +120,20 @@ target_include_directories(test_recv_stop_paths PRIVATE ${TEST_INCLUDES} ${CMAKE
 tla_path_items(test_recv_stop_paths CBRD-27430-U3)
 
 add_test(NAME tla_recv_setup_db
-  COMMAND ${CMAKE_COMMAND} -E env "CUBRID=$ENV{CUBRID}" "CUBRID_DATABASES=$ENV{CUBRID_DATABASES}" "PATH=$ENV{PATH}"
+  COMMAND ${CMAKE_COMMAND} -E env "CUBRID=$ENV{CUBRID}" "CUBRID_DATABASES=${TLA_PATHS_DBS}/recvpathsdb" "PATH=$ENV{PATH}"
     bash "${KILL_PATHS_DB_SCRIPTS}/setup_isolated_db.sh" recvpathsdb)
-set_tests_properties(tla_recv_setup_db PROPERTIES FIXTURES_SETUP RECV_PATHS_DB RESOURCE_LOCK OOS_DATABASES_REGISTRY
+set_tests_properties(tla_recv_setup_db PROPERTIES FIXTURES_SETUP RECV_PATHS_DB
   TIMEOUT 60 LABELS "tla;CBRD-27430-U3")
 add_test(NAME tla_recv_cleanup_db
-  COMMAND ${CMAKE_COMMAND} -E env "CUBRID=$ENV{CUBRID}" "CUBRID_DATABASES=$ENV{CUBRID_DATABASES}" "PATH=$ENV{PATH}"
+  COMMAND ${CMAKE_COMMAND} -E env "CUBRID=$ENV{CUBRID}" "CUBRID_DATABASES=${TLA_PATHS_DBS}/recvpathsdb" "PATH=$ENV{PATH}"
     bash "${KILL_PATHS_DB_SCRIPTS}/cleanup_isolated_db.sh" recvpathsdb)
-set_tests_properties(tla_recv_cleanup_db PROPERTIES FIXTURES_CLEANUP RECV_PATHS_DB RESOURCE_LOCK OOS_DATABASES_REGISTRY
+set_tests_properties(tla_recv_cleanup_db PROPERTIES FIXTURES_CLEANUP RECV_PATHS_DB
   TIMEOUT 60 LABELS "tla;CBRD-27430-U3")
 get_property(recv_tests DIRECTORY PROPERTY TESTS)
 foreach(recv_test IN LISTS recv_tests)
   if(recv_test MATCHES "^tla_RecvStop")
     set_property(TEST ${recv_test} APPEND PROPERTY ENVIRONMENT
-      "CUBRID=$ENV{CUBRID}" "CUBRID_DATABASES=$ENV{CUBRID_DATABASES}" "RECV_PATHS_DB=recvpathsdb")
+      "CUBRID=$ENV{CUBRID}" "CUBRID_DATABASES=${TLA_PATHS_DBS}/recvpathsdb" "RECV_PATHS_DB=recvpathsdb")
     set_tests_properties(${recv_test} PROPERTIES FIXTURES_REQUIRED RECV_PATHS_DB RESOURCE_LOCK RECV_PATHS_DB_BOOT)
   endif()
 endforeach()
@@ -145,20 +149,20 @@ target_include_directories(test_req_end_paths PRIVATE ${TEST_INCLUDES})
 tla_path_items(test_req_end_paths CBRD-27430-reqend)
 
 add_test(NAME tla_reqend_setup_db
-  COMMAND ${CMAKE_COMMAND} -E env "CUBRID=$ENV{CUBRID}" "CUBRID_DATABASES=$ENV{CUBRID_DATABASES}" "PATH=$ENV{PATH}"
+  COMMAND ${CMAKE_COMMAND} -E env "CUBRID=$ENV{CUBRID}" "CUBRID_DATABASES=${TLA_PATHS_DBS}/reqendpathsdb" "PATH=$ENV{PATH}"
     bash "${KILL_PATHS_DB_SCRIPTS}/setup_isolated_db.sh" reqendpathsdb)
-set_tests_properties(tla_reqend_setup_db PROPERTIES FIXTURES_SETUP REQEND_PATHS_DB RESOURCE_LOCK OOS_DATABASES_REGISTRY
+set_tests_properties(tla_reqend_setup_db PROPERTIES FIXTURES_SETUP REQEND_PATHS_DB
   TIMEOUT 60 LABELS "tla;CBRD-27430-reqend")
 add_test(NAME tla_reqend_cleanup_db
-  COMMAND ${CMAKE_COMMAND} -E env "CUBRID=$ENV{CUBRID}" "CUBRID_DATABASES=$ENV{CUBRID_DATABASES}" "PATH=$ENV{PATH}"
+  COMMAND ${CMAKE_COMMAND} -E env "CUBRID=$ENV{CUBRID}" "CUBRID_DATABASES=${TLA_PATHS_DBS}/reqendpathsdb" "PATH=$ENV{PATH}"
     bash "${KILL_PATHS_DB_SCRIPTS}/cleanup_isolated_db.sh" reqendpathsdb)
-set_tests_properties(tla_reqend_cleanup_db PROPERTIES FIXTURES_CLEANUP REQEND_PATHS_DB RESOURCE_LOCK OOS_DATABASES_REGISTRY
+set_tests_properties(tla_reqend_cleanup_db PROPERTIES FIXTURES_CLEANUP REQEND_PATHS_DB
   TIMEOUT 60 LABELS "tla;CBRD-27430-reqend")
 get_property(reqend_tests DIRECTORY PROPERTY TESTS)
 foreach(reqend_test IN LISTS reqend_tests)
   if(reqend_test MATCHES "^tla_ReqEnd")
     set_property(TEST ${reqend_test} APPEND PROPERTY ENVIRONMENT
-      "CUBRID=$ENV{CUBRID}" "CUBRID_DATABASES=$ENV{CUBRID_DATABASES}" "REQEND_PATHS_DB=reqendpathsdb")
+      "CUBRID=$ENV{CUBRID}" "CUBRID_DATABASES=${TLA_PATHS_DBS}/reqendpathsdb" "REQEND_PATHS_DB=reqendpathsdb")
     set_tests_properties(${reqend_test} PROPERTIES FIXTURES_REQUIRED REQEND_PATHS_DB RESOURCE_LOCK REQEND_PATHS_DB_BOOT)
   endif()
 endforeach()
@@ -174,20 +178,20 @@ target_include_directories(test_fold_boundary_paths PRIVATE ${TEST_INCLUDES})
 tla_path_items(test_fold_boundary_paths CBRD-27430-A3)
 
 add_test(NAME tla_a3_setup_db
-  COMMAND ${CMAKE_COMMAND} -E env "CUBRID=$ENV{CUBRID}" "CUBRID_DATABASES=$ENV{CUBRID_DATABASES}" "PATH=$ENV{PATH}"
+  COMMAND ${CMAKE_COMMAND} -E env "CUBRID=$ENV{CUBRID}" "CUBRID_DATABASES=${TLA_PATHS_DBS}/a3pathsdb" "PATH=$ENV{PATH}"
     bash "${KILL_PATHS_DB_SCRIPTS}/setup_isolated_db.sh" a3pathsdb)
-set_tests_properties(tla_a3_setup_db PROPERTIES FIXTURES_SETUP A3_PATHS_DB RESOURCE_LOCK OOS_DATABASES_REGISTRY
+set_tests_properties(tla_a3_setup_db PROPERTIES FIXTURES_SETUP A3_PATHS_DB
   TIMEOUT 60 LABELS "tla;CBRD-27430-A3")
 add_test(NAME tla_a3_cleanup_db
-  COMMAND ${CMAKE_COMMAND} -E env "CUBRID=$ENV{CUBRID}" "CUBRID_DATABASES=$ENV{CUBRID_DATABASES}" "PATH=$ENV{PATH}"
+  COMMAND ${CMAKE_COMMAND} -E env "CUBRID=$ENV{CUBRID}" "CUBRID_DATABASES=${TLA_PATHS_DBS}/a3pathsdb" "PATH=$ENV{PATH}"
     bash "${KILL_PATHS_DB_SCRIPTS}/cleanup_isolated_db.sh" a3pathsdb)
-set_tests_properties(tla_a3_cleanup_db PROPERTIES FIXTURES_CLEANUP A3_PATHS_DB RESOURCE_LOCK OOS_DATABASES_REGISTRY
+set_tests_properties(tla_a3_cleanup_db PROPERTIES FIXTURES_CLEANUP A3_PATHS_DB
   TIMEOUT 60 LABELS "tla;CBRD-27430-A3")
 get_property(a3_tests DIRECTORY PROPERTY TESTS)
 foreach(a3_test IN LISTS a3_tests)
   if(a3_test MATCHES "^tla_FoldBoundary")
     set_property(TEST ${a3_test} APPEND PROPERTY ENVIRONMENT
-      "CUBRID=$ENV{CUBRID}" "CUBRID_DATABASES=$ENV{CUBRID_DATABASES}" "A3_PATHS_DB=a3pathsdb")
+      "CUBRID=$ENV{CUBRID}" "CUBRID_DATABASES=${TLA_PATHS_DBS}/a3pathsdb" "A3_PATHS_DB=a3pathsdb")
     set_tests_properties(${a3_test} PROPERTIES FIXTURES_REQUIRED A3_PATHS_DB RESOURCE_LOCK A3_PATHS_DB_BOOT)
   endif()
 endforeach()
@@ -203,20 +207,20 @@ target_include_directories(test_csc_sessions_paths PRIVATE ${TEST_INCLUDES})
 tla_path_items(test_csc_sessions_paths CBRD-27430-A4)
 
 add_test(NAME tla_a4_setup_db
-  COMMAND ${CMAKE_COMMAND} -E env "CUBRID=$ENV{CUBRID}" "CUBRID_DATABASES=$ENV{CUBRID_DATABASES}" "PATH=$ENV{PATH}"
+  COMMAND ${CMAKE_COMMAND} -E env "CUBRID=$ENV{CUBRID}" "CUBRID_DATABASES=${TLA_PATHS_DBS}/a4pathsdb" "PATH=$ENV{PATH}"
     bash "${KILL_PATHS_DB_SCRIPTS}/setup_isolated_db.sh" a4pathsdb)
-set_tests_properties(tla_a4_setup_db PROPERTIES FIXTURES_SETUP A4_PATHS_DB RESOURCE_LOCK OOS_DATABASES_REGISTRY
+set_tests_properties(tla_a4_setup_db PROPERTIES FIXTURES_SETUP A4_PATHS_DB
   TIMEOUT 60 LABELS "tla;CBRD-27430-A4")
 add_test(NAME tla_a4_cleanup_db
-  COMMAND ${CMAKE_COMMAND} -E env "CUBRID=$ENV{CUBRID}" "CUBRID_DATABASES=$ENV{CUBRID_DATABASES}" "PATH=$ENV{PATH}"
+  COMMAND ${CMAKE_COMMAND} -E env "CUBRID=$ENV{CUBRID}" "CUBRID_DATABASES=${TLA_PATHS_DBS}/a4pathsdb" "PATH=$ENV{PATH}"
     bash "${KILL_PATHS_DB_SCRIPTS}/cleanup_isolated_db.sh" a4pathsdb)
-set_tests_properties(tla_a4_cleanup_db PROPERTIES FIXTURES_CLEANUP A4_PATHS_DB RESOURCE_LOCK OOS_DATABASES_REGISTRY
+set_tests_properties(tla_a4_cleanup_db PROPERTIES FIXTURES_CLEANUP A4_PATHS_DB
   TIMEOUT 60 LABELS "tla;CBRD-27430-A4")
 get_property(a4_tests DIRECTORY PROPERTY TESTS)
 foreach(a4_test IN LISTS a4_tests)
   if(a4_test MATCHES "^tla_CscSessions")
     set_property(TEST ${a4_test} APPEND PROPERTY ENVIRONMENT
-      "CUBRID=$ENV{CUBRID}" "CUBRID_DATABASES=$ENV{CUBRID_DATABASES}" "A4_PATHS_DB=a4pathsdb")
+      "CUBRID=$ENV{CUBRID}" "CUBRID_DATABASES=${TLA_PATHS_DBS}/a4pathsdb" "A4_PATHS_DB=a4pathsdb")
     set_tests_properties(${a4_test} PROPERTIES FIXTURES_REQUIRED A4_PATHS_DB RESOURCE_LOCK A4_PATHS_DB_BOOT)
   endif()
 endforeach()
@@ -233,20 +237,20 @@ target_include_directories(test_fold_oom_paths PRIVATE ${TEST_INCLUDES})
 tla_path_items(test_fold_oom_paths CBRD-27430-A8)
 
 add_test(NAME tla_a8_setup_db
-  COMMAND ${CMAKE_COMMAND} -E env "CUBRID=$ENV{CUBRID}" "CUBRID_DATABASES=$ENV{CUBRID_DATABASES}" "PATH=$ENV{PATH}"
+  COMMAND ${CMAKE_COMMAND} -E env "CUBRID=$ENV{CUBRID}" "CUBRID_DATABASES=${TLA_PATHS_DBS}/a8pathsdb" "PATH=$ENV{PATH}"
     bash "${KILL_PATHS_DB_SCRIPTS}/setup_isolated_db.sh" a8pathsdb)
-set_tests_properties(tla_a8_setup_db PROPERTIES FIXTURES_SETUP A8_PATHS_DB RESOURCE_LOCK OOS_DATABASES_REGISTRY
+set_tests_properties(tla_a8_setup_db PROPERTIES FIXTURES_SETUP A8_PATHS_DB
   TIMEOUT 60 LABELS "tla;CBRD-27430-A8")
 add_test(NAME tla_a8_cleanup_db
-  COMMAND ${CMAKE_COMMAND} -E env "CUBRID=$ENV{CUBRID}" "CUBRID_DATABASES=$ENV{CUBRID_DATABASES}" "PATH=$ENV{PATH}"
+  COMMAND ${CMAKE_COMMAND} -E env "CUBRID=$ENV{CUBRID}" "CUBRID_DATABASES=${TLA_PATHS_DBS}/a8pathsdb" "PATH=$ENV{PATH}"
     bash "${KILL_PATHS_DB_SCRIPTS}/cleanup_isolated_db.sh" a8pathsdb)
-set_tests_properties(tla_a8_cleanup_db PROPERTIES FIXTURES_CLEANUP A8_PATHS_DB RESOURCE_LOCK OOS_DATABASES_REGISTRY
+set_tests_properties(tla_a8_cleanup_db PROPERTIES FIXTURES_CLEANUP A8_PATHS_DB
   TIMEOUT 60 LABELS "tla;CBRD-27430-A8")
 get_property(a8_tests DIRECTORY PROPERTY TESTS)
 foreach(a8_test IN LISTS a8_tests)
   if(a8_test MATCHES "^tla_FoldOom")
     set_property(TEST ${a8_test} APPEND PROPERTY ENVIRONMENT
-      "CUBRID=$ENV{CUBRID}" "CUBRID_DATABASES=$ENV{CUBRID_DATABASES}" "A8_PATHS_DB=a8pathsdb")
+      "CUBRID=$ENV{CUBRID}" "CUBRID_DATABASES=${TLA_PATHS_DBS}/a8pathsdb" "A8_PATHS_DB=a8pathsdb")
     set_tests_properties(${a8_test} PROPERTIES FIXTURES_REQUIRED A8_PATHS_DB RESOURCE_LOCK A8_PATHS_DB_BOOT)
   endif()
 endforeach()
@@ -262,21 +266,21 @@ target_include_directories(test_stream_ownership_paths PRIVATE ${TEST_INCLUDES} 
 tla_path_items(test_stream_ownership_paths CBRD-27430-stream StreamOwnership)
 
 add_test(NAME tla_so_setup_db
-  COMMAND ${CMAKE_COMMAND} -E env "CUBRID=$ENV{CUBRID}" "CUBRID_DATABASES=$ENV{CUBRID_DATABASES}" "PATH=$ENV{PATH}"
+  COMMAND ${CMAKE_COMMAND} -E env "CUBRID=$ENV{CUBRID}" "CUBRID_DATABASES=${TLA_PATHS_DBS}/sopathsdb" "PATH=$ENV{PATH}"
     bash "${KILL_PATHS_DB_SCRIPTS}/setup_isolated_db.sh" sopathsdb)
-set_tests_properties(tla_so_setup_db PROPERTIES FIXTURES_SETUP STREAM_PATHS_DB RESOURCE_LOCK OOS_DATABASES_REGISTRY
+set_tests_properties(tla_so_setup_db PROPERTIES FIXTURES_SETUP SO_PATHS_DB
   TIMEOUT 60 LABELS "tla;CBRD-27430-stream")
 add_test(NAME tla_so_cleanup_db
-  COMMAND ${CMAKE_COMMAND} -E env "CUBRID=$ENV{CUBRID}" "CUBRID_DATABASES=$ENV{CUBRID_DATABASES}" "PATH=$ENV{PATH}"
+  COMMAND ${CMAKE_COMMAND} -E env "CUBRID=$ENV{CUBRID}" "CUBRID_DATABASES=${TLA_PATHS_DBS}/sopathsdb" "PATH=$ENV{PATH}"
     bash "${KILL_PATHS_DB_SCRIPTS}/cleanup_isolated_db.sh" sopathsdb)
-set_tests_properties(tla_so_cleanup_db PROPERTIES FIXTURES_CLEANUP STREAM_PATHS_DB RESOURCE_LOCK OOS_DATABASES_REGISTRY
+set_tests_properties(tla_so_cleanup_db PROPERTIES FIXTURES_CLEANUP SO_PATHS_DB
   TIMEOUT 60 LABELS "tla;CBRD-27430-stream")
 get_property(so_tests DIRECTORY PROPERTY TESTS)
 foreach(so_test IN LISTS so_tests)
   if(so_test MATCHES "^tla_StreamOwnership")
     set_property(TEST ${so_test} APPEND PROPERTY ENVIRONMENT
-      "CUBRID=$ENV{CUBRID}" "CUBRID_DATABASES=$ENV{CUBRID_DATABASES}" "STREAM_PATHS_DB=sopathsdb")
-    set_tests_properties(${so_test} PROPERTIES FIXTURES_REQUIRED STREAM_PATHS_DB RESOURCE_LOCK STREAM_PATHS_DB_BOOT)
+      "CUBRID=$ENV{CUBRID}" "CUBRID_DATABASES=${TLA_PATHS_DBS}/sopathsdb" "STREAM_PATHS_DB=sopathsdb")
+    set_tests_properties(${so_test} PROPERTIES FIXTURES_REQUIRED SO_PATHS_DB RESOURCE_LOCK SO_PATHS_DB_BOOT)
   endif()
 endforeach()
 
@@ -289,21 +293,21 @@ target_include_directories(test_stream_boundary_paths PRIVATE ${TEST_INCLUDES} $
 tla_path_items(test_stream_boundary_paths CBRD-27430-stream StreamBoundary)
 
 add_test(NAME tla_sb_setup_db
-  COMMAND ${CMAKE_COMMAND} -E env "CUBRID=$ENV{CUBRID}" "CUBRID_DATABASES=$ENV{CUBRID_DATABASES}" "PATH=$ENV{PATH}"
+  COMMAND ${CMAKE_COMMAND} -E env "CUBRID=$ENV{CUBRID}" "CUBRID_DATABASES=${TLA_PATHS_DBS}/sbpathsdb" "PATH=$ENV{PATH}"
     bash "${KILL_PATHS_DB_SCRIPTS}/setup_isolated_db.sh" sbpathsdb)
-set_tests_properties(tla_sb_setup_db PROPERTIES FIXTURES_SETUP STREAM_PATHS_DB RESOURCE_LOCK OOS_DATABASES_REGISTRY
+set_tests_properties(tla_sb_setup_db PROPERTIES FIXTURES_SETUP SB_PATHS_DB
   TIMEOUT 60 LABELS "tla;CBRD-27430-stream")
 add_test(NAME tla_sb_cleanup_db
-  COMMAND ${CMAKE_COMMAND} -E env "CUBRID=$ENV{CUBRID}" "CUBRID_DATABASES=$ENV{CUBRID_DATABASES}" "PATH=$ENV{PATH}"
+  COMMAND ${CMAKE_COMMAND} -E env "CUBRID=$ENV{CUBRID}" "CUBRID_DATABASES=${TLA_PATHS_DBS}/sbpathsdb" "PATH=$ENV{PATH}"
     bash "${KILL_PATHS_DB_SCRIPTS}/cleanup_isolated_db.sh" sbpathsdb)
-set_tests_properties(tla_sb_cleanup_db PROPERTIES FIXTURES_CLEANUP STREAM_PATHS_DB RESOURCE_LOCK OOS_DATABASES_REGISTRY
+set_tests_properties(tla_sb_cleanup_db PROPERTIES FIXTURES_CLEANUP SB_PATHS_DB
   TIMEOUT 60 LABELS "tla;CBRD-27430-stream")
 get_property(sb_tests DIRECTORY PROPERTY TESTS)
 foreach(sb_test IN LISTS sb_tests)
   if(sb_test MATCHES "^tla_StreamBoundary")
     set_property(TEST ${sb_test} APPEND PROPERTY ENVIRONMENT
-      "CUBRID=$ENV{CUBRID}" "CUBRID_DATABASES=$ENV{CUBRID_DATABASES}" "STREAM_PATHS_DB=sbpathsdb")
-    set_tests_properties(${sb_test} PROPERTIES FIXTURES_REQUIRED STREAM_PATHS_DB RESOURCE_LOCK STREAM_PATHS_DB_BOOT)
+      "CUBRID=$ENV{CUBRID}" "CUBRID_DATABASES=${TLA_PATHS_DBS}/sbpathsdb" "STREAM_PATHS_DB=sbpathsdb")
+    set_tests_properties(${sb_test} PROPERTIES FIXTURES_REQUIRED SB_PATHS_DB RESOURCE_LOCK SB_PATHS_DB_BOOT)
   endif()
 endforeach()
 
@@ -318,20 +322,20 @@ target_include_directories(test_revoke_recompile_paths PRIVATE ${TEST_INCLUDES})
 tla_path_items(test_revoke_recompile_paths CBRD-27430-A6)
 
 add_test(NAME tla_a6_setup_db
-  COMMAND ${CMAKE_COMMAND} -E env "CUBRID=$ENV{CUBRID}" "CUBRID_DATABASES=$ENV{CUBRID_DATABASES}" "PATH=$ENV{PATH}"
+  COMMAND ${CMAKE_COMMAND} -E env "CUBRID=$ENV{CUBRID}" "CUBRID_DATABASES=${TLA_PATHS_DBS}/a6pathsdb" "PATH=$ENV{PATH}"
     bash "${KILL_PATHS_DB_SCRIPTS}/setup_isolated_db.sh" a6pathsdb)
-set_tests_properties(tla_a6_setup_db PROPERTIES FIXTURES_SETUP A6_PATHS_DB RESOURCE_LOCK OOS_DATABASES_REGISTRY
+set_tests_properties(tla_a6_setup_db PROPERTIES FIXTURES_SETUP A6_PATHS_DB
   TIMEOUT 60 LABELS "tla;CBRD-27430-A6")
 add_test(NAME tla_a6_cleanup_db
-  COMMAND ${CMAKE_COMMAND} -E env "CUBRID=$ENV{CUBRID}" "CUBRID_DATABASES=$ENV{CUBRID_DATABASES}" "PATH=$ENV{PATH}"
+  COMMAND ${CMAKE_COMMAND} -E env "CUBRID=$ENV{CUBRID}" "CUBRID_DATABASES=${TLA_PATHS_DBS}/a6pathsdb" "PATH=$ENV{PATH}"
     bash "${KILL_PATHS_DB_SCRIPTS}/cleanup_isolated_db.sh" a6pathsdb)
-set_tests_properties(tla_a6_cleanup_db PROPERTIES FIXTURES_CLEANUP A6_PATHS_DB RESOURCE_LOCK OOS_DATABASES_REGISTRY
+set_tests_properties(tla_a6_cleanup_db PROPERTIES FIXTURES_CLEANUP A6_PATHS_DB
   TIMEOUT 60 LABELS "tla;CBRD-27430-A6")
 get_property(a6_tests DIRECTORY PROPERTY TESTS)
 foreach(a6_test IN LISTS a6_tests)
   if(a6_test MATCHES "^tla_RevokeRecompile")
     set_property(TEST ${a6_test} APPEND PROPERTY ENVIRONMENT
-      "CUBRID=$ENV{CUBRID}" "CUBRID_DATABASES=$ENV{CUBRID_DATABASES}" "A6_PATHS_DB=a6pathsdb")
+      "CUBRID=$ENV{CUBRID}" "CUBRID_DATABASES=${TLA_PATHS_DBS}/a6pathsdb" "A6_PATHS_DB=a6pathsdb")
     set_tests_properties(${a6_test} PROPERTIES FIXTURES_REQUIRED A6_PATHS_DB RESOURCE_LOCK A6_PATHS_DB_BOOT)
   endif()
 endforeach()
@@ -347,20 +351,20 @@ target_include_directories(test_csc_params_paths PRIVATE ${TEST_INCLUDES})
 tla_path_items(test_csc_params_paths CBRD-27430-A5)
 
 add_test(NAME tla_a5_setup_db
-  COMMAND ${CMAKE_COMMAND} -E env "CUBRID=$ENV{CUBRID}" "CUBRID_DATABASES=$ENV{CUBRID_DATABASES}" "PATH=$ENV{PATH}"
+  COMMAND ${CMAKE_COMMAND} -E env "CUBRID=$ENV{CUBRID}" "CUBRID_DATABASES=${TLA_PATHS_DBS}/a5pathsdb" "PATH=$ENV{PATH}"
     bash -c "bash '${KILL_PATHS_DB_SCRIPTS}/setup_isolated_db.sh' a5pathsdb && csql -S -u dba a5pathsdb -c 'CREATE USER a5n'")
-set_tests_properties(tla_a5_setup_db PROPERTIES FIXTURES_SETUP A5_PATHS_DB RESOURCE_LOCK OOS_DATABASES_REGISTRY
+set_tests_properties(tla_a5_setup_db PROPERTIES FIXTURES_SETUP A5_PATHS_DB
   TIMEOUT 60 LABELS "tla;CBRD-27430-A5")
 add_test(NAME tla_a5_cleanup_db
-  COMMAND ${CMAKE_COMMAND} -E env "CUBRID=$ENV{CUBRID}" "CUBRID_DATABASES=$ENV{CUBRID_DATABASES}" "PATH=$ENV{PATH}"
+  COMMAND ${CMAKE_COMMAND} -E env "CUBRID=$ENV{CUBRID}" "CUBRID_DATABASES=${TLA_PATHS_DBS}/a5pathsdb" "PATH=$ENV{PATH}"
     bash "${KILL_PATHS_DB_SCRIPTS}/cleanup_isolated_db.sh" a5pathsdb)
-set_tests_properties(tla_a5_cleanup_db PROPERTIES FIXTURES_CLEANUP A5_PATHS_DB RESOURCE_LOCK OOS_DATABASES_REGISTRY
+set_tests_properties(tla_a5_cleanup_db PROPERTIES FIXTURES_CLEANUP A5_PATHS_DB
   TIMEOUT 60 LABELS "tla;CBRD-27430-A5")
 get_property(a5_tests DIRECTORY PROPERTY TESTS)
 foreach(a5_test IN LISTS a5_tests)
   if(a5_test MATCHES "^tla_CscParams")
     set_property(TEST ${a5_test} APPEND PROPERTY ENVIRONMENT
-      "CUBRID=$ENV{CUBRID}" "CUBRID_DATABASES=$ENV{CUBRID_DATABASES}" "A5_PATHS_DB=a5pathsdb")
+      "CUBRID=$ENV{CUBRID}" "CUBRID_DATABASES=${TLA_PATHS_DBS}/a5pathsdb" "A5_PATHS_DB=a5pathsdb")
     set_tests_properties(${a5_test} PROPERTIES FIXTURES_REQUIRED A5_PATHS_DB RESOURCE_LOCK A5_PATHS_DB_BOOT)
   endif()
 endforeach()
@@ -377,20 +381,20 @@ target_include_directories(test_method_fold_paths PRIVATE ${TEST_INCLUDES})
 tla_path_items(test_method_fold_paths CBRD-27430-A7)
 
 add_test(NAME tla_a7_setup_db
-  COMMAND ${CMAKE_COMMAND} -E env "CUBRID=$ENV{CUBRID}" "CUBRID_DATABASES=$ENV{CUBRID_DATABASES}" "PATH=$ENV{PATH}"
+  COMMAND ${CMAKE_COMMAND} -E env "CUBRID=$ENV{CUBRID}" "CUBRID_DATABASES=${TLA_PATHS_DBS}/a7pathsdb" "PATH=$ENV{PATH}"
     bash "${KILL_PATHS_DB_SCRIPTS}/setup_isolated_db.sh" a7pathsdb)
-set_tests_properties(tla_a7_setup_db PROPERTIES FIXTURES_SETUP A7_PATHS_DB RESOURCE_LOCK OOS_DATABASES_REGISTRY
+set_tests_properties(tla_a7_setup_db PROPERTIES FIXTURES_SETUP A7_PATHS_DB
   TIMEOUT 60 LABELS "tla;CBRD-27430-A7")
 add_test(NAME tla_a7_cleanup_db
-  COMMAND ${CMAKE_COMMAND} -E env "CUBRID=$ENV{CUBRID}" "CUBRID_DATABASES=$ENV{CUBRID_DATABASES}" "PATH=$ENV{PATH}"
+  COMMAND ${CMAKE_COMMAND} -E env "CUBRID=$ENV{CUBRID}" "CUBRID_DATABASES=${TLA_PATHS_DBS}/a7pathsdb" "PATH=$ENV{PATH}"
     bash "${KILL_PATHS_DB_SCRIPTS}/cleanup_isolated_db.sh" a7pathsdb)
-set_tests_properties(tla_a7_cleanup_db PROPERTIES FIXTURES_CLEANUP A7_PATHS_DB RESOURCE_LOCK OOS_DATABASES_REGISTRY
+set_tests_properties(tla_a7_cleanup_db PROPERTIES FIXTURES_CLEANUP A7_PATHS_DB
   TIMEOUT 60 LABELS "tla;CBRD-27430-A7")
 get_property(a7_tests DIRECTORY PROPERTY TESTS)
 foreach(a7_test IN LISTS a7_tests)
   if(a7_test MATCHES "^tla_MethodFold")
     set_property(TEST ${a7_test} APPEND PROPERTY ENVIRONMENT
-      "CUBRID=$ENV{CUBRID}" "CUBRID_DATABASES=$ENV{CUBRID_DATABASES}" "A7_PATHS_DB=a7pathsdb")
+      "CUBRID=$ENV{CUBRID}" "CUBRID_DATABASES=${TLA_PATHS_DBS}/a7pathsdb" "A7_PATHS_DB=a7pathsdb")
     set_tests_properties(${a7_test} PROPERTIES FIXTURES_REQUIRED A7_PATHS_DB RESOURCE_LOCK A7_PATHS_DB_BOOT)
   endif()
 endforeach()
@@ -406,20 +410,20 @@ target_include_directories(test_u1_paths PRIVATE ${TEST_INCLUDES})
 tla_path_items(test_u1_paths CBRD-27430-U1)
 
 add_test(NAME tla_u1_setup_db
-  COMMAND ${CMAKE_COMMAND} -E env "CUBRID=$ENV{CUBRID}" "CUBRID_DATABASES=$ENV{CUBRID_DATABASES}" "PATH=$ENV{PATH}"
+  COMMAND ${CMAKE_COMMAND} -E env "CUBRID=$ENV{CUBRID}" "CUBRID_DATABASES=${TLA_PATHS_DBS}/u1pathsdb" "PATH=$ENV{PATH}"
     bash "${KILL_PATHS_DB_SCRIPTS}/setup_isolated_db.sh" u1pathsdb)
-set_tests_properties(tla_u1_setup_db PROPERTIES FIXTURES_SETUP U1_PATHS_DB RESOURCE_LOCK OOS_DATABASES_REGISTRY
+set_tests_properties(tla_u1_setup_db PROPERTIES FIXTURES_SETUP U1_PATHS_DB
   TIMEOUT 60 LABELS "tla;CBRD-27430-U1")
 add_test(NAME tla_u1_cleanup_db
-  COMMAND ${CMAKE_COMMAND} -E env "CUBRID=$ENV{CUBRID}" "CUBRID_DATABASES=$ENV{CUBRID_DATABASES}" "PATH=$ENV{PATH}"
+  COMMAND ${CMAKE_COMMAND} -E env "CUBRID=$ENV{CUBRID}" "CUBRID_DATABASES=${TLA_PATHS_DBS}/u1pathsdb" "PATH=$ENV{PATH}"
     bash "${KILL_PATHS_DB_SCRIPTS}/cleanup_isolated_db.sh" u1pathsdb)
-set_tests_properties(tla_u1_cleanup_db PROPERTIES FIXTURES_CLEANUP U1_PATHS_DB RESOURCE_LOCK OOS_DATABASES_REGISTRY
+set_tests_properties(tla_u1_cleanup_db PROPERTIES FIXTURES_CLEANUP U1_PATHS_DB
   TIMEOUT 60 LABELS "tla;CBRD-27430-U1")
 get_property(u1_tests DIRECTORY PROPERTY TESTS)
 foreach(u1_test IN LISTS u1_tests)
   if(u1_test MATCHES "^tla_(FoldOwner|TdeKeys)")
     set_property(TEST ${u1_test} APPEND PROPERTY ENVIRONMENT
-      "CUBRID=$ENV{CUBRID}" "CUBRID_DATABASES=$ENV{CUBRID_DATABASES}" "U1_PATHS_DB=u1pathsdb")
+      "CUBRID=$ENV{CUBRID}" "CUBRID_DATABASES=${TLA_PATHS_DBS}/u1pathsdb" "U1_PATHS_DB=u1pathsdb")
     set_tests_properties(${u1_test} PROPERTIES FIXTURES_REQUIRED U1_PATHS_DB RESOURCE_LOCK U1_PATHS_DB_BOOT)
   endif()
 endforeach()
@@ -435,20 +439,20 @@ target_include_directories(test_unload_lend_paths PRIVATE ${TEST_INCLUDES})
 tla_path_items(test_unload_lend_paths CBRD-27430-U2)
 
 add_test(NAME tla_u2_setup_db
-  COMMAND ${CMAKE_COMMAND} -E env "CUBRID=$ENV{CUBRID}" "CUBRID_DATABASES=$ENV{CUBRID_DATABASES}" "PATH=$ENV{PATH}"
+  COMMAND ${CMAKE_COMMAND} -E env "CUBRID=$ENV{CUBRID}" "CUBRID_DATABASES=${TLA_PATHS_DBS}/u2pathsdb" "PATH=$ENV{PATH}"
     bash "${KILL_PATHS_DB_SCRIPTS}/setup_isolated_db.sh" u2pathsdb)
-set_tests_properties(tla_u2_setup_db PROPERTIES FIXTURES_SETUP U2_PATHS_DB RESOURCE_LOCK OOS_DATABASES_REGISTRY
+set_tests_properties(tla_u2_setup_db PROPERTIES FIXTURES_SETUP U2_PATHS_DB
   TIMEOUT 60 LABELS "tla;CBRD-27430-U2")
 add_test(NAME tla_u2_cleanup_db
-  COMMAND ${CMAKE_COMMAND} -E env "CUBRID=$ENV{CUBRID}" "CUBRID_DATABASES=$ENV{CUBRID_DATABASES}" "PATH=$ENV{PATH}"
+  COMMAND ${CMAKE_COMMAND} -E env "CUBRID=$ENV{CUBRID}" "CUBRID_DATABASES=${TLA_PATHS_DBS}/u2pathsdb" "PATH=$ENV{PATH}"
     bash "${KILL_PATHS_DB_SCRIPTS}/cleanup_isolated_db.sh" u2pathsdb)
-set_tests_properties(tla_u2_cleanup_db PROPERTIES FIXTURES_CLEANUP U2_PATHS_DB RESOURCE_LOCK OOS_DATABASES_REGISTRY
+set_tests_properties(tla_u2_cleanup_db PROPERTIES FIXTURES_CLEANUP U2_PATHS_DB
   TIMEOUT 60 LABELS "tla;CBRD-27430-U2")
 get_property(u2_tests DIRECTORY PROPERTY TESTS)
 foreach(u2_test IN LISTS u2_tests)
   if(u2_test MATCHES "^tla_UnloadLend")
     set_property(TEST ${u2_test} APPEND PROPERTY ENVIRONMENT
-      "CUBRID=$ENV{CUBRID}" "CUBRID_DATABASES=$ENV{CUBRID_DATABASES}" "U2_PATHS_DB=u2pathsdb")
+      "CUBRID=$ENV{CUBRID}" "CUBRID_DATABASES=${TLA_PATHS_DBS}/u2pathsdb" "U2_PATHS_DB=u2pathsdb")
     set_tests_properties(${u2_test} PROPERTIES FIXTURES_REQUIRED U2_PATHS_DB RESOURCE_LOCK U2_PATHS_DB_BOOT)
   endif()
 endforeach()
@@ -465,20 +469,20 @@ target_include_directories(test_tool_files_paths PRIVATE ${TEST_INCLUDES} ${CMAK
 tla_path_items(test_tool_files_paths CBRD-27430-files ToolFiles)
 
 add_test(NAME tla_tf_setup_db
-  COMMAND ${CMAKE_COMMAND} -E env "CUBRID=$ENV{CUBRID}" "CUBRID_DATABASES=$ENV{CUBRID_DATABASES}" "PATH=$ENV{PATH}"
+  COMMAND ${CMAKE_COMMAND} -E env "CUBRID=$ENV{CUBRID}" "CUBRID_DATABASES=${TLA_PATHS_DBS}/tfpathsdb" "PATH=$ENV{PATH}"
     bash "${KILL_PATHS_DB_SCRIPTS}/setup_isolated_db.sh" tfpathsdb)
-set_tests_properties(tla_tf_setup_db PROPERTIES FIXTURES_SETUP TF_PATHS_DB RESOURCE_LOCK OOS_DATABASES_REGISTRY
+set_tests_properties(tla_tf_setup_db PROPERTIES FIXTURES_SETUP TF_PATHS_DB
   TIMEOUT 60 LABELS "tla;CBRD-27430-files")
 add_test(NAME tla_tf_cleanup_db
-  COMMAND ${CMAKE_COMMAND} -E env "CUBRID=$ENV{CUBRID}" "CUBRID_DATABASES=$ENV{CUBRID_DATABASES}" "PATH=$ENV{PATH}"
+  COMMAND ${CMAKE_COMMAND} -E env "CUBRID=$ENV{CUBRID}" "CUBRID_DATABASES=${TLA_PATHS_DBS}/tfpathsdb" "PATH=$ENV{PATH}"
     bash "${KILL_PATHS_DB_SCRIPTS}/cleanup_isolated_db.sh" tfpathsdb)
-set_tests_properties(tla_tf_cleanup_db PROPERTIES FIXTURES_CLEANUP TF_PATHS_DB RESOURCE_LOCK OOS_DATABASES_REGISTRY
+set_tests_properties(tla_tf_cleanup_db PROPERTIES FIXTURES_CLEANUP TF_PATHS_DB
   TIMEOUT 60 LABELS "tla;CBRD-27430-files")
 get_property(tf_tests DIRECTORY PROPERTY TESTS)
 foreach(tf_test IN LISTS tf_tests)
   if(tf_test MATCHES "^tla_ToolFiles")
     set_property(TEST ${tf_test} APPEND PROPERTY ENVIRONMENT
-      "CUBRID=$ENV{CUBRID}" "CUBRID_DATABASES=$ENV{CUBRID_DATABASES}" "TF_PATHS_DB=tfpathsdb")
+      "CUBRID=$ENV{CUBRID}" "CUBRID_DATABASES=${TLA_PATHS_DBS}/tfpathsdb" "TF_PATHS_DB=tfpathsdb")
     set_tests_properties(${tf_test} PROPERTIES FIXTURES_REQUIRED TF_PATHS_DB RESOURCE_LOCK TF_PATHS_DB_BOOT)
   endif()
 endforeach()
