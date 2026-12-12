@@ -36,6 +36,7 @@
 #include "model_path.hpp"
 
 #include "boot_sr.h"
+#include "connection_defs.h"
 #include "heartbeat.h"
 #include "server_support.h"
 #include "environment_variable.h"
@@ -76,6 +77,8 @@ extern int bridge_css_ha_group_stop_flag (const char *args);
 extern const char *bridge_css_ha_group_current_args (void);
 extern bool bridge_css_ha_groups_stopping (void);
 extern bool bridge_css_ha_groups_new_process (void);
+extern int bridge_css_ha_applier_reset (int num_hosts);
+extern int bridge_css_ha_applier_table (int *client_ids, int *states, int max);
 namespace cubconn::master
 {
   int bridge_ha_group_notices (int *kinds, char (*args)[HB_MAX_SZ_PROC_ARGS], int max);
@@ -148,6 +151,32 @@ namespace
   bool is_reject (const model_path::path &p)
   {
     return p.expect.compare (0, 6, "reject") == 0;
+  }
+
+  // a field of each record of a sequence the path flattens ("{'t': 'start', 'n': 1}:{...}"): a string field
+  std::vector<std::string> fields (const std::string &seq, const char *field)
+  {
+    std::vector<std::string> out;
+    const std::string key = std::string ("'") + field + "': '";
+    for (std::size_t at = seq.find (key); at != std::string::npos; at = seq.find (key, at + 1))
+      {
+	const std::size_t b = at + key.size ();
+	out.push_back (seq.substr (b, seq.find ('\'', b) - b));
+      }
+    return out;
+  }
+
+  // ... and a number field ("'i': 1")
+  std::vector<std::string> int_fields (const std::string &seq, const char *field)
+  {
+    std::vector<std::string> out;
+    const std::string key = std::string ("'") + field + "': ";
+    for (std::size_t at = seq.find (key); at != std::string::npos; at = seq.find (key, at + 1))
+      {
+	const std::size_t b = at + key.size ();
+	out.push_back (seq.substr (b, seq.find_first_of (",}", b) - b));
+      }
+    return out;
   }
 
   // what every driver does: take the path's steps one by one and compare the states
@@ -785,19 +814,6 @@ namespace
 	return false;
       }
 
-      // the type of each message of a sequence the path flattens ("{'t': 'start', 'n': 1}:{...}"), with its group
-      static std::vector<std::string> fields (const std::string &seq, const char *field)
-      {
-	std::vector<std::string> out;
-	const std::string key = std::string ("'") + field + "': '";
-	for (std::size_t at = seq.find (key); at != std::string::npos; at = seq.find (key, at + 1))
-	  {
-	    const std::size_t b = at + key.size ();
-	    out.push_back (seq.substr (b, seq.find ('\'', b) - b));
-	  }
-	return out;
-      }
-
       std::string actor (const std::string &g)
       {
 	return g + "#" + std::to_string (m_gen[g]);
@@ -1049,14 +1065,250 @@ namespace
       std::string m_srv_site;
   };
 
+  // ApplySlots: the server's table of applier states and the promotion it gates. A peer's applier is an HA thread
+  // group of the server (css_ha_group_start with the applier's args): its thread is the session's. The test plays
+  // the session on that thread, at the group's sites: when the group begins (hagroup.run) the thread takes a
+  // connection of its own (the session's client id) and tells its states with the call la_change_state makes
+  // (css_notify_ha_log_applier_state, through boot_notify_ha_log_applier_state); AppEnd lets the group's work end
+  // (an applier whose copy log is not there ends at once) and it stops at the group's end (hagroup.ended), where it
+  // tells "unregistered" as xboot_unregister_client does (AppUnreg), and its last section takes the group out of the
+  // table. cub_master's change-mode request is css_change_ha_server_state on the test's thread. A session's notice of
+  // "unregistered" when it registers is the model's no-step (ApplySlotsTrace): a mark here.
+  class apply_slots_driver;
+  apply_slots_driver *g_apply_slots = nullptr;
+
+  class apply_slots_driver : public driver
+  {
+    public:
+      explicit apply_slots_driver (const model_path::path &p) : driver (p)
+      {
+	g_apply_slots = this;
+	m_n = std::stoi (p.constant ("N"));
+	m_ok = bridge_css_ha_applier_reset (m_n) == NO_ERROR;
+	for (const std::string &peer : names ("Peers"))
+	  {
+	    m_args[peer] = std::string ("cub_admin applylogdb -L ") + scratch_dir () + "/" + peer + "_none "
+			   + database () + "@localhost";
+	    m_peer_of[m_args[peer]] = peer;
+	  }
+      }
+
+      ~apply_slots_driver ()
+      {
+	model_path::scheduler::instance ().uninstall ();
+	for (const auto &kv : m_args)
+	  {
+	    for (int k = 0; k < 500 && bridge_css_ha_group_stop_flag (kv.second.c_str ()) != -1; k++)
+	      {
+		usleep (10 * 1000);
+	      }
+	  }
+	cubconn::master::bridge_clear_ha_group_notices ();
+	(void) bridge_css_ha_applier_reset (0);
+	g_apply_slots = nullptr;
+      }
+
+      // a group's thread at its first site: the session of the peer's newest start
+      std::string actor_of (const char *args)
+      {
+	std::lock_guard<std::mutex> lock (m_mutex);
+	auto it = m_peer_of.find (args);
+	return it == m_peer_of.end () ? std::string () : "as." + it->second + "#" + std::to_string (m_inc[it->second]);
+      }
+
+    protected:
+      static constexpr const char *RUN = "hagroup.run";
+      static constexpr const char *ENDED = "hagroup.ended";
+
+      bool ready (std::string &why) override
+      {
+	if (!m_ok)
+	  {
+	    why = " the applier table could not be set for " + std::to_string (m_n) + " peers";
+	  }
+	return m_ok;
+      }
+
+      static int state_of (const std::string &s)
+      {
+	return s == "working" ? HA_LOG_APPLIER_STATE_WORKING : s == "done" ? HA_LOG_APPLIER_STATE_DONE
+	       : s == "recovering" ? HA_LOG_APPLIER_STATE_RECOVERING : HA_LOG_APPLIER_STATE_UNREGISTERED;
+      }
+
+      std::string actor (const std::string &p)
+      {
+	std::lock_guard<std::mutex> lock (m_mutex);
+	return "as." + p + "#" + std::to_string (m_inc[p]);
+      }
+
+      // the session's notice, on the group's thread where it is parked
+      bool notify (const std::string &p, int state, std::string &why)
+      {
+	const std::string a = actor (p), at = m_site[p];
+	if (at != RUN && at != ENDED)
+	  {
+	    why = " the applier of " + p + " is not where its session runs";
+	    return false;
+	  }
+	m_site[p] = model_path::scheduler::instance ().inject (a, [state] {
+	  (void) css_notify_ha_log_applier_state (thread_get_thread_entry_info (), (HA_LOG_APPLIER_STATE) state);
+	});
+	return m_site[p] == at;
+      }
+
+      bool take (std::size_t i, std::string &why) override
+      {
+	const model_path::step &s = m_path.steps[i];
+	const std::map<std::string, std::string> &from = m_path.steps[i - 1].state, &to = s.state;
+	std::string p = s.actor;
+	for (const std::string &k : s.keys)
+	  {
+	    p = from.count ("app." + k) ? k : p;
+	  }
+	if (s.action == "AppStart")
+	  {
+	    int id;
+	    {
+	      std::lock_guard<std::mutex> lock (m_mutex);
+	      m_inc[p]++;
+	      id = ++m_client;
+	      m_client_of[id] = p + ":" + std::to_string (m_inc[p]);
+	    }
+	    css_ha_group_start (m_args[p].c_str ());
+	    m_site[p] = model_path::scheduler::instance ().site_of (actor (p), std::chrono::seconds (10));
+	    if (m_site[p] != RUN)
+	      {
+		why = " the applier group of " + p + " did not begin";
+		return false;
+	      }
+	    // the session's connection: its client id
+	    m_site[p] = model_path::scheduler::instance ().inject (actor (p), [id] {
+	      CSS_CONN_ENTRY *conn = new CSS_CONN_ENTRY ();
+	      conn->client_id = id;
+	      thread_get_thread_entry_info ()->conn_entry = conn;
+	    });
+	    return m_site[p] == RUN;
+	  }
+	if (s.action == "AppEnd")
+	  {
+	    // the applier's work ends (its copy log is not there): the group's thread comes to the group's end
+	    m_site[p] = model_path::scheduler::instance ().advance (actor (p), std::chrono::seconds (10));
+	    if (m_site[p] != ENDED)
+	      {
+		why = " the applier group of " + p + " did not come to its end";
+		return false;
+	      }
+	    return true;
+	  }
+	if (s.action == "AppUnreg" || (s.action == "Notify" && from.at ("app." + p) == "ending" && to.at ("app." + p) == "off"))
+	  {
+	    if (!notify (p, HA_LOG_APPLIER_STATE_UNREGISTERED, why))
+	      {
+		return false;
+	      }
+	    (void) model_path::scheduler::instance ().inject (actor (p), [] {
+	      THREAD_ENTRY *e = thread_get_thread_entry_info ();
+	      delete e->conn_entry;
+	      e->conn_entry = NULL;
+	    });
+	    // the group's last section: it leaves the table
+	    (void) model_path::scheduler::instance ().advance (actor (p), std::chrono::milliseconds (1));
+	    for (int k = 0; k < 500 && bridge_css_ha_group_stop_flag (m_args[p].c_str ()) != -1; k++)
+	      {
+		usleep (10 * 1000);
+	      }
+	    m_site[p].clear ();
+	    return true;
+	  }
+	if (s.action == "AppNotify" || s.action == "Notify")
+	  {
+	    if (from.at ("last." + p) == to.at ("last." + p))
+	      {
+		return true;	// a session's notice of "unregistered" when it registers: no step of the model
+	      }
+	    return notify (p, state_of (to.at ("last." + p)), why);
+	  }
+	if (s.action == "NotifySame")
+	  {
+	    // told again: the table keeps it. "unregistered" told again is the registration's notice, a mark as it is
+	    return m_site[p].empty () || from.at ("last." + p) == "unreg" || notify (p, state_of (from.at ("last." + p)), why);
+	  }
+	if (s.action == "ToBeActive" || s.action == "ChangeState")
+	  {
+	    if (from.at ("srv") != "standby" || to.at ("srv") == "standby")
+	      {
+		return true;	// another change of mode: the table and the promotion are not in it
+	      }
+	    (void) css_change_ha_server_state (g_boot_thread, HA_SERVER_STATE_ACTIVE, false, HA_CHANGE_MODE_IMMEDIATELY,
+					       true);
+	    return true;
+	  }
+	why = " no driver step for action " + s.action;
+	return false;
+      }
+
+      // the table as entries "state" (a free one) or "state:peer:incarnation", the entries past num free; app by
+      // where the group's thread is
+      std::map<std::string, std::string> code_state () override
+      {
+	int ids[16], states[16];
+	const int num = bridge_css_ha_applier_table (ids, states, 16);
+	std::string slots;
+	for (int k = 0; k < m_n; k++)
+	  {
+	    const int st = k < num ? states[k] : HA_LOG_APPLIER_STATE_UNREGISTERED;
+	    const std::string name = st == HA_LOG_APPLIER_STATE_WORKING ? "working" : st == HA_LOG_APPLIER_STATE_DONE ? "done"
+				     : st == HA_LOG_APPLIER_STATE_RECOVERING ? "recovering" : "unreg";
+	    slots += (k ? "," : "") + name + (k < num && name != "unreg" ? ":" + m_client_of[ids[k]] : std::string ());
+	  }
+	const HA_SERVER_STATE srv = css_ha_server_state ();
+	std::map<std::string, std::string> code = { { "num", std::to_string (num) }, { "slots", slots },
+	  { "srv", srv == HA_SERVER_STATE_ACTIVE ? "active" : srv == HA_SERVER_STATE_TO_BE_ACTIVE ? "to_be_active" : "standby" } };
+	for (const auto &kv : m_args)
+	  {
+	    code["app." + kv.first] = bridge_css_ha_group_stop_flag (kv.second.c_str ()) == -1 ? "off"
+				      : m_site[kv.first] == ENDED ? "ending" : "run";
+	  }
+	return code;
+      }
+
+      std::map<std::string, std::string> model_view (const std::map<std::string, std::string> &m) override
+      {
+	const std::vector<std::string> ps = fields (m.at ("slot"), "p"), sts = fields (m.at ("slot"), "st");
+	const std::vector<std::string> is = int_fields (m.at ("slot"), "i");
+	std::string slots;
+	for (std::size_t k = 0; k < ps.size (); k++)
+	  {
+	    slots += (k ? "," : "") + sts[k] + (sts[k] == "unreg" ? std::string () : ":" + ps[k] + ":" + is[k]);
+	  }
+	std::map<std::string, std::string> v = { { "num", m.at ("num") }, { "slots", slots }, { "srv", m.at ("srv") } };
+	for (const auto &kv : m_args)
+	  {
+	    v["app." + kv.first] = m.at ("app." + kv.first);
+	  }
+	return v;
+      }
+
+    private:
+      std::mutex m_mutex;		// m_inc, m_peer_of, m_client_of: read by the groups' threads
+      int m_n = 0;
+      bool m_ok = false;
+      int m_client = 1000;
+      std::map<std::string, int> m_inc;
+      std::map<int, std::string> m_client_of;
+      std::map<std::string, std::string> m_args, m_peer_of;
+      std::map<std::string, std::string> m_site;	// where a peer's group thread is parked, "" when it is gone
+  };
+
   // a thread of the engine that reaches a group's first site is that group's actor; only the sites of the drivers park
   void on_step (const char *site)
   {
     model_path::scheduler &s = model_path::scheduler::instance ();
-    if (model_path::scheduler::current ().empty () && strncmp (site, "hagroup.", 8) == 0 && g_ha_group != nullptr
-	&& bridge_css_ha_group_current_args () != NULL)
+    if (model_path::scheduler::current ().empty () && strncmp (site, "hagroup.", 8) == 0
+	&& (g_ha_group != nullptr || g_apply_slots != nullptr) && bridge_css_ha_group_current_args () != NULL)
       {
-	const std::string name = g_ha_group->actor_of (bridge_css_ha_group_current_args ());
+	const std::string name = g_ha_group != nullptr ? g_ha_group->actor_of (bridge_css_ha_group_current_args ())
+				 : g_apply_slots->actor_of (bridge_css_ha_group_current_args ());
 	if (!name.empty ())
 	  {
 	    s.bind (name);
@@ -1078,6 +1330,10 @@ namespace
     if (m == "ApplyOwner")
       {
 	return std::unique_ptr<driver> (new apply_owner_driver (p));
+      }
+    if (m == "ApplySlots")
+      {
+	return std::unique_ptr<driver> (new apply_slots_driver (p));
       }
     if (m == "HaGroupImpl")
       {

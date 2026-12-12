@@ -157,6 +157,8 @@ target_include_directories(test_ha_group_paths PRIVATE ${TEST_INCLUDES})
 
 tla_path_items(test_ha_group_paths CBRD-27430-U3 CopyLogFd)
 tla_path_items(test_ha_group_paths CBRD-27430-U3 ApplyOwner)
+# the old loop of the applier state table is the code's (H1, CBRD-28704): its mutants get items with that fix
+tla_path_items(test_ha_group_paths CBRD-27430-U3 ApplySlots tla_ "[.]mutant-old-loop(-lost)?$")
 # cub_master's mutants are test_ha_master_paths' items: the server's side follows their paths; so is the run whose
 # QSend was dropped (the notice that never reaches cub_master shows only at its MasterRecv)
 tla_path_items(test_ha_group_paths CBRD-27430-U3 HaGroupImpl tla_
@@ -198,7 +200,7 @@ set_tests_properties(tla_ha_cleanup_db PROPERTIES FIXTURES_CLEANUP HA_PATHS_DB
   TIMEOUT 60 LABELS "tla;CBRD-27430-U3")
 get_property(ha_tests DIRECTORY PROPERTY TESTS)
 foreach(ha_test IN LISTS ha_tests)
-  if(ha_test MATCHES "^tla_(CopyLogFd|ApplyOwner|HaGroupImpl)")
+  if(ha_test MATCHES "^tla_(CopyLogFd|ApplyOwner|ApplySlots|HaGroupImpl)")
     set_property(TEST ${ha_test} APPEND PROPERTY ENVIRONMENT
       "CUBRID=$ENV{CUBRID}" "CUBRID_DATABASES=${TLA_PATHS_DBS}/hapathsdb" "HA_PATHS_DB=hapathsdb")
     set_tests_properties(${ha_test} PROPERTIES FIXTURES_REQUIRED HA_PATHS_DB RESOURCE_LOCK HA_PATHS_DB_BOOT)

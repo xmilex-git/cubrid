@@ -1796,6 +1796,7 @@ css_ha_group_thread (void *arg)
       css_Ha_group = group;
       UNIT_TEST_STEP ("hagroup.run");
       (void) util_server_ha_group (group->type, group->args);
+      UNIT_TEST_STEP ("hagroup.ended");
       css_Ha_group = NULL;
 
       entry_p->tran_index = NULL_TRAN_INDEX;
@@ -1809,7 +1810,6 @@ css_ha_group_thread (void *arg)
 
   /* the group leaves the table only now, after an applier's session unregistered, and its end is told after
    * that: a group started for the same peer must not meet this one's state */
-  UNIT_TEST_STEP ("hagroup.ended");
   pthread_mutex_lock (&css_Ha_group_mutex);
   for (p = &css_Ha_groups; *p != group; p = &(*p)->next)
     ;
@@ -2005,6 +2005,45 @@ bridge_css_ha_groups_new_process (void)
     }
   pthread_mutex_unlock (&css_Ha_group_mutex);
   return empty;
+}
+/* the applier state table as a server with num_hosts peers has it when it boots: no entry, the server standby */
+int
+bridge_css_ha_applier_reset (int num_hosts)
+{
+  int i;
+
+  if (num_hosts < 0 || num_hosts > HA_LOG_APPLIER_STATE_TABLE_MAX)
+    {
+      return ER_FAILED;
+    }
+  csect_enter (NULL, CSECT_HA_SERVER_STATE, INF_WAIT);
+  ha_Server_num_of_hosts = num_hosts;
+  ha_Log_applier_state_num = 0;
+  for (i = 0; i < HA_LOG_APPLIER_STATE_TABLE_MAX; i++)
+    {
+      ha_Log_applier_state[i].client_id = -1;
+      ha_Log_applier_state[i].state = HA_LOG_APPLIER_STATE_NA;
+    }
+  ha_Server_state = HA_SERVER_STATE_STANDBY;
+  csect_exit (NULL, CSECT_HA_SERVER_STATE);
+  return NO_ERROR;
+}
+
+/* the entries of the applier state table: their client ids and states; returns ha_Log_applier_state_num */
+int
+bridge_css_ha_applier_table (int *client_ids, int *states, int max)
+{
+  int i, num;
+
+  csect_enter (NULL, CSECT_HA_SERVER_STATE, INF_WAIT);
+  num = ha_Log_applier_state_num;
+  for (i = 0; i < num && i < max; i++)
+    {
+      client_ids[i] = ha_Log_applier_state[i].client_id;
+      states[i] = ha_Log_applier_state[i].state;
+    }
+  csect_exit (NULL, CSECT_HA_SERVER_STATE);
+  return num;
 }
 #endif /* CUBRID_UNIT_TEST_ENABLED */
 
