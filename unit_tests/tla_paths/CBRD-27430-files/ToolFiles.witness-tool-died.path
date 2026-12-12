@@ -43,7 +43,7 @@ step 1 Init -
   w.W=idle
   wasted=FALSE
   wterm=FALSE
-step 2 SOpen - S
+step 2 Interrupt -
   closed=FALSE
   downTorn=FALSE
   ended=FALSE
@@ -51,7 +51,7 @@ step 2 SOpen - S
   fbad=FALSE
   fileBlocks=0
   hand=none
-  intr=FALSE
+  intr=TRUE
   kind.S=op
   kind.W=op
   late=FALSE
@@ -64,7 +64,7 @@ step 2 SOpen - S
   outs=0
   ow1=FALSE
   ow2=FALSE
-  pcS=open_r
+  pcS=open
   pcW=off
   poisoned=FALSE
   produced=0
@@ -74,126 +74,6 @@ step 2 SOpen - S
   retS=run
   stolen=FALSE
   tool=up
-  torn=FALSE
-  u1=none
-  u2=none
-  ue1=FALSE
-  ue2=FALSE
-  w.S=want
-  w.W=idle
-  wasted=FALSE
-  wterm=FALSE
-step 3 Begin - S
-  closed=FALSE
-  downTorn=FALSE
-  ended=FALSE
-  err=FALSE
-  fbad=FALSE
-  fileBlocks=0
-  hand=none
-  intr=FALSE
-  kind.S=op
-  kind.W=op
-  late=FALSE
-  logs=0
-  mid=none
-  misparse=FALSE
-  mtx=S
-  o1=none
-  o2=none
-  outs=0
-  ow1=FALSE
-  ow2=FALSE
-  pcS=open_r
-  pcW=off
-  poisoned=FALSE
-  produced=0
-  q=0
-  res.S=none
-  res.W=none
-  retS=run
-  stolen=FALSE
-  tool=up
-  torn=FALSE
-  u1=none
-  u2=none
-  ue1=FALSE
-  ue2=FALSE
-  w.S=locked
-  w.W=idle
-  wasted=FALSE
-  wterm=FALSE
-step 4 ToolDie -
-  closed=FALSE
-  downTorn=FALSE
-  ended=FALSE
-  err=FALSE
-  fbad=FALSE
-  fileBlocks=0
-  hand=none
-  intr=FALSE
-  kind.S=op
-  kind.W=op
-  late=FALSE
-  logs=0
-  mid=none
-  misparse=FALSE
-  mtx=S
-  o1=none
-  o2=none
-  outs=0
-  ow1=FALSE
-  ow2=FALSE
-  pcS=open_r
-  pcW=off
-  poisoned=FALSE
-  produced=0
-  q=0
-  res.S=none
-  res.W=none
-  retS=run
-  stolen=FALSE
-  tool=dead
-  torn=FALSE
-  u1=none
-  u2=none
-  ue1=FALSE
-  ue2=FALSE
-  w.S=locked
-  w.W=idle
-  wasted=FALSE
-  wterm=FALSE
-step 5 Head - S
-  closed=FALSE
-  downTorn=FALSE
-  ended=FALSE
-  err=FALSE
-  fbad=FALSE
-  fileBlocks=0
-  hand=none
-  intr=FALSE
-  kind.S=op
-  kind.W=op
-  late=FALSE
-  logs=0
-  mid=none
-  misparse=FALSE
-  mtx=free
-  o1=none
-  o2=none
-  outs=0
-  ow1=FALSE
-  ow2=FALSE
-  pcS=open_r
-  pcW=off
-  poisoned=TRUE
-  produced=0
-  q=0
-  res.S=fail
-  res.W=none
-  retS=run
-  stolen=FALSE
-  tool=dead
   torn=FALSE
   u1=none
   u2=none
@@ -203,7 +83,7 @@ step 5 Head - S
   w.W=idle
   wasted=FALSE
   wterm=FALSE
-step 6 SOpenR -
+step 3 SOpenIntr -
   closed=FALSE
   downTorn=FALSE
   ended=FALSE
@@ -226,14 +106,14 @@ step 6 SOpenR -
   ow2=FALSE
   pcS=end
   pcW=off
-  poisoned=TRUE
+  poisoned=FALSE
   produced=0
   q=0
-  res.S=fail
+  res.S=none
   res.W=none
   retS=run
   stolen=FALSE
-  tool=dead
+  tool=up
   torn=FALSE
   u1=none
   u2=none
@@ -243,7 +123,7 @@ step 6 SOpenR -
   w.W=idle
   wasted=FALSE
   wterm=FALSE
-step 7 SEnd - S
+step 4 SEnd - S
   closed=FALSE
   downTorn=FALSE
   ended=FALSE
@@ -266,14 +146,14 @@ step 7 SEnd - S
   ow2=FALSE
   pcS=end_r
   pcW=off
-  poisoned=TRUE
+  poisoned=FALSE
   produced=0
   q=0
   res.S=none
   res.W=none
   retS=run
   stolen=FALSE
-  tool=dead
+  tool=up
   torn=FALSE
   u1=none
   u2=none
@@ -283,7 +163,7 @@ step 7 SEnd - S
   w.W=idle
   wasted=FALSE
   wterm=FALSE
-step 8 Begin - S
+step 5 Begin - S
   closed=FALSE
   downTorn=FALSE
   ended=FALSE
@@ -306,7 +186,47 @@ step 8 Begin - S
   ow2=FALSE
   pcS=end_r
   pcW=off
-  poisoned=TRUE
+  poisoned=FALSE
+  produced=0
+  q=0
+  res.S=none
+  res.W=none
+  retS=run
+  stolen=FALSE
+  tool=up
+  torn=FALSE
+  u1=none
+  u2=none
+  ue1=FALSE
+  ue2=FALSE
+  w.S=locked
+  w.W=idle
+  wasted=FALSE
+  wterm=FALSE
+step 6 ToolDie -
+  closed=FALSE
+  downTorn=FALSE
+  ended=FALSE
+  err=TRUE
+  fbad=FALSE
+  fileBlocks=0
+  hand=none
+  intr=FALSE
+  kind.S=end
+  kind.W=op
+  late=FALSE
+  logs=0
+  mid=none
+  misparse=FALSE
+  mtx=S
+  o1=none
+  o2=none
+  outs=0
+  ow1=FALSE
+  ow2=FALSE
+  pcS=end_r
+  pcW=off
+  poisoned=FALSE
   produced=0
   q=0
   res.S=none
@@ -323,7 +243,7 @@ step 8 Begin - S
   w.W=idle
   wasted=FALSE
   wterm=FALSE
-step 9 Head - S
+step 7 Head - S
   closed=FALSE
   downTorn=FALSE
   ended=FALSE
@@ -363,7 +283,7 @@ step 9 Head - S
   w.W=idle
   wasted=FALSE
   wterm=FALSE
-step 10 SEndR -
+step 8 SEndR -
   closed=TRUE
   downTorn=FALSE
   ended=FALSE

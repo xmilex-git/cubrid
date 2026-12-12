@@ -399,6 +399,7 @@ namespace
   const char *const LOCKED = "toolwire.locked";
   const char *const HEAD = "toolwire.head";
   const char *const SENT = "toolwire.sent";
+  const char *const REPLY = "toolwire.reply";
 
   class tool_files_driver;
   tool_files_driver *g_driver = nullptr;
@@ -536,6 +537,10 @@ namespace
 	      {
 		return i;
 	      }
+	    if (getenv ("TF_DIAG") != NULL)
+	      {
+		std::cerr << "  interrupt flag " << (int) LOG_FIND_TDES (m_tran)->interrupt << std::endl;
+	      }
 	    if (trace)
 	      {
 		for (const auto &kv : m_site)
@@ -571,7 +576,7 @@ namespace
 	  {
 	    static const std::map<std::pair<std::string, std::string>, std::string> by_pc =
 	    {
-	      { { "open", "open_r" }, "SOpen" }, { { "open_r", "start" }, "SOpenR" }, { { "open_r", "end" }, "SOpenR" },
+	      { { "open", "open_r" }, "SOpen" }, { { "open", "end" }, "SOpenIntr" }, { { "open_r", "start" }, "SOpenR" }, { { "open_r", "end" }, "SOpenR" },
 	      { { "start", "pre_r" }, "SPreOp" }, { { "pre_r", "start" }, "SPreOpR" }, { { "pre_r", "end" }, "SPreOpR" },
 	      { { "start", "run" }, "SStart" }, { { "start", "close" }, "SStartIntr" }, { { "run", "enq" }, "SRunEnq" },
 	      { { "enq", "run" }, "SEnq" }, { { "run", "log_r" }, "SRunLog" }, { { "log_r", "run" }, "SLogR" },
@@ -925,6 +930,11 @@ namespace
 	      }
 	    return true;
 	  }
+	if ((name == "SOpenR" || name == "SPreOpR") && m_site["S"] == "unload.s.classes")
+	  {
+	    // after the object file's open the utility picks the classes: its reads there take the interrupt
+	    return leave_wire ("S", plan (), why);
+	  }
 	if (name == "SOpenR" || name == "SPreOpR" || name == "SPostOpR" || name == "SLogR" || name == "SCloseR"
 	    || name == "SRunOut" || name == "NextRead")
 	  {
@@ -958,6 +968,21 @@ namespace
 		why = " the writer is at " + m_site["W"] + ", not at its loop";
 		return false;
 	      }
+	    return true;
+	  }
+	if (name == "SOpenIntr")
+	  {
+	    // the class list's lookups read the interrupt: the request ends with no file open
+	    if (!hidden_ops (why))
+	      {
+		return false;
+	      }
+	    if (m_site["S"] != REPLY)
+	      {
+		why = " S is at " + m_site["S"] + ", not at the request's reply";
+		return false;
+	      }
+	    m_wire = nullptr;
 	    return true;
 	  }
 	if (name == "SStartIntr")
@@ -1010,6 +1035,10 @@ namespace
 	    m_frame = false;
 	    return go ("S", { WANT }, plan (), why, { "unload.s.wjoin", "unload.s.leave" });
 	  }
+	if (name == "SEnd" && m_wire == nullptr && m_site["S"] == REPLY)
+	  {
+	    return true;	// the request is at its reply already (SOpenIntr)
+	  }
 	if (name == "SEnd")
 	  {
 	    if (!hidden_ops (why))
@@ -1027,13 +1056,18 @@ namespace
 	      }
 	    release ("H");
 	    read_wire ();
-	    const bool ok = go ("S", { IDLE }, plan (), why);
+	    // to the reply (none after a frame that may have gone out in part: the request ends there)
+	    const bool ok = m_site["S"] == REPLY || go ("S", { REPLY, IDLE }, plan (), why);
 	    m_wire = nullptr;
-	    m_ended = !m_tool_dead && read_last ();
 	    return ok;
 	  }
 	if (name == "SEndR")
 	  {
+	    if (m_site["S"] == REPLY)
+	      {
+		m_dead_at_reply = m_tool_dead;
+		return go ("S", { IDLE }, plan (), why);
+	      }
 	    return true;
 	  }
 
@@ -1076,9 +1110,28 @@ namespace
 	  {
 	    if (value (to, "kind." + who) == "end" || value (from, "kind." + who) == "end")
 	      {
-		// the final frame: written or not by the dispatcher (SEnd)
-		const bool sent = name == "BodyDone" || name == "Head";
-		if ((name == "HeadFail" || sent) && !m_tool_dead && m_ended != sent)
+		// the final frame: the request's reply, which the dispatcher writes once the session thread leaves
+		// toolwire.reply
+		if (name == "Head")
+		  {
+		    if (m_site["S"] != REPLY)
+		      {
+			why = " the request has no reply to write (S at " + m_site["S"] + ")";
+			return false;
+		      }
+		    return true;
+		  }
+		if (m_site["S"] == REPLY)
+		  {
+		    m_dead_at_reply = m_tool_dead;
+		    if (!go ("S", { IDLE }, plan (), why))
+		      {
+			return false;
+		      }
+		  }
+		m_ended = !m_tool_dead && read_last ();
+		const bool sent = name == "BodyDone";
+		if (!m_tool_dead && m_ended != sent)
 		  {
 		    why = std::string (" the final frame was ") + (m_ended ? "" : "not ") + "written";
 		    return false;
@@ -1240,7 +1293,8 @@ namespace
 	  {
 	    // a session that gave up a frame or an answer is closed: by the reply, or without one when a frame may
 	    // have gone out in part
-	    expect ("closed", m_fn_ret == FN_CLOSE_CONN || m_torn ? "TRUE" : "FALSE", value (model, "closed"));
+	    // (or the reply's write failed on the closed socket of a tool that is gone: the session ends there)
+	    expect ("closed", m_fn_ret == FN_CLOSE_CONN || m_torn || m_dead_at_reply ? "TRUE" : "FALSE", value (model, "closed"));
 	  }
 	return why;
       }
@@ -1496,6 +1550,7 @@ namespace
       void *m_wire = nullptr;
       bool m_held = false, m_gave_up = false, m_torn = false;
       bool m_gave_up_seen = false;	// the wire was given up at the last comparison
+      bool m_dead_at_reply = false;	// the tool was gone when the request's reply was written
       void *m_obj = nullptr, *m_file = nullptr;
       bool m_frame = false;	// the session thread is in process_class
       bool m_tool_dead = false, m_last = false, m_ended = false;

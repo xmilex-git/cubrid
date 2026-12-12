@@ -2627,7 +2627,48 @@ step 64 Head W W
   w.W=mid
   wasted=FALSE
   wterm=TRUE
-step 65 Body W W
+step 65 Hidden -
+  closed=FALSE
+  downTorn=FALSE
+  ended=FALSE
+  err=FALSE
+  fbad=FALSE
+  fileBlocks=0
+  hand=none
+  i=34
+  intr=TRUE
+  kind.S=op
+  kind.W=wr
+  late=FALSE
+  logs=7
+  mid=W
+  misparse=FALSE
+  mtx=W
+  o1=none
+  o2=none
+  outs=0
+  ow1=FALSE
+  ow2=FALSE
+  pcS=join
+  pcW=wr_r
+  poisoned=FALSE
+  produced=1
+  q=0
+  res.S=ok
+  res.W=none
+  retS=run
+  stolen=FALSE
+  tool=up
+  torn=FALSE
+  u1=none
+  u2=none
+  ue1=FALSE
+  ue2=FALSE
+  w.S=idle
+  w.W=mid
+  wasted=FALSE
+  wterm=TRUE
+step 66 Body W W
   closed=FALSE
   downTorn=FALSE
   ended=FALSE
@@ -2636,7 +2677,7 @@ step 65 Body W W
   fileBlocks=0
   hand=none
   i=35
-  intr=FALSE
+  intr=TRUE
   kind.S=op
   kind.W=wr
   late=FALSE
@@ -2668,7 +2709,7 @@ step 65 Body W W
   w.W=wait
   wasted=FALSE
   wterm=TRUE
-step 66 Hidden -
+step 67 Hidden -
   closed=FALSE
   downTorn=FALSE
   ended=FALSE
@@ -2677,7 +2718,7 @@ step 66 Hidden -
   fileBlocks=0
   hand=none
   i=35
-  intr=FALSE
+  intr=TRUE
   kind.S=op
   kind.W=wr
   late=FALSE
@@ -2709,7 +2750,7 @@ step 66 Hidden -
   w.W=wait
   wasted=FALSE
   wterm=TRUE
-step 67 Eof W W
+step 68 Eof W W
   closed=FALSE
   downTorn=FALSE
   ended=FALSE
@@ -2718,7 +2759,7 @@ step 67 Eof W W
   fileBlocks=0
   hand=none
   i=36
-  intr=FALSE
+  intr=TRUE
   kind.S=op
   kind.W=wr
   late=FALSE
@@ -2750,7 +2791,7 @@ step 67 Eof W W
   w.W=idle
   wasted=FALSE
   wterm=TRUE
-step 68 Hidden -
+step 69 Hidden -
   closed=FALSE
   downTorn=FALSE
   ended=FALSE
@@ -2759,7 +2800,7 @@ step 68 Hidden -
   fileBlocks=0
   hand=none
   i=36
-  intr=FALSE
+  intr=TRUE
   kind.S=op
   kind.W=wr
   late=FALSE
@@ -2791,7 +2832,7 @@ step 68 Hidden -
   w.W=idle
   wasted=FALSE
   wterm=TRUE
-step 69 Hidden -
+step 70 Hidden -
   closed=FALSE
   downTorn=FALSE
   ended=FALSE
@@ -2800,7 +2841,7 @@ step 69 Hidden -
   fileBlocks=0
   hand=none
   i=36
-  intr=FALSE
+  intr=TRUE
   kind.S=op
   kind.W=wr
   late=FALSE
@@ -2832,7 +2873,7 @@ step 69 Hidden -
   w.W=idle
   wasted=FALSE
   wterm=TRUE
-step 70 Hidden -
+step 71 Hidden -
   closed=FALSE
   downTorn=FALSE
   ended=FALSE
@@ -2841,7 +2882,7 @@ step 70 Hidden -
   fileBlocks=0
   hand=none
   i=36
-  intr=FALSE
+  intr=TRUE
   kind.S=op
   kind.W=wr
   late=FALSE
@@ -2873,7 +2914,7 @@ step 70 Hidden -
   w.W=idle
   wasted=FALSE
   wterm=TRUE
-step 71 Hidden - S
+step 72 Hidden - S
   closed=FALSE
   downTorn=FALSE
   ended=FALSE
@@ -2882,7 +2923,7 @@ step 71 Hidden - S
   fileBlocks=0
   hand=none
   i=36
-  intr=FALSE
+  intr=TRUE
   kind.S=op
   kind.W=wr
   late=FALSE
@@ -2914,7 +2955,7 @@ step 71 Hidden - S
   w.W=idle
   wasted=FALSE
   wterm=TRUE
-step 72 Begin S S
+step 73 Begin S S
   closed=FALSE
   downTorn=FALSE
   ended=FALSE
@@ -2923,7 +2964,7 @@ step 72 Begin S S
   fileBlocks=0
   hand=none
   i=37
-  intr=FALSE
+  intr=TRUE
   kind.S=op
   kind.W=wr
   late=FALSE
@@ -2955,7 +2996,7 @@ step 72 Begin S S
   w.W=idle
   wasted=FALSE
   wterm=TRUE
-step 73 Head S S
+step 74 Head S S
   closed=FALSE
   downTorn=FALSE
   ended=FALSE
@@ -2964,7 +3005,7 @@ step 73 Head S S
   fileBlocks=0
   hand=none
   i=38
-  intr=FALSE
+  intr=TRUE
   kind.S=op
   kind.W=wr
   late=FALSE
@@ -2996,7 +3037,7 @@ step 73 Head S S
   w.W=idle
   wasted=FALSE
   wterm=TRUE
-step 74 Hidden -
+step 75 Hidden -
   closed=FALSE
   downTorn=FALSE
   ended=FALSE
@@ -3005,7 +3046,7 @@ step 74 Hidden -
   fileBlocks=0
   hand=none
   i=38
-  intr=FALSE
+  intr=TRUE
   kind.S=op
   kind.W=wr
   late=FALSE
@@ -3037,7 +3078,7 @@ step 74 Hidden -
   w.W=idle
   wasted=FALSE
   wterm=TRUE
-step 75 Hidden - S
+step 76 Hidden - S
   closed=FALSE
   downTorn=FALSE
   ended=FALSE
@@ -3046,7 +3087,7 @@ step 75 Hidden - S
   fileBlocks=0
   hand=none
   i=38
-  intr=FALSE
+  intr=TRUE
   kind.S=op
   kind.W=wr
   late=FALSE
@@ -3078,7 +3119,7 @@ step 75 Hidden - S
   w.W=idle
   wasted=FALSE
   wterm=TRUE
-step 76 Begin S S
+step 77 Begin S S
   closed=FALSE
   downTorn=FALSE
   ended=FALSE
@@ -3087,7 +3128,7 @@ step 76 Begin S S
   fileBlocks=0
   hand=none
   i=39
-  intr=FALSE
+  intr=TRUE
   kind.S=op
   kind.W=wr
   late=FALSE
@@ -3119,7 +3160,7 @@ step 76 Begin S S
   w.W=idle
   wasted=FALSE
   wterm=TRUE
-step 77 Head S S
+step 78 Head S S
   closed=FALSE
   downTorn=FALSE
   ended=FALSE
@@ -3128,7 +3169,7 @@ step 77 Head S S
   fileBlocks=0
   hand=none
   i=40
-  intr=FALSE
+  intr=TRUE
   kind.S=op
   kind.W=wr
   late=FALSE
@@ -3160,7 +3201,7 @@ step 77 Head S S
   w.W=idle
   wasted=FALSE
   wterm=TRUE
-step 78 Hidden -
+step 79 Hidden -
   closed=FALSE
   downTorn=FALSE
   ended=FALSE
@@ -3169,7 +3210,7 @@ step 78 Hidden -
   fileBlocks=0
   hand=none
   i=40
-  intr=FALSE
+  intr=TRUE
   kind.S=op
   kind.W=wr
   late=FALSE
@@ -3201,7 +3242,7 @@ step 78 Hidden -
   w.W=idle
   wasted=FALSE
   wterm=TRUE
-step 79 Hidden - S
+step 80 Hidden - S
   closed=FALSE
   downTorn=FALSE
   ended=FALSE
@@ -3210,7 +3251,7 @@ step 79 Hidden - S
   fileBlocks=0
   hand=none
   i=40
-  intr=FALSE
+  intr=TRUE
   kind.S=op
   kind.W=wr
   late=FALSE
@@ -3242,7 +3283,7 @@ step 79 Hidden - S
   w.W=idle
   wasted=FALSE
   wterm=TRUE
-step 80 Begin S S
+step 81 Begin S S
   closed=FALSE
   downTorn=FALSE
   ended=FALSE
@@ -3251,7 +3292,7 @@ step 80 Begin S S
   fileBlocks=0
   hand=none
   i=41
-  intr=FALSE
+  intr=TRUE
   kind.S=op
   kind.W=wr
   late=FALSE
@@ -3283,7 +3324,7 @@ step 80 Begin S S
   w.W=idle
   wasted=FALSE
   wterm=TRUE
-step 81 Head S S
+step 82 Head S S
   closed=FALSE
   downTorn=FALSE
   ended=FALSE
@@ -3292,7 +3333,7 @@ step 81 Head S S
   fileBlocks=0
   hand=none
   i=42
-  intr=FALSE
+  intr=TRUE
   kind.S=op
   kind.W=wr
   late=FALSE
@@ -3324,7 +3365,7 @@ step 81 Head S S
   w.W=idle
   wasted=FALSE
   wterm=TRUE
-step 82 Hidden -
+step 83 Hidden -
   closed=FALSE
   downTorn=FALSE
   ended=FALSE
@@ -3333,7 +3374,7 @@ step 82 Hidden -
   fileBlocks=0
   hand=none
   i=42
-  intr=FALSE
+  intr=TRUE
   kind.S=op
   kind.W=wr
   late=FALSE
@@ -3362,47 +3403,6 @@ step 82 Hidden -
   ue1=FALSE
   ue2=FALSE
   w.S=idle
-  w.W=idle
-  wasted=FALSE
-  wterm=TRUE
-step 83 Hidden - S
-  closed=FALSE
-  downTorn=FALSE
-  ended=FALSE
-  err=TRUE
-  fbad=FALSE
-  fileBlocks=0
-  hand=none
-  i=42
-  intr=FALSE
-  kind.S=end
-  kind.W=wr
-  late=FALSE
-  logs=9
-  mid=none
-  misparse=FALSE
-  mtx=free
-  o1=none
-  o2=none
-  outs=0
-  ow1=FALSE
-  ow2=FALSE
-  pcS=end_r
-  pcW=done
-  poisoned=TRUE
-  produced=1
-  q=0
-  res.S=none
-  res.W=fail
-  retS=run
-  stolen=FALSE
-  tool=dead
-  torn=FALSE
-  u1=none
-  u2=none
-  ue1=FALSE
-  ue2=FALSE
-  w.S=want
   w.W=idle
   wasted=FALSE
   wterm=TRUE
@@ -3415,7 +3415,48 @@ step 84 Hidden - S
   fileBlocks=0
   hand=none
   i=42
-  intr=FALSE
+  intr=TRUE
+  kind.S=end
+  kind.W=wr
+  late=FALSE
+  logs=9
+  mid=none
+  misparse=FALSE
+  mtx=free
+  o1=none
+  o2=none
+  outs=0
+  ow1=FALSE
+  ow2=FALSE
+  pcS=end_r
+  pcW=done
+  poisoned=TRUE
+  produced=1
+  q=0
+  res.S=none
+  res.W=fail
+  retS=run
+  stolen=FALSE
+  tool=dead
+  torn=FALSE
+  u1=none
+  u2=none
+  ue1=FALSE
+  ue2=FALSE
+  w.S=want
+  w.W=idle
+  wasted=FALSE
+  wterm=TRUE
+step 85 Hidden - S
+  closed=FALSE
+  downTorn=FALSE
+  ended=FALSE
+  err=TRUE
+  fbad=FALSE
+  fileBlocks=0
+  hand=none
+  i=42
+  intr=TRUE
   kind.S=end
   kind.W=wr
   late=FALSE
@@ -3447,7 +3488,7 @@ step 84 Hidden - S
   w.W=idle
   wasted=FALSE
   wterm=TRUE
-step 85 Hidden - S
+step 86 Hidden - S
   closed=FALSE
   downTorn=FALSE
   ended=FALSE
@@ -3456,7 +3497,7 @@ step 85 Hidden - S
   fileBlocks=0
   hand=none
   i=42
-  intr=FALSE
+  intr=TRUE
   kind.S=end
   kind.W=wr
   late=FALSE
@@ -3488,7 +3529,7 @@ step 85 Hidden - S
   w.W=idle
   wasted=FALSE
   wterm=TRUE
-step 86 SEndR S
+step 87 SEndR S
   closed=TRUE
   downTorn=FALSE
   ended=FALSE
@@ -3497,7 +3538,7 @@ step 86 SEndR S
   fileBlocks=0
   hand=none
   i=43
-  intr=FALSE
+  intr=TRUE
   kind.S=end
   kind.W=wr
   late=FALSE

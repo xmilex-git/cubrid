@@ -2627,7 +2627,7 @@ step 64 Head W W
   w.W=mid
   wasted=FALSE
   wterm=TRUE
-step 65 Body W W
+step 65 Hidden -
   closed=FALSE
   downTorn=FALSE
   ended=FALSE
@@ -2635,19 +2635,19 @@ step 65 Body W W
   fbad=FALSE
   fileBlocks=0
   hand=none
-  i=35
-  intr=FALSE
+  i=34
+  intr=TRUE
   kind.S=op
   kind.W=wr
   late=FALSE
   logs=7
-  mid=none
+  mid=W
   misparse=FALSE
   mtx=W
-  o1=W
+  o1=none
   o2=none
   outs=0
-  ow1=TRUE
+  ow1=FALSE
   ow2=FALSE
   pcS=join
   pcW=wr_r
@@ -2665,10 +2665,10 @@ step 65 Body W W
   ue1=FALSE
   ue2=FALSE
   w.S=idle
-  w.W=wait
+  w.W=mid
   wasted=FALSE
   wterm=TRUE
-step 66 Hidden -
+step 66 Body W W
   closed=FALSE
   downTorn=FALSE
   ended=FALSE

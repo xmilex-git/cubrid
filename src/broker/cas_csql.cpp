@@ -788,6 +788,7 @@ csql_arg_str_ok (void *arg, char **value, int *size)
 static void
 csql_reply_chunks (T_NET_BUF *net_buf, int status, const csql_chunk_vec &chunks)
 {
+  UNIT_TEST_STEP ("toolwire.reply");	/* the request's last reply, which the dispatcher writes */
   net_buf_cp_int (net_buf, 0, NULL);	/* result code */
   net_buf_cp_int (net_buf, status, NULL);
   /* the thin client's exit paths mirror the fat client's

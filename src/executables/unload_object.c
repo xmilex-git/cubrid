@@ -1008,6 +1008,7 @@ extract_objects (extract_context & ctxt, const char *output_dirname, int nthread
 #if defined(CUBRID_DEBUG) || defined(CUBRID_DEBUG_TEST)
   fprintf (stderr, "----- all class dump -----\n");
 #endif /* CUBRID_DEBUG */
+  UNIT_TEST_STEP ("unload.s.classes");
   for (i = 0; i < class_table->num; i++)
     {
       if (WS_IS_DELETED (class_table->mops[i]) || class_table->mops[i] == sm_Root_class_mop)
