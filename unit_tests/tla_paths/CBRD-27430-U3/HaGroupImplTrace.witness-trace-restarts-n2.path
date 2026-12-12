@@ -561,16 +561,16 @@ step 18 Hidden - applylogdb_hadb_hanode1,copylogdb_hadb_hanode1
   toSrv.copylogdb_hadb_hanode1=
   wire.applylogdb_hadb_hanode1=
   wire.copylogdb_hadb_hanode1=
-step 19 Hidden -
+step 19 MasterSeesServerGone master applylogdb_hadb_hanode1,copylogdb_hadb_hanode1
   alive.applylogdb_hadb_hanode1=
   alive.copylogdb_hadb_hanode1=
-  ent.applylogdb_hadb_hanode1=registered
-  ent.copylogdb_hadb_hanode1=registered
+  ent.applylogdb_hadb_hanode1=dead
+  ent.copylogdb_hadb_hanode1=dead
   entGen.applylogdb_hadb_hanode1=2
   entGen.copylogdb_hadb_hanode1=1
   ev=failed
-  i=16
-  link=srvGone
+  i=17
+  link=none
   lost.applylogdb_hadb_hanode1=
   lost.copylogdb_hadb_hanode1=
   mEp=0
@@ -584,7 +584,7 @@ step 19 Hidden -
   quitRead.copylogdb_hadb_hanode1=FALSE
   registered=FALSE
   sConn=1
-  srvUp=TRUE
+  srvUp=FALSE
   stopReq.applylogdb_hadb_hanode1=
   stopReq.copylogdb_hadb_hanode1=
   stopping=FALSE
@@ -592,7 +592,7 @@ step 19 Hidden -
   toSrv.copylogdb_hadb_hanode1=
   wire.applylogdb_hadb_hanode1=
   wire.copylogdb_hadb_hanode1=
-step 20 MasterSeesServerGone master applylogdb_hadb_hanode1,copylogdb_hadb_hanode1
+step 20 Hidden -
   alive.applylogdb_hadb_hanode1=
   alive.copylogdb_hadb_hanode1=
   ent.applylogdb_hadb_hanode1=dead

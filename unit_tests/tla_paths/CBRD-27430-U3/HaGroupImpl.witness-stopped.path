@@ -69,9 +69,9 @@ step 3 UserStart - g1
   stopping=FALSE
   toSrv.g1={'t': 'start', 'n': 1}
   wire.g1=
-step 4 UserStop - g1
-  alive.g1=
-  ent.g1=dereg
+step 4 ServerRecv - g1
+  alive.g1=1
+  ent.g1=started
   entGen.g1=1
   ev=
   link=up
@@ -81,17 +81,17 @@ step 4 UserStop - g1
   nFail=0
   nSCrash=0
   nShut=0
-  nUser=2
-  q=
+  nUser=1
+  q={'g': 'g1', 't': 'started', 'n': 1}
   quitRead.g1=FALSE
   registered=TRUE
   sConn=1
   srvUp=TRUE
   stopReq.g1=
   stopping=FALSE
-  toSrv.g1={'t': 'start', 'n': 1}:{'t': 'stop', 'n': 1}
+  toSrv.g1=
   wire.g1=
-step 5 ServerRecv - g1
+step 5 UserStop - g1
   alive.g1=1
   ent.g1=dereg
   entGen.g1=1
