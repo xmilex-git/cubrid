@@ -213,6 +213,7 @@ namespace model_path
 	{
 	  std::lock_guard<std::mutex> lock (m_mutex);
 	  m_sites = std::move (sites);
+	  m_off = false;
 	}
 	unit_test_set_step_hook (&scheduler::on_step);
 	unit_test_set_choice_hook (&scheduler::on_choice);
@@ -224,6 +225,7 @@ namespace model_path
 	unit_test_set_choice_hook (NULL);
 	std::lock_guard<std::mutex> lock (m_mutex);
 	m_choice = nullptr;
+	m_off = true;
 	for (auto &a : m_actors)
 	  {
 	    a.second.go = true;
@@ -250,6 +252,10 @@ namespace model_path
       void park (const char *site)
       {
 	std::unique_lock<std::mutex> lock (m_mutex);
+	if (m_off)
+	  {
+	    return;	// a thread that was inside the step hook when the test uninstalled it
+	  }
 	actor_state &a = m_actors[t_actor];
 	a.site = site;
 	a.parked = true;
@@ -258,7 +264,7 @@ namespace model_path
 	m_cv.notify_all ();
 	while (true)
 	  {
-	    m_cv.wait (lock, [&a] { return a.go; });
+	    m_cv.wait (lock, [this, &a] { return a.go || m_off; });
 	    if (!a.injected)
 	      {
 		break;
@@ -373,6 +379,7 @@ namespace model_path
       }
 
       std::mutex m_mutex;
+      bool m_off = false;	// uninstalled: no thread parks any more
       std::condition_variable m_cv;
       std::map<std::string, actor_state> m_actors;
       std::vector<std::string> m_sites;
