@@ -157,9 +157,34 @@ target_include_directories(test_ha_group_paths PRIVATE ${TEST_INCLUDES})
 
 tla_path_items(test_ha_group_paths CBRD-27430-U3 CopyLogFd)
 tla_path_items(test_ha_group_paths CBRD-27430-U3 ApplyOwner)
-# cub_master's mutants are test_ha_master_paths' items: the server's side follows their paths
+# cub_master's mutants are test_ha_master_paths' items: the server's side follows their paths; so is the run whose
+# QSend was dropped (the notice that never reaches cub_master shows only at its MasterRecv)
 tla_path_items(test_ha_group_paths CBRD-27430-U3 HaGroupImpl tla_
-  "[.]mutant-(stop-from-job|no-dead-on-close|no-restart|no-escalation|quit-as-ended)$")
+  "([.]mutant-(stop-from-job|no-dead-on-close|no-restart|no-escalation|quit-as-ended)|Trace[.]reject-dropped-q-send)$")
+
+# HaGroupImpl from cub_master's side: cub_master's own sources in a CS_MODE binary, the test as the server on its
+# connection. master.c's main is renamed in this directory only, so the test's main is the binary's.
+set(TLA_PATHS_MASTER_SOURCES
+  ${CMAKE_SOURCE_DIR}/src/executables/master.c
+  ${CMAKE_SOURCE_DIR}/src/executables/master_request.c
+  ${CMAKE_SOURCE_DIR}/src/executables/master_util.c
+  ${CMAKE_SOURCE_DIR}/src/executables/master_heartbeat.c
+  ${CMAKE_SOURCE_DIR}/src/executables/master_server_monitor.cpp)
+set_source_files_properties(${TLA_PATHS_MASTER_SOURCES} PROPERTIES LANGUAGE CXX)
+set_source_files_properties(${CMAKE_SOURCE_DIR}/src/executables/master.c PROPERTIES COMPILE_DEFINITIONS "main=cub_master_main")
+add_executable(test_ha_master_paths test_ha_master_paths.cpp ${TLA_PATHS_MASTER_SOURCES})
+target_link_libraries(test_ha_master_paths PRIVATE ${EP_LIBS} cubridcs GTest::gtest)
+target_compile_definitions(test_ha_master_paths PRIVATE ${COMMON_DEFS} CS_MODE)
+target_include_directories(test_ha_master_paths PRIVATE ${TEST_INCLUDES} ${EP_INCLUDES})
+
+# the server's mutants are test_ha_group_paths' items: cub_master's side follows their paths
+tla_path_items(test_ha_master_paths CBRD-27430-U3 HaGroupImpl tla_master_ "[.]mutant-(no-busy|notice-while-stopping)$")
+get_property(master_tests DIRECTORY PROPERTY TESTS)
+foreach(master_test IN LISTS master_tests)
+  if(master_test MATCHES "^tla_master_")
+    set_property(TEST ${master_test} APPEND PROPERTY ENVIRONMENT "CUBRID=$ENV{CUBRID}")
+  endif()
+endforeach()
 
 add_test(NAME tla_ha_setup_db
   COMMAND ${CMAKE_COMMAND} -E env "CUBRID=$ENV{CUBRID}" "CUBRID_DATABASES=${TLA_PATHS_DBS}/hapathsdb" "PATH=$ENV{PATH}"

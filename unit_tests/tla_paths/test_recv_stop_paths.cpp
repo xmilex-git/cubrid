@@ -111,7 +111,8 @@ namespace
     prm_set_integer_list_value (PRM_ID_CALL_STACK_DUMP_ACTIVATION, NULL);
   }
 
-  // a thread of the engine that reaches a site of the receiver is the receiver; the test's own actors park as usual
+  // a thread of the engine that reaches a site of the receiver is the receiver; the test's own actors park as usual,
+  // and the receiver only at the receiver's sites (its group's thread passes the group's own, hagroup.*)
   void on_step (const char *site)
   {
     model_path::scheduler &s = model_path::scheduler::instance ();
@@ -119,7 +120,8 @@ namespace
       {
 	s.bind ("recv");
       }
-    if (!model_path::scheduler::current ().empty ())
+    if (!model_path::scheduler::current ().empty ()
+	&& (model_path::scheduler::current () != "recv" || strncmp (site, "recvstop.", 9) == 0))
       {
 	s.park (site);
       }

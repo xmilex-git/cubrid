@@ -176,7 +176,9 @@ namespace
 		std::cerr << "step " << m_path.steps[i].n << " " << m_path.steps[i].action << " " << m_path.steps[i].who ()
 			  << std::endl;
 	      }
-	    if (!take (i, why) || (states && !compare (m_path.steps[i].state, why)))
+	    // a reject whose event's outcome was changed ends at that event: its state is the outcome the code must not reach
+	    const bool flipped = !states && i + 1 == m_path.steps.size () && m_path.expect.find (" changed to ") != std::string::npos;
+	    if (!take (i, why) || ((states || flipped) && !compare (m_path.steps[i].state, why)))
 	      {
 		return i;
 	      }
@@ -859,7 +861,8 @@ namespace
 	const model_path::step &s = m_path.steps[i];
 	const std::map<std::string, std::string> &from = m_path.steps[i - 1].state, &to = s.state;
 	std::string action = s.action;
-	const std::string g = s.who ();
+	// the group of the step: its actor in a model's path, its key in a recorded run's (whose actor is the process)
+	const std::string g = m_args.count (s.actor) ? s.actor : s.keys.empty () ? std::string () : s.keys[0];
 
 	if (action == "ServerRegister" || action == "UserStart" || action == "Restart" || action == "UserStop"
 	    || action == "StopJob" || action == "MasterRecv" || action == "MasterSeesServerGone" || action == "MasterCrash"
