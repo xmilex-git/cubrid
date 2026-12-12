@@ -233,15 +233,17 @@ namespace
 	  }
       }
 
-      // a notice of the server reaches cub_master
-      void notice (const std::string &g, const std::string &t)
+      // the server sends a notice on its connection: it stays there for cub_master to read, also after the server died
+      void send_notice (const std::string &g, const std::string &t)
       {
 	HBP_GROUP_NOTICE n;
 	memset (&n, 0, sizeof (n));
 	n.started = htonl (t == "started" ? HB_GROUP_STARTED : t == "ended" ? HB_GROUP_ENDED : HB_GROUP_ENDED_FOR_GOOD);
 	strncpy (n.args, m_args[g].c_str (), sizeof (n.args) - 1);
-	(void) send (m_server_fd, &n, sizeof (n), 0);
-	hb_resource_receive_group_notice (m_conn);
+	if (m_server_fd >= 0)
+	  {
+	    (void) send (m_server_fd, &n, sizeof (n), MSG_NOSIGNAL);
+	  }
       }
 
       bool take (std::size_t i, std::string &why)
@@ -287,12 +289,12 @@ namespace
 	if (action == "MasterRecv")
 	  {
 	    const std::vector<std::string> wire = fields (from.at ("wire." + g), "t");
-	    if (wire.empty ())
+	    if (wire.empty () || m_conn == NULL)
 	      {
 		why = " no notice of the server for " + g + " is on the connection";
 		return false;
 	      }
-	    notice (g, wire[0]);
+	    hb_resource_receive_group_notice (m_conn);
 	    return true;
 	  }
 	if (action == "MasterSeesServerGone")
@@ -347,7 +349,18 @@ namespace
 	  }
 	if (action == "QSend")
 	  {
-	    return true;	// the server's: the notice reaches cub_master at its MasterRecv
+	    // the connector sends the oldest queued notice (the server's step; cub_master reads it at its MasterRecv)
+	    const std::vector<std::string> gs = fields (from.at ("q"), "g"), ts = fields (from.at ("q"), "t");
+	    if (gs.empty () || ts.empty ())
+	      {
+		why = " no notice is queued for the connector to send";
+		return false;
+	      }
+	    if (from.at ("link") == "up")
+	      {
+		send_notice (gs[0], ts[0]);
+	      }
+	    return true;
 	  }
 	if (action == "MasterStart" || action == "ServerStart" || action == "ServerShutdown"
 	    || action == "ServerSeesMasterGone" || action == "Next" || action == "GroupEnd" || action == "Unknown")
@@ -480,5 +493,7 @@ main (int argc, char **argv)
       return 2;
     }
   g_path_file = argv[1];
+  // cub_master's main ignores SIGPIPE: a request to a server that died is a failed send, not the end of cub_master
+  (void) signal (SIGPIPE, SIG_IGN);
   return RUN_ALL_TESTS ();
 }
