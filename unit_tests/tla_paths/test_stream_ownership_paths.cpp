@@ -123,6 +123,9 @@ namespace
     ASSERT_EQ (csect_initialize_static_critical_sections (), NO_ERROR);
     CHECK_ARGS check_args = { true, true };
     ASSERT_EQ (boot_restart_server (g_boot_thread, false, database (), false, &check_args, NULL, true), NO_ERROR);
+    // an error of a driven thread would dump its call stack through addr2line, longer than a step's wait (P25)
+    prm_set_bool_value (PRM_ID_CALL_STACK_DUMP_ON_ERROR, false);
+    prm_set_integer_list_value (PRM_ID_CALL_STACK_DUMP_ACTIVATION, NULL);
     // what the server's boot does for its sessions' CAS state (net_server_start)
     cas_server_speaker_boot_init (database ());
   }

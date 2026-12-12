@@ -79,6 +79,9 @@ namespace
     ASSERT_EQ (csect_initialize_static_critical_sections (), NO_ERROR);
     CHECK_ARGS check_args = { true, true };
     ASSERT_EQ (boot_restart_server (g_boot_thread, false, database (), false, &check_args, NULL, true), NO_ERROR);
+    // an error of a driven thread would dump its call stack through addr2line, longer than a step's wait (P25)
+    prm_set_bool_value (PRM_ID_CALL_STACK_DUMP_ON_ERROR, false);
+    prm_set_integer_list_value (PRM_ID_CALL_STACK_DUMP_ACTIVATION, NULL);
   }
 
   // one statement, compiled and run to its end by the calling session thread
