@@ -319,6 +319,11 @@ namespace
 	  }
 	// Init: the session thread is in process_class with its frame, before it creates the extractors
 	m_site["s"] = m_s->post ([this] { m_status = request (); });
+	if (m_site["s"] == "unload.s.classes")
+	  {
+	    // the class loop's site (ToolFiles' interrupt read): this model starts after it
+	    m_site["s"] = model_path::scheduler::instance ().advance ("s");
+	  }
 	if (m_site["s"] != "unload.s.create")
 	  {
 	    why = " the session did not reach the creation of the threads (at " + m_site["s"] + ")";
