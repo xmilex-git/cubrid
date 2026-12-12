@@ -117,7 +117,7 @@ target_link_libraries(test_recv_stop_paths PRIVATE ${EP_LIBS} cubrid GTest::gtes
 target_compile_definitions(test_recv_stop_paths PRIVATE ${COMMON_DEFS} SERVER_MODE)
 target_include_directories(test_recv_stop_paths PRIVATE ${TEST_INCLUDES} ${CMAKE_SOURCE_DIR}/src/broker)
 
-tla_path_items(test_recv_stop_paths CBRD-27430-U3)
+tla_path_items(test_recv_stop_paths CBRD-27430-U3 RecvStop)
 
 add_test(NAME tla_recv_setup_db
   COMMAND ${CMAKE_COMMAND} -E env "CUBRID=$ENV{CUBRID}" "CUBRID_DATABASES=${TLA_PATHS_DBS}/recvpathsdb" "PATH=$ENV{PATH}"
@@ -135,6 +135,36 @@ foreach(recv_test IN LISTS recv_tests)
     set_property(TEST ${recv_test} APPEND PROPERTY ENVIRONMENT
       "CUBRID=$ENV{CUBRID}" "CUBRID_DATABASES=${TLA_PATHS_DBS}/recvpathsdb" "RECV_PATHS_DB=recvpathsdb")
     set_tests_properties(${recv_test} PROPERTIES FIXTURES_REQUIRED RECV_PATHS_DB RESOURCE_LOCK RECV_PATHS_DB_BOOT)
+  endif()
+endforeach()
+
+# CBRD-27430-U3, the server's side of the HA thread groups (docs/tla/CBRD-27430-U3 in the tooling repository):
+# CopyLogFd (a receiver's copy log against the server's lookup of its own log) and ApplyOwner (the owner record of the
+# appliers). The server is booted in-process (SERVER_MODE) on a database of the test's own.
+add_executable(test_ha_group_paths test_ha_group_paths.cpp)
+target_link_libraries(test_ha_group_paths PRIVATE ${EP_LIBS} cubrid GTest::gtest)
+target_compile_definitions(test_ha_group_paths PRIVATE ${COMMON_DEFS} SERVER_MODE)
+target_include_directories(test_ha_group_paths PRIVATE ${TEST_INCLUDES})
+
+tla_path_items(test_ha_group_paths CBRD-27430-U3 CopyLogFd)
+tla_path_items(test_ha_group_paths CBRD-27430-U3 ApplyOwner)
+
+add_test(NAME tla_ha_setup_db
+  COMMAND ${CMAKE_COMMAND} -E env "CUBRID=$ENV{CUBRID}" "CUBRID_DATABASES=${TLA_PATHS_DBS}/hapathsdb" "PATH=$ENV{PATH}"
+    bash "${KILL_PATHS_DB_SCRIPTS}/setup_isolated_db.sh" hapathsdb)
+set_tests_properties(tla_ha_setup_db PROPERTIES FIXTURES_SETUP HA_PATHS_DB
+  TIMEOUT 60 LABELS "tla;CBRD-27430-U3")
+add_test(NAME tla_ha_cleanup_db
+  COMMAND ${CMAKE_COMMAND} -E env "CUBRID=$ENV{CUBRID}" "CUBRID_DATABASES=${TLA_PATHS_DBS}/hapathsdb" "PATH=$ENV{PATH}"
+    bash "${KILL_PATHS_DB_SCRIPTS}/cleanup_isolated_db.sh" hapathsdb)
+set_tests_properties(tla_ha_cleanup_db PROPERTIES FIXTURES_CLEANUP HA_PATHS_DB
+  TIMEOUT 60 LABELS "tla;CBRD-27430-U3")
+get_property(ha_tests DIRECTORY PROPERTY TESTS)
+foreach(ha_test IN LISTS ha_tests)
+  if(ha_test MATCHES "^tla_(CopyLogFd|ApplyOwner)")
+    set_property(TEST ${ha_test} APPEND PROPERTY ENVIRONMENT
+      "CUBRID=$ENV{CUBRID}" "CUBRID_DATABASES=${TLA_PATHS_DBS}/hapathsdb" "HA_PATHS_DB=hapathsdb")
+    set_tests_properties(${ha_test} PROPERTIES FIXTURES_REQUIRED HA_PATHS_DB RESOURCE_LOCK HA_PATHS_DB_BOOT)
   endif()
 endforeach()
 
