@@ -16,13 +16,15 @@
  */
 
 /*
- * exec_test_hooks.c - event counters the query executor unit tests (unit_tests/exec) read
+ * exec_test_hooks.c - event counters the query executor unit tests (unit_tests/exec) read, and the places they fail
  */
 
 #include "exec_test_hooks.h"
 
 #if defined (CUBRID_UNIT_TEST_ENABLED)
 #include <string.h>
+
+#include "error_manager.h"
 
 // XXX: SHOULD BE THE LAST INCLUDE HEADER
 #include "memory_wrapper.hpp"
@@ -46,5 +48,32 @@ void
 exec_test_reset_counts (void)
 {
   memset (exec_Test_counts, 0, sizeof (exec_Test_counts));
+}
+
+/* hits before the armed one, plus one; 0: not armed */
+static thread_local uint64_t exec_Test_fail_left[EXEC_TEST_FAIL_COUNT];
+
+/* the hit after passes more hits of point fails */
+void
+exec_test_fail_after (EXEC_TEST_FAIL_POINT point, uint64_t passes)
+{
+  exec_Test_fail_left[point] = passes + 1;
+}
+
+void
+exec_test_disarm (EXEC_TEST_FAIL_POINT point)
+{
+  exec_Test_fail_left[point] = 0;
+}
+
+bool
+exec_test_fail (EXEC_TEST_FAIL_POINT point)
+{
+  if (exec_Test_fail_left[point] == 0 || --exec_Test_fail_left[point] != 0)
+    {
+      return false;
+    }
+  er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, ER_GENERIC_ERROR, 0);
+  return true;
 }
 #endif /* CUBRID_UNIT_TEST_ENABLED */

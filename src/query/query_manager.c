@@ -4447,3 +4447,58 @@ qmgr_dblink_is_sink_aborted (THREAD_ENTRY * thread_p)
 
   return qmgr_Query_table.tran_entries_p[tran_index].is_dblink_sink_aborted;
 }
+
+#if defined (CUBRID_UNIT_TEST_ENABLED)
+/*
+ * bridge_qmgr_add_test_query () - a query entry of the calling transaction, completed and with no XASL, under which a
+ *				    test creates list files; xqmgr_end_query () removes it
+ *   return: NO_ERROR or ER_FAILED
+ *   includes_tde_class(in): the query reads a TDE class, so its temp files are encrypted
+ *   query_id(out):
+ */
+int
+bridge_qmgr_add_test_query (THREAD_ENTRY * thread_p, bool includes_tde_class, QUERY_ID * query_id)
+{
+  const int tran_index = LOG_FIND_THREAD_TRAN_INDEX (thread_p);
+  QMGR_QUERY_ENTRY *query_p;
+
+  query_p = qmgr_allocate_query_entry (thread_p, &qmgr_Query_table.tran_entries_p[tran_index]);
+  if (query_p == NULL)
+    {
+      return ER_FAILED;
+    }
+  query_p->query_status = QUERY_COMPLETED;
+  query_p->includes_tde_class = includes_tde_class;
+  qmgr_add_query_entry (thread_p, query_p, tran_index);
+  *query_id = query_p->query_id;
+  return NO_ERROR;
+}
+
+/*
+ * bridge_qmgr_query_temp_file_count () - the temp files a query entry of the calling transaction holds, or -1 when it
+ *					   has no such entry
+ */
+int
+bridge_qmgr_query_temp_file_count (THREAD_ENTRY * thread_p, QUERY_ID query_id)
+{
+  QMGR_TRAN_ENTRY *tran_entry_p = &qmgr_Query_table.tran_entries_p[LOG_FIND_THREAD_TRAN_INDEX (thread_p)];
+  QMGR_QUERY_ENTRY *query_p;
+  QMGR_TEMP_FILE *tfile_p;
+  int count = 0;
+
+  pthread_mutex_lock (&tran_entry_p->mutex);
+  query_p = qmgr_find_query_entry (tran_entry_p->query_entry_list_p, query_id);
+  if (query_p != NULL && query_p->temp_vfid != NULL)
+    {
+      tfile_p = query_p->temp_vfid;
+      do
+	{
+	  count++;
+	  tfile_p = tfile_p->next;
+	}
+      while (tfile_p != query_p->temp_vfid);
+    }
+  pthread_mutex_unlock (&tran_entry_p->mutex);
+  return query_p != NULL ? count : -1;
+}
+#endif /* CUBRID_UNIT_TEST_ENABLED */

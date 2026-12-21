@@ -16,7 +16,7 @@
  */
 
 /*
- * exec_test_hooks.h - event counters the query executor unit tests (unit_tests/exec) read
+ * exec_test_hooks.h - event counters the query executor unit tests (unit_tests/exec) read, and the places they fail
  *
  * Built only with CUBRID_UNIT_TEST_ENABLED: elsewhere EXEC_TEST_COUNT () is empty. A counter counts the events of
  * the calling thread since that thread's last exec_test_reset_counts (), so a test that runs the code under test on
@@ -39,13 +39,27 @@ typedef enum
   EXEC_TEST_COUNTER_COUNT
 } EXEC_TEST_COUNTER;
 
+/* places where a test makes the code fail as an error there would: EXEC_TEST_FAIL () sets ER_GENERIC_ERROR and is
+ * true at the hit exec_test_fail_after () armed, on the arming thread, once */
+typedef enum
+{
+  EXEC_TEST_FAIL_SPILL_WRITE,	/* a row a spill partition is about to take */
+  EXEC_TEST_FAIL_SPILL_READ,	/* a row a spill partition is about to give */
+  EXEC_TEST_FAIL_COUNT
+} EXEC_TEST_FAIL_POINT;
+
 extern void exec_test_count (EXEC_TEST_COUNTER counter);
 extern uint64_t exec_test_get_count (EXEC_TEST_COUNTER counter);
 extern void exec_test_reset_counts (void);
+extern void exec_test_fail_after (EXEC_TEST_FAIL_POINT point, uint64_t passes);
+extern void exec_test_disarm (EXEC_TEST_FAIL_POINT point);
+extern bool exec_test_fail (EXEC_TEST_FAIL_POINT point);
 
 #define EXEC_TEST_COUNT(counter) exec_test_count (counter)
+#define EXEC_TEST_FAIL(point) exec_test_fail (point)
 #else /* CUBRID_UNIT_TEST_ENABLED */
 #define EXEC_TEST_COUNT(counter)
+#define EXEC_TEST_FAIL(point) false
 #endif /* CUBRID_UNIT_TEST_ENABLED */
 
 #endif /* _EXEC_TEST_HOOKS_H_ */

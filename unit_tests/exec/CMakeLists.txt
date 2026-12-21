@@ -102,3 +102,9 @@ exec_item(test_exec_legacy_bridge test_exec_legacy_bridge 60 "LegacyBridge.*")
 # the work memory budget of an execution and its operators (CBRD-28932); boots a database for the parameters
 exec_binary(test_exec_mem_budget)
 exec_item(test_exec_mem_budget test_exec_mem_budget 60 "MemBudget*")
+
+# the partitions a blocking operator spills to (CBRD-28932); boots a database for the list files and their temp files
+exec_binary(test_exec_temp_spill)
+exec_item(test_exec_temp_spill test_exec_temp_spill 60 "TempSpill.*")
+exec_item(test_exec_temp_spill_tde test_exec_temp_spill 60 "TempSpillTde.*")
+exec_item(test_exec_temp_spill_cleanup test_exec_temp_spill 60 "TempSpillCleanup.*")

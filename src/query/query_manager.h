@@ -200,4 +200,10 @@ extern void qmgr_dblink_set_sink_aborted (THREAD_ENTRY * thread_p);
 extern bool qmgr_dblink_is_sink_aborted (THREAD_ENTRY * thread_p);
 extern void qmgr_dblink_set_conn_dml (THREAD_ENTRY * thread_p, int conn_handle, bool has_dml);
 extern bool qmgr_dblink_conn_has_dml (THREAD_ENTRY * thread_p, int conn_handle);
+
+#if defined (CUBRID_UNIT_TEST_ENABLED)
+/* unit_tests/exec: a query entry of the calling transaction for list files made without an XASL */
+extern int bridge_qmgr_add_test_query (THREAD_ENTRY * thread_p, bool includes_tde_class, QUERY_ID * query_id);
+extern int bridge_qmgr_query_temp_file_count (THREAD_ENTRY * thread_p, QUERY_ID query_id);
+#endif /* CUBRID_UNIT_TEST_ENABLED */
 #endif /* _QUERY_MANAGER_H_ */
