@@ -42,44 +42,6 @@ using namespace exec_test;
 
 namespace
 {
-  // a rowset of shape laid out in a 64-aligned buffer of its own
-  struct laid_out
-  {
-    std::vector<uint64_t> desc_words;
-    std::vector<uint64_t> words;
-    uint64_t bytes = 0;
-
-    explicit laid_out (const out_shape &shape)
-    {
-      const size_t desc_bytes = sizeof (ROWSET_DESC) + shape.cols.size () * sizeof (ROWSET_COL_DESC);
-      desc_words.assign ((desc_bytes + 7) / 8, 0);
-      ROWSET_DESC *d = desc ();
-      d->col_cnt = (uint16_t) shape.cols.size ();
-      d->cap = shape.cap;
-      d->du_start = shape.du_start;
-      d->du_end = shape.du_end;
-      d->arena_bytes = shape.arena_bytes;
-      std::memcpy (d + 1, shape.cols.data (), shape.cols.size () * sizeof (ROWSET_COL_DESC));
-      bytes = rowset_layout (d, nullptr);
-      words.assign (bytes / 8 + 8, 0);
-      rowset_layout (d, base ());
-    }
-
-    ROWSET_DESC *desc ()
-    {
-      return reinterpret_cast<ROWSET_DESC *> (desc_words.data ());
-    }
-    char *base ()
-    {
-      const uintptr_t p = reinterpret_cast<uintptr_t> (words.data ());
-      return reinterpret_cast<char *> ((p + ROWSET_ARRAY_ALIGN - 1) & ~ (uintptr_t) (ROWSET_ARRAY_ALIGN - 1));
-    }
-    ROWSET *rs ()
-    {
-      return reinterpret_cast<ROWSET *> (base ());
-    }
-  };
-
   const int every_kind[] =
   {
     DB_TYPE_SHORT, DB_TYPE_INTEGER, DB_TYPE_BIGINT, DB_TYPE_FLOAT, DB_TYPE_DOUBLE, DB_TYPE_DATE, DB_TYPE_TIME,
@@ -125,7 +87,7 @@ TEST (RowsetLayout, ArraysLieApartAndAligned)
     {
       for (int deferred = 0; deferred < 2; deferred++)
 	{
-	  laid_out l (out_of (types, cap, 4096, deferred ? 3 : 0, deferred ? 9 : 0));
+	  rowset_buffer l (out_of (types, cap, 4096, deferred ? 3 : 0, deferred ? 9 : 0));
 	  ROWSET *rs = l.rs ();
 	  char *lo = l.base (), *hi = l.base () + l.bytes;
 	  std::vector<std::pair<char *, char *>> spans;
@@ -189,15 +151,15 @@ TEST (RowsetLayout, ArraysLieApartAndAligned)
 
 TEST (RowsetLayout, OnlyFixedColumnsHaveNoValuesToReset)
 {
-  EXPECT_FALSE (laid_out (out_of ({ DB_TYPE_INTEGER, DB_TYPE_DOUBLE }, 256)).rs ()->has_values);
-  EXPECT_TRUE (laid_out (out_of ({ DB_TYPE_INTEGER, DB_TYPE_VARCHAR }, 256)).rs ()->has_values);
-  EXPECT_TRUE (laid_out (out_of ({ DB_TYPE_INTEGER, DB_TYPE_NUMERIC }, 256)).rs ()->has_values);
-  EXPECT_TRUE (laid_out (out_of ({ DB_TYPE_INTEGER, DB_TYPE_DOUBLE }, 256, 0, 1, 2)).rs ()->has_values);
+  EXPECT_FALSE (rowset_buffer (out_of ({ DB_TYPE_INTEGER, DB_TYPE_DOUBLE }, 256)).rs ()->has_values);
+  EXPECT_TRUE (rowset_buffer (out_of ({ DB_TYPE_INTEGER, DB_TYPE_VARCHAR }, 256)).rs ()->has_values);
+  EXPECT_TRUE (rowset_buffer (out_of ({ DB_TYPE_INTEGER, DB_TYPE_NUMERIC }, 256)).rs ()->has_values);
+  EXPECT_TRUE (rowset_buffer (out_of ({ DB_TYPE_INTEGER, DB_TYPE_DOUBLE }, 256, 0, 1, 2)).rs ()->has_values);
 }
 
 TEST (RowsetLayout, ResetEmptiesTheBatchAndItsDbvalCells)
 {
-  laid_out l (out_of ({ DB_TYPE_INTEGER, DB_TYPE_NUMERIC }, 4, 64));
+  rowset_buffer l (out_of ({ DB_TYPE_INTEGER, DB_TYPE_NUMERIC }, 4, 64));
   ROWSET *rs = l.rs ();
   DB_VALUE *cells = (DB_VALUE *) rs->cols[1].data;
 
@@ -220,7 +182,7 @@ TEST (RowsetLayout, ResetEmptiesTheBatchAndItsDbvalCells)
 
 TEST (RowsetMask, FillExcludeAndCountAgree)
 {
-  laid_out l (out_of ({ DB_TYPE_INTEGER }, ROWSET_MAX_CAP));
+  rowset_buffer l (out_of ({ DB_TYPE_INTEGER }, ROWSET_MAX_CAP));
   ROWSET *rs = l.rs ();
   const uint16_t counts[] = { 0, 1, 63, 64, 65, 127, 128, 255, 256, 1000, ROWSET_MAX_CAP };
 
@@ -259,7 +221,7 @@ TEST (RowsetMask, FillExcludeAndCountAgree)
 
 TEST (RowsetArena, ValuesAreAlignedInTheSlab)
 {
-  laid_out l (out_of ({ DB_TYPE_VARCHAR }, 256, 4096));
+  rowset_buffer l (out_of ({ DB_TYPE_VARCHAR }, 256, 4096));
   ROWSET_ARENA *arena = &l.rs ()->arena;
   const size_t lens[] = { 1, 7, 8, 9, 63, 100, 1 };
   char *prev_end = arena->base;
@@ -279,7 +241,7 @@ TEST (RowsetArena, ValuesAreAlignedInTheSlab)
 
 TEST (RowsetArena, ThousandBatchesThatFitAllocateNothing)
 {
-  laid_out l (out_of ({ DB_TYPE_VARCHAR }, 256, 65536));
+  rowset_buffer l (out_of ({ DB_TYPE_VARCHAR }, 256, 65536));
   ROWSET *rs = l.rs ();
 
   const uint64_t heap_before = heap_alloc_count;
@@ -300,7 +262,7 @@ TEST (RowsetArena, ThousandBatchesThatFitAllocateNothing)
 
 TEST (RowsetArena, OverflowChunksAreFreedByTheReset)
 {
-  laid_out l (out_of ({ DB_TYPE_VARCHAR }, 256, 4096));
+  rowset_buffer l (out_of ({ DB_TYPE_VARCHAR }, 256, 4096));
   ROWSET *rs = l.rs ();
 
   const uint64_t allocs_before = heap_alloc_count, frees_before = heap_free_count;
@@ -327,7 +289,7 @@ TEST (RowsetArena, OverflowChunksAreFreedByTheReset)
   EXPECT_EQ (heap_free_count - frees_before, chunks);
 
   // an arena without a slab puts every value in a chunk
-  laid_out none (out_of ({ DB_TYPE_VARCHAR }, 1));
+  rowset_buffer none (out_of ({ DB_TYPE_VARCHAR }, 1));
   ASSERT_NE (rowset_arena_alloc (&none.rs ()->arena, 10), nullptr);
   EXPECT_NE (none.rs ()->arena.overflow, nullptr);
   rowset_reset (none.rs ());

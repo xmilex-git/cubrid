@@ -360,6 +360,7 @@ extern int pr_complete_enum_value (DB_VALUE * value, struct tp_domain *domain);
 extern int pr_get_compression_length (const char *string, int str_length);
 extern int pr_get_compressed_data_from_buffer (struct or_buf *buf, char *data, int compressed_size,
 					       int expected_decompressed_size);
+extern bool pr_varchar_body_is_lob_stream (const char *body, int size);
 extern int pr_get_size_and_write_string_to_buffer (struct or_buf *buf, char *val_p, DB_VALUE * value, int *val_size,
 						   int align);
 

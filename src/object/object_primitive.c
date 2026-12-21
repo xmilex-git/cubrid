@@ -10648,6 +10648,20 @@ mr_internal_lob_peek_varchar_stream (OR_BUF * buf, int align, int size)
 }
 
 /*
+ * pr_varchar_body_is_lob_stream () - whether a VARCHAR column body of a list file (the index encoding) is the csql
+ *				      scalar-stream envelope rather than characters; only the type's readval reads it
+ *   body(in), size(in): the column body and its length
+ */
+bool
+pr_varchar_body_is_lob_stream (const char *body, int size)
+{
+  OR_BUF buf;
+
+  or_init (&buf, (char *) body, size);
+  return mr_internal_lob_peek_varchar_stream (&buf, CHAR_ALIGNMENT, size);
+}
+
+/*
  * mr_internal_lob_read_marked_payload () - copy payload_size bytes into copy_buf when they fit, else into a new
  *					    private buffer; the copy is NUL-terminated.
  */

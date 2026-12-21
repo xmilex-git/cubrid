@@ -149,6 +149,29 @@ rowset_desc_cols (const ROWSET_DESC * desc)
   return (const ROWSET_COL_DESC *) (desc + 1);
 }
 
+/* a batch of list file tuples (the format of qfile_tuple_layout.h) for rowset_unpack () */
+typedef struct rowset_input
+{
+  const struct qfile_tuple_value_type_list *layout;	/* the layout of every tuple; one column per rowset column */
+  const char *const *tuples;	/* tuples[i]: the i-th tuple */
+  uint32_t tuple_cnt;		/* 1 to the rowset's cap */
+  const char *stable_lo;	/* a tuple inside [stable_lo, stable_hi) outlives the batch: the rowset points into it */
+  const char *stable_hi;	/* (a page copy, a work buffer); stable_lo NULL: no tuple does, every value is copied */
+} ROWSET_INPUT;
+
+#define ROWSET_UNPACK_KEY_ONLY 0x1	/* decode only the columns before the deferred region; the rest are never read */
+
+extern int rowset_unpack (ROWSET * rs, const ROWSET_INPUT * in, int flags);
+extern int rowset_materialize_col (ROWSET * rs, uint32_t col);
+extern int rowset_get_dbval (const ROWSET * rs, uint32_t col, uint32_t row, DB_VALUE * out);
+
+/* whether col can be read: it is not deferred, or a consumer has materialized it */
+static inline bool
+rowset_col_ready (const ROWSET * rs, uint32_t col)
+{
+  return rs->delay == NULL || col < rs->delay->du_start || col >= rs->delay->du_end || col < rs->delay->expanded_up_to;
+}
+
 extern ROWSET_COL_FMT rowset_col_fmt_of_type (int type_id, uint16_t * elem_size);
 extern bool rowset_desc_has_values (const ROWSET_DESC * desc);
 extern uint64_t rowset_layout (const ROWSET_DESC * desc, char *base);

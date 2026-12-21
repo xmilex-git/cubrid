@@ -90,6 +90,11 @@ exec_binary(test_exec_rowset)
 exec_item(test_exec_rowset_layout test_exec_rowset 30 "RowsetLayout.*:RowsetMask.*")
 exec_item(test_exec_rowset_arena test_exec_rowset 30 "RowsetArena.*")
 
+# list file tuples into a rowset, compared with the list scan's reader (CBRD-28931); boots a database for the types
+exec_binary(test_exec_rowset_unpack)
+exec_item(test_exec_rowset_unpack test_exec_rowset_unpack 60 "RowsetUnpack.*:RowsetUnpackArena.*")
+exec_item(test_exec_rowset_deferred test_exec_rowset_unpack 60 "RowsetDeferred.*:RowsetKernel.*")
+
 # the legacy executor under RS_LEGACY_XASL_BRIDGE returns what it returns alone (CBRD-28930)
 exec_binary(test_exec_legacy_bridge)
 exec_item(test_exec_legacy_bridge test_exec_legacy_bridge 60 "LegacyBridge.*")

@@ -65,6 +65,53 @@ namespace exec_test
     return out;
   }
 
+  // a rowset of shape laid out in a 64-aligned buffer of its own, outside any plan
+  struct rowset_buffer
+  {
+    std::vector<uint64_t> desc_words;
+    std::vector<uint64_t> words;
+    uint64_t bytes = 0;
+
+    explicit rowset_buffer (const out_shape &shape)
+    {
+      const size_t desc_bytes = sizeof (ROWSET_DESC) + shape.cols.size () * sizeof (ROWSET_COL_DESC);
+      desc_words.assign ((desc_bytes + 7) / 8, 0);
+      ROWSET_DESC *d = desc ();
+      d->col_cnt = (uint16_t) shape.cols.size ();
+      d->cap = shape.cap;
+      d->du_start = shape.du_start;
+      d->du_end = shape.du_end;
+      d->arena_bytes = shape.arena_bytes;
+      std::memcpy (d + 1, shape.cols.data (), shape.cols.size () * sizeof (ROWSET_COL_DESC));
+      bytes = rowset_layout (d, nullptr);
+      words.assign (bytes / 8 + 8, 0);
+      rowset_layout (d, base ());
+    }
+
+    // gives back what the last batch holds; the buffer itself is a vector
+    ~rowset_buffer ()
+    {
+      rowset_reset (rs ());
+    }
+
+    rowset_buffer (const rowset_buffer &) = delete;
+    rowset_buffer &operator= (const rowset_buffer &) = delete;
+
+    ROWSET_DESC *desc ()
+    {
+      return reinterpret_cast<ROWSET_DESC *> (desc_words.data ());
+    }
+    char *base ()
+    {
+      const uintptr_t p = reinterpret_cast<uintptr_t> (words.data ());
+      return reinterpret_cast<char *> ((p + ROWSET_ARRAY_ALIGN - 1) & ~ (uintptr_t) (ROWSET_ARRAY_ALIGN - 1));
+    }
+    ROWSET *rs ()
+    {
+      return reinterpret_cast<ROWSET *> (base ());
+    }
+  };
+
   struct plan_node
   {
     uint32_t type;
