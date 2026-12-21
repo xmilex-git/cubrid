@@ -84,3 +84,7 @@ exec_item(test_exec_plan_blob_validate test_exec_plan_blob 30 "PlanBlob.*")
 exec_binary(test_exec_lifecycle)
 exec_item(test_exec_lifecycle test_exec_lifecycle 30 "Lifecycle.*")
 exec_item(test_exec_lifecycle_shared_plan test_exec_lifecycle 30 "SharedPlan.*")
+
+# the legacy executor under RS_LEGACY_XASL_BRIDGE returns what it returns alone (CBRD-28930)
+exec_binary(test_exec_legacy_bridge)
+exec_item(test_exec_legacy_bridge test_exec_legacy_bridge 60 "LegacyBridge.*")

@@ -94,6 +94,7 @@
 #include "memory_private_allocator.hpp"
 #include "ftab_set.hpp"
 #include "fault_injection.h"
+#include "qexec_ctx.h"
 
 #if SERVER_MODE && !WINDOWS
 #include "px_parallel.hpp"	/* parallel_query::compute_parallel_degree */
@@ -29659,7 +29660,14 @@ qexec_execute_query (THREAD_ENTRY * thread_p, xasl_node * xasl, int dbval_cnt, c
    * tree out from under us in the event the transaction is unilaterally aborted during query execution. */
 
   xasl->query_in_progress = true;
-  stat = qexec_execute_mainblock (thread_p, xasl, &xasl_state, NULL);
+  if (prm_get_bool_value (PRM_ID_ROW_SOURCE_EXECUTOR))
+    {
+      stat = qexec_execute_legacy_bridge (thread_p, xasl, &xasl_state);
+    }
+  else
+    {
+      stat = qexec_execute_mainblock (thread_p, xasl, &xasl_state, NULL);
+    }
   xasl->query_in_progress = false;
 
 query_error:

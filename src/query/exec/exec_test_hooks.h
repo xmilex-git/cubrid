@@ -34,6 +34,7 @@ typedef enum
 {
   EXEC_TEST_COUNTER_PRIVATE_ALLOC,	/* db_private_alloc and db_private_realloc calls */
   EXEC_TEST_COUNTER_PAGE_FIX,	/* page fix requests, through every pgbuf_fix entry point */
+  EXEC_TEST_COUNTER_LEGACY_BRIDGE,	/* legacy XASL trees RS_LEGACY_XASL_BRIDGE ran */
   EXEC_TEST_COUNTER_COUNT
 } EXEC_TEST_COUNTER;
 

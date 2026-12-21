@@ -29,6 +29,7 @@
 #include <string.h>
 
 #include "error_manager.h"
+#include "exec_test_hooks.h"
 #include "query_executor.h"
 #include "xasl.h"
 
@@ -111,6 +112,7 @@ rs_legacy_bridge_next (THREAD_ENTRY * thread_p, QUERY_EXEC_CTX * ctx, ROW_SOURCE
 
   /* the tree runs once; after it there is nothing more to return */
   state->next_fn = qexec_rs_next_eof;
+  EXEC_TEST_COUNT (EXEC_TEST_COUNTER_LEGACY_BRIDGE);
   bridge->error = qexec_execute_mainblock (thread_p, ctx->legacy_xasl, ctx->legacy_xasl_state, NULL);
   return bridge->error == NO_ERROR ? RS_EOF : RS_ERROR;
 }

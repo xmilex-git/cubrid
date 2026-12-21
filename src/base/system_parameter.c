@@ -852,6 +852,7 @@ static const char sysprm_ha_conf_file_name[] = "cubrid_ha.conf";
 #define PRM_NAME_HA_WRITESET_MAX_KEYS "ha_writeset_max_keys"
 #define PRM_NAME_HA_WRITESET_TRACE_LEVEL "ha_writeset_trace_level"
 #define PRM_NAME_HA_APPLY_WORKER_COUNT "ha_apply_worker_count"
+#define PRM_NAME_ROW_SOURCE_EXECUTOR "row_source_executor"
 
 #define PRM_NAME_COST_SEQ_PAGE "cost_seq_page"
 #define PRM_NAME_COST_RANDOM_PAGE "cost_random_page"
@@ -6047,6 +6048,19 @@ SYSPRM_PARAM prm_Def[] = {
    {false, {.i = HB_DEFAULT_APPLY_WORKER_COUNT}},
    {false, {.i = HB_DEFAULT_APPLY_WORKER_COUNT}},
    {false, {.i = HB_MAX_APPLY_WORKER_COUNT}}, {false, {.i = 1}},
+   (char *) NULL,
+   (DUP_PRM_FUNC) NULL,
+   (DUP_PRM_FUNC) NULL},
+  /* the server runs every query on the row source executor (CBRD-28929): a statement without row sources of
+   * its own runs under RS_LEGACY_XASL_BRIDGE; removed with the legacy executor (CBRD-28951) */
+  {PRM_ID_ROW_SOURCE_EXECUTOR,
+   PRM_NAME_ROW_SOURCE_EXECUTOR,
+   (PRM_FOR_SERVER | PRM_USER_CHANGE | PRM_HIDDEN),
+   PRM_BOOLEAN,
+   PRM_CLEAR_DYNAMIC_FLAG,
+   {false, {.b = false}},
+   {false, {.b = false}},
+   NULL_SYSPRM_PARAM_VALUE, NULL_SYSPRM_PARAM_VALUE,
    (char *) NULL,
    (DUP_PRM_FUNC) NULL,
    (DUP_PRM_FUNC) NULL},

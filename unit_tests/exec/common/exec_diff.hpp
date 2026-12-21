@@ -42,6 +42,11 @@
 
 namespace exec_test
 {
+  // the arms of the two executors: the legacy one, and the row source executor (CBRD-28929), which runs a
+  // statement without row sources of its own under RS_LEGACY_XASL_BRIDGE
+  constexpr const char *ARM_LEGACY_EXECUTOR = "SET SYSTEM PARAMETERS 'row_source_executor=no'";
+  constexpr const char *ARM_ROW_SOURCE_EXECUTOR = "SET SYSTEM PARAMETERS 'row_source_executor=yes'";
+
   struct sql_result
   {
     int error = NO_ERROR;
