@@ -324,6 +324,7 @@ set(QUERY_SOURCES
   ${QUERY_DIR}/vacuum_oos.cpp
   ${QUERY_DIR}/xasl_cache.c
   ${QUERY_DIR}/xasl_to_stream.c
+  ${QUERY_DIR}/exec/exec_test_hooks.c
   )
 set(QUERY_HEADERS
   ${QUERY_DIR}/like_match_lockstep.i

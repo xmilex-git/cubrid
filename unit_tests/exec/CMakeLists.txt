@@ -1,0 +1,79 @@
+#
+#  Copyright 2016 CUBRID Corporation
+#
+#   Licensed under the Apache License, Version 2.0 (the "License");
+#   you may not use this file except in compliance with the License.
+#   You may obtain a copy of the License at
+#
+#       http://www.apache.org/licenses/LICENSE-2.0
+#
+#   Unless required by applicable law or agreed to in writing, software
+#   distributed under the License is distributed on an "AS IS" BASIS,
+#   WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+#   See the License for the specific language governing permissions and
+#   limitations under the License.
+#
+#
+
+project(test_exec_project)
+
+# Tests of the query executor (CBRD-28929). Each ctest item runs on a CUBRID root of its own,
+# EXEC_TEST_RUN_DIR/<item> (common/exec_server_env.hpp), so items run side by side and the install is never written.
+set(EXEC_TEST_RUN_DIR "${CMAKE_CURRENT_BINARY_DIR}/roots" CACHE PATH "directory of the CUBRID roots of unit_tests/exec")
+
+if(NOT TARGET GTest::gtest)
+  include(FetchContent)
+  FetchContent_Declare(
+    googletest
+    URL https://github.com/google/googletest/archive/52eb8108c5bdec04579160ae17225d66034bd723.zip
+  )
+  FetchContent_MakeAvailable(googletest)
+endif()
+
+# every item has a TIMEOUT from 1 to 60 s, LABELS "exec;<test binary>" (tools/unit-select samples by the second)
+# and an <item>_mc twin: exec_item registers both, so an item registered without it stops the configure
+function(exec_check_tests)
+  get_property(exec_tests DIRECTORY PROPERTY TESTS)
+  foreach(exec_test IN LISTS exec_tests)
+    get_test_property(${exec_test} TIMEOUT exec_timeout)
+    if(NOT exec_timeout MATCHES "^[0-9]+$" OR exec_timeout LESS_EQUAL 0 OR exec_timeout GREATER 60)
+      message(FATAL_ERROR
+        "Test ${exec_test} in ${CMAKE_CURRENT_SOURCE_DIR} must have a positive TIMEOUT no greater than 60")
+    endif()
+    get_test_property(${exec_test} LABELS exec_labels)
+    list(LENGTH exec_labels exec_label_count)
+    if(exec_label_count LESS 2)
+      message(FATAL_ERROR "Test ${exec_test} in ${CMAKE_CURRENT_SOURCE_DIR} must have LABELS \"exec;<test binary>\"")
+    endif()
+    if(NOT exec_test MATCHES "_mc$" AND NOT "${exec_test}_mc" IN_LIST exec_tests)
+      message(FATAL_ERROR "Test ${exec_test} in ${CMAKE_CURRENT_SOURCE_DIR} has no ${exec_test}_mc: register it with exec_item")
+    endif()
+  endforeach()
+endfunction()
+cmake_language(DEFER CALL exec_check_tests)
+
+# exec_binary(<name>): a test binary that boots its database in-process in SA_MODE (ExecSaEnv)
+function(exec_binary name)
+  add_executable(${name} ${name}.cpp)
+  target_link_libraries(${name} PRIVATE ${EP_LIBS} cubridsa GTest::gtest stdc++fs)
+  target_compile_definitions(${name} PRIVATE ${COMMON_DEFS} SA_MODE EXEC_TEST_RUN_DIR="${EXEC_TEST_RUN_DIR}")
+  target_include_directories(${name} PRIVATE ${TEST_INCLUDES} ${CMAKE_CURRENT_SOURCE_DIR}/common)
+endfunction()
+
+# exec_item(<item> <binary> <timeout> <gtest filter>): one ctest item and <item>_mc, the same tests under glibc's
+# MALLOC_CHECK_=3 MALLOC_PERTURB_=165 with use_system_malloc=yes (read from CUBRID_USE_SYSTEM_MALLOC)
+function(exec_item item binary timeout filter)
+  foreach(variant "" "_mc")
+    set(exec_env "CUBRID=$ENV{CUBRID};EXEC_TEST_ITEM=${item}${variant};CUBRID_CALL_STACK_DUMP_ON_ERROR=no")
+    if(variant STREQUAL "_mc")
+      string(APPEND exec_env ";MALLOC_CHECK_=3;MALLOC_PERTURB_=165;CUBRID_USE_SYSTEM_MALLOC=yes")
+    endif()
+    add_test(NAME ${item}${variant} COMMAND ${binary} "--gtest_filter=${filter}")
+    set_tests_properties(${item}${variant} PROPERTIES TIMEOUT ${timeout} LABELS "exec;${binary}" ENVIRONMENT "${exec_env}")
+  endforeach()
+endfunction()
+
+# the harness checks itself
+exec_binary(test_exec_harness)
+exec_item(test_exec_harness_diff test_exec_harness 60 "ExecDiff.*")
+exec_item(test_exec_harness_hooks test_exec_harness 60 "ExecTestHooks.*")

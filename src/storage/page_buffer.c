@@ -69,6 +69,7 @@
 #include "numeric_opfunc.h"
 #include "dbtype.h"
 #include "scope_exit.hpp"
+#include "exec_test_hooks.h"
 
 #if defined(SERVER_MODE)
 #include "connection_error.h"
@@ -2366,6 +2367,7 @@ pgbuf_fix_internal (THREAD_ENTRY * thread_p, const VPID * vpid, PAGE_FETCH_MODE 
     {
       thread_p->pgbuf_fix_req_cnt++;
     }
+  EXEC_TEST_COUNT (EXEC_TEST_COUNTER_PAGE_FIX);
 
   if (pgbuf_get_check_page_validation_level (PGBUF_DEBUG_PAGE_VALIDATION_FETCH) && fetch_mode != RECOVERY_PAGE)
     {

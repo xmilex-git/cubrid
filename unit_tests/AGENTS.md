@@ -14,6 +14,7 @@ Follow [docs/build.md](../docs/build.md) for presets, build modes, and scratch i
 | `lockfree/` | own `main` | `test_lockfree_cqueue`, `test_lockfree_freelist`, `test_lockfree_hashmap` (`hashmap short`); run `test_lockfree hashmap functional` (the long form), `hashmap performance`, `adv_func` and `adv_perf` by hand |
 | `oos/` | GoogleTest | per case, see [oos/AGENTS.md](oos/AGENTS.md) |
 | `system_catalog/` | GoogleTest | `test_catalog_record_gaps` with DB fixtures |
+| `exec/` | GoogleTest | per `exec_item` in `exec/CMakeLists.txt`, each with an `_mc` twin; every item makes and boots its own database in its own CUBRID root (`exec/common/exec_server_env.hpp`); `exec/common/exec_diff.hpp` compares a statement on two execution paths; counters in `src/query/exec/exec_test_hooks.h` |
 
 - Follow the framework the module already uses. A Catch2 `TEST_CASE` added to an own-`main` module is never compiled into a runner.
 - An own-`main` module must return non-zero, or abort, on a failed check. Do not check with `assert`: release builds define `NDEBUG`, and the test then passes whatever happens. Count failures and return non-zero (for example 1) when the count is not 0, since a count returned as is wraps to 0 at 256; or use `test_common::custom_assert` (`common/test_debug.hpp`), which aborts in every build.

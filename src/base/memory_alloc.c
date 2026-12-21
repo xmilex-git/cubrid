@@ -38,6 +38,7 @@
 #include "intl_support.h"
 #include "resource_tracker.hpp"
 #include "customheaps.h"
+#include "exec_test_hooks.h"
 #if !defined (SERVER_MODE)
 #include "quick_fit.h"
 #endif /* SERVER_MODE */
@@ -451,6 +452,7 @@ db_private_alloc_release (THREAD_ENTRY * thrd, size_t size, bool rc_track)
 #if defined (CS_MODE)
   return db_ws_alloc (size);
 #elif defined (SERVER_MODE)
+  EXEC_TEST_COUNT (EXEC_TEST_COUNTER_PRIVATE_ALLOC);
   if (size <= 0)
     {
       return NULL;
@@ -483,6 +485,7 @@ db_private_alloc_release (THREAD_ENTRY * thrd, size_t size, bool rc_track)
 
   return ptr;
 #else /* SA_MODE */
+  EXEC_TEST_COUNT (EXEC_TEST_COUNTER_PRIVATE_ALLOC);
 
   if (db_is_utility_thread ())
     {
@@ -583,6 +586,7 @@ db_private_realloc_release (THREAD_ENTRY * thrd, void *ptr, size_t size, bool rc
 #if defined (CS_MODE)
   return db_ws_realloc (ptr, size);
 #elif defined (SERVER_MODE)
+  EXEC_TEST_COUNT (EXEC_TEST_COUNTER_PRIVATE_ALLOC);
   if (size <= 0)
     {
       return NULL;
@@ -625,6 +629,7 @@ db_private_realloc_release (THREAD_ENTRY * thrd, void *ptr, size_t size, bool rc
     {
       return db_private_alloc (thrd, size);
     }
+  EXEC_TEST_COUNT (EXEC_TEST_COUNTER_PRIVATE_ALLOC);
 
   if (db_is_utility_thread ())
     {

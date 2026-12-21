@@ -463,6 +463,7 @@ include_directories(
   src/parser
   src/replication
   src/query
+  src/query/exec
   src/session
   src/storage
   src/thread
