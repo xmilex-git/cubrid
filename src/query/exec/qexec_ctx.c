@@ -193,6 +193,7 @@ qexec_ctx_init (THREAD_ENTRY * thread_p, const XASL_PLAN_BLOB * plan, QUERY_EXEC
   ctx->released = false;
   ctx->legacy_xasl = NULL;
   ctx->legacy_xasl_state = NULL;
+  exec_mem_mgr_init (&ctx->mem_mgr);
 
   seg_area = DB_ALIGN ((uintptr_t) ctx + head_size, QEXEC_CTX_SEG_AREA_ALIGN);
   for (i = 0, seg_off = 0; i < plan->seg_cnt; i++)
@@ -216,6 +217,8 @@ qexec_ctx_init (THREAD_ENTRY * thread_p, const XASL_PLAN_BLOB * plan, QUERY_EXEC
       if (desc != NULL)
 	{
 	  (void) rowset_layout (desc, (char *) qexec_ctx_rowset (ctx, desc));
+	  qexec_ctx_rowset (ctx, desc)->arena.mgr = &ctx->mem_mgr;
+	  ctx->mem_mgr.untunable_bytes += desc->arena_bytes;
 	  if (rowset_desc_has_values (desc))
 	    {
 	      ctx->clear_rowsets[j++] = qexec_ctx_rowset (ctx, desc);
@@ -258,6 +261,8 @@ qexec_ctx_release (THREAD_ENTRY * thread_p, QUERY_EXEC_CTX * ctx)
 	}
       state->vtbl->release (thread_p, ctx, state);
     }
+  /* every node with a budget has a release, which gave it back */
+  assert (ctx->mem_mgr.live_cnt == 0);
   for (i = 0; i < ctx->clear_rowset_cnt; i++)
     {
       rowset_reset (ctx->clear_rowsets[i]);
@@ -289,6 +294,7 @@ qexec_ctx_reuse_reset (THREAD_ENTRY * thread_p, QUERY_EXEC_CTX * ctx)
 	}
     }
   qexec_ctx_bind_states (ctx);
+  exec_mem_mgr_set_owner (&ctx->mem_mgr);
   ctx->legacy_xasl = NULL;
   ctx->legacy_xasl_state = NULL;
   ctx->released = false;

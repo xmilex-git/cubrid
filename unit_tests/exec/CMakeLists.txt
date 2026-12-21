@@ -98,3 +98,7 @@ exec_item(test_exec_rowset_deferred test_exec_rowset_unpack 60 "RowsetDeferred.*
 # the legacy executor under RS_LEGACY_XASL_BRIDGE returns what it returns alone (CBRD-28930)
 exec_binary(test_exec_legacy_bridge)
 exec_item(test_exec_legacy_bridge test_exec_legacy_bridge 60 "LegacyBridge.*")
+
+# the work memory budget of an execution and its operators (CBRD-28932); boots a database for the parameters
+exec_binary(test_exec_mem_budget)
+exec_item(test_exec_mem_budget test_exec_mem_budget 60 "MemBudget*")

@@ -36,8 +36,9 @@
  *   already saved is not saved again, so a later save of the whole tree (the suspension of the outer cursor) and
  *   the restore after it handle each state once.
  * - release gives back everything at the end of an execution. Only the nodes whose type has a release are visited,
- *   children before their parents; release accepts a state that was never opened. Then the output rowsets that can
- *   hold values (SLICE, DBVAL, deferred columns) are reset, on the thread that ran the execution.
+ *   children before their parents; release accepts a state that was never opened, and gives back the node's work
+ *   memory budget (exec_mem_mgr.h). Then the output rowsets that can hold values (SLICE, DBVAL, deferred columns) are
+ *   reset, on the thread that ran the execution.
  *
  * The block comes from malloc, not db_private_alloc: a context kept for the next execution of a prepared statement
  * may be reused and freed by another worker thread, and a private heap is freed only by the thread that owns it.
@@ -46,6 +47,7 @@
 #ifndef _QEXEC_CTX_H_
 #define _QEXEC_CTX_H_
 
+#include "exec_mem_mgr.h"
 #include "rowset.h"
 #include "thread_compat.hpp"
 #include "xasl_plan_blob.h"
@@ -106,6 +108,7 @@ struct query_exec_ctx
   uint32_t close_cnt;
   uint32_t clear_rowset_cnt;
   bool released;		/* the last execution has been released */
+  EXEC_MEM_MGR mem_mgr;		/* the operators' budgets; the rowset arenas count in its untunable_bytes */
 
   /* the legacy XASL tree RS_LEGACY_XASL_BRIDGE runs; removed with it (CBRD-28951) */
   struct xasl_node *legacy_xasl;

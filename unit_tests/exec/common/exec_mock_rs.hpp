@@ -37,6 +37,7 @@
 
 #include "dbtype_def.h"
 #include "error_manager.h"
+#include "exec_mem_mgr.h"
 #include "exec_plan_builder.hpp"
 #include "qexec_ctx.h"
 #include "rowset.h"
@@ -51,6 +52,7 @@ namespace exec_test
     uint32_t fail_at_row;	// the row whose next fails, counted from 1; 0 for none
     uint32_t swap_after;	// next_fn becomes the fast one after this many rows; 0 for never
     uint32_t use_buffer;	// open allocates a work buffer if it has none; release frees it
+    uint32_t budget_bytes;	// open acquires a sort budget of this many bytes if it has none; release gives it back
   };
 
   struct mock_values_state
@@ -58,6 +60,7 @@ namespace exec_test
     ROW_SOURCE_STATE base;
     uint32_t emitted;
     char *buffer;
+    OP_MEM_BUDGET budget;
   };
 
   struct mock_capture_state
@@ -144,6 +147,10 @@ namespace exec_test
 	s->buffer = static_cast<char *> (std::malloc (4096));
 	mock_buffer_allocs++;
       }
+    if (spec->budget_bytes != 0 && s->budget.mgr == nullptr)
+      {
+	exec_mem_budget_acquire (&ctx->mem_mgr, &s->budget, OP_BUDGET_SORT, spec->budget_bytes / 2, spec->budget_bytes);
+      }
     s->emitted = 0;
     return NO_ERROR;
   }
@@ -222,6 +229,7 @@ namespace exec_test
 	s->buffer = nullptr;
 	mock_buffer_frees++;
       }
+    exec_mem_budget_release (&s->budget);
   }
 
   inline int mock_capture_open (THREAD_ENTRY *thread_p, QUERY_EXEC_CTX *ctx, ROW_SOURCE_STATE *state)

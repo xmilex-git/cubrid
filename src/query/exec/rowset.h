@@ -102,6 +102,7 @@ typedef struct rowset_delay_ctx
 } ROWSET_DELAY_CTX;
 
 typedef struct rowset_arena_chunk ROWSET_ARENA_CHUNK;
+struct exec_mem_mgr;
 
 /* a bump allocator for the values of one batch; reset in O(1) when the next batch starts */
 typedef struct rowset_arena
@@ -110,6 +111,7 @@ typedef struct rowset_arena
   size_t cap;
   size_t pos;
   ROWSET_ARENA_CHUNK *overflow;	/* malloc'ed chunks for what the slab cannot hold, freed by the reset */
+  struct exec_mem_mgr *mgr;	/* the execution that counts the chunks in its untunable_bytes, NULL for none */
 } ROWSET_ARENA;
 
 typedef struct rowset

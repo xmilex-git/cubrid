@@ -314,6 +314,7 @@ set(QUERY_SOURCES
   ${QUERY_DIR}/vacuum.c  
   ${QUERY_DIR}/vacuum_oos.cpp
   ${QUERY_DIR}/xasl_cache.c
+  ${QUERY_DIR}/exec/exec_mem_mgr.c
   ${QUERY_DIR}/exec/exec_test_hooks.c
   ${QUERY_DIR}/exec/qexec_ctx.c
   ${QUERY_DIR}/exec/rowset.c

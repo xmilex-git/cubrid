@@ -25,6 +25,7 @@
 
 #include "dbtype.h"
 #include "error_manager.h"
+#include "exec_mem_mgr.h"
 #include "object_primitive.h"
 
 // XXX: SHOULD BE THE LAST INCLUDE HEADER
@@ -215,6 +216,7 @@ rowset_layout (const ROWSET_DESC * desc, char *base)
       rs->arena.cap = desc->arena_bytes;
       rs->arena.pos = 0;
       rs->arena.overflow = NULL;
+      rs->arena.mgr = NULL;
       rs->has_values = rowset_desc_has_values (desc);
       rs->cnt = 0;
     }
@@ -294,6 +296,10 @@ rowset_arena_alloc_overflow (ROWSET_ARENA * arena, size_t len)
   chunk->cap = chunk_cap;
   chunk->pos = ROWSET_ALIGN_UP (len, ROWSET_VALUE_ALIGN);
   arena->overflow = chunk;
+  if (arena->mgr != NULL)
+    {
+      arena->mgr->untunable_bytes += sizeof (ROWSET_ARENA_CHUNK) + chunk_cap;
+    }
   return chunk + 1;
 }
 
@@ -308,6 +314,10 @@ rowset_arena_reset (ROWSET_ARENA * arena)
   for (chunk = arena->overflow; chunk != NULL; chunk = next)
     {
       next = chunk->next;
+      if (arena->mgr != NULL)
+	{
+	  arena->mgr->untunable_bytes -= sizeof (ROWSET_ARENA_CHUNK) + chunk->cap;
+	}
       free (chunk);
     }
   arena->overflow = NULL;
