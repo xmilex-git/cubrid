@@ -305,6 +305,144 @@ TEST (PlanBlob, RejectsUnknownTypesAndSegments)
     }
 }
 
+namespace
+{
+  // node ids: 0 capture with a deferred rowset of cap rows, 1 and 2 values with single-row rowsets
+  plan_blob rowset_plan (uint16_t cap = ROWSET_DEFAULT_CAP)
+  {
+    plan_node root = capture ({ node (RS_MOCK_VALUES, {}, spec_bytes (mock_values_spec {}), mock_out ()),
+				node (RS_MOCK_VALUES, {}, spec_bytes (mock_values_spec {}), mock_out ())
+			      });
+    root.out = out_of ({ DB_TYPE_INTEGER, DB_TYPE_VARCHAR, DB_TYPE_NUMERIC }, cap, 4096, 1, 2);
+    return build_plan (root);
+  }
+}
+
+TEST (PlanBlob, AcceptsOutputRowsets)
+{
+  plan_blob plan = rowset_plan ();
+  EXPECT_TRUE (accepted (plan));
+  plan = rowset_plan (1);
+  EXPECT_TRUE (accepted (plan));
+  plan = rowset_plan (ROWSET_MAX_CAP);
+  EXPECT_TRUE (accepted (plan));
+
+  // a bigger cap needs the room the builder gave the bigger rowset
+  plan = rowset_plan ();
+  plan.out_desc (0)->cap = ROWSET_MAX_CAP;
+  EXPECT_TRUE (rejected (plan, "rowset out of its segment or not after the previous node's"));
+
+  // a node may return no rows; the others keep their pre-order
+  plan = rowset_plan ();
+  plan.node (1)->out_desc_off = XASL_PLAN_NULL_OFF;
+  plan.reseal ();
+  EXPECT_TRUE (validates (plan.head (), plan.bytes, nullptr));
+}
+
+TEST (PlanBlob, RejectsBrokenOutputRowsets)
+{
+  plan_blob plan = rowset_plan ();
+  plan.node (0)->out_desc_off = 4;
+  EXPECT_TRUE (rejected (plan, "rowset description out of range"));
+
+  plan = rowset_plan ();
+  plan.node (0)->out_desc_off = plan.head ()->total_bytes - XASL_PLAN_ALIGN;
+  EXPECT_TRUE (rejected (plan, "rowset description out of range"));
+
+  plan = rowset_plan ();
+  plan.out_desc (0)->col_cnt = 60000;
+  EXPECT_TRUE (rejected (plan, "rowset columns out of range"));
+
+  const auto shape = [] (void (*edit) (ROWSET_DESC *))
+  {
+    plan_blob p = rowset_plan ();
+    edit (p.out_desc (0));
+    return p;
+  };
+  plan = shape ([] (ROWSET_DESC * d)
+  {
+    d->col_cnt = 0;
+  });
+  EXPECT_TRUE (rejected (plan, "rowset shape out of bounds"));
+  plan = shape ([] (ROWSET_DESC * d)
+  {
+    d->cap = 0;
+  });
+  EXPECT_TRUE (rejected (plan, "rowset shape out of bounds"));
+  plan = shape ([] (ROWSET_DESC * d)
+  {
+    d->cap = ROWSET_MAX_CAP + 1;
+  });
+  EXPECT_TRUE (rejected (plan, "rowset shape out of bounds"));
+  plan = shape ([] (ROWSET_DESC * d)
+  {
+    d->du_start = 2;
+    d->du_end = 1;
+  });
+  EXPECT_TRUE (rejected (plan, "rowset shape out of bounds"));
+  plan = shape ([] (ROWSET_DESC * d)
+  {
+    d->du_end = 4;
+  });
+  EXPECT_TRUE (rejected (plan, "rowset shape out of bounds"));
+  plan = shape ([] (ROWSET_DESC * d)
+  {
+    d->arena_bytes = 4;
+  });
+  EXPECT_TRUE (rejected (plan, "rowset shape out of bounds"));
+
+  plan = shape ([] (ROWSET_DESC * d)
+  {
+    ((ROWSET_COL_DESC *) (d + 1))[2].type_id = DB_TYPE_LAST + 1;
+  });
+  EXPECT_TRUE (rejected (plan, "unknown rowset column type or flag"));
+  plan = shape ([] (ROWSET_DESC * d)
+  {
+    ((ROWSET_COL_DESC *) (d + 1))[0].flags = 0x2;
+  });
+  EXPECT_TRUE (rejected (plan, "unknown rowset column type or flag"));
+  plan = shape ([] (ROWSET_DESC * d)
+  {
+    ((ROWSET_COL_DESC *) (d + 1))[1].reserved = 1;
+  });
+  EXPECT_TRUE (rejected (plan, "unknown rowset column type or flag"));
+
+  plan = shape ([] (ROWSET_DESC * d)
+  {
+    d->seg_byte_idx = 4;
+  });
+  EXPECT_TRUE (rejected (plan, "rowset segment out of range"));
+  plan = shape ([] (ROWSET_DESC * d)
+  {
+    d->seg_byte_idx = 2 * sizeof (void *);
+  });
+  EXPECT_TRUE (rejected (plan, "rowset segment out of range"));
+  plan = shape ([] (ROWSET_DESC * d)
+  {
+    d->seg_byte_idx = 0;
+  });
+  EXPECT_TRUE (rejected (plan, "a rowset is not in a rowset segment"));
+
+  plan = rowset_plan ();
+  plan.seg (1)->align = 8;
+  EXPECT_TRUE (rejected (plan, "a rowset segment does not start at a cache line"));
+
+  plan = shape ([] (ROWSET_DESC * d)
+  {
+    d->byte_offset += 8;
+  });
+  EXPECT_TRUE (rejected (plan, "rowset out of its segment or not after the previous node's"));
+  plan = rowset_plan ();
+  plan.out_desc (1)->byte_offset = plan.out_desc (0)->byte_offset;
+  EXPECT_TRUE (rejected (plan, "rowset out of its segment or not after the previous node's"));
+  plan = rowset_plan ();
+  plan.seg (1)->byte_size -= 64;
+  EXPECT_TRUE (rejected (plan, "rowset out of its segment or not after the previous node's"));
+  plan = rowset_plan ();
+  plan.out_desc (2)->byte_offset = plan.seg (1)->byte_size;
+  EXPECT_TRUE (rejected (plan, "rowset out of its segment or not after the previous node's"));
+}
+
 int
 main (int argc, char **argv)
 {

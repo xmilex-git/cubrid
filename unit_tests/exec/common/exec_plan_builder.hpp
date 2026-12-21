@@ -21,9 +21,10 @@
  *   plan_blob p = build_plan (node (RS_MOCK_CAPTURE, { node (RS_MOCK_VALUES, {}, spec_bytes (spec)) }));
  *
  * build_plan () lays the plan out as the validator wants it: the header, the nodes in pre-order (node_id i at
- * node_off[i]), each node's spec, and one EXEC_SEG_RS_STATE segment holding the states in pre-order, sized by the
- * types' vtables (register a test's own types first). A test that breaks a rule edits the bytes and calls reseal ()
- * so the checksum still matches and the validator reaches the rule.
+ * node_off[i]), each node's spec, the ROWSET_DESC of each node that has an output (plan_node::out), one
+ * EXEC_SEG_RS_STATE segment holding the states in pre-order, sized by the types' vtables (register a test's own types
+ * first), and one EXEC_SEG_ROWSET segment holding the output rowsets in pre-order when there is one. A test that
+ * breaks a rule edits the bytes and calls reseal () so the checksum still matches and the validator reaches the rule.
  */
 
 #ifndef _EXEC_PLAN_BUILDER_HPP_
@@ -34,20 +35,48 @@
 #include <vector>
 
 #include "qexec_ctx.h"
+#include "rowset.h"
 #include "xasl_plan_blob.h"
 
 namespace exec_test
 {
+  // the output rowset of a node; no columns: the node returns no rows
+  struct out_shape
+  {
+    std::vector<ROWSET_COL_DESC> cols;
+    uint16_t cap = 1;
+    uint16_t du_start = 0;
+    uint16_t du_end = 0;
+    uint32_t arena_bytes = 0;
+  };
+
+  inline out_shape out_of (std::vector<int> types, uint16_t cap, uint32_t arena_bytes = 0, uint16_t du_start = 0,
+			   uint16_t du_end = 0)
+  {
+    out_shape out;
+    for (int type : types)
+      {
+	out.cols.push_back (ROWSET_COL_DESC { (uint8_t) type, 0, 0 });
+      }
+    out.cap = cap;
+    out.arena_bytes = arena_bytes;
+    out.du_start = du_start;
+    out.du_end = du_end;
+    return out;
+  }
+
   struct plan_node
   {
     uint32_t type;
     std::vector<plan_node> children;
     std::vector<char> spec;	// the type's spec_size bytes, or empty
+    out_shape out;
   };
 
-  inline plan_node node (uint32_t type, std::vector<plan_node> children = {}, std::vector<char> spec = {})
+  inline plan_node node (uint32_t type, std::vector<plan_node> children = {}, std::vector<char> spec = {},
+			 out_shape out = {})
   {
-    return plan_node { type, std::move (children), std::move (spec) };
+    return plan_node { type, std::move (children), std::move (spec), std::move (out) };
   }
 
   template <typename T>
@@ -79,6 +108,10 @@ namespace exec_test
     {
       return reinterpret_cast<EXEC_SEG_DESC *> (data () + head ()->seg_desc_off) + i;
     }
+    ROWSET_DESC *out_desc (uint32_t node_id)
+    {
+      return reinterpret_cast<ROWSET_DESC *> (data () + node (node_id)->out_desc_off);
+    }
     void reseal ()
     {
       head ()->checksum = xasl_plan_checksum (head ());
@@ -104,6 +137,8 @@ namespace exec_test
       int next_sibling = -1;
       uint32_t spec_off = XASL_PLAN_NULL_OFF;
       uint32_t state_off = 0;
+      uint32_t out_desc_off = XASL_PLAN_NULL_OFF;
+      uint32_t out_off = 0;
     };
     std::vector<flat> nodes;
     std::vector<std::pair<const plan_node *, int>> stack { { &root, -1 } };
@@ -161,8 +196,35 @@ namespace exec_test
 	n.state_off = state_size;
 	state_size = plan_align (state_size + (vtbl != nullptr ? vtbl->state_size : sizeof (ROW_SOURCE_STATE)));
       }
+    // the output rowsets: each description, and its place in segment 1, sized by rowset_layout ()
+    std::vector<std::vector<uint64_t>> descs (nodes.size ());
+    uint64_t rowset_size = 0;
+    for (size_t i = 0; i < nodes.size (); i++)
+      {
+	const out_shape &out = nodes[i].src->out;
+	if (out.cols.empty ())
+	  {
+	    continue;
+	  }
+	const size_t desc_bytes = sizeof (ROWSET_DESC) + out.cols.size () * sizeof (ROWSET_COL_DESC);
+	descs[i].assign ((desc_bytes + 7) / 8, 0);
+	ROWSET_DESC *desc = reinterpret_cast<ROWSET_DESC *> (descs[i].data ());
+	desc->seg_byte_idx = sizeof (void *);
+	desc->byte_offset = (uint32_t) rowset_size;
+	desc->col_cnt = (uint16_t) out.cols.size ();
+	desc->cap = out.cap;
+	desc->du_start = out.du_start;
+	desc->du_end = out.du_end;
+	desc->arena_bytes = out.arena_bytes;
+	std::memcpy (desc + 1, out.cols.data (), out.cols.size () * sizeof (ROWSET_COL_DESC));
+	nodes[i].out_desc_off = off;
+	nodes[i].out_off = (uint32_t) rowset_size;
+	off = plan_align (off + desc_bytes);
+	rowset_size += rowset_layout (desc, nullptr);
+      }
+    const uint32_t seg_cnt = rowset_size > 0 ? 2 : 1;
     const uint32_t seg_desc_off = off;
-    plan.bytes = plan_align (off + sizeof (EXEC_SEG_DESC));
+    plan.bytes = plan_align (off + seg_cnt * sizeof (EXEC_SEG_DESC));
     plan.words.assign (plan.bytes / sizeof (uint64_t), 0);
 
     XASL_PLAN_BLOB *head = plan.head ();
@@ -172,8 +234,12 @@ namespace exec_test
     head->root_off = plan.node_off[0];
     head->node_cnt = (uint32_t) nodes.size ();
     head->seg_desc_off = seg_desc_off;
-    head->seg_cnt = 1;
+    head->seg_cnt = seg_cnt;
     *plan.seg (0) = EXEC_SEG_DESC { EXEC_SEG_RS_STATE, 64, state_size };
+    if (seg_cnt == 2)
+      {
+	*plan.seg (1) = EXEC_SEG_DESC { EXEC_SEG_ROWSET, ROWSET_ARRAY_ALIGN, (uint32_t) rowset_size };
+      }
 
     for (size_t i = 0; i < nodes.size (); i++)
       {
@@ -186,9 +252,15 @@ namespace exec_test
 	rs->next_sibling_off = n.next_sibling < 0 ? XASL_PLAN_NULL_OFF : plan.node_off[n.next_sibling];
 	rs->spec_off = n.spec_off;
 	rs->state_slot = SEG_SLOT_REF { 0, n.state_off };
+	rs->out_desc_off = n.out_desc_off;
 	if (!n.src->spec.empty ())
 	  {
 	    std::memcpy (plan.data () + n.spec_off, n.src->spec.data (), n.src->spec.size ());
+	  }
+	if (!descs[i].empty ())
+	  {
+	    std::memcpy (plan.data () + n.out_desc_off, descs[i].data (),
+			 sizeof (ROWSET_DESC) + n.src->out.cols.size () * sizeof (ROWSET_COL_DESC));
 	  }
       }
     plan.reseal ();

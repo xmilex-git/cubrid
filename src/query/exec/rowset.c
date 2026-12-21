@@ -1,0 +1,315 @@
+/*
+ * Copyright 2016 CUBRID Corporation
+ *
+ *  Licensed under the Apache License, Version 2.0 (the "License");
+ *  you may not use this file except in compliance with the License.
+ *  You may obtain a copy of the License at
+ *
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ *
+ *  Unless required by applicable law or agreed to in writing, software
+ *  distributed under the License is distributed on an "AS IS" BASIS,
+ *  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ *  See the License for the specific language governing permissions and
+ *  limitations under the License.
+ *
+ */
+
+/*
+ * rowset.c - the layout of a rowset in its segment, its reset and its arena (CBRD-28929)
+ */
+
+#include "rowset.h"
+
+#include <stdlib.h>
+
+#include "dbtype.h"
+#include "error_manager.h"
+#include "object_primitive.h"
+
+// XXX: SHOULD BE THE LAST INCLUDE HEADER
+#include "memory_wrapper.hpp"
+
+#define ROWSET_ARENA_MIN_CHUNK  16384U	/* an overflow chunk holds at least this, so small values share one */
+
+#define ROWSET_ALIGN_UP(off, align) (((off) + (align) - 1) & ~(uint64_t) ((align) - 1))
+
+/* an overflow chunk of an arena; its bytes follow the header, which keeps them ROWSET_VALUE_ALIGN aligned */
+struct rowset_arena_chunk
+{
+  ROWSET_ARENA_CHUNK *next;
+  size_t cap;
+  size_t pos;
+};
+
+/*
+ * rowset_col_fmt_of_type () - the format of a column of a type
+ *   return: ROWSET_COL_FMT
+ *   type_id(in): DB_TYPE
+ *   elem_size(out): the bytes of one element of the column's data
+ *
+ * FIXED is the C type a DB_VALUE holds the value in; SLICE the characters of a string; DBVAL every other type, whose
+ * list file encoding only its own type functions read (NUMERIC, BIT, ENUMERATION, JSON, LOB, collections, ...).
+ */
+ROWSET_COL_FMT
+rowset_col_fmt_of_type (int type_id, uint16_t * elem_size)
+{
+  switch (type_id)
+    {
+    case DB_TYPE_SHORT:
+      *elem_size = sizeof (short);
+      return RCOL_FMT_FIXED;
+    case DB_TYPE_INTEGER:
+      *elem_size = sizeof (int);
+      return RCOL_FMT_FIXED;
+    case DB_TYPE_BIGINT:
+      *elem_size = sizeof (DB_BIGINT);
+      return RCOL_FMT_FIXED;
+    case DB_TYPE_FLOAT:
+      *elem_size = sizeof (float);
+      return RCOL_FMT_FIXED;
+    case DB_TYPE_DOUBLE:
+      *elem_size = sizeof (double);
+      return RCOL_FMT_FIXED;
+    case DB_TYPE_DATE:
+      *elem_size = sizeof (DB_DATE);
+      return RCOL_FMT_FIXED;
+    case DB_TYPE_TIME:
+      *elem_size = sizeof (DB_TIME);
+      return RCOL_FMT_FIXED;
+    case DB_TYPE_TIMESTAMP:
+    case DB_TYPE_TIMESTAMPLTZ:
+      *elem_size = sizeof (DB_UTIME);
+      return RCOL_FMT_FIXED;
+    case DB_TYPE_DATETIME:
+    case DB_TYPE_DATETIMELTZ:
+      *elem_size = sizeof (DB_DATETIME);
+      return RCOL_FMT_FIXED;
+    case DB_TYPE_TIMESTAMPTZ:
+      *elem_size = sizeof (DB_TIMESTAMPTZ);
+      return RCOL_FMT_FIXED;
+    case DB_TYPE_DATETIMETZ:
+      *elem_size = sizeof (DB_DATETIMETZ);
+      return RCOL_FMT_FIXED;
+    case DB_TYPE_MONETARY:
+      *elem_size = sizeof (DB_MONETARY);
+      return RCOL_FMT_FIXED;
+    case DB_TYPE_OID:
+      *elem_size = sizeof (OID);
+      return RCOL_FMT_FIXED;
+    case DB_TYPE_CHAR:
+    case DB_TYPE_VARCHAR:
+    case DB_TYPE_NCHAR_DEPRECATED:
+    case DB_TYPE_VARNCHAR_DEPRECATED:
+      *elem_size = sizeof (ROWSET_SLICE);
+      return RCOL_FMT_SLICE;
+    default:
+      *elem_size = sizeof (DB_VALUE);
+      return RCOL_FMT_DBVAL;
+    }
+}
+
+/*
+ * rowset_desc_has_values () - whether a rowset of desc can hold values its reset must give back: a SLICE or DBVAL
+ *			       column, or deferred columns (their tuples may be copied into the arena)
+ */
+bool
+rowset_desc_has_values (const ROWSET_DESC * desc)
+{
+  const ROWSET_COL_DESC *cdesc = rowset_desc_cols (desc);
+  uint16_t elem_size;
+  uint32_t i;
+
+  if (desc->du_start < desc->du_end)
+    {
+      return true;
+    }
+  for (i = 0; i < desc->col_cnt; i++)
+    {
+      if (rowset_col_fmt_of_type (cdesc[i].type_id, &elem_size) != RCOL_FMT_FIXED)
+	{
+	  return true;
+	}
+    }
+  return false;
+}
+
+/*
+ * rowset_layout () - lay a rowset out at base, or only measure it
+ *   return: the bytes the rowset takes, a multiple of ROWSET_ARRAY_ALIGN
+ *   desc(in): a description xasl_plan_validate () accepted, or that it is checking
+ *   base(in): a zeroed, ROWSET_ARRAY_ALIGN aligned place of at least that many bytes, or NULL to only measure
+ *
+ * The rowset, its column table, the deferred region's arrays, each column's NULL bits and data, and the arena slab,
+ * in that order. The validator and qexec_ctx_init () both call it, so the size it checks is the size laid out.
+ */
+uint64_t
+rowset_layout (const ROWSET_DESC * desc, char *base)
+{
+  const ROWSET_COL_DESC *cdesc = rowset_desc_cols (desc);
+  ROWSET *rs = (ROWSET *) base;
+  ROWSET_COL *col = NULL;
+  const uint64_t null_bytes = (uint64_t) (desc->cap + 63U) / 64U * sizeof (uint64_t);
+  uint64_t off;
+  uint16_t elem_size;
+  uint32_t i, r;
+
+  off = ROWSET_ALIGN_UP (sizeof (ROWSET), sizeof (void *));
+  if (base != NULL)
+    {
+      rs->cols = (ROWSET_COL *) (base + off);
+      rs->col_cnt = desc->col_cnt;
+      rs->cap = desc->cap;
+    }
+  off += (uint64_t) desc->col_cnt * sizeof (ROWSET_COL);
+
+  if (desc->du_start < desc->du_end)
+    {
+      off = ROWSET_ALIGN_UP (off, sizeof (void *));
+      if (base != NULL)
+	{
+	  rs->delay = (ROWSET_DELAY_CTX *) (base + off);
+	  rs->delay->tuples = (const char **) (base + off + sizeof (ROWSET_DELAY_CTX));
+	  rs->delay->next_off = (uint32_t *) (rs->delay->tuples + desc->cap);
+	  rs->delay->du_start = desc->du_start;
+	  rs->delay->du_end = desc->du_end;
+	  rs->delay->expanded_up_to = desc->du_start;
+	}
+      off += sizeof (ROWSET_DELAY_CTX) + (uint64_t) desc->cap * (sizeof (const char *) + sizeof (uint32_t));
+    }
+
+  for (i = 0; i < desc->col_cnt; i++)
+    {
+      const ROWSET_COL_FMT fmt = rowset_col_fmt_of_type (cdesc[i].type_id, &elem_size);
+
+      off = ROWSET_ALIGN_UP (off, sizeof (uint64_t));
+      if (base != NULL)
+	{
+	  col = &rs->cols[i];
+	  col->fmt = (uint8_t) fmt;
+	  col->type_id = cdesc[i].type_id;
+	  col->elem_size = elem_size;
+	  col->flags = cdesc[i].flags;
+	  col->null_bits = (uint64_t *) (base + off);
+	}
+      off = ROWSET_ALIGN_UP (off + null_bytes, ROWSET_ARRAY_ALIGN);
+      if (base != NULL)
+	{
+	  col->data = base + off;
+	  if (fmt == RCOL_FMT_DBVAL)
+	    {
+	      /* a DBVAL cell is always a valid value: NULL until a batch fills it, NULL again after the reset */
+	      for (r = 0; r < desc->cap; r++)
+		{
+		  db_make_null ((DB_VALUE *) col->data + r);
+		}
+	    }
+	}
+      off += (uint64_t) desc->cap * elem_size;
+    }
+
+  off = ROWSET_ALIGN_UP (off, ROWSET_ARRAY_ALIGN);
+  if (base != NULL)
+    {
+      rs->arena.base = base + off;
+      rs->arena.cap = desc->arena_bytes;
+      rs->arena.pos = 0;
+      rs->arena.overflow = NULL;
+      rs->has_values = rowset_desc_has_values (desc);
+      rs->cnt = 0;
+    }
+  off += desc->arena_bytes;
+  return ROWSET_ALIGN_UP (off, ROWSET_ARRAY_ALIGN);
+}
+
+/*
+ * rowset_reset () - empty a rowset before the next batch, or at the end of an execution
+ *   rs(in):
+ *
+ * Clears the DBVAL cells the last batch filled and frees the arena's overflow chunks; the thread that filled the
+ * batch calls it, since a DBVAL cell may own memory of that thread's private heap.
+ */
+void
+rowset_reset (ROWSET * rs)
+{
+  ROWSET_COL *col;
+  DB_VALUE *cell;
+  uint32_t i, r, cells;
+
+  if (rs->has_values)
+    {
+      for (i = 0; i < rs->col_cnt; i++)
+	{
+	  col = &rs->cols[i];
+	  if (col->fmt != RCOL_FMT_DBVAL)
+	    {
+	      continue;
+	    }
+	  cells = (col->flags & RCOL_FLAG_CONST) ? (rs->cnt > 0) : rs->cnt;
+	  for (r = 0; r < cells; r++)
+	    {
+	      cell = (DB_VALUE *) col->data + r;
+	      (void) pr_clear_value (cell);
+	      db_make_null (cell);
+	    }
+	}
+      rowset_arena_reset (&rs->arena);
+      if (rs->delay != NULL)
+	{
+	  rs->delay->expanded_up_to = rs->delay->du_start;
+	}
+    }
+  rs->cnt = 0;
+  rowset_mask_fill (rs);
+}
+
+/*
+ * rowset_arena_alloc_overflow () - the slow path of rowset_arena_alloc (): a value the slab cannot hold
+ *   return: len bytes, or NULL with ER_OUT_OF_VIRTUAL_MEMORY set
+ *
+ * malloc, not db_private_alloc: the context, and so the arena, may be reset on another thread at its next execution.
+ */
+void *
+rowset_arena_alloc_overflow (ROWSET_ARENA * arena, size_t len)
+{
+  ROWSET_ARENA_CHUNK *chunk = arena->overflow;
+  size_t chunk_cap;
+  char *bytes;
+
+  if (chunk != NULL && chunk->pos + len <= chunk->cap)
+    {
+      bytes = (char *) (chunk + 1) + chunk->pos;
+      chunk->pos = ROWSET_ALIGN_UP (chunk->pos + len, ROWSET_VALUE_ALIGN);
+      return bytes;
+    }
+
+  chunk_cap = MAX (len, MAX (arena->cap, ROWSET_ARENA_MIN_CHUNK));
+  chunk = (ROWSET_ARENA_CHUNK *) malloc (sizeof (ROWSET_ARENA_CHUNK) + chunk_cap);
+  if (chunk == NULL)
+    {
+      er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, ER_OUT_OF_VIRTUAL_MEMORY, 1, sizeof (ROWSET_ARENA_CHUNK) + chunk_cap);
+      return NULL;
+    }
+  chunk->next = arena->overflow;
+  chunk->cap = chunk_cap;
+  chunk->pos = ROWSET_ALIGN_UP (len, ROWSET_VALUE_ALIGN);
+  arena->overflow = chunk;
+  return chunk + 1;
+}
+
+/*
+ * rowset_arena_reset () - give back every value of the batch: the slab from its start, the overflow chunks freed
+ */
+void
+rowset_arena_reset (ROWSET_ARENA * arena)
+{
+  ROWSET_ARENA_CHUNK *chunk, *next;
+
+  for (chunk = arena->overflow; chunk != NULL; chunk = next)
+    {
+      next = chunk->next;
+      free (chunk);
+    }
+  arena->overflow = NULL;
+  arena->pos = 0;
+}

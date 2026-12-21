@@ -24,9 +24,11 @@
  *
  * Life cycle of a row source:
  * - open starts a pass; the parent opens the children it pulls from.
- * - next_fn returns rows: RS_MORE while there are more, then RS_EOF, or RS_ERROR with the error set. The parent
- *   calls state->next_fn directly. An operator whose way of producing rows is settled during the run stores another
- *   function there once, and every later call goes straight to it.
+ * - next_fn returns rows: RS_MORE with a batch of 1 to max_rows rows in out while there are more, then RS_EOF with
+ *   none, or RS_ERROR with the error set. It resets out before it fills it (rowset_reset), so the parent reads a
+ *   batch before it asks for the next one; out is usually the node's own output rowset (state->out), and max_rows
+ *   is at most out->cap. The parent calls state->next_fn directly. An operator whose way of producing rows is settled
+ *   during the run stores another function there once, and every later call goes straight to it.
  * - close_pass ends a pass and keeps what the pass allocated, so a node opened again (the inner side of a nested
  *   loop, a correlated subquery) does not allocate it again.
  * - save_cursor / restore_cursor let go of what a node holds while its execution is suspended and take it back.
@@ -34,7 +36,8 @@
  *   already saved is not saved again, so a later save of the whole tree (the suspension of the outer cursor) and
  *   the restore after it handle each state once.
  * - release gives back everything at the end of an execution. Only the nodes whose type has a release are visited,
- *   children before their parents; release accepts a state that was never opened.
+ *   children before their parents; release accepts a state that was never opened. Then the output rowsets that can
+ *   hold values (SLICE, DBVAL, deferred columns) are reset, on the thread that ran the execution.
  *
  * The block comes from malloc, not db_private_alloc: a context kept for the next execution of a prepared statement
  * may be reused and freed by another worker thread, and a private heap is freed only by the thread that owns it.
@@ -43,13 +46,13 @@
 #ifndef _QEXEC_CTX_H_
 #define _QEXEC_CTX_H_
 
+#include "rowset.h"
 #include "thread_compat.hpp"
 #include "xasl_plan_blob.h"
 
 struct xasl_node;
 struct xasl_state;
 
-typedef struct rowset ROWSET;	/* the rows a row source returns at once (CBRD-28931) */
 typedef struct query_exec_ctx QUERY_EXEC_CTX;
 typedef struct row_source_state ROW_SOURCE_STATE;
 typedef struct row_source_vtable ROW_SOURCE_VTABLE;
@@ -76,6 +79,7 @@ struct row_source_state
   ROW_SOURCE_STATE *parent;
   ROW_SOURCE_STATE *first_child;
   ROW_SOURCE_STATE *next_sibling;
+  ROWSET *out;			/* the node's output rowset, NULL for a node that returns no rows */
   uint32_t state_flags;		/* RS_STATE_* */
 };
 
@@ -98,7 +102,9 @@ struct query_exec_ctx
   const XASL_PLAN_BLOB *plan;
   ROW_SOURCE_STATE *root;
   ROW_SOURCE_STATE **close_nodes;	/* the nodes whose type has a release, in pre-order */
+  ROWSET **clear_rowsets;	/* the output rowsets the end of an execution resets */
   uint32_t close_cnt;
+  uint32_t clear_rowset_cnt;
   bool released;		/* the last execution has been released */
 
   /* the legacy XASL tree RS_LEGACY_XASL_BRIDGE runs; removed with it (CBRD-28951) */

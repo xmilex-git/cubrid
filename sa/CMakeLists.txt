@@ -326,6 +326,7 @@ set(QUERY_SOURCES
   ${QUERY_DIR}/xasl_to_stream.c
   ${QUERY_DIR}/exec/exec_test_hooks.c
   ${QUERY_DIR}/exec/qexec_ctx.c
+  ${QUERY_DIR}/exec/rowset.c
   ${QUERY_DIR}/exec/rs_legacy_bridge.c
   ${QUERY_DIR}/exec/xasl_plan_blob.c
   )

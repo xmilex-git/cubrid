@@ -20,7 +20,8 @@
  *
  * RS_MOCK_VALUES is a leaf whose spec (mock_values_spec) says how many rows a pass returns, from which value, and
  * where it fails. RS_MOCK_CAPTURE returns the rows of its children, opening each child when the one before it ends.
- * A row's value is in mock_state.value of the node that returned it; rows carry no ROWSET yet (CBRD-28931).
+ * Both fill the rowset their parent passes (out), whose column 0 is a BIGINT (mock_out): a call returns up to
+ * max_rows rows, numbered on from the value of the row before.
  *
  * Each call logs one event of this thread into a fixed array, so the log itself allocates nothing:
  * o open, n next, f the fast next a node swaps in, c close_pass, s save_cursor, r restore_cursor, x release.
@@ -34,8 +35,11 @@
 #include <cstdlib>
 #include <string>
 
+#include "dbtype_def.h"
 #include "error_manager.h"
+#include "exec_plan_builder.hpp"
 #include "qexec_ctx.h"
+#include "rowset.h"
 
 namespace exec_test
 {
@@ -49,24 +53,29 @@ namespace exec_test
     uint32_t use_buffer;	// open allocates a work buffer if it has none; release frees it
   };
 
-  struct mock_state
-  {
-    ROW_SOURCE_STATE base;
-    int64_t value;		// the value of the last row
-  };
-
   struct mock_values_state
   {
-    mock_state mock;
+    ROW_SOURCE_STATE base;
     uint32_t emitted;
     char *buffer;
   };
 
   struct mock_capture_state
   {
-    mock_state mock;
+    ROW_SOURCE_STATE base;
     ROW_SOURCE_STATE *current;	// the child it pulls from
   };
+
+  // the output rowset of a mock node: one BIGINT column
+  inline out_shape mock_out (uint16_t cap = 1)
+  {
+    return out_of ({ DB_TYPE_BIGINT }, cap);
+  }
+
+  inline int64_t mock_row_value (const ROWSET *rs, uint32_t row)
+  {
+    return *static_cast<const int64_t *> (rowset_fixed (&rs->cols[0], row));
+  }
 
   struct mock_event
   {
@@ -139,37 +148,45 @@ namespace exec_test
     return NO_ERROR;
   }
 
-  inline RS_STATUS mock_values_step (QUERY_EXEC_CTX *ctx, ROW_SOURCE_STATE *state, char kind)
+  inline RS_STATUS mock_values_step (QUERY_EXEC_CTX *ctx, ROW_SOURCE_STATE *state, char kind, ROWSET *out,
+				     uint32_t max_rows)
   {
     mock_values_state *s = reinterpret_cast<mock_values_state *> (state);
     const mock_values_spec *spec = mock_values_spec_of (ctx, state);
+    ROWSET_COL *col = &out->cols[0];
 
     mock_log_event (kind, state);
-    if (s->emitted == spec->rows)
+    rowset_reset (out);
+    while (out->cnt < max_rows && out->cnt < out->cap && s->emitted < spec->rows)
       {
-	return RS_EOF;
+	if (spec->fail_at_row == s->emitted + 1)
+	  {
+	    (void) mock_fail ();
+	    return RS_ERROR;
+	  }
+	static_cast<int64_t *> (col->data)[out->cnt] = spec->first_value + s->emitted;
+	col->null_bits[out->cnt / 64] &= ~ ((uint64_t) 1 << (out->cnt % 64));
+	out->cnt++;
+	s->emitted++;
       }
-    if (spec->fail_at_row == s->emitted + 1)
-      {
-	(void) mock_fail ();
-	return RS_ERROR;
-      }
-    s->mock.value = spec->first_value + s->emitted;
-    s->emitted++;
-    return RS_MORE;
+    rowset_mask_fill (out);
+    return out->cnt > 0 ? RS_MORE : RS_EOF;
   }
 
-  inline RS_STATUS mock_values_next_fast (THREAD_ENTRY *, QUERY_EXEC_CTX *ctx, ROW_SOURCE_STATE *state, ROWSET *,
-					  uint32_t)
+  inline RS_STATUS mock_values_next_fast (THREAD_ENTRY *, QUERY_EXEC_CTX *ctx, ROW_SOURCE_STATE *state, ROWSET *out,
+					  uint32_t max_rows)
   {
-    return mock_values_step (ctx, state, 'f');
+    return mock_values_step (ctx, state, 'f', out, max_rows);
   }
 
-  inline RS_STATUS mock_values_next (THREAD_ENTRY *, QUERY_EXEC_CTX *ctx, ROW_SOURCE_STATE *state, ROWSET *, uint32_t)
+  inline RS_STATUS mock_values_next (THREAD_ENTRY *, QUERY_EXEC_CTX *ctx, ROW_SOURCE_STATE *state, ROWSET *out,
+				     uint32_t max_rows)
   {
-    const RS_STATUS status = mock_values_step (ctx, state, 'n');
     const mock_values_state *s = reinterpret_cast<mock_values_state *> (state);
-    if (status == RS_MORE && mock_values_spec_of (ctx, state)->swap_after == s->emitted)
+    const uint32_t swap_after = mock_values_spec_of (ctx, state)->swap_after;
+    const uint32_t before = s->emitted;
+    const RS_STATUS status = mock_values_step (ctx, state, 'n', out, max_rows);
+    if (status == RS_MORE && swap_after != 0 && before < swap_after && s->emitted >= swap_after)
       {
 	state->next_fn = mock_values_next_fast;
       }
@@ -226,7 +243,6 @@ namespace exec_test
 	const RS_STATUS status = s->current->next_fn (thread_p, ctx, s->current, out, max_rows);
 	if (status != RS_EOF)
 	  {
-	    s->mock.value = reinterpret_cast<mock_state *> (s->current)->value;
 	    return status;
 	  }
 	if (qexec_rs_close_pass (thread_p, ctx, s->current) != NO_ERROR)

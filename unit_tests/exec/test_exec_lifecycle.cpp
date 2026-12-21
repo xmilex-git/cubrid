@@ -51,12 +51,12 @@ namespace
   {
     spec.rows = rows;
     spec.first_value = first_value;
-    return node (RS_MOCK_VALUES, {}, spec_bytes (spec));
+    return node (RS_MOCK_VALUES, {}, spec_bytes (spec), mock_out ());
   }
 
-  plan_node capture (std::vector<plan_node> children)
+  plan_node capture (std::vector<plan_node> children, uint16_t cap = 1)
   {
-    return node (RS_MOCK_CAPTURE, std::move (children));
+    return node (RS_MOCK_CAPTURE, std::move (children), {}, mock_out (cap));
   }
 
   // node ids: 0 capture (1 values 3 rows from 10, 2 capture (3 values 2 rows from 20, 4 values 1 row from 30))
@@ -72,8 +72,9 @@ namespace
     int64_t sum = 0;
   };
 
-  // opens the root and pulls at most max_rows rows; RS_MORE means it stopped at max_rows
-  run_result run (QUERY_EXEC_CTX *ctx, uint32_t max_rows = UINT32_MAX)
+  // opens the root and pulls batches of up to batch rows into its output rowset until it has max_rows rows; RS_MORE
+  // means it stopped there
+  run_result run (QUERY_EXEC_CTX *ctx, uint32_t max_rows = UINT32_MAX, uint32_t batch = 1)
   {
     run_result result;
     if (qexec_rs_open (nullptr, ctx, ctx->root) != NO_ERROR)
@@ -83,13 +84,16 @@ namespace
       }
     while (result.rows < max_rows)
       {
-	result.end = ctx->root->next_fn (nullptr, ctx, ctx->root, nullptr, 1);
+	result.end = ctx->root->next_fn (nullptr, ctx, ctx->root, ctx->root->out, batch);
 	if (result.end != RS_MORE)
 	  {
 	    break;
 	  }
-	result.rows++;
-	result.sum += reinterpret_cast<mock_state *> (ctx->root)->value;
+	for (uint32_t row = 0; row < ctx->root->out->cnt; row++)
+	  {
+	    result.sum += mock_row_value (ctx->root->out, row);
+	  }
+	result.rows += ctx->root->out->cnt;
       }
     return result;
   }
@@ -186,6 +190,96 @@ TEST_F (Lifecycle, ReexecutionAllocatesNothing)
   qexec_ctx_destroy (nullptr, ctx);
 }
 
+TEST_F (Lifecycle, OutputRowsetsAreLaidOutOnceAndKept)
+{
+  plan_blob plan = build_plan (capture ({ values (3, 10), values (2, 20) }, ROWSET_DEFAULT_CAP));
+  QUERY_EXEC_CTX *ctx = nullptr;
+  ASSERT_EQ (qexec_ctx_init (nullptr, plan.head (), &ctx), NO_ERROR);
+  ASSERT_EQ (plan.head ()->seg_cnt, 2u);
+
+  ROWSET *outs[3];
+  for (uint32_t id = 0; id < 3; id++)
+    {
+      const ROWSET_DESC *desc = plan.out_desc (id);
+      outs[id] = state_of (ctx, plan, id)->out;
+      ASSERT_EQ ((char *) outs[id], ctx->segs[1] + desc->byte_offset);
+      EXPECT_EQ ((uintptr_t) outs[id] % ROWSET_ARRAY_ALIGN, 0u);
+      EXPECT_EQ (outs[id]->cap, desc->cap);
+      EXPECT_EQ (outs[id]->cols[0].type_id, DB_TYPE_BIGINT);
+      EXPECT_LE ((char *) outs[id] + rowset_layout (desc, nullptr), ctx->segs[1] + plan.seg (1)->byte_size);
+    }
+  EXPECT_EQ (outs[0]->cap, ROWSET_DEFAULT_CAP);
+  // only a rowset that can hold values is reset at the end of an execution
+  EXPECT_EQ (ctx->clear_rowset_cnt, 0u);
+
+  const run_result first = run (ctx, UINT32_MAX, ROWSET_DEFAULT_CAP);
+  void *data = outs[0]->cols[0].data;
+  qexec_ctx_reuse_reset (nullptr, ctx);
+  const run_result second = run (ctx, UINT32_MAX, ROWSET_DEFAULT_CAP);
+  EXPECT_EQ (first.rows, 5u);
+  EXPECT_EQ (second.rows, first.rows);
+  EXPECT_EQ (second.sum, first.sum);
+  EXPECT_EQ (outs[0]->cols[0].data, data);
+  EXPECT_EQ (state_of (ctx, plan, 0)->out, outs[0]);
+  qexec_ctx_destroy (nullptr, ctx);
+}
+
+TEST_F (Lifecycle, ReleaseResetsTheRowsetsThatHoldValues)
+{
+  plan_node root = capture ({ values (1) });
+  root.out = out_of ({ DB_TYPE_BIGINT, DB_TYPE_VARCHAR }, 4);
+  plan_blob plan = build_plan (root);
+  QUERY_EXEC_CTX *ctx = nullptr;
+  ASSERT_EQ (qexec_ctx_init (nullptr, plan.head (), &ctx), NO_ERROR);
+  ASSERT_EQ (ctx->clear_rowset_cnt, 1u);
+  ASSERT_EQ (ctx->clear_rowsets[0], ctx->root->out);
+
+  // a value of the last batch in an overflow chunk (the rowset has no slab)
+  const uint64_t frees_before = heap_free_count;
+  ASSERT_NE (rowset_arena_alloc (&ctx->root->out->arena, 100), nullptr);
+  ASSERT_NE (ctx->root->out->arena.overflow, nullptr);
+  ASSERT_EQ (qexec_ctx_release (nullptr, ctx), NO_ERROR);
+  EXPECT_EQ (ctx->root->out->arena.overflow, nullptr);
+  EXPECT_EQ (heap_free_count - frees_before, 1u);
+
+  // a re-execution releases the one before it the same way
+  ASSERT_NE (rowset_arena_alloc (&ctx->root->out->arena, 100), nullptr);
+  ctx->released = false;
+  qexec_ctx_reuse_reset (nullptr, ctx);
+  EXPECT_EQ (ctx->root->out->arena.overflow, nullptr);
+  EXPECT_EQ (heap_free_count - frees_before, 2u);
+  qexec_ctx_destroy (nullptr, ctx);
+}
+
+TEST_F (Lifecycle, BatchesFillTheRowsetUpToMaxRows)
+{
+  plan_blob plan = build_plan (capture ({ values (600, 1) }, ROWSET_DEFAULT_CAP));
+  QUERY_EXEC_CTX *ctx = nullptr;
+  ASSERT_EQ (qexec_ctx_init (nullptr, plan.head (), &ctx), NO_ERROR);
+  ROWSET *out = ctx->root->out;
+
+  ASSERT_EQ (qexec_rs_open (nullptr, ctx, ctx->root), NO_ERROR);
+  std::vector<uint32_t> batches;
+  int64_t expect = 1;
+  while (ctx->root->next_fn (nullptr, ctx, ctx->root, out, ROWSET_DEFAULT_CAP) == RS_MORE)
+    {
+      batches.push_back (out->cnt);
+      EXPECT_TRUE (rowset_all_active (out));
+      for (uint32_t row = 0; row < out->cnt; row++, expect++)
+	{
+	  ASSERT_FALSE (rowset_is_null (&out->cols[0], row));
+	  ASSERT_EQ (mock_row_value (out, row), expect);
+	}
+    }
+  EXPECT_EQ (batches, (std::vector<uint32_t> { 256, 256, 88 }));
+  EXPECT_EQ (out->cnt, 0u) << "RS_EOF carries no rows";
+
+  // a parent that asks for fewer rows than the rowset holds gets no more
+  qexec_ctx_reuse_reset (nullptr, ctx);
+  EXPECT_EQ (run (ctx, 10, 7).rows, 14u);
+  qexec_ctx_destroy (nullptr, ctx);
+}
+
 TEST_F (Lifecycle, ClosePassKeepsTheBufferAndReleaseFreesIt)
 {
   mock_values_spec spec = {};
@@ -199,7 +293,7 @@ TEST_F (Lifecycle, ClosePassKeepsTheBufferAndReleaseFreesIt)
   for (int pass = 0; pass < 3; pass++)
     {
       ASSERT_EQ (qexec_rs_open (nullptr, ctx, inner), NO_ERROR);
-      while (inner->next_fn (nullptr, ctx, inner, nullptr, 1) == RS_MORE)
+      while (inner->next_fn (nullptr, ctx, inner, inner->out, 1) == RS_MORE)
 	{
 	}
       ASSERT_EQ (qexec_rs_close_pass (nullptr, ctx, inner), NO_ERROR);

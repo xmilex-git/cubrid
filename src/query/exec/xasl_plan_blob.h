@@ -26,7 +26,9 @@
  * Layout rules the validator enforces:
  * - the nodes form one tree: each node names its parent, its first child and its next sibling, and node_id is the
  *   node's position in pre-order (the root is 0, a node comes before its children, a child before its next sibling);
- * - every node's ROW_SOURCE_STATE lies in the same EXEC_SEG_RS_STATE segment, in pre-order and without overlap.
+ * - every node's ROW_SOURCE_STATE lies in the same EXEC_SEG_RS_STATE segment, in pre-order and without overlap;
+ * - a node that returns rows describes its output ROWSET (ROWSET_DESC, rowset.h); every such rowset lies in the same
+ *   EXEC_SEG_ROWSET segment, in pre-order and without overlap, and takes the bytes rowset_layout () gives it.
  */
 
 #ifndef _XASL_PLAN_BLOB_H_
@@ -44,6 +46,7 @@
 typedef enum exec_seg_kind
 {
   EXEC_SEG_RS_STATE = 0,	/* the ROW_SOURCE_STATE of every node; cleared on re-execution */
+  EXEC_SEG_ROWSET = 1,		/* the output ROWSET of every node that has one; laid out once and kept on re-execution */
   EXEC_SEG_KIND_MAX
 } EXEC_SEG_KIND;
 
@@ -82,6 +85,8 @@ typedef struct row_source
   uint32_t next_sibling_off;	/* XASL_PLAN_NULL_OFF for the last child */
   uint32_t spec_off;		/* the type's spec_size bytes of payload, XASL_PLAN_NULL_OFF when spec_size is 0 */
   SEG_SLOT_REF state_slot;	/* the node's ROW_SOURCE_STATE */
+  uint32_t out_desc_off;	/* the ROWSET_DESC of the rows it returns, XASL_PLAN_NULL_OFF for none */
+  uint32_t reserved;		/* 0; keeps a node a multiple of XASL_PLAN_ALIGN */
 } ROW_SOURCE;
 
 typedef struct xasl_plan_blob

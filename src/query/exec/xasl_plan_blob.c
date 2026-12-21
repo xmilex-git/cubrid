@@ -26,12 +26,15 @@
 #include "crypt_opfunc.h"
 #include "error_manager.h"
 #include "qexec_ctx.h"
+#include "rowset.h"
 
 // XXX: SHOULD BE THE LAST INCLUDE HEADER
 #include "memory_wrapper.hpp"
 
 static int xasl_plan_corrupt (const char *reason);
 static bool xasl_plan_in_range (const XASL_PLAN_BLOB * plan, uint32_t off, uint64_t size);
+static int xasl_plan_check_rowset (const XASL_PLAN_BLOB * plan, uint32_t desc_off, uint32_t * seg_byte_idx,
+				   uint64_t * rowset_end);
 
 static int
 xasl_plan_corrupt (const char *reason)
@@ -45,6 +48,69 @@ static bool
 xasl_plan_in_range (const XASL_PLAN_BLOB * plan, uint32_t off, uint64_t size)
 {
   return off % XASL_PLAN_ALIGN == 0 && off >= sizeof (XASL_PLAN_BLOB) && (uint64_t) off + size <= plan->total_bytes;
+}
+
+/*
+ * xasl_plan_check_rowset () - check a node's output rowset: its description lies in the plan and has a shape the
+ *			       executor can lay out, and its place lies in the rowset segment after the previous one's
+ *   return: NO_ERROR or ER_QPROC_CORRUPT_PLAN_BLOB
+ *   desc_off(in): the node's out_desc_off
+ *   seg_byte_idx(in/out): the rowset segment of the rowsets met before, XASL_PLAN_NULL_OFF before the first
+ *   rowset_end(in/out): where the previous rowset ends in that segment
+ */
+static int
+xasl_plan_check_rowset (const XASL_PLAN_BLOB * plan, uint32_t desc_off, uint32_t * seg_byte_idx, uint64_t * rowset_end)
+{
+  const ROWSET_DESC *desc;
+  const ROWSET_COL_DESC *cols;
+  const EXEC_SEG_DESC *seg;
+  uint64_t size;
+  uint32_t i;
+
+  if (!xasl_plan_in_range (plan, desc_off, sizeof (ROWSET_DESC)))
+    {
+      return xasl_plan_corrupt ("rowset description out of range");
+    }
+  desc = (const ROWSET_DESC *) ((const char *) plan + desc_off);
+  if (!xasl_plan_in_range (plan, desc_off, sizeof (ROWSET_DESC) + (uint64_t) desc->col_cnt * sizeof (ROWSET_COL_DESC)))
+    {
+      return xasl_plan_corrupt ("rowset columns out of range");
+    }
+  if (desc->col_cnt == 0 || desc->cap == 0 || desc->cap > ROWSET_MAX_CAP || desc->du_start > desc->du_end
+      || desc->du_end > desc->col_cnt || desc->arena_bytes % ROWSET_VALUE_ALIGN != 0)
+    {
+      return xasl_plan_corrupt ("rowset shape out of bounds");
+    }
+  cols = rowset_desc_cols (desc);
+  for (i = 0; i < desc->col_cnt; i++)
+    {
+      if (cols[i].type_id > DB_TYPE_LAST || (cols[i].flags & ~RCOL_FLAG_CONST) != 0 || cols[i].reserved != 0)
+	{
+	  return xasl_plan_corrupt ("unknown rowset column type or flag");
+	}
+    }
+
+  if (desc->seg_byte_idx % sizeof (void *) != 0 || desc->seg_byte_idx / sizeof (void *) >= plan->seg_cnt)
+    {
+      return xasl_plan_corrupt ("rowset segment out of range");
+    }
+  seg = &xasl_plan_segs (plan)[desc->seg_byte_idx / sizeof (void *)];
+  if (seg->kind != EXEC_SEG_ROWSET)
+    {
+      return xasl_plan_corrupt ("a rowset is not in a rowset segment");
+    }
+  if (*seg_byte_idx == XASL_PLAN_NULL_OFF)
+    {
+      *seg_byte_idx = desc->seg_byte_idx;
+    }
+  size = rowset_layout (desc, NULL);
+  if (desc->seg_byte_idx != *seg_byte_idx || desc->byte_offset % ROWSET_ARRAY_ALIGN != 0
+      || desc->byte_offset < *rowset_end || desc->byte_offset + size > seg->byte_size)
+    {
+      return xasl_plan_corrupt ("rowset out of its segment or not after the previous node's");
+    }
+  *rowset_end = desc->byte_offset + size;
+  return NO_ERROR;
 }
 
 /*
@@ -78,7 +144,9 @@ xasl_plan_validate (const XASL_PLAN_BLOB * plan, size_t byte_len)
   const EXEC_SEG_DESC *state_seg;
   const ROW_SOURCE *node;
   const ROW_SOURCE_VTABLE *vtbl;
-  uint32_t off, next_off, state_seg_byte_idx, state_end, visited, i;
+  uint32_t off, next_off, state_seg_byte_idx, state_end, rowset_seg_byte_idx, visited, i;
+  uint64_t rowset_end;
+  int error;
 
   if (plan == NULL || (uintptr_t) plan % XASL_PLAN_ALIGN != 0 || byte_len < sizeof (XASL_PLAN_BLOB))
     {
@@ -117,6 +185,10 @@ xasl_plan_validate (const XASL_PLAN_BLOB * plan, size_t byte_len)
 	{
 	  return xasl_plan_corrupt ("segment alignment is not a power of two from 8 to 64");
 	}
+      if (segs[i].kind == EXEC_SEG_ROWSET && segs[i].align != ROWSET_ARRAY_ALIGN)
+	{
+	  return xasl_plan_corrupt ("a rowset segment does not start at a cache line");
+	}
     }
 
   if (plan->node_cnt == 0 || !xasl_plan_in_range (plan, plan->root_off, sizeof (ROW_SOURCE)))
@@ -141,6 +213,8 @@ xasl_plan_validate (const XASL_PLAN_BLOB * plan, size_t byte_len)
     }
 
   state_end = 0;
+  rowset_seg_byte_idx = XASL_PLAN_NULL_OFF;
+  rowset_end = 0;
   for (visited = 0;; visited++)
     {
       /* node is at off, reached from a node already checked */
@@ -165,6 +239,14 @@ xasl_plan_validate (const XASL_PLAN_BLOB * plan, size_t byte_len)
 	  return xasl_plan_corrupt ("state slot out of its segment or not after the previous node's");
 	}
       state_end = node->state_slot.byte_offset + vtbl->state_size;
+      if (node->out_desc_off != XASL_PLAN_NULL_OFF)
+	{
+	  error = xasl_plan_check_rowset (plan, node->out_desc_off, &rowset_seg_byte_idx, &rowset_end);
+	  if (error != NO_ERROR)
+	    {
+	      return error;
+	    }
+	}
 
       /* the next node in pre-order: the first child, else the next sibling of the nearest node that has one */
       if (node->first_child_off != XASL_PLAN_NULL_OFF)

@@ -48,6 +48,8 @@ exec_test_set_rs_vtable (ROW_SOURCE_TYPE type, const ROW_SOURCE_VTABLE * vtbl)
 }
 #endif /* CUBRID_UNIT_TEST_ENABLED */
 
+static const ROWSET_DESC *qexec_node_out_desc (const XASL_PLAN_BLOB * plan, const ROW_SOURCE * node);
+static ROWSET *qexec_ctx_rowset (const QUERY_EXEC_CTX * ctx, const ROWSET_DESC * desc);
 static void qexec_ctx_bind_states (QUERY_EXEC_CTX * ctx);
 static ROW_SOURCE_STATE *qexec_ctx_node_state (const QUERY_EXEC_CTX * ctx, uint32_t node_off);
 static ROW_SOURCE_STATE *qexec_rs_next_in_subtree (ROW_SOURCE_STATE * subtree, ROW_SOURCE_STATE * state);
@@ -83,7 +85,33 @@ qexec_ctx_node_state (const QUERY_EXEC_CTX * ctx, uint32_t node_off)
   return (ROW_SOURCE_STATE *) qexec_ctx_slot (ctx, xasl_plan_node (ctx->plan, node_off)->state_slot);
 }
 
-/* points every state at its node, its functions and the states of its parent, first child and next sibling */
+/* the description of a node's output rowset, NULL for a node that returns no rows */
+static const ROWSET_DESC *
+qexec_node_out_desc (const XASL_PLAN_BLOB * plan, const ROW_SOURCE * node)
+{
+  if (node->out_desc_off == XASL_PLAN_NULL_OFF)
+    {
+      return NULL;
+    }
+  return (const ROWSET_DESC *) ((const char *) plan + node->out_desc_off);
+}
+
+static ROWSET *
+qexec_ctx_rowset (const QUERY_EXEC_CTX * ctx, const ROWSET_DESC * desc)
+{
+  SEG_SLOT_REF ref;
+
+  if (desc == NULL)
+    {
+      return NULL;
+    }
+  ref.seg_byte_idx = desc->seg_byte_idx;
+  ref.byte_offset = desc->byte_offset;
+  return (ROWSET *) qexec_ctx_slot (ctx, ref);
+}
+
+/* points every state at its node, its functions, its output rowset and the states of its parent, first child and
+ * next sibling */
 static void
 qexec_ctx_bind_states (QUERY_EXEC_CTX * ctx)
 {
@@ -100,6 +128,7 @@ qexec_ctx_bind_states (QUERY_EXEC_CTX * ctx)
       state->parent = qexec_ctx_node_state (ctx, node->parent_off);
       state->first_child = qexec_ctx_node_state (ctx, node->first_child_off);
       state->next_sibling = qexec_ctx_node_state (ctx, node->next_sibling_off);
+      state->out = qexec_ctx_rowset (ctx, qexec_node_out_desc (ctx->plan, node));
       state->state_flags = 0;
     }
 }
@@ -111,17 +140,19 @@ qexec_ctx_bind_states (QUERY_EXEC_CTX * ctx)
  *   plan(in): a plan xasl_plan_validate () accepted; it is only read
  *   ctx_out(out): the context, to be freed by qexec_ctx_destroy () on any thread
  *
- * One allocation holds the context, the segment table, the release list and the zeroed segments.
+ * One allocation holds the context, the segment table, the release lists and the zeroed segments, in which every
+ * output rowset is laid out.
  */
 int
 qexec_ctx_init (THREAD_ENTRY * thread_p, const XASL_PLAN_BLOB * plan, QUERY_EXEC_CTX ** ctx_out)
 {
   const EXEC_SEG_DESC *segs = xasl_plan_segs (plan);
   const ROW_SOURCE *node;
+  const ROWSET_DESC *desc;
   QUERY_EXEC_CTX *ctx;
   size_t head_size, seg_area_size, seg_off;
   uintptr_t seg_area;
-  uint32_t close_cnt = 0, i;
+  uint32_t close_cnt = 0, clear_rowset_cnt = 0, i, j;
 
   for (node = xasl_plan_node (plan, plan->root_off); node != NULL; node = xasl_plan_next_node (plan, node))
     {
@@ -129,9 +160,15 @@ qexec_ctx_init (THREAD_ENTRY * thread_p, const XASL_PLAN_BLOB * plan, QUERY_EXEC
 	{
 	  close_cnt++;
 	}
+      desc = qexec_node_out_desc (plan, node);
+      if (desc != NULL && rowset_desc_has_values (desc))
+	{
+	  clear_rowset_cnt++;
+	}
     }
 
-  head_size = sizeof (QUERY_EXEC_CTX) + plan->seg_cnt * sizeof (char *) + close_cnt * sizeof (ROW_SOURCE_STATE *);
+  head_size = sizeof (QUERY_EXEC_CTX) + plan->seg_cnt * sizeof (char *) + close_cnt * sizeof (ROW_SOURCE_STATE *)
+    + clear_rowset_cnt * sizeof (ROWSET *);
   seg_area_size = 0;
   for (i = 0; i < plan->seg_cnt; i++)
     {
@@ -149,8 +186,10 @@ qexec_ctx_init (THREAD_ENTRY * thread_p, const XASL_PLAN_BLOB * plan, QUERY_EXEC
 
   ctx->segs = (char **) (ctx + 1);
   ctx->close_nodes = (ROW_SOURCE_STATE **) (ctx->segs + plan->seg_cnt);
+  ctx->clear_rowsets = (ROWSET **) (ctx->close_nodes + close_cnt);
   ctx->plan = plan;
   ctx->close_cnt = close_cnt;
+  ctx->clear_rowset_cnt = clear_rowset_cnt;
   ctx->released = false;
   ctx->legacy_xasl = NULL;
   ctx->legacy_xasl_state = NULL;
@@ -166,11 +205,21 @@ qexec_ctx_init (THREAD_ENTRY * thread_p, const XASL_PLAN_BLOB * plan, QUERY_EXEC
 
   qexec_ctx_bind_states (ctx);
   ctx->root = qexec_ctx_node_state (ctx, plan->root_off);
-  for (node = xasl_plan_node (plan, plan->root_off), i = 0; node != NULL; node = xasl_plan_next_node (plan, node))
+  for (node = xasl_plan_node (plan, plan->root_off), i = 0, j = 0; node != NULL;
+       node = xasl_plan_next_node (plan, node))
     {
       if (qexec_rs_vtable (node->type)->release != NULL)
 	{
 	  ctx->close_nodes[i++] = (ROW_SOURCE_STATE *) qexec_ctx_slot (ctx, node->state_slot);
+	}
+      desc = qexec_node_out_desc (plan, node);
+      if (desc != NULL)
+	{
+	  (void) rowset_layout (desc, (char *) qexec_ctx_rowset (ctx, desc));
+	  if (rowset_desc_has_values (desc))
+	    {
+	      ctx->clear_rowsets[j++] = qexec_ctx_rowset (ctx, desc);
+	    }
 	}
     }
 
@@ -180,7 +229,7 @@ qexec_ctx_init (THREAD_ENTRY * thread_p, const XASL_PLAN_BLOB * plan, QUERY_EXEC
 
 /*
  * qexec_ctx_release () - end an execution: close the open nodes on the release list and release every one of them,
- *			  children before their parents
+ *			  children before their parents, then reset the output rowsets that can hold values
  *   return: NO_ERROR, or the first error a close_pass returned; every node is released either way
  *   thread_p(in):
  *   ctx(in):
@@ -209,6 +258,10 @@ qexec_ctx_release (THREAD_ENTRY * thread_p, QUERY_EXEC_CTX * ctx)
 	}
       state->vtbl->release (thread_p, ctx, state);
     }
+  for (i = 0; i < ctx->clear_rowset_cnt; i++)
+    {
+      rowset_reset (ctx->clear_rowsets[i]);
+    }
   return error;
 }
 
@@ -218,7 +271,7 @@ qexec_ctx_release (THREAD_ENTRY * thread_p, QUERY_EXEC_CTX * ctx)
  *   ctx(in): a context of the plan; it may come from an execution on another thread
  *
  * Releases the last execution if its caller did not, clears the state segments and binds the states again; the
- * segments that keep their contents across executions are left as they are.
+ * rowset segments keep their layout, emptied by the release.
  */
 void
 qexec_ctx_reuse_reset (THREAD_ENTRY * thread_p, QUERY_EXEC_CTX * ctx)

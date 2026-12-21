@@ -18,8 +18,8 @@
 /*
  * exec_alloc_count.hpp - count every heap allocation of the calling thread
  *
- * Replaces malloc, calloc, realloc and the aligned allocators of the whole test binary with functions that count
- * the call and hand it to glibc's own (__libc_*), so free and the MALLOC_CHECK_ hooks work as before. Together with
+ * Replaces malloc, calloc, realloc, the aligned allocators and free of the whole test binary with functions that
+ * count the call and hand it to glibc's own (__libc_*), so the MALLOC_CHECK_ hooks work as before. Together with
  * EXEC_TEST_COUNTER_PRIVATE_ALLOC (db_private_alloc, which takes from its own heap in SA_MODE) this shows that code
  * allocates nothing at all. Include it in exactly one file of a test binary.
  */
@@ -37,12 +37,15 @@ extern "C"
   void *__libc_calloc (size_t count, size_t size);
   void *__libc_realloc (void *ptr, size_t size);
   void *__libc_memalign (size_t align, size_t size);
+  void __libc_free (void *ptr);
 }
 
 namespace exec_test
 {
   // heap allocations of this thread since it started
   static thread_local uint64_t heap_alloc_count;
+  // frees of a block (not of NULL) by this thread since it started
+  static thread_local uint64_t heap_free_count;
 }
 
 extern "C"
@@ -82,6 +85,15 @@ extern "C"
     exec_test::heap_alloc_count++;
     *ptr = __libc_memalign (align, size);
     return *ptr != nullptr ? 0 : ENOMEM;
+  }
+
+  void free (void *ptr) noexcept
+  {
+    if (ptr != nullptr)
+      {
+	exec_test::heap_free_count++;
+      }
+    __libc_free (ptr);
   }
 }
 

@@ -83,6 +83,7 @@ qexec_bridge_plan_make (void)
   plan.root.spec_off = XASL_PLAN_NULL_OFF;
   plan.root.state_slot.seg_byte_idx = 0;
   plan.root.state_slot.byte_offset = 0;
+  plan.root.out_desc_off = XASL_PLAN_NULL_OFF;	/* its rows are in the tree's list file */
 
   plan.seg.kind = EXEC_SEG_RS_STATE;
   plan.seg.align = XASL_PLAN_ALIGN;
