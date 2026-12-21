@@ -24,6 +24,9 @@
 #if defined (CUBRID_UNIT_TEST_ENABLED)
 #include <string.h>
 
+// XXX: SHOULD BE THE LAST INCLUDE HEADER
+#include "memory_wrapper.hpp"
+
 /* one array per thread: each thread writes only its own, so no atomics and no shared cache line */
 static thread_local uint64_t exec_Test_counts[EXEC_TEST_COUNTER_COUNT];
 
