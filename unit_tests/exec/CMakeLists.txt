@@ -113,3 +113,7 @@ exec_item(test_exec_temp_spill_cleanup test_exec_temp_spill 60 "TempSpillCleanup
 exec_item(test_exec_plan_blob_meta test_exec_plan_blob 30 "PlanMeta.*")
 exec_binary(test_exec_plan_meta)
 exec_item(test_exec_plan_meta_legacy test_exec_plan_meta 60 "PlanMetaLegacy.*")
+
+# the constants of an execution, taken once at its start, under both executors (CBRD-28984); boots a database
+exec_binary(test_exec_stmt_const)
+exec_item(test_exec_stmt_const test_exec_stmt_const 60 "StmtConst.*")

@@ -24,9 +24,13 @@
 #include <assert.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 
 #include "error_manager.h"
 #include "memory_alloc.h"
+#include "query_manager.h"
+#include "tz_support.h"
+#include "util_func.h"
 
 // XXX: SHOULD BE THE LAST INCLUDE HEADER
 #include "memory_wrapper.hpp"
@@ -134,6 +138,59 @@ qexec_ctx_bind_states (QUERY_EXEC_CTX * ctx)
 }
 
 /*
+ * qexec_stmt_const_take () - take the constants of an execution at its start
+ *   return: NO_ERROR, or ER_DATE_CONVERSION or the error of encoding the time
+ *   thread_p(in):
+ *   const_flags(in): XASL_PLAN_CONST_*, the optional constants the plan reads
+ *   stmt_const(out):
+ *
+ * The time and the unseeded RAND () and DRAND () are taken for every execution, as the legacy executor takes them;
+ * the session's time zone and the server's offset from UTC only when const_flags asks, since a statement that does
+ * not read them would pay for nothing (asking the C library for the offset reads the zone file).
+ */
+int
+qexec_stmt_const_take (THREAD_ENTRY * thread_p, uint32_t const_flags, STMT_CONST_SNAPSHOT * stmt_const)
+{
+  struct tm tm_val, *c_time_struct;
+  struct drand48_data *rand_buf_p;
+  time_t sec;
+  int millisec;
+  int error;
+
+  util_get_second_and_ms_since_epoch (&sec, &millisec);
+  c_time_struct = localtime_r (&sec, &tm_val);
+  if (c_time_struct == NULL)
+    {
+      er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, ER_DATE_CONVERSION, 0);
+      return ER_DATE_CONVERSION;
+    }
+  stmt_const->sys_epochtime = (DB_TIMESTAMP) sec;
+  error = db_datetime_encode (&stmt_const->sys_datetime, c_time_struct->tm_mon + 1, c_time_struct->tm_mday,
+			      c_time_struct->tm_year + 1900, c_time_struct->tm_hour, c_time_struct->tm_min,
+			      c_time_struct->tm_sec, millisec);
+  if (error != NO_ERROR)
+    {
+      return error;
+    }
+
+  rand_buf_p = qmgr_get_rand_buf (thread_p);
+  lrand48_r (rand_buf_p, &stmt_const->lrand);
+  drand48_r (rand_buf_p, &stmt_const->drand);
+
+  assert ((const_flags & ~XASL_PLAN_CONST_ALL) == 0);
+  stmt_const->taken = const_flags;
+  if (const_flags & XASL_PLAN_CONST_SESSION_TZ)
+    {
+      tz_get_session_tz_region (&stmt_const->session_tz_region);
+    }
+  if (const_flags & XASL_PLAN_CONST_SYS_TZ_OFFSET)
+    {
+      stmt_const->sys_tz_offset_mins = tz_get_offset_in_mins ();
+    }
+  return NO_ERROR;
+}
+
+/*
  * qexec_ctx_init () - set up the context of an execution of a plan
  *   return: NO_ERROR or ER_OUT_OF_VIRTUAL_MEMORY
  *   thread_p(in):
@@ -194,6 +251,8 @@ qexec_ctx_init (THREAD_ENTRY * thread_p, const XASL_PLAN_BLOB * plan, QUERY_EXEC
   ctx->legacy_xasl = NULL;
   ctx->legacy_xasl_state = NULL;
   exec_mem_mgr_init (&ctx->mem_mgr);
+  ctx->query_id = NULL_QUERY_ID;
+  memset (&ctx->stmt_const, 0, sizeof (ctx->stmt_const));
 
   seg_area = DB_ALIGN ((uintptr_t) ctx + head_size, QEXEC_CTX_SEG_AREA_ALIGN);
   for (i = 0, seg_off = 0; i < plan->seg_cnt; i++)

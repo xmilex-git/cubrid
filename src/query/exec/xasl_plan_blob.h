@@ -111,7 +111,7 @@ typedef struct xasl_plan_blob
 } XASL_PLAN_BLOB;
 
 /* the statement constants an execution takes at its start besides the time and RAND (): only for a plan that reads
- * them, since each costs a lookup a statement that does not read it need not pay */
+ * them, since each costs a lookup a statement that does not read it need not pay (STMT_CONST_SNAPSHOT, qexec_ctx.h) */
 #define XASL_PLAN_CONST_SESSION_TZ     0x1	/* the session's time zone */
 #define XASL_PLAN_CONST_SYS_TZ_OFFSET  0x2	/* the server's offset from UTC, which TZ_OFFSET reads */
 #define XASL_PLAN_CONST_ALL            (XASL_PLAN_CONST_SESSION_TZ | XASL_PLAN_CONST_SYS_TZ_OFFSET)

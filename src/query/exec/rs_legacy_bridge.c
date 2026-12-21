@@ -124,10 +124,12 @@ rs_legacy_bridge_next (THREAD_ENTRY * thread_p, QUERY_EXEC_CTX * ctx, ROW_SOURCE
  *   return: what qexec_execute_mainblock () returned, or the error of setting up the context
  *   thread_p(in):
  *   xasl(in): the statement's XASL tree; its list file receives the result
- *   xasl_state(in):
+ *   xasl_state(in): its state, whose value descriptor has the same constants as stmt_const
+ *   stmt_const(in): the constants qexec_execute_query () took for this execution
  */
 int
-qexec_execute_legacy_bridge (THREAD_ENTRY * thread_p, XASL_NODE * xasl, XASL_STATE * xasl_state)
+qexec_execute_legacy_bridge (THREAD_ENTRY * thread_p, XASL_NODE * xasl, XASL_STATE * xasl_state,
+			     const STMT_CONST_SNAPSHOT * stmt_const)
 {
   QUERY_EXEC_CTX *ctx;
   int error;
@@ -139,6 +141,8 @@ qexec_execute_legacy_bridge (THREAD_ENTRY * thread_p, XASL_NODE * xasl, XASL_STA
     }
   ctx->legacy_xasl = xasl;
   ctx->legacy_xasl_state = xasl_state;
+  ctx->query_id = xasl_state->query_id;
+  ctx->stmt_const = *stmt_const;
 
   error = qexec_rs_open (thread_p, ctx, ctx->root);
   if (error == NO_ERROR)

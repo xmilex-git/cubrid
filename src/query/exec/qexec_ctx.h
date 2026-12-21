@@ -42,12 +42,18 @@
  *
  * The block comes from malloc, not db_private_alloc: a context kept for the next execution of a prepared statement
  * may be reused and freed by another worker thread, and a private heap is freed only by the thread that owns it.
+ *
+ * Every execution starts with its query_id and its statement constants (STMT_CONST_SNAPSHOT) set in the context
+ * before the root opens; both are only read from then on, so every thread that runs a part of the execution reads
+ * the same ones.
  */
 
 #ifndef _QEXEC_CTX_H_
 #define _QEXEC_CTX_H_
 
+#include "dbtype_def.h"
 #include "exec_mem_mgr.h"
+#include "query_list.h"
 #include "rowset.h"
 #include "thread_compat.hpp"
 #include "xasl_plan_blob.h"
@@ -98,6 +104,24 @@ struct row_source_vtable
   void (*release) (THREAD_ENTRY * thread_p, QUERY_EXEC_CTX * ctx, ROW_SOURCE_STATE * state);
 };
 
+/*
+ * The constants of one execution, taken once at its start by qexec_stmt_const_take (): what SYS_DATETIME and the
+ * values made of it, RAND () and DRAND () without a seed return, and for a plan whose meta asks for them
+ * (XASL_PLAN_CONST_*), the session's time zone and the server's offset from UTC. A copy, not a lookup: a statement
+ * whose rows are made after its start (by another worker, after a SET TIME ZONE between fetches) reads the values of
+ * its start.
+ */
+typedef struct stmt_const_snapshot
+{
+  DB_DATETIME sys_datetime;
+  DB_TIMESTAMP sys_epochtime;	/* the same instant in seconds */
+  long lrand;
+  double drand;
+  uint32_t taken;		/* XASL_PLAN_CONST_*: the ones below that were taken */
+  TZ_REGION session_tz_region;	/* XASL_PLAN_CONST_SESSION_TZ */
+  int sys_tz_offset_mins;	/* XASL_PLAN_CONST_SYS_TZ_OFFSET */
+} STMT_CONST_SNAPSHOT;
+
 struct query_exec_ctx
 {
   char **segs;			/* segs[i]: segment i of the plan */
@@ -109,6 +133,8 @@ struct query_exec_ctx
   uint32_t clear_rowset_cnt;
   bool released;		/* the last execution has been released */
   EXEC_MEM_MGR mem_mgr;		/* the operators' budgets; the rowset arenas count in its untunable_bytes */
+  QUERY_ID query_id;		/* the execution's query, which owns the temp files of its operators (temp_spill.h) */
+  STMT_CONST_SNAPSHOT stmt_const;	/* the execution's constants */
 
   /* the legacy XASL tree RS_LEGACY_XASL_BRIDGE runs; removed with it (CBRD-28951) */
   struct xasl_node *legacy_xasl;
@@ -129,6 +155,7 @@ qexec_rs_spec (const QUERY_EXEC_CTX * ctx, const ROW_SOURCE_STATE * state)
 
 extern const ROW_SOURCE_VTABLE *qexec_rs_vtable (uint32_t type);
 
+extern int qexec_stmt_const_take (THREAD_ENTRY * thread_p, uint32_t const_flags, STMT_CONST_SNAPSHOT * stmt_const);
 extern int qexec_ctx_init (THREAD_ENTRY * thread_p, const XASL_PLAN_BLOB * plan, QUERY_EXEC_CTX ** ctx_out);
 extern int qexec_ctx_release (THREAD_ENTRY * thread_p, QUERY_EXEC_CTX * ctx);
 extern void qexec_ctx_reuse_reset (THREAD_ENTRY * thread_p, QUERY_EXEC_CTX * ctx);
@@ -142,7 +169,8 @@ extern RS_STATUS qexec_rs_next_eof (THREAD_ENTRY * thread_p, QUERY_EXEC_CTX * ct
 				    ROWSET * out, uint32_t max_rows);
 
 extern const ROW_SOURCE_VTABLE rs_Legacy_bridge_vtable;
-extern int qexec_execute_legacy_bridge (THREAD_ENTRY * thread_p, struct xasl_node *xasl, struct xasl_state *xasl_state);
+extern int qexec_execute_legacy_bridge (THREAD_ENTRY * thread_p, struct xasl_node *xasl, struct xasl_state *xasl_state,
+					const STMT_CONST_SNAPSHOT * stmt_const);
 extern const XASL_PLAN_BLOB *qexec_legacy_bridge_plan (size_t * byte_len);
 
 #if defined (CUBRID_UNIT_TEST_ENABLED)

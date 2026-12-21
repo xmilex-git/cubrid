@@ -29483,7 +29483,7 @@ qexec_execute_query (THREAD_ENTRY * thread_p, xasl_node * xasl, int dbval_cnt, c
   QFILE_LIST_ID *list_id = NULL;
   XASL_STATE xasl_state;
   QFILE_LIST_CACHE_HOLDER *sub_cache_holders = NULL;
-  struct tm *c_time_struct, tm_val;
+  STMT_CONST_SNAPSHOT stmt_const;
   int tran_index;
 
 #if defined(CUBRID_DEBUG)
@@ -29492,9 +29492,8 @@ qexec_execute_query (THREAD_ENTRY * thread_p, xasl_node * xasl, int dbval_cnt, c
 
   TSC_TICKS start_tick, end_tick;
   TSCTIMEVAL tv_diff;
+  struct tm tm_val;
 #endif /* CUBRID_DEBUG */
-
-  struct drand48_data *rand_buf_p;
 
 #if defined (SERVER_MODE)
   int qlist_enter_count;
@@ -29617,35 +29616,19 @@ qexec_execute_query (THREAD_ENTRY * thread_p, xasl_node * xasl, int dbval_cnt, c
   xasl_state.xasl = xasl;
   xasl_state.sub_cache_holders = &sub_cache_holders;
 
-  time_t sec;
-  int millisec;
-  util_get_second_and_ms_since_epoch (&sec, &millisec);
-  c_time_struct = localtime_r (&sec, &tm_val);
-
-  xasl_state.vd.sys_epochtime = (DB_TIMESTAMP) sec;
-  xasl_state.vd.sys_tz_offset_mins = 0;
-  xasl_state.vd.sys_tz_offset_set = false;
-
-  if (c_time_struct == NULL)
-    {
-      er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, ER_DATE_CONVERSION, 0);
-      qexec_failure_line (__LINE__, &xasl_state);
-      stat = ER_DATE_CONVERSION;
-      goto query_error;
-    }
-
-  stat = db_datetime_encode (&xasl_state.vd.sys_datetime, c_time_struct->tm_mon + 1, c_time_struct->tm_mday,
-			     c_time_struct->tm_year + 1900, c_time_struct->tm_hour, c_time_struct->tm_min,
-			     c_time_struct->tm_sec, millisec);
+  /* the legacy evaluator reads the session's time zone itself and takes the server's offset at its first TZ_OFFSET */
+  stat = qexec_stmt_const_take (thread_p, 0, &stmt_const);
   if (stat != NO_ERROR)
     {
       qexec_failure_line (__LINE__, &xasl_state);
       goto query_error;
     }
-
-  rand_buf_p = qmgr_get_rand_buf (thread_p);
-  lrand48_r (rand_buf_p, &xasl_state.vd.lrand);
-  drand48_r (rand_buf_p, &xasl_state.vd.drand);
+  xasl_state.vd.sys_datetime = stmt_const.sys_datetime;
+  xasl_state.vd.sys_epochtime = stmt_const.sys_epochtime;
+  xasl_state.vd.sys_tz_offset_mins = 0;
+  xasl_state.vd.sys_tz_offset_set = false;
+  xasl_state.vd.lrand = stmt_const.lrand;
+  xasl_state.vd.drand = stmt_const.drand;
   xasl_state.vd.xasl_state = &xasl_state;
 
   tran_index = LOG_FIND_THREAD_TRAN_INDEX (thread_p);
@@ -29662,7 +29645,7 @@ qexec_execute_query (THREAD_ENTRY * thread_p, xasl_node * xasl, int dbval_cnt, c
   xasl->query_in_progress = true;
   if (prm_get_bool_value (PRM_ID_ROW_SOURCE_EXECUTOR))
     {
-      stat = qexec_execute_legacy_bridge (thread_p, xasl, &xasl_state);
+      stat = qexec_execute_legacy_bridge (thread_p, xasl, &xasl_state, &stmt_const);
     }
   else
     {
