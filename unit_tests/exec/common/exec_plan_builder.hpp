@@ -23,8 +23,9 @@
  * build_plan () lays the plan out as the validator wants it: the header, the nodes in pre-order (node_id i at
  * node_off[i]), each node's spec, the ROWSET_DESC of each node that has an output (plan_node::out), one
  * EXEC_SEG_RS_STATE segment holding the states in pre-order, sized by the types' vtables (register a test's own types
- * first), and one EXEC_SEG_ROWSET segment holding the output rowsets in pre-order when there is one. A test that
- * breaks a rule edits the bytes and calls reseal () so the checksum still matches and the validator reaches the rule.
+ * first), one EXEC_SEG_ROWSET segment holding the output rowsets in pre-order when there is one, and the plan's
+ * meta when the test gives one (xasl_plan_meta_write ()). A test that breaks a rule edits the bytes and calls
+ * reseal () so the checksum still matches and the validator reaches the rule.
  */
 
 #ifndef _EXEC_PLAN_BUILDER_HPP_
@@ -143,6 +144,10 @@ namespace exec_test
     {
       return reinterpret_cast<XASL_PLAN_BLOB *> (words.data ());
     }
+    XASL_PLAN_META *meta ()
+    {
+      return reinterpret_cast<XASL_PLAN_META *> (data () + head ()->meta_off);
+    }
     char *data ()
     {
       return reinterpret_cast<char *> (words.data ());
@@ -174,7 +179,7 @@ namespace exec_test
     return (uint32_t) ((off + XASL_PLAN_ALIGN - 1) / XASL_PLAN_ALIGN * XASL_PLAN_ALIGN);
   }
 
-  inline plan_blob build_plan (const plan_node &root)
+  inline plan_blob build_plan (const plan_node &root, const XASL_PLAN_META_SRC *meta = nullptr)
   {
     struct flat
     {
@@ -271,7 +276,9 @@ namespace exec_test
       }
     const uint32_t seg_cnt = rowset_size > 0 ? 2 : 1;
     const uint32_t seg_desc_off = off;
-    plan.bytes = plan_align (off + seg_cnt * sizeof (EXEC_SEG_DESC));
+    off = plan_align (off + seg_cnt * sizeof (EXEC_SEG_DESC));
+    const uint32_t meta_off = off;
+    plan.bytes = off + (meta != nullptr ? xasl_plan_meta_size (meta) : 0);
     plan.words.assign (plan.bytes / sizeof (uint64_t), 0);
 
     XASL_PLAN_BLOB *head = plan.head ();
@@ -282,6 +289,11 @@ namespace exec_test
     head->node_cnt = (uint32_t) nodes.size ();
     head->seg_desc_off = seg_desc_off;
     head->seg_cnt = seg_cnt;
+    head->meta_off = XASL_PLAN_NULL_OFF;
+    if (meta != nullptr)
+      {
+	xasl_plan_meta_write (head, meta_off, meta);
+      }
     *plan.seg (0) = EXEC_SEG_DESC { EXEC_SEG_RS_STATE, 64, state_size };
     if (seg_cnt == 2)
       {

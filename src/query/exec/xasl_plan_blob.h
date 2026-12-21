@@ -28,7 +28,9 @@
  *   node's position in pre-order (the root is 0, a node comes before its children, a child before its next sibling);
  * - every node's ROW_SOURCE_STATE lies in the same EXEC_SEG_RS_STATE segment, in pre-order and without overlap;
  * - a node that returns rows describes its output ROWSET (ROWSET_DESC, rowset.h); every such rowset lies in the same
- *   EXEC_SEG_ROWSET segment, in pre-order and without overlap, and takes the bytes rowset_layout () gives it.
+ *   EXEC_SEG_ROWSET segment, in pre-order and without overlap, and takes the bytes rowset_layout () gives it;
+ * - the plan's XASL_PLAN_META and its arrays lie in the plan, every lock is a LOCK and every tcard is a page count or
+ *   one of the two marks the XASL generator writes.
  */
 
 #ifndef _XASL_PLAN_BLOB_H_
@@ -36,6 +38,10 @@
 
 #include <stddef.h>
 #include <stdint.h>
+
+#include "dbtype_def.h"
+
+struct xasl_stmt_info;
 
 #define XASL_PLAN_BLOB_MAGIC     0x58504C42U	/* "XPLB" */
 #define XASL_PLAN_BLOB_VERSION   1U
@@ -99,7 +105,62 @@ typedef struct xasl_plan_blob
   uint32_t node_cnt;
   uint32_t seg_desc_off;	/* EXEC_SEG_DESC[seg_cnt] */
   uint32_t seg_cnt;
+  uint32_t meta_off;		/* XASL_PLAN_META, XASL_PLAN_NULL_OFF for a plan run under the identity of another (the
+				 * legacy bridge's plan, which runs the XASL tree of a cache entry) */
+  uint32_t reserved;		/* 0; keeps the header a multiple of XASL_PLAN_ALIGN */
 } XASL_PLAN_BLOB;
+
+/* the statement constants an execution takes at its start besides the time and RAND (): only for a plan that reads
+ * them, since each costs a lookup a statement that does not read it need not pay */
+#define XASL_PLAN_CONST_SESSION_TZ     0x1	/* the session's time zone */
+#define XASL_PLAN_CONST_SYS_TZ_OFFSET  0x2	/* the server's offset from UTC, which TZ_OFFSET reads */
+#define XASL_PLAN_CONST_ALL            (XASL_PLAN_CONST_SESSION_TZ | XASL_PLAN_CONST_SYS_TZ_OFFSET)
+
+/*
+ * What a plan tells about its statement besides its rows: what the server reads from the header of an XASL stream and
+ * from the header of its root node (xts_map_xasl_to_stream ()). The client decides a recompilation by xasl_flag, the
+ * cache locks the classes and checks their size against tcard (xcache_check_recompilation_threshold ()), and the
+ * statement information of the prepare reply is made from the class lists (xasl_plan_meta_stmt_info ()). The plan has
+ * no identity of its own: like the XASL stream, it is the plan of the cache entry that holds it, found by its XASL_ID.
+ */
+typedef struct xasl_plan_meta
+{
+  int32_t xasl_flag;		/* the root's XASL_NODE_HEADER: the flags the client decides a recompilation by */
+  int32_t header_id;		/* ... and its id */
+  int32_t stmt_flags;		/* XASL_STMT_* */
+  int32_t dbval_cnt;		/* the values an execution binds: host variables, auto-parameterized literals */
+  OID creator_oid;		/* the user who compiled the plan */
+  uint32_t const_flags;		/* XASL_PLAN_CONST_* */
+  uint32_t class_cnt;		/* the classes and serials the plan locks */
+  uint32_t class_oid_off;	/* OID[class_cnt], XASL_PLAN_NULL_OFF when class_cnt is 0 */
+  uint32_t class_lock_off;	/* int32_t[class_cnt]: the LOCK each is locked with */
+  uint32_t tcard_off;		/* int32_t[class_cnt]: its pages when the plan was made, or XASL_CLASS_NO_TCARD or
+				 * XASL_SERIAL_OID_TCARD */
+  uint32_t write_class_cnt;	/* the classes it writes that the class list does not lock IX */
+  uint32_t write_class_oid_off;	/* OID[write_class_cnt] */
+  uint32_t read_class_cnt;	/* the classes it reads that the class list misses */
+  uint32_t read_class_oid_off;	/* OID[read_class_cnt] */
+  uint32_t reserved;		/* 0 */
+} XASL_PLAN_META;
+
+/* what xasl_plan_meta_write () writes; a count of 0 takes a NULL array */
+typedef struct xasl_plan_meta_src
+{
+  int xasl_flag;
+  int header_id;
+  int stmt_flags;
+  int dbval_cnt;
+  OID creator_oid;
+  uint32_t const_flags;
+  int class_cnt;
+  const OID *class_oids;
+  const int *class_locks;
+  const int *tcards;
+  int write_class_cnt;
+  const OID *write_class_oids;
+  int read_class_cnt;
+  const OID *read_class_oids;
+} XASL_PLAN_META_SRC;
 
 #define XASL_PLAN_CHECKSUM_START (offsetof (XASL_PLAN_BLOB, checksum) + sizeof (uint32_t))
 
@@ -115,8 +176,30 @@ xasl_plan_segs (const XASL_PLAN_BLOB * plan)
   return (const EXEC_SEG_DESC *) ((const char *) plan + plan->seg_desc_off);
 }
 
+/* the plan's meta, NULL when it has none */
+static inline const XASL_PLAN_META *
+xasl_plan_meta (const XASL_PLAN_BLOB * plan)
+{
+  return plan->meta_off == XASL_PLAN_NULL_OFF ? NULL : (const XASL_PLAN_META *) ((const char *) plan + plan->meta_off);
+}
+
+static inline const OID *
+xasl_plan_meta_oids (const XASL_PLAN_BLOB * plan, uint32_t off)
+{
+  return off == XASL_PLAN_NULL_OFF ? NULL : (const OID *) ((const char *) plan + off);
+}
+
+static inline const int32_t *
+xasl_plan_meta_ints (const XASL_PLAN_BLOB * plan, uint32_t off)
+{
+  return off == XASL_PLAN_NULL_OFF ? NULL : (const int32_t *) ((const char *) plan + off);
+}
+
 extern int xasl_plan_validate (const XASL_PLAN_BLOB * plan, size_t byte_len);
 extern uint32_t xasl_plan_checksum (const XASL_PLAN_BLOB * plan);
 extern const ROW_SOURCE *xasl_plan_next_node (const XASL_PLAN_BLOB * plan, const ROW_SOURCE * node);
+extern uint32_t xasl_plan_meta_size (const XASL_PLAN_META_SRC * src);
+extern void xasl_plan_meta_write (XASL_PLAN_BLOB * plan, uint32_t meta_off, const XASL_PLAN_META_SRC * src);
+extern void xasl_plan_meta_stmt_info (const XASL_PLAN_BLOB * plan, struct xasl_stmt_info *stmt_info);
 
 #endif /* _XASL_PLAN_BLOB_H_ */

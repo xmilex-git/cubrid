@@ -21,12 +21,17 @@
 
 #include "xasl_plan_blob.h"
 
+#include <assert.h>
 #include <limits.h>
+#include <string.h>
 
 #include "crypt_opfunc.h"
 #include "error_manager.h"
+#include "lock_table.h"
 #include "qexec_ctx.h"
 #include "rowset.h"
+#include "xasl.h"
+#include "xasl_stream.hpp"
 
 // XXX: SHOULD BE THE LAST INCLUDE HEADER
 #include "memory_wrapper.hpp"
@@ -35,6 +40,9 @@ static int xasl_plan_corrupt (const char *reason);
 static bool xasl_plan_in_range (const XASL_PLAN_BLOB * plan, uint32_t off, uint64_t size);
 static int xasl_plan_check_rowset (const XASL_PLAN_BLOB * plan, uint32_t desc_off, uint32_t * seg_byte_idx,
 				   uint64_t * rowset_end);
+static bool xasl_plan_array_in_range (const XASL_PLAN_BLOB * plan, uint32_t off, uint32_t cnt, size_t elem_size);
+static int xasl_plan_check_meta (const XASL_PLAN_BLOB * plan);
+static uint32_t xasl_plan_meta_put (XASL_PLAN_BLOB * plan, uint32_t * at, const void *src, int cnt, size_t elem_size);
 
 static int
 xasl_plan_corrupt (const char *reason)
@@ -110,6 +118,62 @@ xasl_plan_check_rowset (const XASL_PLAN_BLOB * plan, uint32_t desc_off, uint32_t
       return xasl_plan_corrupt ("rowset out of its segment or not after the previous node's");
     }
   *rowset_end = desc->byte_offset + size;
+  return NO_ERROR;
+}
+
+/* an array of cnt elements at off: NULL for none, else in the plan */
+static bool
+xasl_plan_array_in_range (const XASL_PLAN_BLOB * plan, uint32_t off, uint32_t cnt, size_t elem_size)
+{
+  return cnt == 0 ? off == XASL_PLAN_NULL_OFF : xasl_plan_in_range (plan, off, (uint64_t) cnt * elem_size);
+}
+
+/*
+ * xasl_plan_check_meta () - check the plan's meta: it and its arrays lie in the plan, and its values are ones the
+ *			     server can act on
+ *   return: NO_ERROR or ER_QPROC_CORRUPT_PLAN_BLOB
+ */
+static int
+xasl_plan_check_meta (const XASL_PLAN_BLOB * plan)
+{
+  const XASL_PLAN_META *meta;
+  const int32_t *locks, *tcards;
+  uint32_t i;
+
+  if (plan->meta_off == XASL_PLAN_NULL_OFF)
+    {
+      return NO_ERROR;
+    }
+  if (!xasl_plan_in_range (plan, plan->meta_off, sizeof (XASL_PLAN_META)))
+    {
+      return xasl_plan_corrupt ("meta out of range");
+    }
+  meta = xasl_plan_meta (plan);
+  if (meta->dbval_cnt < 0 || (meta->const_flags & ~XASL_PLAN_CONST_ALL) != 0 || meta->reserved != 0)
+    {
+      return xasl_plan_corrupt ("meta value out of bounds");
+    }
+  if (!xasl_plan_array_in_range (plan, meta->class_oid_off, meta->class_cnt, sizeof (OID))
+      || !xasl_plan_array_in_range (plan, meta->class_lock_off, meta->class_cnt, sizeof (int32_t))
+      || !xasl_plan_array_in_range (plan, meta->tcard_off, meta->class_cnt, sizeof (int32_t))
+      || !xasl_plan_array_in_range (plan, meta->write_class_oid_off, meta->write_class_cnt, sizeof (OID))
+      || !xasl_plan_array_in_range (plan, meta->read_class_oid_off, meta->read_class_cnt, sizeof (OID)))
+    {
+      return xasl_plan_corrupt ("meta array out of range");
+    }
+  locks = xasl_plan_meta_ints (plan, meta->class_lock_off);
+  tcards = xasl_plan_meta_ints (plan, meta->tcard_off);
+  for (i = 0; i < meta->class_cnt; i++)
+    {
+      if (locks[i] < 0 || locks[i] >= LOCK_COUNT)
+	{
+	  return xasl_plan_corrupt ("unknown class lock");
+	}
+      if (tcards[i] < 0 && tcards[i] != XASL_CLASS_NO_TCARD && tcards[i] != XASL_SERIAL_OID_TCARD)
+	{
+	  return xasl_plan_corrupt ("negative tcard that is not a mark");
+	}
+    }
   return NO_ERROR;
 }
 
@@ -189,6 +253,16 @@ xasl_plan_validate (const XASL_PLAN_BLOB * plan, size_t byte_len)
 	{
 	  return xasl_plan_corrupt ("a rowset segment does not start at a cache line");
 	}
+    }
+
+  if (plan->reserved != 0)
+    {
+      return xasl_plan_corrupt ("reserved header field is not 0");
+    }
+  error = xasl_plan_check_meta (plan);
+  if (error != NO_ERROR)
+    {
+      return error;
     }
 
   if (plan->node_cnt == 0 || !xasl_plan_in_range (plan, plan->root_off, sizeof (ROW_SOURCE)))
@@ -310,4 +384,100 @@ xasl_plan_next_node (const XASL_PLAN_BLOB * plan, const ROW_SOURCE * node)
       node = xasl_plan_node (plan, node->parent_off);
     }
   return xasl_plan_node (plan, node->next_sibling_off);
+}
+
+/* the bytes one array of the meta takes, at a multiple of XASL_PLAN_ALIGN */
+#define XASL_PLAN_META_ARRAY_SIZE(cnt, elem_size) \
+  ((uint32_t) (((cnt) * (elem_size) + XASL_PLAN_ALIGN - 1) / XASL_PLAN_ALIGN * XASL_PLAN_ALIGN))
+
+/*
+ * xasl_plan_meta_size () - the bytes xasl_plan_meta_write () writes for src
+ *   return: a multiple of XASL_PLAN_ALIGN
+ */
+uint32_t
+xasl_plan_meta_size (const XASL_PLAN_META_SRC * src)
+{
+  return (sizeof (XASL_PLAN_META) + XASL_PLAN_META_ARRAY_SIZE (src->class_cnt, sizeof (OID))
+	  + 2 * XASL_PLAN_META_ARRAY_SIZE (src->class_cnt, sizeof (int32_t))
+	  + XASL_PLAN_META_ARRAY_SIZE (src->write_class_cnt, sizeof (OID))
+	  + XASL_PLAN_META_ARRAY_SIZE (src->read_class_cnt, sizeof (OID)));
+}
+
+/* copy one array to *at, move *at past it; the array's offset, XASL_PLAN_NULL_OFF for none */
+static uint32_t
+xasl_plan_meta_put (XASL_PLAN_BLOB * plan, uint32_t * at, const void *src, int cnt, size_t elem_size)
+{
+  const uint32_t off = *at;
+
+  if (cnt == 0)
+    {
+      return XASL_PLAN_NULL_OFF;
+    }
+  memcpy ((char *) plan + off, src, cnt * elem_size);
+  *at += XASL_PLAN_META_ARRAY_SIZE (cnt, elem_size);
+  return off;
+}
+
+/*
+ * xasl_plan_meta_write () - write the plan's meta and its arrays at meta_off
+ *   plan(in/out): a plan with xasl_plan_meta_size (src) bytes from meta_off, a multiple of XASL_PLAN_ALIGN; the
+ *		   caller computes its checksum after
+ *   meta_off(in):
+ *   src(in): the meta, with no negative count
+ */
+void
+xasl_plan_meta_write (XASL_PLAN_BLOB * plan, uint32_t meta_off, const XASL_PLAN_META_SRC * src)
+{
+  XASL_PLAN_META *meta = (XASL_PLAN_META *) ((char *) plan + meta_off);
+  uint32_t at = meta_off + sizeof (XASL_PLAN_META);
+
+  assert (meta_off % XASL_PLAN_ALIGN == 0 && src->class_cnt >= 0 && src->write_class_cnt >= 0
+	  && src->read_class_cnt >= 0);
+  memset (meta, 0, sizeof (XASL_PLAN_META));
+  meta->xasl_flag = src->xasl_flag;
+  meta->header_id = src->header_id;
+  meta->stmt_flags = src->stmt_flags;
+  meta->dbval_cnt = src->dbval_cnt;
+  meta->creator_oid = src->creator_oid;
+  meta->const_flags = src->const_flags;
+  meta->class_cnt = src->class_cnt;
+  meta->class_oid_off = xasl_plan_meta_put (plan, &at, src->class_oids, src->class_cnt, sizeof (OID));
+  meta->class_lock_off = xasl_plan_meta_put (plan, &at, src->class_locks, src->class_cnt, sizeof (int32_t));
+  meta->tcard_off = xasl_plan_meta_put (plan, &at, src->tcards, src->class_cnt, sizeof (int32_t));
+  meta->write_class_cnt = src->write_class_cnt;
+  meta->write_class_oid_off = xasl_plan_meta_put (plan, &at, src->write_class_oids, src->write_class_cnt, sizeof (OID));
+  meta->read_class_cnt = src->read_class_cnt;
+  meta->read_class_oid_off = xasl_plan_meta_put (plan, &at, src->read_class_oids, src->read_class_cnt, sizeof (OID));
+  plan->meta_off = meta_off;
+}
+
+/*
+ * xasl_plan_meta_stmt_info () - the statement information of a plan, as xasl_stream_get_stmt_info () makes it from an
+ *				 XASL stream: every class it reads or writes, and the ones it writes
+ *   plan(in): a plan with a meta that xasl_plan_validate () accepted
+ *   stmt_info(out):
+ */
+void
+xasl_plan_meta_stmt_info (const XASL_PLAN_BLOB * plan, XASL_STMT_INFO * stmt_info)
+{
+  const XASL_PLAN_META *meta = xasl_plan_meta (plan);
+  const OID *oids = xasl_plan_meta_oids (plan, meta->class_oid_off);
+  const int32_t *locks = xasl_plan_meta_ints (plan, meta->class_lock_off);
+  const OID *write_oids = xasl_plan_meta_oids (plan, meta->write_class_oid_off);
+  const OID *read_oids = xasl_plan_meta_oids (plan, meta->read_class_oid_off);
+  uint32_t i;
+
+  stmt_info->stmt_flags = meta->stmt_flags;
+  stmt_info->class_oids.assign (oids, oids + meta->class_cnt);
+  stmt_info->write_class_oids.clear ();
+  for (i = 0; i < meta->class_cnt; i++)
+    {
+      if (locks[i] == IX_LOCK)
+	{
+	  stmt_info->write_class_oids.push_back (oids[i]);
+	}
+    }
+  stmt_info->write_class_oids.insert (stmt_info->write_class_oids.end (), write_oids,
+				      write_oids + meta->write_class_cnt);
+  stmt_info->class_oids.insert (stmt_info->class_oids.end (), read_oids, read_oids + meta->read_class_cnt);
 }

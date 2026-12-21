@@ -74,6 +74,7 @@ qexec_bridge_plan_make (void)
   plan.head.node_cnt = 1;
   plan.head.seg_desc_off = offsetof (QEXEC_BRIDGE_PLAN, seg);
   plan.head.seg_cnt = 1;
+  plan.head.meta_off = XASL_PLAN_NULL_OFF;	/* the cache entry of the XASL tree identifies the statement */
 
   plan.root.type = RS_LEGACY_XASL_BRIDGE;
   plan.root.node_id = 0;

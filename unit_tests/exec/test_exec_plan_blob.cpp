@@ -20,7 +20,8 @@
  *			     one with ER_QPROC_CORRUPT_PLAN_BLOB, allocating nothing either way (CBRD-28930)
  *
  * Each rejection case breaks one rule of a valid plan, reseals the checksum and checks the reason the validator
- * gives, so a case cannot pass by tripping over an earlier rule.
+ * gives, so a case cannot pass by tripping over an earlier rule. PlanMeta reads back the plan's meta as it was
+ * written and refuses a broken one (CBRD-28984).
  */
 
 #include "gtest/gtest.h"
@@ -33,8 +34,11 @@
 
 #include "error_manager.h"
 #include "exec_test_hooks.h"
+#include "lock_table.h"
 #include "qexec_ctx.h"
+#include "xasl.h"
 #include "xasl_plan_blob.h"
+#include "xasl_stream.hpp"
 
 using namespace exec_test;
 
@@ -441,6 +445,201 @@ TEST (PlanBlob, RejectsBrokenOutputRowsets)
   plan = rowset_plan ();
   plan.out_desc (2)->byte_offset = plan.seg (1)->byte_size;
   EXPECT_TRUE (rejected (plan, "rowset out of its segment or not after the previous node's"));
+}
+
+namespace
+{
+  // what the meta tests write: three classes, one written without IX, two read outside the class list
+  struct meta_input
+  {
+    OID classes[3] = { { 10, 1, 0 }, { 11, 2, 0 }, { 12, 3, 1 } };
+    int locks[3] = { IS_LOCK, IX_LOCK, S_LOCK };
+    int tcards[3] = { 7, XASL_CLASS_NO_TCARD, XASL_SERIAL_OID_TCARD };
+    OID writes[1] = { { 20, 1, 0 } };
+    OID reads[2] = { { 30, 1, 0 }, { 31, 1, 0 } };
+    XASL_PLAN_META_SRC src = {};
+
+    meta_input ()
+    {
+      src.xasl_flag = MRO_CANDIDATE | SORT_LIMIT_CANDIDATE | BIND_WATCH_CANDIDATE;
+      src.header_id = 3;
+      src.stmt_flags = XASL_STMT_FOR_UPDATE | XASL_STMT_HAS_SP_CALL;
+      src.dbval_cnt = 4;
+      src.creator_oid = OID { 5, 6, 0 };
+      src.const_flags = XASL_PLAN_CONST_ALL;
+      src.class_cnt = 3;
+      src.class_oids = classes;
+      src.class_locks = locks;
+      src.tcards = tcards;
+      src.write_class_cnt = 1;
+      src.write_class_oids = writes;
+      src.read_class_cnt = 2;
+      src.read_class_oids = reads;
+    }
+  };
+
+  plan_blob meta_plan ()
+  {
+    meta_input in;
+    return build_plan (capture ({ values (1), values (2) }), &in.src);
+  }
+
+  std::vector<OID> oids (std::initializer_list<OID> list)
+  {
+    return std::vector<OID> (list);
+  }
+
+  bool same_oids (const std::vector<OID> &a, const std::vector<OID> &b)
+  {
+    if (a.size () != b.size ())
+      {
+	return false;
+      }
+    for (size_t i = 0; i < a.size (); i++)
+      {
+	if (!OID_EQ (&a[i], &b[i]))
+	  {
+	    return false;
+	  }
+      }
+    return true;
+  }
+}
+
+TEST (PlanMeta, ReadsWhatItWrote)
+{
+  meta_input in;
+  plan_blob plan = meta_plan ();
+  ASSERT_TRUE (accepted (plan));
+
+  const XASL_PLAN_META *meta = xasl_plan_meta (plan.head ());
+  ASSERT_NE (meta, nullptr);
+  EXPECT_EQ (plan.head ()->meta_off % XASL_PLAN_ALIGN, 0u);
+  EXPECT_EQ (plan.bytes - plan.head ()->meta_off, xasl_plan_meta_size (&in.src));
+  EXPECT_EQ (meta->xasl_flag, in.src.xasl_flag);
+  EXPECT_EQ (meta->header_id, 3);
+  EXPECT_EQ (meta->stmt_flags, in.src.stmt_flags);
+  EXPECT_EQ (meta->dbval_cnt, 4);
+  EXPECT_TRUE (OID_EQ (&meta->creator_oid, &in.src.creator_oid));
+  EXPECT_EQ (meta->const_flags, (uint32_t) XASL_PLAN_CONST_ALL);
+  ASSERT_EQ (meta->class_cnt, 3u);
+  const OID *classes = xasl_plan_meta_oids (plan.head (), meta->class_oid_off);
+  const int32_t *locks = xasl_plan_meta_ints (plan.head (), meta->class_lock_off);
+  const int32_t *tcards = xasl_plan_meta_ints (plan.head (), meta->tcard_off);
+  for (int i = 0; i < 3; i++)
+    {
+      EXPECT_TRUE (OID_EQ (&classes[i], &in.classes[i])) << i;
+      EXPECT_EQ (locks[i], in.locks[i]) << i;
+      EXPECT_EQ (tcards[i], in.tcards[i]) << i;
+    }
+  ASSERT_EQ (meta->write_class_cnt, 1u);
+  EXPECT_TRUE (OID_EQ (xasl_plan_meta_oids (plan.head (), meta->write_class_oid_off), &in.writes[0]));
+  ASSERT_EQ (meta->read_class_cnt, 2u);
+  EXPECT_TRUE (OID_EQ (&xasl_plan_meta_oids (plan.head (), meta->read_class_oid_off)[1], &in.reads[1]));
+}
+
+// the statement information xasl_stream_get_stmt_info () makes: the class list then the read list, and the IX
+// classes of the class list then the write list
+TEST (PlanMeta, StmtInfoIsTheStreamOnes)
+{
+  meta_input in;
+  plan_blob plan = meta_plan ();
+  ASSERT_TRUE (accepted (plan));
+
+  XASL_STMT_INFO info;
+  info.write_class_oids.push_back (in.reads[0]);	// what was there before goes
+  xasl_plan_meta_stmt_info (plan.head (), &info);
+  EXPECT_EQ (info.stmt_flags, in.src.stmt_flags);
+  EXPECT_TRUE (same_oids (info.class_oids, oids ({ in.classes[0], in.classes[1], in.classes[2], in.reads[0],
+			  in.reads[1]
+						 })));
+  EXPECT_TRUE (same_oids (info.write_class_oids, oids ({ in.classes[1], in.writes[0] })));
+}
+
+TEST (PlanMeta, AcceptsNoClassesAndNoMeta)
+{
+  XASL_PLAN_META_SRC none = {};
+  plan_blob plan = build_plan (values (1), &none);
+  ASSERT_TRUE (accepted (plan));
+  const XASL_PLAN_META *meta = xasl_plan_meta (plan.head ());
+  ASSERT_NE (meta, nullptr);
+  EXPECT_EQ (meta->class_oid_off, XASL_PLAN_NULL_OFF);
+  EXPECT_EQ (meta->class_lock_off, XASL_PLAN_NULL_OFF);
+  EXPECT_EQ (meta->tcard_off, XASL_PLAN_NULL_OFF);
+  EXPECT_EQ (meta->write_class_oid_off, XASL_PLAN_NULL_OFF);
+  EXPECT_EQ (meta->read_class_oid_off, XASL_PLAN_NULL_OFF);
+  XASL_STMT_INFO info;
+  xasl_plan_meta_stmt_info (plan.head (), &info);
+  EXPECT_TRUE (info.class_oids.empty () && info.write_class_oids.empty ());
+
+  plan_blob bare = nary_plan ();
+  EXPECT_TRUE (accepted (bare));
+  EXPECT_EQ (xasl_plan_meta (bare.head ()), nullptr);
+
+  size_t byte_len;
+  EXPECT_EQ (xasl_plan_meta (qexec_legacy_bridge_plan (&byte_len)), nullptr);
+}
+
+// each case breaks one rule of meta_plan (), which nothing else refuses
+TEST (PlanMeta, RejectsBrokenMeta)
+{
+  plan_blob plan = meta_plan ();
+  plan.head ()->reserved = 1;
+  EXPECT_TRUE (rejected (plan, "reserved header field is not 0"));
+
+  plan = meta_plan ();
+  plan.head ()->meta_off += 4;
+  EXPECT_TRUE (rejected (plan, "meta out of range"));
+  plan = meta_plan ();
+  plan.head ()->meta_off = (uint32_t) plan.bytes - sizeof (XASL_PLAN_META) + XASL_PLAN_ALIGN;
+  EXPECT_TRUE (rejected (plan, "meta out of range"));
+
+  plan = meta_plan ();
+  plan.meta ()->dbval_cnt = -1;
+  EXPECT_TRUE (rejected (plan, "meta value out of bounds"));
+  plan = meta_plan ();
+  plan.meta ()->const_flags = XASL_PLAN_CONST_ALL + 1;
+  EXPECT_TRUE (rejected (plan, "meta value out of bounds"));
+  plan = meta_plan ();
+  plan.meta ()->reserved = 1;
+  EXPECT_TRUE (rejected (plan, "meta value out of bounds"));
+
+  // a count past the plan, an array ending past it, a misaligned array, a count with no array, an array with no count
+  plan = meta_plan ();
+  plan.meta ()->class_cnt = 0x40000000;
+  EXPECT_TRUE (rejected (plan, "meta array out of range"));
+  plan = meta_plan ();
+  plan.meta ()->class_oid_off = (uint32_t) plan.bytes - XASL_PLAN_ALIGN;
+  EXPECT_TRUE (rejected (plan, "meta array out of range"));
+  plan = meta_plan ();
+  plan.meta ()->tcard_off = (uint32_t) plan.bytes - XASL_PLAN_ALIGN;
+  EXPECT_TRUE (rejected (plan, "meta array out of range"));
+  plan = meta_plan ();
+  plan.meta ()->class_lock_off += 4;
+  EXPECT_TRUE (rejected (plan, "meta array out of range"));
+  plan = meta_plan ();
+  plan.meta ()->write_class_oid_off = XASL_PLAN_NULL_OFF;
+  EXPECT_TRUE (rejected (plan, "meta array out of range"));
+  plan = meta_plan ();
+  plan.meta ()->read_class_cnt = 0;
+  EXPECT_TRUE (rejected (plan, "meta array out of range"));
+  plan = meta_plan ();
+  plan.meta ()->read_class_oid_off = plan.head ()->total_bytes;
+  EXPECT_TRUE (rejected (plan, "meta array out of range"));
+
+  plan = meta_plan ();
+  int32_t *locks = (int32_t *) (plan.data () + plan.meta ()->class_lock_off);
+  locks[2] = LOCK_COUNT;
+  EXPECT_TRUE (rejected (plan, "unknown class lock"));
+  plan = meta_plan ();
+  locks = (int32_t *) (plan.data () + plan.meta ()->class_lock_off);
+  locks[0] = -1;
+  EXPECT_TRUE (rejected (plan, "unknown class lock"));
+
+  plan = meta_plan ();
+  int32_t *tcards = (int32_t *) (plan.data () + plan.meta ()->tcard_off);
+  tcards[1] = XASL_SERIAL_OID_TCARD - 1;
+  EXPECT_TRUE (rejected (plan, "negative tcard that is not a mark"));
 }
 
 int

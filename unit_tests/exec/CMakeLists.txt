@@ -108,3 +108,8 @@ exec_binary(test_exec_temp_spill)
 exec_item(test_exec_temp_spill test_exec_temp_spill 60 "TempSpill.*")
 exec_item(test_exec_temp_spill_tde test_exec_temp_spill 60 "TempSpillTde.*")
 exec_item(test_exec_temp_spill_cleanup test_exec_temp_spill 60 "TempSpillCleanup.*")
+
+# the meta of a plan answers what the server reads from an XASL stream (CBRD-28984); boots a database for the statements
+exec_item(test_exec_plan_blob_meta test_exec_plan_blob 30 "PlanMeta.*")
+exec_binary(test_exec_plan_meta)
+exec_item(test_exec_plan_meta_legacy test_exec_plan_meta 60 "PlanMetaLegacy.*")
