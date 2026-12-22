@@ -118,3 +118,8 @@ exec_item(test_exec_plan_meta_legacy test_exec_plan_meta 60 "PlanMetaLegacy.*")
 # the constants of an execution, taken once at its start, under both executors (CBRD-28984); boots a database
 exec_binary(test_exec_stmt_const)
 exec_item(test_exec_stmt_const test_exec_stmt_const 60 "StmtConst.*")
+
+# every statement compiled to a plan, both ways a client sends one (CBRD-28962); boots a database for the statements
+exec_binary(test_exec_plan_compile)
+exec_item(test_exec_plan_compile test_exec_plan_compile 60 "PlanCompile.Every*:PlanCompile.NoPlan*")
+exec_item(test_exec_plan_compile_results test_exec_plan_compile 60 "PlanCompile.BothExecutors*")

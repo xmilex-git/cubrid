@@ -90,7 +90,7 @@
 #include "view_transform.h"
 #include "network_interface_cl.h"
 #include "arithmetic.h"
-#include "xasl_to_stream.h"
+#include "xasl_plan_compile.h"
 #include "query_cl.h"
 #include "internal_lob_marker.h"
 #include "parser_support.h"
@@ -10326,7 +10326,7 @@ update_at_server (PARSER_CONTEXT * parser, PT_NODE * from, PT_NODE * statement, 
     {
       UPDATE_PROC_NODE *update = &xasl->proc.update;
 
-      error = xts_map_xasl_to_stream (xasl, &stream);
+      error = xasl_plan_compile (xasl, &stream);
       if (error != NO_ERROR)
 	{
 	  PT_ERRORm (parser, statement, MSGCAT_SET_PARSER_RUNTIME, MSGCAT_RUNTIME_RESOURCES_EXHAUSTED);
@@ -10364,7 +10364,7 @@ update_at_server (PARSER_CONTEXT * parser, PT_NODE * from, PT_NODE * statement, 
       AU_RESTORE (au_save);
     }
 
-  /* free 'stream' that is allocated inside of xts_map_xasl_to_stream() */
+  /* free 'stream' that is allocated inside of xasl_plan_compile() */
   if (stream.buffer)
     {
       free_and_init (stream.buffer);
@@ -11205,7 +11205,7 @@ do_prepare_update (PARSER_CONTEXT * parser, PT_NODE * statement)
 		  UPDATE_PROC_NODE *update = &contextp->xasl->proc.update;
 
 		  /* convert the created XASL tree to the byte stream for transmission to the server */
-		  err = xts_map_xasl_to_stream (contextp->xasl, &stream);
+		  err = xasl_plan_compile (contextp->xasl, &stream);
 		  if (err != NO_ERROR)
 		    {
 		      PT_ERRORm (parser, statement, MSGCAT_SET_PARSER_RUNTIME, MSGCAT_RUNTIME_RESOURCES_EXHAUSTED);
@@ -11250,7 +11250,7 @@ do_prepare_update (PARSER_CONTEXT * parser, PT_NODE * statement)
 	      /* As a result of query preparation of the server, the XASL cache for this query will be created or
 	       * updated. */
 
-	      /* free 'stream' that is allocated inside of xts_map_xasl_to_stream() */
+	      /* free 'stream' that is allocated inside of xasl_plan_compile() */
 	      if (stream.buffer)
 		{
 		  free_and_init (stream.buffer);
@@ -12494,7 +12494,7 @@ build_xasl_for_server_delete (PARSER_CONTEXT * parser, PT_NODE * statement)
 
   if (xasl)
     {
-      error = xts_map_xasl_to_stream (xasl, &stream);
+      error = xasl_plan_compile (xasl, &stream);
       if (error != NO_ERROR)
 	{
 	  PT_ERRORm (parser, statement, MSGCAT_SET_PARSER_RUNTIME, MSGCAT_RUNTIME_RESOURCES_EXHAUSTED);
@@ -12524,7 +12524,7 @@ build_xasl_for_server_delete (PARSER_CONTEXT * parser, PT_NODE * statement)
       AU_RESTORE (au_save);
     }
 
-  /* free 'stream' that is allocated inside of xts_map_xasl_to_stream() */
+  /* free 'stream' that is allocated inside of xasl_plan_compile() */
   if (stream.buffer)
     {
       free_and_init (stream.buffer);
@@ -13038,7 +13038,7 @@ do_prepare_delete (PARSER_CONTEXT * parser, PT_NODE * statement, PT_NODE * paren
 	      if (contextp->xasl && (err >= NO_ERROR))
 		{
 		  /* convert the created XASL tree to the byte stream for transmission to the server */
-		  err = xts_map_xasl_to_stream (contextp->xasl, &stream);
+		  err = xasl_plan_compile (contextp->xasl, &stream);
 		  if (err != NO_ERROR)
 		    {
 		      PT_ERRORm (parser, statement, MSGCAT_SET_PARSER_RUNTIME, MSGCAT_RUNTIME_RESOURCES_EXHAUSTED);
@@ -13075,7 +13075,7 @@ do_prepare_delete (PARSER_CONTEXT * parser, PT_NODE * statement, PT_NODE * paren
 	      /* As a result of query preparation of the server, the XASL cache for this query will be created or
 	       * updated. */
 
-	      /* free 'stream' that is allocated inside of xts_map_xasl_to_stream() */
+	      /* free 'stream' that is allocated inside of xasl_plan_compile() */
 	      if (stream.buffer)
 		{
 		  free_and_init (stream.buffer);
@@ -13807,7 +13807,7 @@ do_prepare_insert_internal (PARSER_CONTEXT * parser, PT_NODE * statement)
 
 	  if (error == NO_ERROR)
 	    {
-	      error = xts_map_xasl_to_stream (contextp->xasl, &stream);
+	      error = xasl_plan_compile (contextp->xasl, &stream);
 	      if (error != NO_ERROR)
 		{
 		  PT_ERRORm (parser, statement, MSGCAT_SET_PARSER_RUNTIME, MSGCAT_RUNTIME_RESOURCES_EXHAUSTED);
@@ -13837,7 +13837,7 @@ do_prepare_insert_internal (PARSER_CONTEXT * parser, PT_NODE * statement)
 
       /* As a result of query preparation of the server, the XASL cache for this query will be created or updated. */
 
-      /* free 'stream' that is allocated inside of xts_map_xasl_to_stream() */
+      /* free 'stream' that is allocated inside of xasl_plan_compile() */
       if (stream.buffer)
 	{
 	  free_and_init (stream.buffer);
@@ -13912,7 +13912,7 @@ do_insert_at_server (PARSER_CONTEXT * parser, PT_NODE * statement)
 
   if (xasl)
     {
-      error = xts_map_xasl_to_stream (xasl, &stream);
+      error = xasl_plan_compile (xasl, &stream);
       if (error != NO_ERROR)
 	{
 	  PT_ERRORm (parser, statement, MSGCAT_SET_PARSER_RUNTIME, MSGCAT_RUNTIME_RESOURCES_EXHAUSTED);
@@ -13951,7 +13951,7 @@ do_insert_at_server (PARSER_CONTEXT * parser, PT_NODE * statement)
       AU_RESTORE (au_save);
     }
 
-  /* free 'stream' that is allocated inside of xts_map_xasl_to_stream() */
+  /* free 'stream' that is allocated inside of xasl_plan_compile() */
   if (stream.buffer)
     {
       free_and_init (stream.buffer);
@@ -17081,7 +17081,7 @@ do_select_internal (PARSER_CONTEXT * parser, PT_NODE * statement, bool for_ins_u
 
 	  if (error >= NO_ERROR)
 	    {
-	      error = xts_map_xasl_to_stream (xasl, &stream);
+	      error = xasl_plan_compile (xasl, &stream);
 	      if (error != NO_ERROR)
 		{
 		  PT_ERRORm (parser, statement, MSGCAT_SET_PARSER_RUNTIME, MSGCAT_RUNTIME_RESOURCES_EXHAUSTED);
@@ -17094,7 +17094,7 @@ do_select_internal (PARSER_CONTEXT * parser, PT_NODE * statement, bool for_ins_u
 	    }
 	  statement->etc = list_id;
 
-	  /* free 'stream' that is allocated inside of xts_map_xasl_to_stream() */
+	  /* free 'stream' that is allocated inside of xasl_plan_compile() */
 	  if (stream.buffer)
 	    {
 	      free_and_init (stream.buffer);
@@ -17551,7 +17551,7 @@ do_prepare_select (PARSER_CONTEXT * parser, PT_NODE * statement)
       if (contextp->xasl && (err == NO_ERROR) && !pt_has_error (parser))
 	{
 	  /* convert the created XASL tree to the byte stream for transmission to the server */
-	  err = xts_map_xasl_to_stream (contextp->xasl, &stream);
+	  err = xasl_plan_compile (contextp->xasl, &stream);
 	  if (err != NO_ERROR)
 	    {
 	      PT_ERRORm (parser, statement, MSGCAT_SET_PARSER_RUNTIME, MSGCAT_RUNTIME_RESOURCES_EXHAUSTED);
@@ -17598,7 +17598,7 @@ do_prepare_select (PARSER_CONTEXT * parser, PT_NODE * statement)
 
       /* As a result of query preparation of the server, the XASL cache for this query will be created or updated. */
 
-      /* free 'stream' that is allocated inside of xts_map_xasl_to_stream() */
+      /* free 'stream' that is allocated inside of xasl_plan_compile() */
       if (stream.buffer)
 	{
 	  free_and_init (stream.buffer);
@@ -19804,7 +19804,7 @@ do_execute_do (PARSER_CONTEXT * parser, PT_NODE * statement)
 
 
   /* map XASL to stream */
-  error = xts_map_xasl_to_stream (xasl, &stream);
+  error = xasl_plan_compile (xasl, &stream);
   if (error != NO_ERROR)
     {
       goto end;
@@ -19820,7 +19820,7 @@ do_execute_do (PARSER_CONTEXT * parser, PT_NODE * statement)
   statement->etc = list_id;
 
 end:
-  /* free 'stream' that is allocated inside of xts_map_xasl_to_stream() */
+  /* free 'stream' that is allocated inside of xasl_plan_compile() */
   if (stream.buffer)
     {
       free_and_init (stream.buffer);
@@ -20237,7 +20237,7 @@ merge_at_server (PARSER_CONTEXT * parser, PT_NODE * statement, bool * parser_err
   parser->flag.is_generating_merge_xasl = save_generating_merge_xasl;
   if (xasl != NULL)
     {
-      error = xts_map_xasl_to_stream (xasl, &stream);
+      error = xasl_plan_compile (xasl, &stream);
       if (error != NO_ERROR)
 	{
 	  PT_ERRORm (parser, statement, MSGCAT_SET_PARSER_RUNTIME, MSGCAT_RUNTIME_RESOURCES_EXHAUSTED);
@@ -20286,7 +20286,7 @@ merge_at_server (PARSER_CONTEXT * parser, PT_NODE * statement, bool * parser_err
       AU_RESTORE (au_save);
     }
 
-  /* free 'stream' that is allocated inside of xts_map_xasl_to_stream() */
+  /* free 'stream' that is allocated inside of xasl_plan_compile() */
   if (stream.buffer)
     {
       free_and_init (stream.buffer);
@@ -21088,7 +21088,7 @@ do_prepare_merge (PARSER_CONTEXT * parser, PT_NODE * statement)
 
 	  if (contextp->xasl && (err >= NO_ERROR))
 	    {
-	      err = xts_map_xasl_to_stream (contextp->xasl, &stream);
+	      err = xasl_plan_compile (contextp->xasl, &stream);
 	      if (err != NO_ERROR)
 		{
 		  PT_ERRORm (parser, statement, MSGCAT_SET_PARSER_RUNTIME, MSGCAT_RUNTIME_RESOURCES_EXHAUSTED);
@@ -21138,7 +21138,7 @@ do_prepare_merge (PARSER_CONTEXT * parser, PT_NODE * statement)
 	  /* mark the end of another level of xasl packing */
 	  pt_exit_packing_buf ();
 
-	  /* free 'stream' that is allocated inside of xts_map_xasl_to_stream() */
+	  /* free 'stream' that is allocated inside of xasl_plan_compile() */
 	  if (stream.buffer)
 	    {
 	      free_and_init (stream.buffer);

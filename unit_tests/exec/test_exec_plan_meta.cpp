@@ -18,8 +18,8 @@
 /*
  * test_exec_plan_meta.cpp - the meta of a plan answers what the server reads from an XASL stream today (CBRD-28984)
  *
- * Each statement runs in SA_MODE and leaves its XASL stream in the plan cache. The test writes a plan whose meta has
- * the stream header's values, as a compiler wrapping the stream in a bridge node would, and compares what the meta
+ * Each statement runs in SA_MODE with row_source_executor on and leaves its XASL stream in the plan cache. The test
+ * takes the plan the client compiled for it, whose bridge node carries that stream, and compares what the plan's meta
  * answers with what the legacy readers answer from the stream: the root's XASL_NODE_HEADER
  * (stx_map_stream_to_xasl_node_header ()), the statement information (xasl_stream_get_stmt_info ()) and the related
  * objects xcache_insert () made of the header (class, lock, tcard).
@@ -34,7 +34,7 @@
 #include "gtest/gtest.h"
 
 #include "exec_diff.hpp"
-#include "exec_plan_builder.hpp"
+#include "exec_plan_capture.hpp"
 #include "exec_server_env.hpp"
 
 #include <string>
@@ -61,6 +61,7 @@ namespace
   struct legacy_plan
   {
     std::string sql;
+    captured_plan compiled;			// what the client made of the statement
     std::vector<char> stream;
     int dbval_cnt = 0;
     OID creator_oid = OID_INITIALIZER;
@@ -119,6 +120,7 @@ namespace
   ::testing::AssertionResult run_and_take (const char *sql, std::vector<DB_VALUE> values, legacy_plan &plan)
   {
     plan.sql = sql;
+    plan_capture capture;
     DB_SESSION *session = db_open_buffer (sql);
     if (session == nullptr)
       {
@@ -148,6 +150,14 @@ namespace
 	return ::testing::AssertionFailure () << sql << ": no XASL_ID";
       }
 
+    if (capture.plans ().empty ())
+      {
+	db_close_session (session);
+	return ::testing::AssertionFailure () << sql << ": no plan";
+      }
+    // a statement may be compiled again under its bound values: the cache keeps the last plan
+    plan.compiled = capture.plans ().back ();
+
     THREAD_ENTRY *thread_p = thread_get_thread_entry_info ();
     XASL_CACHE_ENTRY *entry = nullptr;
     const SHA1Hash sha1 = xasl_id->sha1;
@@ -166,26 +176,6 @@ namespace
 	return ::testing::AssertionFailure () << sql << ": no node header";
       }
     return ::testing::AssertionSuccess ();
-  }
-
-  // the plan a compiler wrapping the stream would write: one bridge node and the stream header as its meta
-  plan_blob meta_plan_of (const legacy_plan &plan)
-  {
-    XASL_PLAN_META_SRC src = {};
-    src.xasl_flag = plan.node_header.xasl_flag;
-    src.header_id = plan.node_header.id;
-    src.stmt_flags = plan.stmt_flags;
-    src.dbval_cnt = plan.dbval_cnt;
-    src.creator_oid = plan.creator_oid;
-    src.class_cnt = (int) plan.classes.size ();
-    src.class_oids = plan.classes.data ();
-    src.class_locks = plan.locks.data ();
-    src.tcards = plan.tcards.data ();
-    src.write_class_cnt = (int) plan.writes.size ();
-    src.write_class_oids = plan.writes.data ();
-    src.read_class_cnt = (int) plan.reads.size ();
-    src.read_class_oids = plan.reads.data ();
-    return build_plan (bridge_node (), &src);
   }
 
   bool same_oids (const std::vector<OID> &a, const std::vector<OID> &b)
@@ -208,13 +198,15 @@ namespace
   void expect_same_answers (const legacy_plan &legacy)
   {
     SCOPED_TRACE (legacy.sql);
-    plan_blob plan = meta_plan_of (legacy);
-    ASSERT_EQ (xasl_plan_validate (plan.head (), plan.bytes), NO_ERROR) << er_msg ();
+    const captured_plan &plan = legacy.compiled;
+    ASSERT_EQ (xasl_plan_validate (plan.head (), plan.head ()->total_bytes), NO_ERROR) << er_msg ();
+    EXPECT_EQ (plan.stream (), legacy.stream);
     const XASL_PLAN_META *meta = xasl_plan_meta (plan.head ());
 
     EXPECT_EQ (meta->xasl_flag, legacy.node_header.xasl_flag);
     EXPECT_EQ (meta->header_id, legacy.node_header.id);
     EXPECT_EQ (meta->dbval_cnt, legacy.dbval_cnt);
+    EXPECT_TRUE (OID_EQ (&meta->creator_oid, &legacy.creator_oid));
 
     XASL_STMT_INFO from_stream, from_meta;
     xasl_stream_get_stmt_info (const_cast<char *> (legacy.stream.data ()), from_stream);
@@ -270,6 +262,7 @@ TEST (PlanMetaLegacy, AnswersAsTheStreamDoes)
   ASSERT_NO_FATAL_FAILURE (run_ok ("update statistics on p, c"));
   ASSERT_EQ (db_commit_transaction (), NO_ERROR);
 
+  ASSERT_NO_FATAL_FAILURE (run_ok (ARM_ROW_SOURCE_EXECUTOR));
   struct statement
   {
     const char *sql;
