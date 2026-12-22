@@ -245,6 +245,7 @@ xasl_blob_builder_domain (XASL_BLOB_BUILDER * builder, struct tp_domain * domain
   /* the server knows an object by its OID, as a stream says it (OR_PACK_DOMAIN_OBJECT_TO_OID) */
   TP_DOMAIN *packed = TP_DOMAIN_TYPE (domain) == DB_TYPE_OBJECT ? &tp_Oid_domain : domain;
   XASL_BLOB_DOMAIN *entry;
+  const char *end;
   uint32_t i, cap;
 
   for (i = 0; i < builder->domain_cnt; i++)
@@ -273,17 +274,20 @@ xasl_blob_builder_domain (XASL_BLOB_BUILDER * builder, struct tp_domain * domain
 
   entry = &builder->domains[builder->domain_cnt];
   entry->domain = domain;
-  entry->place.size = or_packed_domain_size (packed, 0);
-  entry->place.off = xasl_blob_builder_reserve (builder, entry->place.size);
+  entry->place.off = xasl_blob_builder_reserve (builder, or_packed_domain_size (packed, 0));
   if (builder->error != NO_ERROR)
     {
       return 0;
     }
-  if (or_pack_domain (builder->buf + entry->place.off, packed, 0, 0) == NULL)
+  end = or_pack_domain (builder->buf + entry->place.off, packed, 0, 0);
+  if (end == NULL)
     {
       ASSERT_ERROR_AND_SET (builder->error);
       return 0;
     }
+  /* what was written: or_packed_domain_size () counts a word more for a NUMERIC without a scale (DB_DEFAULT_SCALE), and
+   * the server takes only a domain that fills its size (xasl_plan_link ()) */
+  entry->place.size = (uint32_t) (end - (builder->buf + entry->place.off));
   return builder->domain_cnt++;
 }
 

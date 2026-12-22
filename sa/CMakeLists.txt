@@ -334,6 +334,7 @@ set(QUERY_SOURCES
   ${QUERY_DIR}/exec/xasl_blob_builder.c
   ${QUERY_DIR}/exec/xasl_plan_blob.c
   ${QUERY_DIR}/exec/xasl_plan_compile.c
+  ${QUERY_DIR}/exec/xasl_plan_link.c
   )
 set(QUERY_HEADERS
   ${QUERY_DIR}/like_match_lockstep.i

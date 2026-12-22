@@ -7434,22 +7434,6 @@ pt_note_cte_null_reader (PARSER_CONTEXT * parser, const PT_NODE * spec, int pos,
   pt_Cte_null_readers = reader;
 }
 
-/* CBRD-28066: whether a domain and each of its element domains, nested included, fix the type and the collation of
- * their values - what the plan's load check asks of them (stx_domain_is_decided) */
-static bool
-pt_domain_is_decided (const TP_DOMAIN * domain)
-{
-  for (; domain != NULL; domain = domain->next)
-    {
-      if (TP_DOMAIN_TYPE (domain) == DB_TYPE_VARIABLE || domain->collation_flag != TP_DOMAIN_COLL_NORMAL
-	  || !pt_domain_is_decided (domain->setdomain))
-	{
-	  return false;
-	}
-    }
-  return true;
-}
-
 /* CBRD-27583: a string domain whose collation type checking left to the values (LEAVE), in the collation decided
  * (collation); NULL for a domain that has its collation, or a decided one without */
 static TP_DOMAIN *
@@ -7493,7 +7477,7 @@ pt_reader_domain (TP_DOMAIN * parse_tree, TP_DOMAIN * producer)
     }
   /* CBRD-28066: so does a collection whose elements type checking left to the values (pt_add_type_to_set) */
   if (TP_IS_SET_TYPE (TP_DOMAIN_TYPE (parse_tree)) && TP_DOMAIN_TYPE (producer) == TP_DOMAIN_TYPE (parse_tree)
-      && !pt_domain_is_decided (parse_tree) && pt_domain_is_decided (producer))
+      && !domain_is_decided (parse_tree) && domain_is_decided (producer))
     {
       return producer;
     }
@@ -10059,7 +10043,7 @@ pt_decide_collection_domain (PARSER_CONTEXT * parser, const PT_NODE * function, 
       n_columns = pt_length_of_select_list (pt_get_select_list (parser, query), EXCLUDE_HIDDEN_COLUMNS);
     }
 
-  const bool was_decided = pt_domain_is_decided (regu->domain);
+  const bool was_decided = domain_is_decided (regu->domain);
   bool undecided = false;
   if (function != NULL)
     {
@@ -10074,7 +10058,7 @@ pt_decide_collection_domain (PARSER_CONTEXT * parser, const PT_NODE * function, 
   for (int pos = 0; !undecided && (table ? pos < n_columns : op != NULL); pos++, op = op != NULL ? op->next : NULL)
     {
       const TP_DOMAIN *domain = table ? domain_list_column_of (subquery, pos) : op->value.domain;
-      if (domain == NULL || domain->next != NULL || !pt_domain_is_decided (domain))
+      if (domain == NULL || domain->next != NULL || !domain_is_decided (domain))
 	{
 	  undecided = true;
 	  break;
@@ -10366,7 +10350,7 @@ pt_make_regu_subquery (PARSER_CONTEXT * parser, XASL_NODE * xasl, const UNBOX un
 	{
 	  /* CBRD-27583: a list a type checking left variable, or whose collation it left to an enforced or bound one,
 	   * reads as its first column, as a single tuple does; CBRD-28066: so does a collection whose elements it left */
-	  if (regu->domain != NULL && !pt_domain_is_decided (regu->domain))
+	  if (regu->domain != NULL && !domain_is_decided (regu->domain))
 	    {
 	      regu->domain = pt_reader_domain (regu->domain, domain_list_column_of (xasl, 0));
 	    }

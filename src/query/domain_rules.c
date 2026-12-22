@@ -1886,6 +1886,19 @@ domain_fixes_values (const TP_DOMAIN * domain)
     && (!TP_TYPE_HAS_COLLATION (TP_DOMAIN_TYPE (domain)) || TP_DOMAIN_COLLATION_FLAG (domain) == TP_DOMAIN_COLL_NORMAL);
 }
 
+bool
+domain_is_decided (const TP_DOMAIN * domain)
+{
+  for (; domain != NULL; domain = domain->next)
+    {
+      if (domain_is_variable (domain) || !domain_is_decided (domain->setdomain))
+	{
+	  return false;
+	}
+    }
+  return true;
+}
+
 void
 domain_compare_key_of (const TP_DOMAIN * domain, DOMAIN_COMPARE_KEY * key)
 {

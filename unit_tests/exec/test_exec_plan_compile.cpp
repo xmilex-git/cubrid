@@ -32,6 +32,7 @@
 #include "exec_plan_capture.hpp"
 #include "exec_server_env.hpp"
 
+#include <cstdlib>
 #include <string>
 #include <vector>
 
@@ -39,11 +40,11 @@
 #include "db_session.h"
 #include "dbi.h"
 #include "object_domain.h"
-#include "object_representation.h"
 #include "parse_tree.h"
 #include "query_list.h"
 #include "system_parameter.h"
 #include "xasl_plan_blob.h"
+#include "xasl_plan_link.h"
 
 using namespace exec_test;
 
@@ -76,24 +77,23 @@ namespace
     return domain_text (domain);
   }
 
-  // the domains of the plan's result columns, unpacked from its domain table
+  // the domains of the plan's result columns, as the server links them
   std::vector<TP_DOMAIN *> result_domains (const captured_plan &plan)
   {
     std::vector<TP_DOMAIN *> domains;
     const XASL_PLAN_META *meta = xasl_plan_meta (plan.head ());
-    const XASL_PLAN_DOMAIN *table = reinterpret_cast<const XASL_PLAN_DOMAIN *> (plan.at (plan.head ()->domain_off));
+    XASL_PLAN_LINKED *linked = nullptr;
+    EXPECT_EQ (xasl_plan_link (plan.head (), &linked), NO_ERROR) << er_msg ();
+    if (linked == nullptr)
+      {
+	return domains;
+      }
     const uint32_t *columns = reinterpret_cast<const uint32_t *> (plan.at (meta->out_domain_off));
     for (uint32_t i = 0; i < meta->out_col_cnt; i++)
       {
-	const XASL_PLAN_DOMAIN &place = table[columns[i]];
-	std::vector<char> bytes (plan.at (place.off), plan.at (place.off) + place.size);
-	TP_DOMAIN *domain = nullptr;
-	int is_null = 0;
-	const char *end = or_unpack_domain (bytes.data (), &domain, &is_null);
-	EXPECT_EQ (end - bytes.data (), (ptrdiff_t) place.size) << i;
-	EXPECT_NE (domain, nullptr) << i;
-	domains.push_back (domain);
+	domains.push_back (linked->domains[columns[i]]);
       }
+    free (linked);
     return domains;
   }
 

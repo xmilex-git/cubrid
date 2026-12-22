@@ -388,6 +388,10 @@ domain_is_variable (const TP_DOMAIN * domain)
   return TP_DOMAIN_TYPE (domain) == DB_TYPE_VARIABLE || TP_DOMAIN_COLLATION_FLAG (domain) != TP_DOMAIN_COLL_NORMAL;
 }
 
+/* Whether a domain and each of its element domains, nested included, fix the type and the collation of their values:
+ * what the load of a plan asks of every domain. */
+bool domain_is_decided (const TP_DOMAIN * domain);
+
 /* The key a domain gives its values. */
 void domain_compare_key_of (const TP_DOMAIN * domain, DOMAIN_COMPARE_KEY * key);
 

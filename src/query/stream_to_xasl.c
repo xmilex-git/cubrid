@@ -7553,25 +7553,11 @@ stx_build_attr_descr (THREAD_ENTRY * thread_p, char *ptr, ATTR_DESCR * attr_desc
  *   check (stx_map_stream_to_xasl)
  *   thread_p(in): the unpacking thread, NULL for the current one
  */
-static bool
-stx_domain_is_decided (const TP_DOMAIN * domain)
-{
-  for (; domain != NULL; domain = domain->next)
-    {
-      if (TP_DOMAIN_TYPE (domain) == DB_TYPE_VARIABLE || TP_DOMAIN_COLLATION_FLAG (domain) != TP_DOMAIN_COLL_NORMAL
-	  || !stx_domain_is_decided (domain->setdomain))
-	{
-	  return false;
-	}
-    }
-  return true;
-}
-
 static char *
 stx_unpack_domain (THREAD_ENTRY * thread_p, char *ptr, TP_DOMAIN ** domain)
 {
   ptr = or_unpack_domain (ptr, domain, NULL);
-  if (ptr == NULL || stx_domain_is_decided (*domain))
+  if (ptr == NULL || domain_is_decided (*domain))
     {
       return ptr;
     }

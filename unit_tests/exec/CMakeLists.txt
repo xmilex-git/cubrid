@@ -123,3 +123,7 @@ exec_item(test_exec_stmt_const test_exec_stmt_const 60 "StmtConst.*")
 exec_binary(test_exec_plan_compile)
 exec_item(test_exec_plan_compile test_exec_plan_compile 60 "PlanCompile.Every*:PlanCompile.NoPlan*")
 exec_item(test_exec_plan_compile_results test_exec_plan_compile 60 "PlanCompile.BothExecutors*")
+
+# the table of what a plan names in the server process (CBRD-28983); boots a database for the types
+exec_binary(test_exec_plan_link)
+exec_item(test_exec_plan_link test_exec_plan_link 60 "PlanLink.*")
