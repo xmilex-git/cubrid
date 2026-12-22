@@ -81,6 +81,7 @@ exec_item(test_exec_harness_hooks test_exec_harness 60 "ExecTestHooks.*")
 # the read-only plan and the life cycle of row sources (CBRD-28930); these boot no database
 exec_binary(test_exec_plan_blob)
 exec_item(test_exec_plan_blob_validate test_exec_plan_blob 30 "PlanBlob.*")
+exec_item(test_exec_plan_blob_builder test_exec_plan_blob 30 "PlanBuilder.*")
 exec_binary(test_exec_lifecycle)
 exec_item(test_exec_lifecycle test_exec_lifecycle 30 "Lifecycle.*")
 exec_item(test_exec_lifecycle_shared_plan test_exec_lifecycle 30 "SharedPlan.*")

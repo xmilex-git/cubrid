@@ -129,8 +129,10 @@ TEST_F (Lifecycle, InitAllocatesOnceAndLinksTheStates)
     {
       ROW_SOURCE_STATE *state = state_of (ctx, plan, id);
       const ROW_SOURCE *node = plan.node (id);
+      uint32_t state_size, spec_size;
+      ASSERT_TRUE (xasl_plan_rs_size (node->type, &state_size, &spec_size));
       ASSERT_GE ((char *) state, ctx->segs[0]);
-      ASSERT_LE ((char *) state + qexec_rs_vtable (node->type)->state_size, ctx->segs[0] + plan.seg (0)->byte_size);
+      ASSERT_LE ((char *) state + state_size, ctx->segs[0] + plan.seg (0)->byte_size);
       EXPECT_EQ (state->plan, node);
       EXPECT_EQ (state->vtbl, qexec_rs_vtable (node->type));
       EXPECT_EQ ((void *) state->next_fn, (void *) state->vtbl->default_next);

@@ -36,17 +36,12 @@
 // XXX: SHOULD BE THE LAST INCLUDE HEADER
 #include "memory_wrapper.hpp"
 
-typedef struct rs_legacy_bridge_state
-{
-  ROW_SOURCE_STATE base;
-  int error;			/* what qexec_execute_mainblock () returned */
-} RS_LEGACY_BRIDGE_STATE;
-
-/* the plan of a statement that has no row source of its own: one bridge node */
+/* the plan of the XASL tree of a cache entry: one bridge node that runs the tree bound to the context */
 typedef struct alignas (XASL_PLAN_ALIGN) qexec_bridge_plan
 {
   XASL_PLAN_BLOB head;
   ROW_SOURCE root;
+  RS_LEGACY_BRIDGE_SPEC spec;
   EXEC_SEG_DESC seg;
 } QEXEC_BRIDGE_PLAN;
 
@@ -55,7 +50,7 @@ static RS_STATUS rs_legacy_bridge_next (THREAD_ENTRY * thread_p, QUERY_EXEC_CTX 
 static QEXEC_BRIDGE_PLAN qexec_bridge_plan_make (void);
 
 const ROW_SOURCE_VTABLE rs_Legacy_bridge_vtable = {
-  sizeof (RS_LEGACY_BRIDGE_STATE), 0, NULL, rs_legacy_bridge_next, NULL, NULL, NULL, NULL
+  NULL, rs_legacy_bridge_next, NULL, NULL, NULL, NULL
 };
 
 /* made once when the library loads, before any thread starts, and only read after that */
@@ -75,16 +70,19 @@ qexec_bridge_plan_make (void)
   plan.head.seg_desc_off = offsetof (QEXEC_BRIDGE_PLAN, seg);
   plan.head.seg_cnt = 1;
   plan.head.meta_off = XASL_PLAN_NULL_OFF;	/* the cache entry of the XASL tree identifies the statement */
+  plan.head.domain_off = XASL_PLAN_NULL_OFF;
 
   plan.root.type = RS_LEGACY_XASL_BRIDGE;
   plan.root.node_id = 0;
   plan.root.parent_off = XASL_PLAN_NULL_OFF;
   plan.root.first_child_off = XASL_PLAN_NULL_OFF;
   plan.root.next_sibling_off = XASL_PLAN_NULL_OFF;
-  plan.root.spec_off = XASL_PLAN_NULL_OFF;
+  plan.root.spec_off = offsetof (QEXEC_BRIDGE_PLAN, spec);
   plan.root.state_slot.seg_byte_idx = 0;
   plan.root.state_slot.byte_offset = 0;
   plan.root.out_desc_off = XASL_PLAN_NULL_OFF;	/* its rows are in the tree's list file */
+
+  plan.spec.stream_off = XASL_PLAN_NULL_OFF;
 
   plan.seg.kind = EXEC_SEG_RS_STATE;
   plan.seg.align = XASL_PLAN_ALIGN;

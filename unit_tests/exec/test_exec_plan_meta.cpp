@@ -185,7 +185,7 @@ namespace
     src.write_class_oids = plan.writes.data ();
     src.read_class_cnt = (int) plan.reads.size ();
     src.read_class_oids = plan.reads.data ();
-    return build_plan (node (RS_LEGACY_XASL_BRIDGE), &src);
+    return build_plan (bridge_node (), &src);
   }
 
   bool same_oids (const std::vector<OID> &a, const std::vector<OID> &b)

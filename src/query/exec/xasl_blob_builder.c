@@ -1,0 +1,371 @@
+/*
+ * Copyright 2016 CUBRID Corporation
+ *
+ *  Licensed under the Apache License, Version 2.0 (the "License");
+ *  you may not use this file except in compliance with the License.
+ *  You may obtain a copy of the License at
+ *
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ *
+ *  Unless required by applicable law or agreed to in writing, software
+ *  distributed under the License is distributed on an "AS IS" BASIS,
+ *  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ *  See the License for the specific language governing permissions and
+ *  limitations under the License.
+ *
+ */
+
+/*
+ * xasl_blob_builder.c - writes a read-only plan (XASL_PLAN_BLOB) from its nodes (CBRD-28929)
+ */
+
+#include "xasl_blob_builder.h"
+
+#include <assert.h>
+#include <limits.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "error_manager.h"
+#include "object_domain.h"
+#include "object_primitive.h"
+#include "object_representation.h"
+
+// XXX: SHOULD BE THE LAST INCLUDE HEADER
+#include "memory_wrapper.hpp"
+
+#define XASL_BLOB_MIN_CAP       1024U
+#define XASL_BLOB_MIN_DOMAINS   16U
+
+/* the state segment starts at a cache line, as a rowset segment does */
+#define XASL_BLOB_STATE_SEG_ALIGN  ROWSET_ARRAY_ALIGN
+
+static void xasl_blob_builder_fail (XASL_BLOB_BUILDER * builder, size_t size);
+static uint32_t xasl_blob_builder_reserve (XASL_BLOB_BUILDER * builder, size_t len);
+static ROW_SOURCE *xasl_blob_builder_at (XASL_BLOB_BUILDER * builder, uint32_t node_off);
+static void xasl_blob_builder_link (XASL_BLOB_BUILDER * builder, uint32_t parent_off, uint32_t node_off);
+
+static void
+xasl_blob_builder_fail (XASL_BLOB_BUILDER * builder, size_t size)
+{
+  er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, ER_OUT_OF_VIRTUAL_MEMORY, 1, size);
+  builder->error = ER_OUT_OF_VIRTUAL_MEMORY;
+}
+
+static ROW_SOURCE *
+xasl_blob_builder_at (XASL_BLOB_BUILDER * builder, uint32_t node_off)
+{
+  return (ROW_SOURCE *) (builder->buf + node_off);
+}
+
+/*
+ * xasl_blob_builder_reserve () - len zeroed bytes at the end of the plan
+ *   return: their offset, a multiple of XASL_PLAN_ALIGN, or XASL_PLAN_NULL_OFF on a failure
+ *
+ * Moves the buffer: no pointer into it is kept across a call.
+ */
+static uint32_t
+xasl_blob_builder_reserve (XASL_BLOB_BUILDER * builder, size_t len)
+{
+  const uint32_t off = builder->size;
+  size_t size, cap;
+  char *buf;
+
+  if (builder->error != NO_ERROR)
+    {
+      return XASL_PLAN_NULL_OFF;
+    }
+  if (len > (size_t) INT_MAX - off - XASL_PLAN_ALIGN)
+    {
+      /* a plan is at most INT_MAX bytes, as an XASL stream */
+      xasl_blob_builder_fail (builder, len);
+      return XASL_PLAN_NULL_OFF;
+    }
+  size = DB_ALIGN (off + len, (size_t) XASL_PLAN_ALIGN);
+  if (size > builder->cap)
+    {
+      cap = MAX (MAX (size, (size_t) builder->cap * 2), (size_t) XASL_BLOB_MIN_CAP);
+      buf = (char *) realloc (builder->buf, cap);
+      if (buf == NULL)
+	{
+	  xasl_blob_builder_fail (builder, cap);
+	  return XASL_PLAN_NULL_OFF;
+	}
+      builder->buf = buf;
+      builder->cap = (uint32_t) cap;
+    }
+  memset (builder->buf + off, 0, size - off);
+  builder->size = (uint32_t) size;
+  return off;
+}
+
+/*
+ * xasl_blob_builder_init () - start a plan
+ */
+void
+xasl_blob_builder_init (XASL_BLOB_BUILDER * builder)
+{
+  memset (builder, 0, sizeof (XASL_BLOB_BUILDER));
+  builder->root_off = XASL_PLAN_NULL_OFF;
+  builder->last_node_off = XASL_PLAN_NULL_OFF;
+  (void) xasl_blob_builder_reserve (builder, sizeof (XASL_PLAN_BLOB));
+}
+
+/*
+ * xasl_blob_builder_put () - write bytes a spec refers to
+ *   return: their offset, a multiple of XASL_PLAN_ALIGN; XASL_PLAN_NULL_OFF for no bytes or on a failure
+ */
+uint32_t
+xasl_blob_builder_put (XASL_BLOB_BUILDER * builder, const void *bytes, size_t len)
+{
+  uint32_t off;
+
+  if (len == 0)
+    {
+      return XASL_PLAN_NULL_OFF;
+    }
+  off = xasl_blob_builder_reserve (builder, len);
+  if (off != XASL_PLAN_NULL_OFF)
+    {
+      memcpy (builder->buf + off, bytes, len);
+    }
+  return off;
+}
+
+/* make the node at node_off the last child of the node at parent_off: its first child when the parent is the node
+ * added last, else the next sibling of the child of parent_off that is above the node added last */
+static void
+xasl_blob_builder_link (XASL_BLOB_BUILDER * builder, uint32_t parent_off, uint32_t node_off)
+{
+  uint32_t prev_off = builder->last_node_off;
+
+  if (prev_off == parent_off)
+    {
+      xasl_blob_builder_at (builder, parent_off)->first_child_off = node_off;
+      return;
+    }
+  while (xasl_blob_builder_at (builder, prev_off)->parent_off != parent_off)
+    {
+      prev_off = xasl_blob_builder_at (builder, prev_off)->parent_off;
+      assert (prev_off != XASL_PLAN_NULL_OFF);	/* else the nodes do not come in pre-order */
+    }
+  xasl_blob_builder_at (builder, prev_off)->next_sibling_off = node_off;
+}
+
+/*
+ * xasl_blob_builder_node () - add the next node in pre-order
+ *   return: its offset, or XASL_PLAN_NULL_OFF on a failure
+ *   builder(in/out):
+ *   parent_off(in): the parent's offset, XASL_PLAN_NULL_OFF for the root
+ *   type(in): ROW_SOURCE_TYPE
+ *   spec(in): the type's spec, as large as xasl_plan_rs_size () says; NULL for a type without one
+ *   out(in): the shape of the node's output rowset, whose place in its segment is settled here; NULL for a node that
+ *	      returns no rows
+ */
+uint32_t
+xasl_blob_builder_node (XASL_BLOB_BUILDER * builder, uint32_t parent_off, uint32_t type, const void *spec,
+			const ROWSET_DESC * out)
+{
+  uint32_t node_off, spec_off, out_off = XASL_PLAN_NULL_OFF, state_size, spec_size;
+  uint64_t rowset_end;
+  ROW_SOURCE *node;
+  ROWSET_DESC *desc;
+
+  if (builder->error != NO_ERROR)
+    {
+      return XASL_PLAN_NULL_OFF;
+    }
+  assert ((parent_off == XASL_PLAN_NULL_OFF) == (builder->node_cnt == 0));
+  if (!xasl_plan_rs_size (type, &state_size, &spec_size))
+    {
+      assert (false);
+      builder->error = ER_GENERIC_ERROR;
+      er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, ER_GENERIC_ERROR, 0);
+      return XASL_PLAN_NULL_OFF;
+    }
+
+  node_off = xasl_blob_builder_reserve (builder, sizeof (ROW_SOURCE));
+  spec_off = xasl_blob_builder_put (builder, spec, spec_size);
+  if (out != NULL)
+    {
+      out_off = xasl_blob_builder_put (builder, out, sizeof (ROWSET_DESC) + out->col_cnt * sizeof (ROWSET_COL_DESC));
+    }
+  if (builder->error != NO_ERROR)
+    {
+      return XASL_PLAN_NULL_OFF;
+    }
+
+  node = xasl_blob_builder_at (builder, node_off);
+  node->type = type;
+  node->node_id = builder->node_cnt++;
+  node->parent_off = parent_off;
+  node->first_child_off = XASL_PLAN_NULL_OFF;
+  node->next_sibling_off = XASL_PLAN_NULL_OFF;
+  node->spec_off = spec_off;
+  node->state_slot.seg_byte_idx = 0;	/* segment 0 holds the states, segment 1 the rowsets */
+  node->state_slot.byte_offset = builder->state_bytes;
+  node->out_desc_off = out_off;
+  builder->state_bytes += DB_ALIGN (state_size, XASL_PLAN_ALIGN);
+  if (out != NULL)
+    {
+      desc = (ROWSET_DESC *) (builder->buf + out_off);
+      desc->seg_byte_idx = sizeof (void *);
+      desc->byte_offset = builder->rowset_bytes;
+      rowset_end = builder->rowset_bytes + rowset_layout (desc, NULL);
+      if (rowset_end > UINT32_MAX)
+	{
+	  xasl_blob_builder_fail (builder, rowset_end);
+	  return XASL_PLAN_NULL_OFF;
+	}
+      builder->rowset_bytes = (uint32_t) rowset_end;
+    }
+
+  if (parent_off == XASL_PLAN_NULL_OFF)
+    {
+      builder->root_off = node_off;
+    }
+  else
+    {
+      xasl_blob_builder_link (builder, parent_off, node_off);
+    }
+  builder->last_node_off = node_off;
+  return node_off;
+}
+
+/*
+ * xasl_blob_builder_domain () - the index of a domain in the plan's domain table, which gets it the first time
+ *   return: the index; 0 on a failure
+ *   builder(in/out):
+ *   domain(in): a domain that lives until xasl_blob_builder_finish (); a cached domain (tp_domain_cache ()) is
+ *		 written once however often it is named
+ */
+uint32_t
+xasl_blob_builder_domain (XASL_BLOB_BUILDER * builder, struct tp_domain * domain)
+{
+  /* the server knows an object by its OID, as a stream says it (OR_PACK_DOMAIN_OBJECT_TO_OID) */
+  TP_DOMAIN *packed = TP_DOMAIN_TYPE (domain) == DB_TYPE_OBJECT ? &tp_Oid_domain : domain;
+  XASL_BLOB_DOMAIN *entry;
+  uint32_t i, cap;
+
+  for (i = 0; i < builder->domain_cnt; i++)
+    {
+      if (builder->domains[i].domain == domain)
+	{
+	  return i;
+	}
+    }
+  if (builder->error != NO_ERROR)
+    {
+      return 0;
+    }
+  if (builder->domain_cnt == builder->domain_cap)
+    {
+      cap = MAX (builder->domain_cap * 2, XASL_BLOB_MIN_DOMAINS);
+      entry = (XASL_BLOB_DOMAIN *) realloc (builder->domains, cap * sizeof (XASL_BLOB_DOMAIN));
+      if (entry == NULL)
+	{
+	  xasl_blob_builder_fail (builder, cap * sizeof (XASL_BLOB_DOMAIN));
+	  return 0;
+	}
+      builder->domains = entry;
+      builder->domain_cap = cap;
+    }
+
+  entry = &builder->domains[builder->domain_cnt];
+  entry->domain = domain;
+  entry->place.size = or_packed_domain_size (packed, 0);
+  entry->place.off = xasl_blob_builder_reserve (builder, entry->place.size);
+  if (builder->error != NO_ERROR)
+    {
+      return 0;
+    }
+  if (or_pack_domain (builder->buf + entry->place.off, packed, 0, 0) == NULL)
+    {
+      ASSERT_ERROR_AND_SET (builder->error);
+      return 0;
+    }
+  return builder->domain_cnt++;
+}
+
+/*
+ * xasl_blob_builder_finish () - write the segments, the domain table, the meta and the header
+ *   return: NO_ERROR, or the first failure since xasl_blob_builder_init ()
+ *   builder(in/out): cleared
+ *   meta(in): NULL for a plan without one
+ *   plan(out): the plan, to be freed by free (); NULL on a failure
+ */
+int
+xasl_blob_builder_finish (XASL_BLOB_BUILDER * builder, const XASL_PLAN_META_SRC * meta, XASL_PLAN_BLOB ** plan)
+{
+  const uint32_t seg_cnt = builder->rowset_bytes > 0 ? 2 : 1;
+  uint32_t seg_off, domain_off = XASL_PLAN_NULL_OFF, meta_off = XASL_PLAN_NULL_OFF, i;
+  EXEC_SEG_DESC *segs;
+  XASL_PLAN_BLOB *head;
+  int error;
+
+  *plan = NULL;
+  seg_off = xasl_blob_builder_reserve (builder, seg_cnt * sizeof (EXEC_SEG_DESC));
+  if (builder->domain_cnt > 0)
+    {
+      domain_off = xasl_blob_builder_reserve (builder, builder->domain_cnt * sizeof (XASL_PLAN_DOMAIN));
+    }
+  if (meta != NULL)
+    {
+      meta_off = xasl_blob_builder_reserve (builder, xasl_plan_meta_size (meta));
+    }
+  error = builder->error;
+  if (error == NO_ERROR)
+    {
+      segs = (EXEC_SEG_DESC *) (builder->buf + seg_off);
+      segs[0].kind = EXEC_SEG_RS_STATE;
+      segs[0].align = XASL_BLOB_STATE_SEG_ALIGN;
+      segs[0].byte_size = builder->state_bytes;
+      if (seg_cnt == 2)
+	{
+	  segs[1].kind = EXEC_SEG_ROWSET;
+	  segs[1].align = ROWSET_ARRAY_ALIGN;
+	  segs[1].byte_size = builder->rowset_bytes;
+	}
+      for (i = 0; i < builder->domain_cnt; i++)
+	{
+	  ((XASL_PLAN_DOMAIN *) (builder->buf + domain_off))[i] = builder->domains[i].place;
+	}
+
+      head = (XASL_PLAN_BLOB *) builder->buf;
+      head->magic = XASL_PLAN_BLOB_MAGIC;
+      head->version = XASL_PLAN_BLOB_VERSION;
+      head->total_bytes = builder->size;
+      head->root_off = builder->root_off;
+      head->node_cnt = builder->node_cnt;
+      head->seg_desc_off = seg_off;
+      head->seg_cnt = seg_cnt;
+      head->meta_off = XASL_PLAN_NULL_OFF;
+      head->domain_off = domain_off;
+      head->domain_cnt = builder->domain_cnt;
+      if (meta != NULL)
+	{
+	  xasl_plan_meta_write (head, meta_off, meta);
+	}
+      head->checksum = xasl_plan_checksum (head);
+      *plan = head;
+      builder->buf = NULL;	/* the caller's now */
+    }
+  xasl_blob_builder_clear (builder);
+  return error;
+}
+
+/*
+ * xasl_blob_builder_clear () - drop a plan that will not be finished; a finished builder has nothing to drop
+ */
+void
+xasl_blob_builder_clear (XASL_BLOB_BUILDER * builder)
+{
+  if (builder->buf != NULL)
+    {
+      free_and_init (builder->buf);
+    }
+  if (builder->domains != NULL)
+    {
+      free_and_init (builder->domains);
+    }
+}

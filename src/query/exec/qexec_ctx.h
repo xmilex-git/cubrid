@@ -91,11 +91,17 @@ struct row_source_state
   uint32_t state_flags;		/* RS_STATE_* */
 };
 
-/* what a row source type does; a NULL entry does nothing and succeeds */
+/* the state of RS_LEGACY_XASL_BRIDGE */
+typedef struct rs_legacy_bridge_state
+{
+  ROW_SOURCE_STATE base;
+  int error;			/* what qexec_execute_mainblock () returned */
+} RS_LEGACY_BRIDGE_STATE;
+
+/* what a row source type does; a NULL entry does nothing and succeeds. The sizes of its state and its spec are the
+ * client's too (xasl_plan_rs_size ()) */
 struct row_source_vtable
 {
-  uint32_t state_size;		/* the size of the type's state, which starts with ROW_SOURCE_STATE */
-  uint32_t spec_size;		/* the size of a node's spec in the plan, 0 for none */
   int (*open) (THREAD_ENTRY * thread_p, QUERY_EXEC_CTX * ctx, ROW_SOURCE_STATE * state);
   RS_NEXT_FN default_next;	/* installed into next_fn when the context is set up */
   int (*close_pass) (THREAD_ENTRY * thread_p, QUERY_EXEC_CTX * ctx, ROW_SOURCE_STATE * state);

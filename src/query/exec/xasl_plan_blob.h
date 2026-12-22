@@ -29,8 +29,12 @@
  * - every node's ROW_SOURCE_STATE lies in the same EXEC_SEG_RS_STATE segment, in pre-order and without overlap;
  * - a node that returns rows describes its output ROWSET (ROWSET_DESC, rowset.h); every such rowset lies in the same
  *   EXEC_SEG_ROWSET segment, in pre-order and without overlap, and takes the bytes rowset_layout () gives it;
- * - the plan's XASL_PLAN_META and its arrays lie in the plan, every lock is a LOCK and every tcard is a page count or
- *   one of the two marks the XASL generator writes.
+ * - every domain of the domain table lies in the plan;
+ * - the plan's XASL_PLAN_META and its arrays lie in the plan, every lock is a LOCK, every tcard is a page count or
+ *   one of the two marks the XASL generator writes, and every result column names a domain of the table.
+ *
+ * The client writes a plan (xasl_blob_builder.h) and the server runs it, so this file and rowset.h are of both; what
+ * a row source type does is the server's alone (ROW_SOURCE_VTABLE, qexec_ctx.h).
  */
 
 #ifndef _XASL_PLAN_BLOB_H_
@@ -89,11 +93,27 @@ typedef struct row_source
   uint32_t parent_off;		/* XASL_PLAN_NULL_OFF for the root */
   uint32_t first_child_off;	/* XASL_PLAN_NULL_OFF for a leaf */
   uint32_t next_sibling_off;	/* XASL_PLAN_NULL_OFF for the last child */
-  uint32_t spec_off;		/* the type's spec_size bytes of payload, XASL_PLAN_NULL_OFF when spec_size is 0 */
+  uint32_t spec_off;		/* the type's spec, as large as xasl_plan_rs_size () says; XASL_PLAN_NULL_OFF for none */
   SEG_SLOT_REF state_slot;	/* the node's ROW_SOURCE_STATE */
   uint32_t out_desc_off;	/* the ROWSET_DESC of the rows it returns, XASL_PLAN_NULL_OFF for none */
   uint32_t reserved;		/* 0; keeps a node a multiple of XASL_PLAN_ALIGN */
 } ROW_SOURCE;
+
+/* the spec of RS_LEGACY_XASL_BRIDGE */
+typedef struct rs_legacy_bridge_spec
+{
+  uint32_t stream_off;		/* the XASL stream it runs, as xts_map_xasl_to_stream () made it; XASL_PLAN_NULL_OFF for the
+				 * XASL tree bound to the context */
+  uint32_t stream_size;		/* 0 for none */
+} RS_LEGACY_BRIDGE_SPEC;
+
+/* one domain of the plan's domain table: the bytes or_pack_domain () writes for it, as in an XASL stream; what names a
+ * domain in the plan does it by its index in the table */
+typedef struct xasl_plan_domain
+{
+  uint32_t off;
+  uint32_t size;
+} XASL_PLAN_DOMAIN;
 
 typedef struct xasl_plan_blob
 {
@@ -107,6 +127,8 @@ typedef struct xasl_plan_blob
   uint32_t seg_cnt;
   uint32_t meta_off;		/* XASL_PLAN_META, XASL_PLAN_NULL_OFF for a plan run under the identity of another (the
 				 * legacy bridge's plan, which runs the XASL tree of a cache entry) */
+  uint32_t domain_off;		/* XASL_PLAN_DOMAIN[domain_cnt], XASL_PLAN_NULL_OFF when domain_cnt is 0 */
+  uint32_t domain_cnt;
   uint32_t reserved;		/* 0; keeps the header a multiple of XASL_PLAN_ALIGN */
 } XASL_PLAN_BLOB;
 
@@ -140,6 +162,8 @@ typedef struct xasl_plan_meta
   uint32_t write_class_oid_off;	/* OID[write_class_cnt] */
   uint32_t read_class_cnt;	/* the classes it reads that the class list misses */
   uint32_t read_class_oid_off;	/* OID[read_class_cnt] */
+  uint32_t out_col_cnt;		/* the columns of the statement's result, 0 for a statement without one */
+  uint32_t out_domain_off;	/* uint32_t[out_col_cnt]: the index of each column's domain in the domain table */
   uint32_t reserved;		/* 0 */
 } XASL_PLAN_META;
 
@@ -160,6 +184,8 @@ typedef struct xasl_plan_meta_src
   const OID *write_class_oids;
   int read_class_cnt;
   const OID *read_class_oids;
+  int out_col_cnt;
+  const uint32_t *out_domains;
 } XASL_PLAN_META_SRC;
 
 #define XASL_PLAN_CHECKSUM_START (offsetof (XASL_PLAN_BLOB, checksum) + sizeof (uint32_t))
@@ -195,11 +221,17 @@ xasl_plan_meta_ints (const XASL_PLAN_BLOB * plan, uint32_t off)
   return off == XASL_PLAN_NULL_OFF ? NULL : (const int32_t *) ((const char *) plan + off);
 }
 
+extern bool xasl_plan_rs_size (uint32_t type, uint32_t * state_size, uint32_t * spec_size);
 extern int xasl_plan_validate (const XASL_PLAN_BLOB * plan, size_t byte_len);
 extern uint32_t xasl_plan_checksum (const XASL_PLAN_BLOB * plan);
 extern const ROW_SOURCE *xasl_plan_next_node (const XASL_PLAN_BLOB * plan, const ROW_SOURCE * node);
 extern uint32_t xasl_plan_meta_size (const XASL_PLAN_META_SRC * src);
 extern void xasl_plan_meta_write (XASL_PLAN_BLOB * plan, uint32_t meta_off, const XASL_PLAN_META_SRC * src);
 extern void xasl_plan_meta_stmt_info (const XASL_PLAN_BLOB * plan, struct xasl_stmt_info *stmt_info);
+
+#if defined (CUBRID_UNIT_TEST_ENABLED)
+/* unit_tests/exec: the sizes of a type the test runs with its own functions */
+extern void exec_test_set_rs_size (ROW_SOURCE_TYPE type, uint32_t state_size, uint32_t spec_size);
+#endif
 
 #endif /* _XASL_PLAN_BLOB_H_ */

@@ -25,7 +25,7 @@
  *
  * Each call logs one event of this thread into a fixed array, so the log itself allocates nothing:
  * o open, n next, f the fast next a node swaps in, c close_pass, s save_cursor, r restore_cursor, x release.
- * register_mocks () installs both types; build plans after it, since the builder sizes states by the vtables.
+ * register_mocks () installs both types; build plans after it, since the builder sizes states by the types' sizes.
  */
 
 #ifndef _EXEC_MOCK_RS_HPP_
@@ -276,21 +276,23 @@ namespace exec_test
 
   static const ROW_SOURCE_VTABLE mock_values_vtable =
   {
-    sizeof (mock_values_state), sizeof (mock_values_spec), mock_values_open, mock_values_next, mock_values_close_pass,
+    mock_values_open, mock_values_next, mock_values_close_pass,
     mock_values_save, mock_values_restore, mock_values_release
   };
 
   // no save, restore or release: the release list and the saves skip it
   static const ROW_SOURCE_VTABLE mock_capture_vtable =
   {
-    sizeof (mock_capture_state), 0, mock_capture_open, mock_capture_next, mock_capture_close_pass, nullptr, nullptr,
+    mock_capture_open, mock_capture_next, mock_capture_close_pass, nullptr, nullptr,
     nullptr
   };
 
   inline void register_mocks ()
   {
     exec_test_set_rs_vtable (RS_MOCK_VALUES, &mock_values_vtable);
+    exec_test_set_rs_size (RS_MOCK_VALUES, sizeof (mock_values_state), sizeof (mock_values_spec));
     exec_test_set_rs_vtable (RS_MOCK_CAPTURE, &mock_capture_vtable);
+    exec_test_set_rs_size (RS_MOCK_CAPTURE, sizeof (mock_capture_state), 0);
   }
 }
 

@@ -21,7 +21,8 @@
  *
  * Each rejection case breaks one rule of a valid plan, reseals the checksum and checks the reason the validator
  * gives, so a case cannot pass by tripping over an earlier rule. PlanMeta reads back the plan's meta as it was
- * written and refuses a broken one (CBRD-28984).
+ * written and refuses a broken one (CBRD-28984). PlanBuilder checks the layout the engine's builder gives a plan and
+ * that a failure while it writes gives no plan (CBRD-28962).
  */
 
 #include "gtest/gtest.h"
@@ -640,6 +641,198 @@ TEST (PlanMeta, RejectsBrokenMeta)
   int32_t *tcards = (int32_t *) (plan.data () + plan.meta ()->tcard_off);
   tcards[1] = XASL_SERIAL_OID_TCARD - 1;
   EXPECT_TRUE (rejected (plan, "negative tcard that is not a mark"));
+}
+
+namespace
+{
+  // two result columns over a table of two domains
+  plan_blob domain_plan ()
+  {
+    XASL_PLAN_META_SRC src = {};
+    const uint32_t out_domains[] = { 1, 0, 1 };
+    src.out_col_cnt = 3;
+    src.out_domains = out_domains;
+    return build_plan (bridge_node (), &src, { &tp_Integer_domain, &tp_Double_domain });
+  }
+
+  XASL_PLAN_DOMAIN *domains_of (plan_blob &plan)
+  {
+    return reinterpret_cast<XASL_PLAN_DOMAIN *> (plan.data () + plan.head ()->domain_off);
+  }
+
+  // a bridge node over a stream of the plan
+  plan_blob stream_plan (std::vector<char> stream)
+  {
+    XASL_BLOB_BUILDER builder;
+    XASL_PLAN_BLOB *built = nullptr;
+    plan_blob plan;
+
+    xasl_blob_builder_init (&builder);
+    RS_LEGACY_BRIDGE_SPEC spec;
+    spec.stream_off = xasl_blob_builder_put (&builder, stream.data (), stream.size ());
+    spec.stream_size = (uint32_t) stream.size ();
+    plan.node_off.push_back (xasl_blob_builder_node (&builder, XASL_PLAN_NULL_OFF, RS_LEGACY_XASL_BRIDGE, &spec, nullptr));
+    EXPECT_EQ (xasl_blob_builder_finish (&builder, nullptr, &built), NO_ERROR);
+    plan.bytes = built->total_bytes;
+    plan.words.resize (plan.bytes / sizeof (uint64_t));
+    memcpy (plan.data (), built, plan.bytes);
+    free (built);
+    return plan;
+  }
+
+  RS_LEGACY_BRIDGE_SPEC *bridge_spec_of (plan_blob &plan)
+  {
+    return reinterpret_cast<RS_LEGACY_BRIDGE_SPEC *> (plan.data () + plan.node (0)->spec_off);
+  }
+}
+
+TEST (PlanBlob, RejectsBrokenDomains)
+{
+  plan_blob plan = domain_plan ();
+  EXPECT_TRUE (accepted (plan));
+  const uint32_t *out = reinterpret_cast<uint32_t *> (plan.data () + plan.meta ()->out_domain_off);
+  EXPECT_EQ (plan.meta ()->out_col_cnt, 3u);
+  EXPECT_EQ (out[0], 1u);
+  EXPECT_EQ (out[1], 0u);
+  EXPECT_EQ (out[2], 1u);
+
+  plan.head ()->domain_off = plan.head ()->total_bytes - XASL_PLAN_ALIGN;
+  EXPECT_TRUE (rejected (plan, "domain table out of range"));
+
+  plan = domain_plan ();
+  plan.head ()->domain_cnt = 0;
+  EXPECT_TRUE (rejected (plan, "domain table out of range"));
+
+  plan = domain_plan ();
+  domains_of (plan)[1].size = 0;
+  EXPECT_TRUE (rejected (plan, "domain out of range"));
+
+  plan = domain_plan ();
+  domains_of (plan)[1].size = plan.head ()->total_bytes - domains_of (plan)[1].off + 1;
+  EXPECT_TRUE (rejected (plan, "domain out of range"));
+
+  plan = domain_plan ();
+  plan.meta ()->out_domain_off = plan.head ()->total_bytes - XASL_PLAN_ALIGN;
+  EXPECT_TRUE (rejected (plan, "meta array out of range"));
+
+  // the last of the columns names the domain after the table's end
+  plan = domain_plan ();
+  reinterpret_cast<uint32_t *> (plan.data () + plan.meta ()->out_domain_off)[2] = 2;
+  EXPECT_TRUE (rejected (plan, "a result column's domain is not in the domain table"));
+}
+
+TEST (PlanBlob, RejectsABridgeStreamOutOfRange)
+{
+  plan_blob plan = stream_plan (std::vector<char> (100, 's'));
+  EXPECT_TRUE (accepted (plan));
+  EXPECT_EQ (bridge_spec_of (plan)->stream_size, 100u);
+  EXPECT_EQ (std::string (plan.data () + bridge_spec_of (plan)->stream_off, 100), std::string (100, 's'));
+
+  bridge_spec_of (plan)->stream_size = plan.head ()->total_bytes - bridge_spec_of (plan)->stream_off + 1;
+  EXPECT_TRUE (rejected (plan, "the bridge's stream out of range"));
+
+  // an offset without bytes, and bytes without an offset
+  plan = stream_plan (std::vector<char> (100, 's'));
+  bridge_spec_of (plan)->stream_size = 0;
+  EXPECT_TRUE (rejected (plan, "the bridge's stream out of range"));
+  plan = stream_plan (std::vector<char> (100, 's'));
+  bridge_spec_of (plan)->stream_off = XASL_PLAN_NULL_OFF;
+  EXPECT_TRUE (rejected (plan, "the bridge's stream out of range"));
+}
+
+TEST (PlanBuilder, PlacesEveryStateAndRowsetWithoutOverlap)
+{
+  // 200 leaves of three shapes under captures of one to four, so the buffer grows many times
+  const out_shape shapes[] =
+  {
+    mock_out (), out_of ({ DB_TYPE_INTEGER, DB_TYPE_VARCHAR, DB_TYPE_NUMERIC }, ROWSET_DEFAULT_CAP, 4096, 1, 2),
+    out_of ({ DB_TYPE_SHORT }, 3)
+  };
+  std::vector<plan_node> branches;
+  uint32_t leaves = 0;
+  for (uint32_t i = 0; leaves < 200; i++)
+    {
+      std::vector<plan_node> children;
+      for (uint32_t j = 0; j <= i % 4; j++, leaves++)
+	{
+	  children.push_back (values (leaves));
+	  children.back ().out = shapes[leaves % 3];
+	}
+      branches.push_back (capture (std::move (children)));
+    }
+  const uint32_t branch_cnt = (uint32_t) branches.size ();
+  plan_blob plan = build_plan (capture (std::move (branches)));
+  ASSERT_TRUE (accepted (plan));
+  ASSERT_EQ (plan.head ()->node_cnt, 1 + branch_cnt + leaves);
+  ASSERT_EQ (plan.head ()->seg_cnt, 2u);
+
+  uint32_t state_end = 0, rowset_end = 0, seen_leaves = 0;
+  for (const ROW_SOURCE *n = xasl_plan_node (plan.head (), plan.head ()->root_off); n != nullptr;
+       n = xasl_plan_next_node (plan.head (), n))
+    {
+      uint32_t state_size, spec_size;
+      ASSERT_TRUE (xasl_plan_rs_size (n->type, &state_size, &spec_size));
+      EXPECT_EQ (n->state_slot.byte_offset, state_end) << n->node_id;	// packed: no gap but the alignment
+      state_end += DB_ALIGN (state_size, XASL_PLAN_ALIGN);
+      if (n->type == RS_MOCK_VALUES)
+	{
+	  const mock_values_spec *spec = reinterpret_cast<mock_values_spec *> (plan.data () + n->spec_off);
+	  EXPECT_EQ (spec->rows, seen_leaves);
+	  const ROWSET_DESC *desc = reinterpret_cast<ROWSET_DESC *> (plan.data () + n->out_desc_off);
+	  EXPECT_EQ (desc->col_cnt, shapes[seen_leaves % 3].cols.size ());
+	  EXPECT_EQ (desc->byte_offset, rowset_end) << n->node_id;
+	  EXPECT_EQ (desc->byte_offset % ROWSET_ARRAY_ALIGN, 0u);
+	  rowset_end += (uint32_t) rowset_layout (desc, nullptr);
+	  seen_leaves++;
+	}
+    }
+  EXPECT_EQ (seen_leaves, leaves);
+  EXPECT_EQ (plan.seg (0)->byte_size, state_end);
+  EXPECT_EQ (plan.seg (1)->byte_size, rowset_end);
+}
+
+TEST (PlanBuilder, WritesADomainOnce)
+{
+  XASL_BLOB_BUILDER builder;
+  XASL_PLAN_BLOB *plan = nullptr;
+
+  xasl_blob_builder_init (&builder);
+  xasl_blob_builder_node (&builder, XASL_PLAN_NULL_OFF, RS_LEGACY_XASL_BRIDGE, bridge_node ().spec.data (), nullptr);
+  // more domains than the table starts with, each named twice
+  std::vector<TP_DOMAIN> domains (40, tp_Integer_domain);
+  for (int pass = 0; pass < 2; pass++)
+    {
+      for (uint32_t i = 0; i < domains.size (); i++)
+	{
+	  EXPECT_EQ (xasl_blob_builder_domain (&builder, &domains[i]), i);
+	}
+    }
+  ASSERT_EQ (xasl_blob_builder_finish (&builder, nullptr, &plan), NO_ERROR);
+  EXPECT_EQ (plan->domain_cnt, domains.size ());
+  EXPECT_TRUE (validates (plan, plan->total_bytes, nullptr));
+  free (plan);
+}
+
+TEST (PlanBuilder, AFailureGivesNoPlan)
+{
+  XASL_BLOB_BUILDER builder;
+  XASL_PLAN_BLOB *plan = nullptr;
+  char byte = 0;
+
+  // a plan is at most INT_MAX bytes: refused before a byte is read
+  xasl_blob_builder_init (&builder);
+  er_clear ();
+  EXPECT_EQ (xasl_blob_builder_put (&builder, &byte, (size_t) INT_MAX), XASL_PLAN_NULL_OFF);
+  EXPECT_EQ (er_errid (), ER_OUT_OF_VIRTUAL_MEMORY);
+  // the calls after it do nothing
+  EXPECT_EQ (xasl_blob_builder_node (&builder, XASL_PLAN_NULL_OFF, RS_LEGACY_XASL_BRIDGE, bridge_node ().spec.data (),
+				     nullptr), XASL_PLAN_NULL_OFF);
+  EXPECT_EQ (xasl_blob_builder_put (&builder, &byte, 1), XASL_PLAN_NULL_OFF);
+  EXPECT_EQ (xasl_blob_builder_domain (&builder, &tp_Integer_domain), 0u);
+  EXPECT_EQ (xasl_blob_builder_finish (&builder, nullptr, &plan), ER_OUT_OF_VIRTUAL_MEMORY);
+  EXPECT_EQ (plan, nullptr);
+  EXPECT_EQ (builder.buf, nullptr);
+  EXPECT_EQ (builder.domains, nullptr);
 }
 
 int

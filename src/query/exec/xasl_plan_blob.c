@@ -36,13 +36,59 @@
 // XXX: SHOULD BE THE LAST INCLUDE HEADER
 #include "memory_wrapper.hpp"
 
+#if defined (CUBRID_UNIT_TEST_ENABLED)
+static struct
+{
+  uint32_t state_size;		/* 0: not set */
+  uint32_t spec_size;
+} xasl_Test_rs_sizes[RS_TYPE_MAX];
+
+void
+exec_test_set_rs_size (ROW_SOURCE_TYPE type, uint32_t state_size, uint32_t spec_size)
+{
+  xasl_Test_rs_sizes[type].state_size = state_size;
+  xasl_Test_rs_sizes[type].spec_size = spec_size;
+}
+#endif /* CUBRID_UNIT_TEST_ENABLED */
+
 static int xasl_plan_corrupt (const char *reason);
 static bool xasl_plan_in_range (const XASL_PLAN_BLOB * plan, uint32_t off, uint64_t size);
 static int xasl_plan_check_rowset (const XASL_PLAN_BLOB * plan, uint32_t desc_off, uint32_t * seg_byte_idx,
 				   uint64_t * rowset_end);
 static bool xasl_plan_array_in_range (const XASL_PLAN_BLOB * plan, uint32_t off, uint32_t cnt, size_t elem_size);
+static int xasl_plan_check_domains (const XASL_PLAN_BLOB * plan);
 static int xasl_plan_check_meta (const XASL_PLAN_BLOB * plan);
+static bool xasl_plan_bridge_spec_ok (const XASL_PLAN_BLOB * plan, const RS_LEGACY_BRIDGE_SPEC * spec);
 static uint32_t xasl_plan_meta_put (XASL_PLAN_BLOB * plan, uint32_t * at, const void *src, int cnt, size_t elem_size);
+
+/*
+ * xasl_plan_rs_size () - the sizes of a row source type, which the client lays a plan out by and the server checks
+ *   return: false for a type a plan cannot have
+ *   type(in): ROW_SOURCE_TYPE
+ *   state_size(out): the size of the type's state, which starts with ROW_SOURCE_STATE
+ *   spec_size(out): the size of a node's spec in the plan, 0 for none
+ */
+bool
+xasl_plan_rs_size (uint32_t type, uint32_t * state_size, uint32_t * spec_size)
+{
+#if defined (CUBRID_UNIT_TEST_ENABLED)
+  if (type < RS_TYPE_MAX && xasl_Test_rs_sizes[type].state_size != 0)
+    {
+      *state_size = xasl_Test_rs_sizes[type].state_size;
+      *spec_size = xasl_Test_rs_sizes[type].spec_size;
+      return true;
+    }
+#endif /* CUBRID_UNIT_TEST_ENABLED */
+  switch (type)
+    {
+    case RS_LEGACY_XASL_BRIDGE:
+      *state_size = sizeof (RS_LEGACY_BRIDGE_STATE);
+      *spec_size = sizeof (RS_LEGACY_BRIDGE_SPEC);
+      return true;
+    default:
+      return false;
+    }
+}
 
 static int
 xasl_plan_corrupt (const char *reason)
@@ -128,6 +174,33 @@ xasl_plan_array_in_range (const XASL_PLAN_BLOB * plan, uint32_t off, uint32_t cn
   return cnt == 0 ? off == XASL_PLAN_NULL_OFF : xasl_plan_in_range (plan, off, (uint64_t) cnt * elem_size);
 }
 
+static int
+xasl_plan_check_domains (const XASL_PLAN_BLOB * plan)
+{
+  const XASL_PLAN_DOMAIN *domains = (const XASL_PLAN_DOMAIN *) ((const char *) plan + plan->domain_off);
+  uint32_t i;
+
+  if (!xasl_plan_array_in_range (plan, plan->domain_off, plan->domain_cnt, sizeof (XASL_PLAN_DOMAIN)))
+    {
+      return xasl_plan_corrupt ("domain table out of range");
+    }
+  for (i = 0; i < plan->domain_cnt; i++)
+    {
+      if (domains[i].size == 0 || !xasl_plan_in_range (plan, domains[i].off, domains[i].size))
+	{
+	  return xasl_plan_corrupt ("domain out of range");
+	}
+    }
+  return NO_ERROR;
+}
+
+/* the bridge's stream lies in the plan, or it has none */
+static bool
+xasl_plan_bridge_spec_ok (const XASL_PLAN_BLOB * plan, const RS_LEGACY_BRIDGE_SPEC * spec)
+{
+  return xasl_plan_array_in_range (plan, spec->stream_off, spec->stream_size, 1);
+}
+
 /*
  * xasl_plan_check_meta () - check the plan's meta: it and its arrays lie in the plan, and its values are ones the
  *			     server can act on
@@ -138,6 +211,7 @@ xasl_plan_check_meta (const XASL_PLAN_BLOB * plan)
 {
   const XASL_PLAN_META *meta;
   const int32_t *locks, *tcards;
+  const uint32_t *out_domains;
   uint32_t i;
 
   if (plan->meta_off == XASL_PLAN_NULL_OFF)
@@ -157,7 +231,8 @@ xasl_plan_check_meta (const XASL_PLAN_BLOB * plan)
       || !xasl_plan_array_in_range (plan, meta->class_lock_off, meta->class_cnt, sizeof (int32_t))
       || !xasl_plan_array_in_range (plan, meta->tcard_off, meta->class_cnt, sizeof (int32_t))
       || !xasl_plan_array_in_range (plan, meta->write_class_oid_off, meta->write_class_cnt, sizeof (OID))
-      || !xasl_plan_array_in_range (plan, meta->read_class_oid_off, meta->read_class_cnt, sizeof (OID)))
+      || !xasl_plan_array_in_range (plan, meta->read_class_oid_off, meta->read_class_cnt, sizeof (OID))
+      || !xasl_plan_array_in_range (plan, meta->out_domain_off, meta->out_col_cnt, sizeof (uint32_t)))
     {
       return xasl_plan_corrupt ("meta array out of range");
     }
@@ -172,6 +247,14 @@ xasl_plan_check_meta (const XASL_PLAN_BLOB * plan)
       if (tcards[i] < 0 && tcards[i] != XASL_CLASS_NO_TCARD && tcards[i] != XASL_SERIAL_OID_TCARD)
 	{
 	  return xasl_plan_corrupt ("negative tcard that is not a mark");
+	}
+    }
+  out_domains = (const uint32_t *) ((const char *) plan + meta->out_domain_off);
+  for (i = 0; i < meta->out_col_cnt; i++)
+    {
+      if (out_domains[i] >= plan->domain_cnt)
+	{
+	  return xasl_plan_corrupt ("a result column's domain is not in the domain table");
 	}
     }
   return NO_ERROR;
@@ -207,7 +290,7 @@ xasl_plan_validate (const XASL_PLAN_BLOB * plan, size_t byte_len)
   const EXEC_SEG_DESC *segs;
   const EXEC_SEG_DESC *state_seg;
   const ROW_SOURCE *node;
-  const ROW_SOURCE_VTABLE *vtbl;
+  uint32_t state_size, spec_size;
   uint32_t off, next_off, state_seg_byte_idx, state_end, rowset_seg_byte_idx, visited, i;
   uint64_t rowset_end;
   int error;
@@ -259,6 +342,11 @@ xasl_plan_validate (const XASL_PLAN_BLOB * plan, size_t byte_len)
     {
       return xasl_plan_corrupt ("reserved header field is not 0");
     }
+  error = xasl_plan_check_domains (plan);
+  if (error != NO_ERROR)
+    {
+      return error;
+    }
   error = xasl_plan_check_meta (plan);
   if (error != NO_ERROR)
     {
@@ -296,23 +384,26 @@ xasl_plan_validate (const XASL_PLAN_BLOB * plan, size_t byte_len)
 	{
 	  return xasl_plan_corrupt ("node_id is not the node's position in pre-order");
 	}
-      vtbl = qexec_rs_vtable (node->type);
-      if (vtbl == NULL)
+      if (!xasl_plan_rs_size (node->type, &state_size, &spec_size))
 	{
 	  return xasl_plan_corrupt ("unknown row source type");
 	}
-      if (vtbl->spec_size == 0 ? node->spec_off != XASL_PLAN_NULL_OFF
-	  : !xasl_plan_in_range (plan, node->spec_off, vtbl->spec_size))
+      if (!xasl_plan_array_in_range (plan, node->spec_off, spec_size, 1))
 	{
 	  return xasl_plan_corrupt ("spec out of range");
 	}
+      if (node->type == RS_LEGACY_XASL_BRIDGE
+	  && !xasl_plan_bridge_spec_ok (plan, (const RS_LEGACY_BRIDGE_SPEC *) ((const char *) plan + node->spec_off)))
+	{
+	  return xasl_plan_corrupt ("the bridge's stream out of range");
+	}
       if (node->state_slot.seg_byte_idx != state_seg_byte_idx || node->state_slot.byte_offset % XASL_PLAN_ALIGN != 0
 	  || node->state_slot.byte_offset < state_end
-	  || (uint64_t) node->state_slot.byte_offset + vtbl->state_size > state_seg->byte_size)
+	  || (uint64_t) node->state_slot.byte_offset + state_size > state_seg->byte_size)
 	{
 	  return xasl_plan_corrupt ("state slot out of its segment or not after the previous node's");
 	}
-      state_end = node->state_slot.byte_offset + vtbl->state_size;
+      state_end = node->state_slot.byte_offset + state_size;
       if (node->out_desc_off != XASL_PLAN_NULL_OFF)
 	{
 	  error = xasl_plan_check_rowset (plan, node->out_desc_off, &rowset_seg_byte_idx, &rowset_end);
@@ -400,7 +491,8 @@ xasl_plan_meta_size (const XASL_PLAN_META_SRC * src)
   return (sizeof (XASL_PLAN_META) + XASL_PLAN_META_ARRAY_SIZE (src->class_cnt, sizeof (OID))
 	  + 2 * XASL_PLAN_META_ARRAY_SIZE (src->class_cnt, sizeof (int32_t))
 	  + XASL_PLAN_META_ARRAY_SIZE (src->write_class_cnt, sizeof (OID))
-	  + XASL_PLAN_META_ARRAY_SIZE (src->read_class_cnt, sizeof (OID)));
+	  + XASL_PLAN_META_ARRAY_SIZE (src->read_class_cnt, sizeof (OID))
+	  + XASL_PLAN_META_ARRAY_SIZE (src->out_col_cnt, sizeof (uint32_t)));
 }
 
 /* copy one array to *at, move *at past it; the array's offset, XASL_PLAN_NULL_OFF for none */
@@ -432,7 +524,7 @@ xasl_plan_meta_write (XASL_PLAN_BLOB * plan, uint32_t meta_off, const XASL_PLAN_
   uint32_t at = meta_off + sizeof (XASL_PLAN_META);
 
   assert (meta_off % XASL_PLAN_ALIGN == 0 && src->class_cnt >= 0 && src->write_class_cnt >= 0
-	  && src->read_class_cnt >= 0);
+	  && src->read_class_cnt >= 0 && src->out_col_cnt >= 0);
   memset (meta, 0, sizeof (XASL_PLAN_META));
   meta->xasl_flag = src->xasl_flag;
   meta->header_id = src->header_id;
@@ -448,6 +540,8 @@ xasl_plan_meta_write (XASL_PLAN_BLOB * plan, uint32_t meta_off, const XASL_PLAN_
   meta->write_class_oid_off = xasl_plan_meta_put (plan, &at, src->write_class_oids, src->write_class_cnt, sizeof (OID));
   meta->read_class_cnt = src->read_class_cnt;
   meta->read_class_oid_off = xasl_plan_meta_put (plan, &at, src->read_class_oids, src->read_class_cnt, sizeof (OID));
+  meta->out_col_cnt = src->out_col_cnt;
+  meta->out_domain_off = xasl_plan_meta_put (plan, &at, src->out_domains, src->out_col_cnt, sizeof (uint32_t));
   plan->meta_off = meta_off;
 }
 
