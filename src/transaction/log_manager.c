@@ -9320,6 +9320,8 @@ log_run_postpone_op (THREAD_ENTRY * thread_p, LOG_LSA * log_lsa, LOG_PAGE * log_
   LOG_REC_REDO redo;		/* A redo log record */
   char *rcv_data = NULL;
   char *area = NULL;
+  /* as in log_rollback_record (): the work can not fail for lack of memory, and postponed work can run inside of it */
+  alignas (MAX_ALIGNMENT) char area_buf[IO_MAX_PAGE_SIZE];
 
   LSA_COPY (&ref_lsa, log_lsa);
 
@@ -9343,7 +9345,7 @@ log_run_postpone_op (THREAD_ENTRY * thread_p, LOG_LSA * log_lsa, LOG_PAGE * log_
   else
     {
       /* Need to copy the data into a contiguous area */
-      area = (char *) malloc (redo.length);
+      area = (redo.length <= (int) sizeof (area_buf)) ? area_buf : (char *) malloc (redo.length);
       if (area == NULL)
 	{
 	  logpb_fatal_error (thread_p, true, ARG_FILE_LINE, "log_run_postpone_op");
@@ -9358,9 +9360,9 @@ log_run_postpone_op (THREAD_ENTRY * thread_p, LOG_LSA * log_lsa, LOG_PAGE * log_
 
   (void) log_execute_run_postpone (thread_p, &ref_lsa, &redo, rcv_data);
 
-  if (area != NULL)
+  if (area != area_buf)
     {
-      free_and_init (area);
+      free (area);
     }
 
   return NO_ERROR;
