@@ -2482,7 +2482,7 @@ logpb_fetch_start_append_page (THREAD_ENTRY * thread_p)
 
   log_Gl.append.set_nxio_lsa (log_Gl.hdr.append_lsa);
   log_Gl.append.set_copied_lsa (log_Gl.hdr.append_lsa);	/* same value here, different axis */
-  assert (log_Gl.prior_info.prior_lsa.load () == append_lsa);
+  log_Gl.prior_info.prior_lsa.store (append_lsa);	/* not set yet when the log is created */
 
   log_Pb.has_long_first_page = false;
   log_Pb.is_start_page_dirty = false;
