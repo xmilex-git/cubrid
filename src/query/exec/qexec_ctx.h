@@ -90,9 +90,12 @@
  * cached plan for a context that stays for the next execution of the plan. That one is counted with the plan cache.
  * Memory of the thread's private heap never lies in a context past a call, except the values of a DBVAL cell.
  *
- * Every execution starts with its query_id and its statement constants (STMT_CONST_SNAPSHOT) set in the context
- * before the root opens; both are only read from then on, so every thread that runs a part of the execution reads
- * the same ones.
+ * Every execution starts with its query_id, its statement constants (STMT_CONST_SNAPSHOT) and its bind values set in the
+ * context before the root opens; they are only read from then on, so every thread that runs a part of the execution
+ * reads the same ones. The bind values are the caller's own: nothing copies or changes them, and the release forgets
+ * them, so a context kept for the next execution never points at values that are gone. An execution that goes on after
+ * the request that brought the values (a cursor whose rows are made as they are fetched) needs a copy of them, in the
+ * memory of its query.
  */
 
 #ifndef _QEXEC_CTX_H_
@@ -193,6 +196,8 @@ struct query_exec_ctx
   const struct rtmem_query_account *account;	/* that of heap_id, for qexec_check_stop () */
   QUERY_ID query_id;		/* the execution's query, which owns the temp files of its operators (temp_spill.h) */
   STMT_CONST_SNAPSHOT stmt_const;	/* the execution's constants */
+  const DB_VALUE *dbvals;	/* its bind values, the caller's; NULL when it has none, and from the release on */
+  uint32_t dbval_cnt;
 
   /* the legacy XASL tree RS_LEGACY_XASL_BRIDGE runs; removed with it (CBRD-28951) */
   struct xasl_node *legacy_xasl;

@@ -313,6 +313,8 @@ qexec_ctx_init (THREAD_ENTRY * thread_p, HL_HEAPID heap_id, const XASL_PLAN_BLOB
   ctx->account = rtmem_heap_get_account (heap_id);
   ctx->query_id = NULL_QUERY_ID;
   memset (&ctx->stmt_const, 0, sizeof (ctx->stmt_const));
+  ctx->dbvals = NULL;
+  ctx->dbval_cnt = 0;
 
   seg_area = DB_ALIGN ((uintptr_t) ctx + head_size, QEXEC_CTX_SEG_AREA_ALIGN);
   for (i = 0, seg_off = 0; i < plan->seg_cnt; i++)
@@ -397,6 +399,8 @@ qexec_ctx_release (THREAD_ENTRY * thread_p, QUERY_EXEC_CTX * ctx)
     {
       rowset_reset (ctx->clear_rowsets[i]);
     }
+  ctx->dbvals = NULL;
+  ctx->dbval_cnt = 0;
   (void) logtb_set_check_interrupt (thread_p, old_check_interrupt);
   return error;
 }
@@ -407,8 +411,8 @@ qexec_ctx_release (THREAD_ENTRY * thread_p, QUERY_EXEC_CTX * ctx)
  *   heap_id(in): the heap of the next execution
  *   ctx(in): a context of the plan; it may come from an execution on another thread
  *
- * Releases the last execution if its caller did not (its query must not have ended then), clears the state segments and binds the states again; the
- * rowset segments keep their layout, emptied by the release.
+ * Releases the last execution if its caller did not (its query must not have ended then), clears the state segments and
+ * binds the states again; the rowset segments keep their layout, emptied by the release.
  */
 void
 qexec_ctx_reuse_reset (THREAD_ENTRY * thread_p, HL_HEAPID heap_id, QUERY_EXEC_CTX * ctx)

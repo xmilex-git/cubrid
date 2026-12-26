@@ -40,6 +40,7 @@
 #include <thread>
 #include <vector>
 
+#include "dbtype.h"
 #include "error_manager.h"
 #include "exec_test_hooks.h"
 #include "qexec_ctx.h"
@@ -432,6 +433,29 @@ TEST_F (Lifecycle, ErrorReleasesEveryNodeOnce)
   // node 3 failed while open and node 1 ended its pass before; then children first, also node 4, which was never opened
   ASSERT_EQ (qexec_ctx_release (nullptr, ctx), NO_ERROR);
   EXPECT_EQ (mock_trace ("ocx"), "o0 o1 c1 o2 o3 c0 c2 c3 x4 x3 x1");
+  qexec_ctx_destroy (nullptr, ctx);
+}
+
+TEST_F (Lifecycle, TheReleaseForgetsTheBindValues)
+{
+  plan_blob plan = build_plan (values (1));
+  QUERY_EXEC_CTX *ctx = nullptr;
+  ASSERT_EQ (qexec_ctx_init (nullptr, 0, plan.head (), &ctx), NO_ERROR);
+  EXPECT_EQ (ctx->dbvals, nullptr);
+
+  for (int execution = 0; execution < 2; execution++)
+    {
+      DB_VALUE value;
+      db_make_int (&value, execution);
+      ctx->dbvals = &value;
+      ctx->dbval_cnt = 1;
+      EXPECT_EQ (run (ctx).end, RS_EOF);
+      ASSERT_EQ (qexec_ctx_release (nullptr, ctx), NO_ERROR);
+      EXPECT_EQ (ctx->dbvals, nullptr);
+      EXPECT_EQ (ctx->dbval_cnt, 0u);
+      qexec_ctx_reuse_reset (nullptr, 0, ctx);
+      EXPECT_EQ (ctx->dbvals, nullptr);
+    }
   qexec_ctx_destroy (nullptr, ctx);
 }
 

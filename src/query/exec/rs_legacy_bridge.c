@@ -92,6 +92,8 @@ qexec_execute_legacy_bridge (THREAD_ENTRY * thread_p, const XASL_PLAN_BLOB * pla
   ctx->legacy_xasl_state = xasl_state;
   ctx->query_id = xasl_state->query_id;
   ctx->stmt_const = *stmt_const;
+  ctx->dbvals = xasl_state->vd.dbval_ptr;
+  ctx->dbval_cnt = (uint32_t) xasl_state->vd.dbval_cnt;
 
   error = qexec_rs_open (thread_p, ctx, ctx->root);
   if (error == NO_ERROR)

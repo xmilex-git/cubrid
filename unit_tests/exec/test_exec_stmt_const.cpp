@@ -79,6 +79,9 @@ namespace
     QUERY_ID state_query_id = NULL_QUERY_ID;
     STMT_CONST_SNAPSHOT stmt_const;
     VAL_DESCR vd;
+    const DB_VALUE *dbvals = nullptr;
+    uint32_t dbval_cnt = 0;
+    std::vector<std::string> values;	// the bind values, as text
   };
   bridge_view seen;
 
@@ -90,6 +93,13 @@ namespace
     seen.state_query_id = ctx->legacy_xasl_state->query_id;
     seen.stmt_const = ctx->stmt_const;
     seen.vd = ctx->legacy_xasl_state->vd;
+    seen.dbvals = ctx->dbvals;
+    seen.dbval_cnt = ctx->dbval_cnt;
+    seen.values.clear ();
+    for (uint32_t i = 0; i < ctx->dbval_cnt; i++)
+      {
+	seen.values.push_back (value_text (&ctx->dbvals[i]));
+      }
     return rs_Legacy_bridge_vtable.default_next (thread_p, ctx, state, max_rows);
   }
 }
@@ -196,6 +206,31 @@ TEST (StmtConst, TheBridgeRunsOnTheConstantsTheExecutionTook)
   EXPECT_EQ (result.rows[0][1], value_text (&v));
   db_make_double (&v, seen.stmt_const.drand);
   EXPECT_EQ (result.rows[0][2], value_text (&v));
+}
+
+// each execution of a plan has its own bind values in the context, those the legacy evaluator reads
+TEST (StmtConst, TheBridgeRunsOnTheBindValuesOfItsExecution)
+{
+  ROW_SOURCE_VTABLE recording = rs_Legacy_bridge_vtable;
+  recording.default_next = recording_next;
+  exec_test_set_rs_vtable (RS_LEGACY_XASL_BRIDGE, &recording);
+  ASSERT_NO_FATAL_FAILURE (run_ok (ARM_ROW_SOURCE_EXECUTOR));
+  ASSERT_NO_FATAL_FAILURE (run_ok ("prepare bound from 'select cast(? as int) + cast(? as int) from db_root'"));
+
+  for (int i = 1; i <= 3; i++)
+    {
+      seen = bridge_view ();
+      const sql_result result = run_sql (("execute bound using " + std::to_string (i) + ", 40").c_str ());
+      ASSERT_EQ (result.error, NO_ERROR) << er_msg ();
+      ASSERT_EQ (result.rows.size (), 1u);
+      EXPECT_EQ (result.rows[0][0], "integer " + std::to_string (40 + i));
+      ASSERT_EQ (seen.runs, 1);
+      EXPECT_EQ (seen.dbvals, seen.vd.dbval_ptr) << "the caller's values, not a copy";
+      EXPECT_EQ (seen.dbval_cnt, (uint32_t) seen.vd.dbval_cnt);
+      EXPECT_EQ (seen.values, (std::vector<std::string> { "integer " + std::to_string (i), "integer 40" }));
+    }
+  exec_test_set_rs_vtable (RS_LEGACY_XASL_BRIDGE, nullptr);
+  ASSERT_NO_FATAL_FAILURE (run_ok (ARM_LEGACY_EXECUTOR));
 }
 
 int
