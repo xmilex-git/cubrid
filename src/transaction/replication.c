@@ -679,7 +679,7 @@ repl_log_insert_internal (THREAD_ENTRY * thread_p, const OID * class_oid, const 
        */
       if (LSA_ISNULL (&tdes->tail_lsa))
 	{
-	  repl_rec->lsa = log_Gl.prior_info.prior_lsa;
+	  repl_rec->lsa = log_append_get_prior_lsa ();
 	}
       else
 	{
@@ -1165,7 +1165,7 @@ repl_finish_sysop (THREAD_ENTRY * thread_p, LOG_TDES * tdes, LOG_REC_SYSOP_END *
 
       if (sysop_keyed)
 	{
-	  /* Already published with SYSOP_END, just after prior_lsa_mutex; keep the outer commit from publishing again. */
+	  /* Already published with SYSOP_END, just after commit_order_mutex; keep the outer commit from publishing again. */
 	  wset_discard_sysop_keys (tdes, sysop_key_begin);
 	}
       else if (sysop_commit_order)

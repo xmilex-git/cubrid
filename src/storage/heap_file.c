@@ -36567,7 +36567,7 @@ heap_get_undo_record_for_version (THREAD_ENTRY * thread_p, const LOG_LSA * versi
 {
   /* The record is whole, but one before it may still be on its way into the log page buffer. That takes no longer than a
    * copy, so the heap pages stay. */
-  const LOG_LSA copied_lsa = log_append_wait_copied (*version_lsa);
+  const LOG_LSA copied_lsa = log_append_wait_copied (thread_p, *version_lsa);
   SCAN_CODE scan;
 
   assert (LSA_LT (version_lsa, &copied_lsa));

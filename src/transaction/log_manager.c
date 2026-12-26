@@ -1351,7 +1351,7 @@ log_initialize_internal (THREAD_ENTRY * thread_p, const char *db_fullname, const
 	  log_Gl.hdr.append_lsa.store (LOG_LSA (LOGPAGEID_MAX, 0));
 
 	  /* sync append_lsa to prior_lsa */
-	  log_Gl.prior_info.prior_lsa.store (log_Gl.hdr.append_lsa.load ());
+	  log_append_reset_prior_lsa (log_Gl.hdr.append_lsa.load ());
 
 	  LSA_SET_NULL (&log_Gl.hdr.chkpt_lsa);
 	  log_Gl.hdr.nxarv_pageid = LOGPAGEID_MAX;
@@ -1672,11 +1672,11 @@ log_initialize_internal (THREAD_ENTRY * thread_p, const char *db_fullname, const
   LSA_COPY (&log_Gl.rcv_phase_lsa, &log_Gl.hdr.chkpt_lsa);
   log_Gl.chkpt_every_npages = prm_get_integer_value (PRM_ID_LOG_CHECKPOINT_NPAGES);
 
-  if (log_Gl.hdr.append_lsa.load () != log_Gl.prior_info.prior_lsa.load ())
+  if (log_Gl.hdr.append_lsa.load () != log_append_get_prior_lsa ())
     {
       assert (0);
       /* defense code */
-      log_Gl.prior_info.prior_lsa.store (log_Gl.hdr.append_lsa.load ());
+      log_append_reset_prior_lsa (log_Gl.hdr.append_lsa.load ());
     }
 
 #if defined (SERVER_MODE)
@@ -3591,12 +3591,9 @@ log_skip_logging_set_lsa (THREAD_ENTRY * thread_p, LOG_DATA_ADDR * addr)
 
   /* Don't need to log */
 
-  log_Gl.prior_info.prior_lsa_mutex.lock ();
-
-  const LOG_LSA prior_lsa = log_Gl.prior_info.prior_lsa.load ();
+  /* the thread has the latch of the page, so a later record for it gets a higher address */
+  const LOG_LSA prior_lsa = log_append_get_prior_lsa ();
   (void) pgbuf_set_lsa (thread_p, addr->pgptr, &prior_lsa);
-
-  log_Gl.prior_info.prior_lsa_mutex.unlock ();
 
   return;
 }
@@ -5006,7 +5003,7 @@ log_append_sysop_end (THREAD_ENTRY * thread_p, LOG_TDES * tdes, LOG_REC_SYSOP_EN
  *   key_begin(in): index in wset_entries where the operation's keys start
  *   sysop_end_lsa_out(out): LSA of the appended SYSOP_END record
  *
- * NOTE: The label and the SYSOP_END are written inside one prior_lsa_mutex region so no other
+ * NOTE: The label and the SYSOP_END are written inside one commit_order_mutex region so no other
  *       transaction's label or commit record can fall between them. The applier binds a label to the
  *       SYSOP_END of the same trid that immediately follows it, so this adjacency must be preserved.
  *       Key candidates are probed before the mutex; the final label is resolved and the commit-order state

@@ -112,11 +112,18 @@ log_append_info::advance_copied_lsa (const LOG_LSA &copied)
     }
 }
 
+/* see log_prior_lsa_info::counter */
+static constexpr std::uint64_t LOG_COUNTER_CLOSED = (std::uint64_t) 1 << 63;
+static constexpr std::uint64_t LOG_COUNTER_NONE = ~ (std::uint64_t) 0;
+
 log_prior_lsa_info::log_prior_lsa_info ()
-  : prior_lsa (NULL_LSA)
-  , prior_lsa_mutex ()
-  , commit_order_mutex ()
+  : counter (0)
+  , gate_end (LOG_COUNTER_NONE)
+  , gate_mutex ()
   , gate_owner (NULL)
+  , system_tran_mutex ()
+  , commit_order_mutex ()
+  , long_mutex ()
   , long_lsa (NULL_LSA)
   , readable_lsa (NULL_LSA)
   , walk_mutex ()
@@ -126,15 +133,15 @@ log_prior_lsa_info::log_prior_lsa_info ()
   , next_oldest_bound (MVCCID_NULL)
   , next_bound_lsa (NULL_LSA)
   , end_free_pageid (0)
+  , slot_waiter_count (0)
 {
 }
 
 void
 LOG_RESET_APPEND_LSA (const LOG_LSA *lsa)
 {
-  // todo - prior_info.prior_lsa is set without prior_lsa_mutex
   log_Gl.hdr.append_lsa.store (*lsa);
-  log_Gl.prior_info.prior_lsa.store (*lsa);
+  log_append_reset_prior_lsa (*lsa);
   log_Gl.prior_info.walked_lsa = *lsa;
   log_Gl.append.set_copied_lsa (*lsa);
 }
@@ -159,7 +166,7 @@ log_prior_has_worker_log_records (THREAD_ENTRY *thread_p)
 
   LOG_CS_ENTER (thread_p);
 
-  const LOG_LSA end_lsa = log_append_wait_copied (log_Gl.prior_info.prior_lsa.load ());
+  const LOG_LSA end_lsa = log_append_wait_copied (thread_p, log_append_get_prior_lsa ());
 
   for (LOG_LSA lsa = log_Gl.append.get_nxio_lsa (); lsa < end_lsa && !has_worker_record;)
     {
@@ -896,13 +903,15 @@ log_append_link_flushed (THREAD_ENTRY *thread_p, LOG_RECORD_HEADER *header, char
 }
 
 /*
- * The line of one thread: what it copies now. Written under prior_lsa_mutex before prior_lsa moves over the record, and
- * cleared by the thread when every byte is written. So whoever loads prior_lsa and then the lines finds each record below
- * that address that is not whole yet.
+ * The line of one thread: each record of it that is not whole starts there or later. Before the fetch_add that gives a place the
+ * thread sets it to a lower bound, the end of its last place, and after that to the place; it clears it when every byte is
+ * written. So whoever loads the counter and then the lines finds each record below that address that is not whole yet. The
+ * lower bound is the start of a record too, so the log can end there.
  */
 struct alignas (64) log_append_slot
 {
-  std::atomic<LOG_LSA> lsa;	/* start of the bytes, NULL_LSA when there are none */
+  std::atomic<LOG_LSA> lsa;	/* NULL_LSA when all its records are whole */
+  LOG_LSA last_end_lsa;		/* only its thread uses it */
 };
 static log_append_slot *log_Append_slots = NULL;
 static size_t log_Append_slot_count = 0;
@@ -930,7 +939,7 @@ log_append_get_slot (THREAD_ENTRY *thread_p)
 
   if (slot < 0)
     {
-      /* before this thread moves prior_lsa: who sees its records sees the line too */
+      /* before this thread takes a place: who sees its records sees the line too */
       slot = log_Append_used_count.fetch_add (1);
       assert ((size_t) slot < log_Append_slot_count);
     }
@@ -948,6 +957,7 @@ log_append_initialize ()
   for (size_t i = 0; i < log_Append_slot_count; i++)
     {
       log_Append_slots[i].lsa.store (NULL_LSA, std::memory_order_relaxed);
+      log_Append_slots[i].last_end_lsa = LOG_LSA (0, 0);
       log_Append_slot_of_thread[i] = -1;
     }
 }
@@ -1000,7 +1010,81 @@ log_lsa_add_align (LOG_LSA_UNPACKED &lsa, int length)
   log_lsa_align (lsa);
 }
 
-/* where the record after this one starts when this one starts at start */
+static LOG_LSA
+log_counter_to_lsa (std::uint64_t counter)
+{
+  return LOG_LSA ((std::int64_t) (counter / (std::uint64_t) LOGAREA_SIZE), (std::int16_t) (counter % (std::uint64_t) LOGAREA_SIZE));
+}
+
+static std::uint64_t
+log_lsa_to_counter (const LOG_LSA &lsa)
+{
+  return lsa.is_null () ? 0 : (std::uint64_t) lsa.pageid * (std::uint64_t) LOGAREA_SIZE + (std::uint64_t) lsa.offset;
+}
+
+/* where a record starts whose place starts at counter */
+static LOG_LSA
+log_counter_to_start (std::uint64_t counter)
+{
+  LOG_LSA_UNPACKED lsa = log_counter_to_lsa (counter);
+
+  log_lsa_skip_page_end (lsa, sizeof (LOG_RECORD_HEADER));
+  return (LOG_LSA) lsa;
+}
+
+/* the counter without the bit of the gate */
+static std::uint64_t
+log_append_get_counter ()
+{
+  const LOG_PRIOR_LSA_INFO &prior = log_Gl.prior_info;
+  int count = 0;
+
+  for (;;)
+    {
+      std::uint64_t counter = prior.counter.load (std::memory_order_acquire);
+
+      if ((counter & LOG_COUNTER_CLOSED) == 0)
+	{
+	  return counter;
+	}
+      counter = prior.gate_end.load (std::memory_order_acquire);
+      if (counter != LOG_COUNTER_NONE)
+	{
+	  return counter;
+	}
+      /* the owner is between two stores of close or open */
+      log_append_pause (count);
+    }
+}
+
+LOG_LSA
+log_append_get_prior_lsa ()
+{
+  return log_counter_to_start (log_append_get_counter ());
+}
+
+void
+log_append_reset_prior_lsa (const LOG_LSA &lsa)
+{
+  assert (log_Gl.prior_info.gate_owner.load () == NULL);
+  for (size_t i = 0; i < log_Append_slot_count; i++)
+    {
+      /* the end of the log can go back at a restart */
+      assert (log_Append_slots[i].lsa.load ().is_null ());
+      log_Append_slots[i].last_end_lsa = LOG_LSA (0, 0);
+    }
+  log_Gl.prior_info.counter.store (log_lsa_to_counter (lsa));
+}
+
+/* the bytes of a record without the gaps at the end of a page */
+static std::uint64_t
+log_append_get_size (const LOG_PRIOR_NODE *node)
+{
+  return (DB_ALIGN (sizeof (LOG_RECORD_HEADER), DOUBLE_ALIGNMENT) + DB_ALIGN (node->data_header_length, DOUBLE_ALIGNMENT)
+	  + DB_ALIGN (node->ulength, DOUBLE_ALIGNMENT) + DB_ALIGN (node->rlength, DOUBLE_ALIGNMENT));
+}
+
+/* where the last byte of a record ends when it starts at start */
 static LOG_LSA
 log_append_get_end (const LOG_PRIOR_NODE *node, const LOG_LSA &start)
 {
@@ -1012,7 +1096,6 @@ log_append_get_end (const LOG_PRIOR_NODE *node, const LOG_LSA &start)
   log_lsa_add_align (lsa, node->data_header_length);
   log_lsa_add_align (lsa, node->ulength);
   log_lsa_add_align (lsa, node->rlength);
-  log_lsa_skip_page_end (lsa, sizeof (LOG_RECORD_HEADER));
   return (LOG_LSA) lsa;
 }
 
@@ -1024,7 +1107,7 @@ log_append_last_page (const LOG_LSA &end)
 }
 
 /*
- * log_append_wait_flush - wait, without prior_lsa_mutex, until a flush may have made cond () true
+ * log_append_wait_flush - wait until a flush, or the thread that has the gate, may have made cond () true
  *
  * NOTE: A thread that has LOG_CS, and every thread while there is no flush daemon, flushes by itself: the flush needs LOG_CS
  *	 and nothing else that an appender can hold.
@@ -1038,7 +1121,7 @@ log_append_wait_flush (THREAD_ENTRY *thread_p, Cond cond)
 #if defined (SERVER_MODE)
   if (!LOG_CS_OWN_WRITE_MODE (thread_p) && BO_IS_SERVER_RESTARTED () && log_is_log_flush_daemon_available ())
     {
-      const LOG_LSA last_lsa = log_Gl.prior_info.prior_lsa.load ();
+      const LOG_LSA last_lsa = log_append_get_prior_lsa ();
 
       /* the checkpoint asks for the transaction table with LOG_CS held */
       assert (csect_check_own (thread_p, CSECT_TRAN_TABLE) == 0);
@@ -1073,27 +1156,31 @@ log_append_set_free_pages (LOG_PAGEID end_free_pageid)
 void
 log_append_wait_free_page (THREAD_ENTRY *thread_p, LOG_PAGEID pageid)
 {
-  const auto is_free = [pageid] { return pageid < log_Gl.prior_info.end_free_pageid.load (std::memory_order_acquire); };
+  LOG_PRIOR_LSA_INFO &prior = log_Gl.prior_info;
+  const auto is_free = [&prior, pageid] { return pageid < prior.end_free_pageid.load (std::memory_order_acquire); };
 
-  while (!is_free ())
+  if (is_free ())
+    {
+      return;
+    }
+  prior.slot_waiter_count.fetch_add (1);
+  do
     {
       log_append_wait_flush (thread_p, is_free);
     }
+  while (!is_free ());
+  prior.slot_waiter_count.fetch_sub (1);
 }
 
-/* with prior_lsa_mutex, which it leaves while it waits */
+/* until the counter is open. The caller has no place, and its line is empty */
 static void
 log_append_wait_gate (THREAD_ENTRY *thread_p)
 {
-  LOG_PRIOR_LSA_INFO &prior = log_Gl.prior_info;
+  const auto is_open = [] { return (log_Gl.prior_info.counter.load (std::memory_order_acquire) & LOG_COUNTER_CLOSED) == 0; };
 
-  while (prior.gate_owner != NULL && prior.gate_owner != thread_p)
+  while (!is_open ())
     {
-      const THREAD_ENTRY *owner = prior.gate_owner;
-
-      prior.prior_lsa_mutex.unlock ();
-      log_append_wait_flush (thread_p, [&prior, owner] { return VOLATILE_ACCESS (prior.gate_owner, const THREAD_ENTRY *) != owner; });
-      prior.prior_lsa_mutex.lock ();
+      log_append_wait_flush (thread_p, is_open);
     }
 }
 
@@ -1102,22 +1189,28 @@ log_append_close_gate (THREAD_ENTRY *thread_p)
 {
   LOG_PRIOR_LSA_INFO &prior = log_Gl.prior_info;
 
-  std::lock_guard<std::mutex> guard (prior.prior_lsa_mutex);
-  log_append_wait_gate (thread_p);
-  assert (prior.gate_owner == NULL);
-  prior.gate_owner = thread_p;
+  /* the owner may wait for a flush, which a thread with LOG_CS has to do itself */
+  while (!prior.gate_mutex.try_lock ())
+    {
+      log_append_wait_flush (thread_p, [&prior] { return prior.gate_owner.load () == NULL; });
+    }
+  assert (prior.gate_owner.load () == NULL);
+  prior.gate_owner.store (thread_p);
+  prior.gate_end.store (prior.counter.exchange (LOG_COUNTER_CLOSED));
 }
 
 void
 log_append_open_gate ()
 {
   LOG_PRIOR_LSA_INFO &prior = log_Gl.prior_info;
+  const std::uint64_t end = prior.gate_end.load ();
 
-  {
-    std::lock_guard<std::mutex> guard (prior.prior_lsa_mutex);
-    prior.gate_owner = NULL;
-    prior.readable_lsa.store (NULL_LSA);
-  }
+  prior.readable_lsa.store (NULL_LSA);
+  prior.gate_end.store (LOG_COUNTER_NONE);
+  prior.gate_owner.store (NULL);
+  /* what the others added is gone with this store */
+  prior.counter.store (end);
+  prior.gate_mutex.unlock ();
   {
     std::lock_guard<std::mutex> guard (prior.flushed_mutex);
   }
@@ -1158,7 +1251,7 @@ log_append_pause (int &count)
 }
 
 LOG_LSA
-log_append_wait_copied (const LOG_LSA &lsa)
+log_append_wait_copied (THREAD_ENTRY *thread_p, const LOG_LSA &lsa)
 {
   LOG_LSA copied_lsa = log_Gl.append.get_copied_lsa ();
   int count = 0;
@@ -1168,8 +1261,8 @@ log_append_wait_copied (const LOG_LSA &lsa)
       return copied_lsa;
     }
 
-  /* prior_lsa first: see log_append_slot */
-  const LOG_LSA end_lsa = log_Gl.prior_info.prior_lsa.load ();
+  /* the counter first: see log_append_slot */
+  const LOG_LSA end_lsa = log_append_get_prior_lsa ();
   const LOG_LSA readable_lsa = log_Gl.prior_info.readable_lsa.load ();
   const LOG_LSA limit = (!readable_lsa.is_null () && readable_lsa < end_lsa) ? readable_lsa : end_lsa;
 
@@ -1183,6 +1276,11 @@ log_append_wait_copied (const LOG_LSA &lsa)
 	  return log_Gl.append.get_copied_lsa ();
 	}
       log_append_pause (count);
+      if (count % 1000 == 0 && LOG_CS_OWN_WRITE_MODE (thread_p))
+	{
+	  /* the copy can wait for the slot of its page, and nobody else can flush */
+	  logpb_flush_pages_direct (thread_p);
+	}
     }
 }
 
@@ -1197,9 +1295,9 @@ log_append_wait_all_copied (THREAD_ENTRY *thread_p)
   LOG_PRIOR_LSA_INFO &prior = log_Gl.prior_info;
   int count = 0;
 
-  assert (prior.gate_owner == thread_p);
+  assert (prior.gate_owner.load () == thread_p);
 
-  const LOG_LSA end_lsa = prior.prior_lsa.load ();
+  const LOG_LSA end_lsa = log_append_get_prior_lsa ();
 
   while (log_append_get_lowest (end_lsa) != end_lsa)
     {
@@ -1220,11 +1318,10 @@ log_append_get_flush_target (LOG_LSA &end_lsa, LOG_LSA &long_lsa)
   for (bool is_last = false;; is_last = true)
     {
       {
-	std::lock_guard<std::mutex> guard (prior.prior_lsa_mutex);
+	std::lock_guard<std::mutex> guard (prior.long_mutex);
 
-	/* no line is set while the mutex is held, only cleared */
 	long_lsa = prior.long_lsa;
-	end_lsa = prior.prior_lsa.load ();
+	end_lsa = log_append_get_prior_lsa ();
 	if (is_last)
 	  {
 	    end_lsa = log_append_get_lowest (end_lsa);
@@ -1235,10 +1332,15 @@ log_append_get_flush_target (LOG_LSA &end_lsa, LOG_LSA &long_lsa)
 	  break;
 	}
       /* The copies below end_lsa end soon, and who waits for this flush waits for them. Not without an end: a copy can be
-       * long, its thread can have lost its CPU, or be this one after a fatal error. */
+       * long, its thread can have lost its CPU, or be this one after a fatal error. And not at all when a copy waits for a
+       * slot, which only the end of this flush gives. */
       while (log_append_get_lowest (end_lsa) != end_lsa && count < 3000)
 	{
 	  log_append_pause (count);
+	  if (prior.slot_waiter_count.load (std::memory_order_relaxed) > 0)
+	    {
+	      count = 3000;
+	    }
 	}
       if (count < 3000)
 	{
@@ -1246,6 +1348,11 @@ log_append_get_flush_target (LOG_LSA &end_lsa, LOG_LSA &long_lsa)
 	}
     }
 
+  if (end_lsa < log_Gl.append.get_nxio_lsa ())
+    {
+      /* a thread has only the lower bound in its line */
+      end_lsa = log_Gl.append.get_nxio_lsa ();
+    }
   if (!long_lsa.is_null ())
     {
       if (end_lsa <= long_lsa)
@@ -1319,13 +1426,23 @@ log_append_walk (THREAD_ENTRY *thread_p, const LOG_LSA &end_lsa, MVCCID oldest_v
   return prior.walked_back_lsa;
 }
 
-/* give a record its address; return where the next record starts */
-static LOG_LSA
-log_append_set_place (LOG_PRIOR_NODE *node, const LOG_LSA &start_lsa)
+/*
+ * log_append_set_places - give the records their addresses, one after the other from start
+ *
+ * return: where the last byte ends
+ *
+ * NOTE: forw_lsa of the last record is what follows directly. The caller moves it when the place has more bytes.
+ */
+static std::uint64_t
+log_append_set_places (LOG_PRIOR_NODE *const *nodes, int count, std::uint64_t start)
 {
-  node->start_lsa = start_lsa;
-  node->log_header.forw_lsa = log_append_get_end (node, start_lsa);
-  return node->log_header.forw_lsa;
+  for (int i = 0; i < count; i++)
+    {
+      nodes[i]->start_lsa = log_counter_to_start (start);
+      start = log_lsa_to_counter (log_append_get_end (nodes[i], nodes[i]->start_lsa));
+      nodes[i]->log_header.forw_lsa = log_counter_to_start (start);
+    }
+  return start;
 }
 
 /*
@@ -1334,9 +1451,9 @@ log_append_set_place (LOG_PRIOR_NODE *node, const LOG_LSA &start_lsa)
  *   node(in/out): with its address
  *   tdes(in/out):
  *
- * NOTE: Without prior_lsa_mutex: one thread appends for a transaction at a time, and only the checkpoint reads these fields from
+ * NOTE: Without a lock: one thread appends for a transaction at a time, and only the checkpoint reads these fields from
  *	 outside. The line of the thread is set, or it has the gate, so the checkpoint waits: log_append_wait_all_copied ().
- *	 The main system transaction belongs to several threads: with prior_lsa_mutex.
+ *	 The main system transaction belongs to several threads: with system_tran_mutex from before the place.
  */
 static void
 log_append_link (LOG_PRIOR_NODE *node, LOG_TDES *tdes)
@@ -1451,17 +1568,26 @@ log_append_long_record (THREAD_ENTRY *thread_p, LOG_PRIOR_NODE *node, LOG_TDES *
   log_append_slot &slot = log_append_get_slot (thread_p);
   LOG_LSA end_lsa;
 
-  assert (prior.gate_owner == thread_p);
+  assert (prior.gate_owner.load () == thread_p);
 
+  const std::uint64_t end = log_append_set_places (&node, 1, prior.gate_end.load ());
+
+  end_lsa = node->log_header.forw_lsa;
   {
-    std::lock_guard<std::mutex> guard (prior.prior_lsa_mutex);
-    const LOG_LSA start_lsa = prior.prior_lsa.load ();
+    std::lock_guard<std::mutex> guard (prior.long_mutex);
 
-    prior.long_lsa = start_lsa;
-    prior.readable_lsa.store (start_lsa);
-    end_lsa = log_append_set_place (node, start_lsa);
+    prior.long_lsa = node->start_lsa;
+    prior.readable_lsa.store (node->start_lsa);
   }
-  log_append_link (node, tdes);
+  {
+    std::unique_lock<std::mutex> system_lock (prior.system_tran_mutex, std::defer_lock);
+
+    if (tdes->is_system_main_transaction ())
+      {
+	system_lock.lock ();
+      }
+    log_append_link (node, tdes);
+  }
 
   /* The first pages of the record leave the buffer before it is whole, so the walk of the flush can not link it. Nobody else
    * appends now: when everything before it is on disk, the walk is here. */
@@ -1481,13 +1607,13 @@ log_append_long_record (THREAD_ENTRY *thread_p, LOG_PRIOR_NODE *node, LOG_TDES *
     slot.lsa.store (NULL_LSA, std::memory_order_release);
     log_append_wait_free_page (thread_p, pageid);
 
-    std::lock_guard<std::mutex> guard (prior.prior_lsa_mutex);
-    const LOG_LSA from = prior.prior_lsa.load ();
+    std::lock_guard<std::mutex> guard (prior.long_mutex);
+    const LOG_LSA from = log_append_get_prior_lsa ();
     const LOG_LSA next_page (pageid + 1, 0);
 
     logpb_open_append_pages (thread_p, from, end_lsa < next_page ? end_lsa : next_page, node->tde_encrypted);
     slot.lsa.store (from, std::memory_order_relaxed);
-    prior.prior_lsa.store (end_lsa < next_page ? end_lsa : next_page);
+    prior.gate_end.store (end_lsa < next_page ? end : log_lsa_to_counter (next_page));
   };
 
   /* by reference: a copy of so many captures would ask for memory */
@@ -1498,7 +1624,7 @@ log_append_long_record (THREAD_ENTRY *thread_p, LOG_PRIOR_NODE *node, LOG_TDES *
   slot.lsa.store (NULL_LSA, std::memory_order_release);
 
   {
-    std::lock_guard<std::mutex> guard (prior.prior_lsa_mutex);
+    std::lock_guard<std::mutex> guard (prior.long_mutex);
     prior.long_lsa = NULL_LSA;
   }
 
@@ -1508,10 +1634,84 @@ log_append_long_record (THREAD_ENTRY *thread_p, LOG_PRIOR_NODE *node, LOG_TDES *
     {
       log_append_wait_flush (thread_p, is_flushed);
     }
-  {
-    std::lock_guard<std::mutex> guard (prior.prior_lsa_mutex);
-    prior.readable_lsa.store (NULL_LSA);
-  }
+  prior.readable_lsa.store (NULL_LSA);
+}
+
+/* an empty record needs this much, wherever its place starts: a gap at the end of a page and its header, each up to 32 bytes */
+static constexpr std::uint64_t LOG_MIN_PLACE = 64;
+static_assert (sizeof (LOG_RECORD_HEADER) == 32, "see LOG_MIN_PLACE");
+
+/* A place, and what is in it: an empty record, or the records of the caller and then maybe an empty one. */
+struct log_append_place
+{
+  std::uint64_t start;
+  std::uint64_t end;
+};
+
+/*
+ * log_append_take_place - take the place for records that come together
+ *
+ * return: false: the gate is closed, and the records have no place. empty can be there also then
+ *
+ *   slot(in/out): the line of the thread: empty at the call
+ *   nodes(in/out), count(in):
+ *   size(in): the sum of log_append_get_size ()
+ *   empty(in/out): not NULL: a place that was taken before and has to become an empty record. start == end: there is none
+ *   place(out): the place of the records
+ *   nodes_end(out): where the last byte of the records ends
+ */
+static bool
+log_append_take_place (log_append_slot &slot, LOG_PRIOR_NODE *const *nodes, int count, std::uint64_t size,
+		       log_append_place &empty, log_append_place &place, std::uint64_t &nodes_end)
+{
+  LOG_PRIOR_LSA_INFO &prior = log_Gl.prior_info;
+
+  /* before the fetch_add, which publishes it: who sees the new counter sees that a record may not be whole */
+  slot.lsa.store (slot.last_end_lsa, std::memory_order_relaxed);
+
+  size = MAX (size, LOG_MIN_PLACE);
+  place.start = prior.counter.fetch_add (size, std::memory_order_acq_rel);
+  if ((place.start & LOG_COUNTER_CLOSED) != 0)
+    {
+      slot.lsa.store (NULL_LSA, std::memory_order_release);
+      return false;
+    }
+  place.end = place.start + size;
+  slot.last_end_lsa = log_counter_to_start (place.end);
+  slot.lsa.store (log_counter_to_start (place.start), std::memory_order_release);
+
+  nodes_end = log_append_set_places (nodes, count, place.start);
+  if (nodes_end <= place.end)
+    {
+      return true;
+    }
+
+  /* The end of a page would cut a header, so there is a gap and the place is too small. A second one of the same size could have the
+   * same fault for ever: when the size is that of a page, it starts at the same offset. So this one has room for a gap at each
+   * page that it can touch, and for an empty record in what is left. */
+  empty = place;
+  size += (size / (std::uint64_t) LOGAREA_SIZE + 2) * (sizeof (LOG_RECORD_HEADER) + LOG_DATA_HEADER_MAX_SIZE) + LOG_MIN_PLACE;
+  place.start = prior.counter.fetch_add (size, std::memory_order_acq_rel);
+  if ((place.start & LOG_COUNTER_CLOSED) != 0)
+    {
+      return false;
+    }
+  place.end = place.start + size;
+  slot.last_end_lsa = log_counter_to_start (place.end);
+  nodes_end = log_append_set_places (nodes, count, place.start);
+  assert (nodes_end + LOG_MIN_PLACE <= place.end);
+  return true;
+}
+
+/* fill a place, or the rest of one, with an empty record */
+static void
+log_append_write_empty (THREAD_ENTRY *thread_p, std::uint64_t start, std::uint64_t end)
+{
+  const LOG_LSA start_lsa = log_counter_to_start (start);
+  const LOG_LSA forw_lsa = log_counter_to_start (end);
+
+  logpb_open_append_pages (thread_p, start_lsa, forw_lsa, false);
+  logpb_write_empty_record (start_lsa, forw_lsa);
 }
 
 /*
@@ -1522,9 +1722,7 @@ prior_lsa_next_record_group (THREAD_ENTRY *thread_p, LOG_PRIOR_NODE *const *node
 			     const std::function<void ()> *before, const std::function<void ()> *after)
 {
   LOG_PRIOR_LSA_INFO &prior = log_Gl.prior_info;
-  LOG_LSA start_lsa, end_lsa;
-  LOG_PAGEID last_pageid;
-  const bool is_system_main = tdes->is_system_main_transaction ();
+  std::uint64_t size = 0;
 
   assert (count > 0);
   if (thread_p == NULL)
@@ -1535,82 +1733,108 @@ prior_lsa_next_record_group (THREAD_ENTRY *thread_p, LOG_PRIOR_NODE *const *node
   log_append_slot &slot = log_append_get_slot (thread_p);
   assert (slot.lsa.load ().is_null ());
 
+  const bool has_gate = prior.gate_owner.load (std::memory_order_relaxed) == thread_p;
   std::unique_lock<std::mutex> order_lock (prior.commit_order_mutex, std::defer_lock);
   if (before != NULL)
     {
-      if (VOLATILE_ACCESS (prior.gate_owner, const THREAD_ENTRY *) != thread_p)
+      if (!has_gate)
 	{
 	  order_lock.lock ();
 	}
       (*before) ();
     }
 
-  prior.prior_lsa_mutex.lock ();
-  for (;;)
-    {
-      log_append_wait_gate (thread_p);
-
-      start_lsa = end_lsa = prior.prior_lsa.load ();
-      for (int i = 0; i < count; i++)
-	{
-	  end_lsa = log_append_get_end (nodes[i], end_lsa);
-	}
-      last_pageid = log_append_last_page (end_lsa);
-      if (last_pageid < prior.end_free_pageid.load (std::memory_order_acquire))
-	{
-	  break;
-	}
-      if (last_pageid - start_lsa.pageid >= log_Append_half_pages)
-	{
-	  /* too much to have in the buffer at one time */
-	  const bool has_gate = prior.gate_owner == thread_p;
-
-	  prior.gate_owner = thread_p;
-	  prior.prior_lsa_mutex.unlock ();
-	  if (count == 1)
-	    {
-	      log_append_long_record (thread_p, nodes[0], tdes);
-	    }
-	  else
-	    {
-	      for (int i = 0; i < count; i++)
-		{
-		  prior_lsa_next_record_group (thread_p, &nodes[i], 1, tdes, NULL, NULL);
-		}
-	    }
-	  if (after != NULL)
-	    {
-	      (*after) ();
-	    }
-	  if (!has_gate)
-	    {
-	      log_append_open_gate ();
-	    }
-	  tdes->num_log_records_written += (count == 1) ? 1 : 0;
-	  return;
-	}
-
-      prior.prior_lsa_mutex.unlock ();
-      log_append_wait_flush (thread_p, [&prior, last_pageid]
-      {
-	return last_pageid < prior.end_free_pageid.load (std::memory_order_acquire);
-      });
-      prior.prior_lsa_mutex.lock ();
-    }
-
-  /* The place is sure. */
-  end_lsa = start_lsa;
   for (int i = 0; i < count; i++)
     {
-      end_lsa = log_append_set_place (nodes[i], end_lsa);
-      if (is_system_main)
+      size += log_append_get_size (nodes[i]);
+    }
+  if ((LOG_PAGEID) (size / (std::uint64_t) LOGAREA_SIZE) + 1 >= log_Append_half_pages)
+    {
+      /* too much to have in the buffer at one time */
+      if (!has_gate)
 	{
-	  log_append_link (nodes[i], tdes);
+	  log_append_close_gate (thread_p);
+	}
+      if (count == 1)
+	{
+	  log_append_long_record (thread_p, nodes[0], tdes);
+	}
+      else
+	{
+	  for (int i = 0; i < count; i++)
+	    {
+	      prior_lsa_next_record_group (thread_p, &nodes[i], 1, tdes, NULL, NULL);
+	    }
+	}
+      if (after != NULL)
+	{
+	  (*after) ();
+	}
+      if (!has_gate)
+	{
+	  log_append_open_gate ();
+	}
+      tdes->num_log_records_written += (count == 1) ? 1 : 0;
+      return;
+    }
+
+  /* The records of the main system transaction are linked in the order of their places. Its lock is not held during a wait: the
+   * thread that has to flush can want it. */
+  std::unique_lock<std::mutex> system_lock (prior.system_tran_mutex, std::defer_lock);
+  const bool is_system_main = tdes->is_system_main_transaction ();
+  log_append_place empty = { 0, 0 };
+  log_append_place place;
+  std::uint64_t nodes_end;
+
+  if (is_system_main)
+    {
+      system_lock.lock ();
+    }
+  if (has_gate)
+    {
+      place.start = prior.gate_end.load (std::memory_order_relaxed);
+      place.end = nodes_end = log_append_set_places (nodes, count, place.start);
+      slot.lsa.store (nodes[0]->start_lsa, std::memory_order_relaxed);
+      slot.last_end_lsa = log_counter_to_start (place.end);
+      prior.gate_end.store (place.end, std::memory_order_release);
+    }
+  else
+    {
+      while (!log_append_take_place (slot, nodes, count, size, empty, place, nodes_end))
+	{
+	  if (is_system_main)
+	    {
+	      system_lock.unlock ();
+	    }
+	  if (empty.start != empty.end)
+	    {
+	      /* the owner of the gate can wait for this place */
+	      log_append_write_empty (thread_p, empty.start, empty.end);
+	      slot.lsa.store (NULL_LSA, std::memory_order_release);
+	      empty.end = empty.start;
+	    }
+	  log_append_wait_gate (thread_p);
+	  if (is_system_main)
+	    {
+	      system_lock.lock ();
+	    }
 	}
     }
-  slot.lsa.store (start_lsa, std::memory_order_relaxed);
-  prior.prior_lsa.store (end_lsa);
-  prior.prior_lsa_mutex.unlock ();
+
+  /* what is left is the end of the last record, or an empty one when a second place was taken */
+  const bool has_rest = empty.start != empty.end;
+  if (!has_rest)
+    {
+      nodes[count - 1]->log_header.forw_lsa = log_counter_to_start (place.end);
+    }
+  for (int i = 0; i < count; i++)
+    {
+      log_append_link (nodes[i], tdes);
+    }
+  if (is_system_main)
+    {
+      system_lock.unlock ();
+    }
   if (after != NULL)
     {
       (*after) ();
@@ -1620,28 +1844,40 @@ prior_lsa_next_record_group (THREAD_ENTRY *thread_p, LOG_PRIOR_NODE *const *node
 	}
     }
 
+  /* From here on the thread waits for slots. Each record that is whole leaves the line at once: the flush has to write it before
+   * it can free the slots for the next one. */
+  if (has_rest)
+    {
+      log_append_write_empty (thread_p, empty.start, empty.end);
+      slot.lsa.store (nodes[0]->start_lsa, std::memory_order_release);
+    }
   for (int i = 0; i < count; i++)
     {
-      if (!is_system_main)
-	{
-	  log_append_link (nodes[i], tdes);
-	}
       logpb_open_append_pages (thread_p, nodes[i]->start_lsa, nodes[i]->log_header.forw_lsa, nodes[i]->tde_encrypted);
       logpb_write_record (nodes[i], NULL);
-      /* the flush may have the record before this thread waits for the slots of the next one */
-      slot.lsa.store (i + 1 < count ? nodes[i + 1]->start_lsa : NULL_LSA, std::memory_order_release);
+      if (i + 1 < count || has_rest)
+	{
+	  slot.lsa.store (nodes[i]->log_header.forw_lsa, std::memory_order_release);
+	}
     }
+  if (has_rest)
+    {
+      log_append_write_empty (thread_p, nodes_end, place.end);
+    }
+  slot.lsa.store (NULL_LSA, std::memory_order_release);
 
   tdes->num_log_records_written += count;
   perfmon_add_stat (thread_p, PSTAT_LOG_NUM_APPENDRECS, count);
 
 #if defined (SERVER_MODE)
-  if (last_pageid != start_lsa.pageid
+  const LOG_PAGEID last_pageid = log_append_last_page (log_counter_to_lsa (place.end));
+
+  if (last_pageid != nodes[0]->start_lsa.pageid
       && last_pageid + log_Append_half_pages >= prior.end_free_pageid.load (std::memory_order_relaxed)
       && BO_IS_SERVER_RESTARTED ())
     {
       /* half of the buffer waits for the disk: begin before somebody has to wait */
-      log_wakeup_log_flush_daemon_for_full_prior_list (thread_p, &start_lsa);
+      log_wakeup_log_flush_daemon_for_full_prior_list (thread_p, &nodes[0]->start_lsa);
     }
 #endif /* SERVER_MODE */
 }

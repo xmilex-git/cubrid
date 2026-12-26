@@ -122,27 +122,36 @@ struct log_prior_node
 
 /*
  * Append of a log record. The thread that makes a record writes it into the log page buffer itself:
- *   reserve	under prior_lsa_mutex: the address, the links, the slots of the pages that begin in the record. Before it, the
- *		thread waits until these slots are free; nothing is changed until then.
+ *   place	one fetch_add on the counter of the bytes of the log. The place is taken before the thread knows its address, so
+ *		it is possible that the end of a page would cut the headers of the record. Then the place becomes an empty record
+ *		(LOG_DUMMY_GENERIC), and the thread takes a second one that is large enough for each layout.
+ *   slots	the slots of the pages that begin in the record, when a flush has freed them. The place can not be given back, so
+ *		the thread waits as long as it takes.
  *   copy	without a lock, beside other threads: every byte from the start of the record to the start of the next one.
  *   complete	one store into the line of the thread in log_Append_slots.
- * A thread between reserve and complete waits for nothing, so the flush always gets what is reserved
- * (logpb_flush_all_append_pages ()).
+ * A thread between place and complete waits only for a flush of the records before its own, and for the threads before it. So
+ * the first record that is not whole always gets its slots, and then the next one. The flush may not need anything that such a
+ * thread can hold (logpb_flush_all_append_pages ()).
  */
 typedef struct log_prior_lsa_info LOG_PRIOR_LSA_INFO;
 struct log_prior_lsa_info
 {
-  /* Advanced under prior_lsa_mutex while readers outside it sample them, so both are published whole. */
-  LOG_LSA_ATOMIC prior_lsa;
+  /* Number of bytes in the areas of the log pages up to the last place: page id * LOGAREA_SIZE + offset. While the gate is closed
+   * its highest bit is set, what is added to it counts for nothing, and gate_end has the number. */
+  alignas (64) std::atomic<std::uint64_t> counter;
+  alignas (64) std::atomic<std::uint64_t> gate_end;
 
-  std::mutex prior_lsa_mutex;
+  /* From close to open no other thread gets a place. By its owner, from close to open. */
+  std::mutex gate_mutex;
+  std::atomic<const THREAD_ENTRY *> gate_owner;
+
+  std::mutex system_tran_mutex;	/* the place and the links of a record of the main system transaction, which many threads use */
 
   /* The commits of an HA master and what else moves the commit order: the label, the place of the commit and the new base line
-   * are one step. Before the gate and before prior_lsa_mutex; the flush never takes it. */
+   * are one step. Before the gate; the flush never takes it. */
   std::mutex commit_order_mutex;
 
-  /* under prior_lsa_mutex */
-  const THREAD_ENTRY *gate_owner;	/* no other thread appends */
+  std::mutex long_mutex;	/* long_lsa and the place of the pieces */
   LOG_LSA long_lsa;		/* start of a record that is appended piece by piece, until it is whole */
 
   LOG_LSA_ATOMIC readable_lsa;	/* not NULL: nothing from here on may be read yet, such a record is not on disk */
@@ -158,6 +167,7 @@ struct log_prior_lsa_info
 
   /* written by the flush only */
   alignas (64) std::atomic<LOG_PAGEID> end_free_pageid;	/* the slots of the pages below it are free */
+  alignas (64) std::atomic<int> slot_waiter_count;	/* threads that have a place and wait for a flush */
   std::mutex flushed_mutex;
   std::condition_variable flushed_cond;
 
@@ -204,10 +214,15 @@ void prior_lsa_next_record_group (THREAD_ENTRY *thread_p, LOG_PRIOR_NODE *const 
 /* From close to open no other thread appends. The owner may not wait for anything another appender can hold. */
 void log_append_close_gate (THREAD_ENTRY *thread_p);
 void log_append_open_gate ();
+/* where the next record starts, if the end of a page does not cut its headers */
+LOG_LSA log_append_get_prior_lsa ();
+/* only while nobody appends */
+void log_append_reset_prior_lsa (const LOG_LSA &lsa);
 void log_append_wait_all_copied (THREAD_ENTRY *thread_p);
 
-/* Until every record below lsa, or below the end of the log now, is copied. Never waits for a flush. */
-LOG_LSA log_append_wait_copied (const LOG_LSA &lsa);
+/* Until every record below lsa, or below the end of the log now, is copied. A copy can wait for a flush, so the caller may not
+ * have LOG_CS in read mode. */
+LOG_LSA log_append_wait_copied (THREAD_ENTRY *thread_p, const LOG_LSA &lsa);
 /* What a flush can write now: the end of the last record that is whole, or, inside a long record, the end of its last whole
  * piece and the start of that record. */
 void log_append_get_flush_target (LOG_LSA &end_lsa, LOG_LSA &long_lsa);

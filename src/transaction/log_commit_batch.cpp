@@ -259,7 +259,7 @@ namespace cublog
       }
 
     std::int64_t start = now_ns ();
-    std::uint64_t open_lsa = pack (log_Gl.prior_info.prior_lsa.load ());
+    std::uint64_t open_lsa = pack (log_append_get_prior_lsa ());
     std::uint64_t returned = m_returns.load () - m_last_broadcast.returns;
     std::uint64_t pending = m_arrivals.load () - m_last_drain.arrivals;
     std::int64_t cap;

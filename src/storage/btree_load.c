@@ -2855,8 +2855,8 @@ bt_load_mail_chain_flush (LOAD_ARGS * load_args)
 }
 
 /*
- * bt_load_provider_drain_mail () - The leader appends every mailed record, a chain under one hold of
- *                                  prior_lsa_mutex, and stamps the page of a page record
+ * bt_load_provider_drain_mail () - The leader appends every mailed record, a chain together at
+ *                                  their place, and stamps the page of a page record
  *   return: error code
  *
  * Note: Called without the provider mutex. On error the remaining records are dropped; the build fails.

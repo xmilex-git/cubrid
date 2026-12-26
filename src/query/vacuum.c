@@ -1454,17 +1454,17 @@ vacuum_boot (THREAD_ENTRY * thread_p)
 
   if (FI_INSERTED (FI_TEST_VACUUM_BOOT_FAIL_IN_NEXT_BLOCK))
     {
-      const LOG_PAGEID stop_pageid = log_Gl.prior_info.prior_lsa.load ().pageid + 2 * vacuum_Data.log_block_npages;
+      const LOG_PAGEID stop_pageid = log_append_get_prior_lsa ().pageid + 2 * vacuum_Data.log_block_npages;
       const bool had_block = log_Gl.hdr.does_block_need_vacuum;
 
-      while (log_Gl.hdr.does_block_need_vacuum && log_Gl.prior_info.prior_lsa.load ().pageid < stop_pageid)
+      while (log_Gl.hdr.does_block_need_vacuum && log_append_get_prior_lsa ().pageid < stop_pageid)
 	{
-	  const LOG_LSA before = log_Gl.prior_info.prior_lsa.load ();
+	  const LOG_LSA before = log_append_get_prior_lsa ();
 	  LOG_LSA after;
 
 	  log_append_empty_record (thread_p, LOG_DUMMY_GENERIC, NULL);
 	  logpb_force_flush_pages (thread_p);
-	  after = log_Gl.prior_info.prior_lsa.load ();
+	  after = log_append_get_prior_lsa ();
 	  if (LSA_EQ (&before, &after))
 	    {
 	      /* the record was not appended (e.g. no memory): stop, and fail the boot below as without a block */
@@ -6759,7 +6759,7 @@ vacuum_recover_lost_block_data (THREAD_ENTRY * thread_p)
 	  data.oldest_visible_mvccid = global_oldest_visible;
 	}
 
-      if (data.blockid == vacuum_get_log_blockid (log_Gl.prior_info.prior_lsa.load ().pageid))
+      if (data.blockid == vacuum_get_log_blockid (log_append_get_prior_lsa ().pageid))
 	{
 	  /* restored to log header after the older blocks are produced */
 	  current_block_oldest_visible_mvccid = data.oldest_visible_mvccid;
@@ -9588,7 +9588,7 @@ vacuum_data::set_last_blockid (VACUUM_LOG_BLOCKID blockid)
 
 #if !defined (NDEBUG)
   // sanity check - last_blockid should be less than last LSA's block
-  LOG_LSA log_lsa = log_Gl.prior_info.prior_lsa;
+  LOG_LSA log_lsa = log_append_get_prior_lsa ();
   VACUUM_LOG_BLOCKID log_blockid = vacuum_get_log_blockid (log_lsa.pageid);
   assert (blockid < log_blockid);
 #endif // NDEBUG

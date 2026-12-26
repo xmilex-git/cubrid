@@ -1123,7 +1123,7 @@ logpb_dump_information (FILE * out_fp)
   const LOG_LSA append_lsa = log_Gl.hdr.append_lsa;
   const LOG_LSA prev_lsa = log_Gl.append.prev_lsa;
 
-  const LOG_LSA prior_lsa = log_Gl.prior_info.prior_lsa;
+  const LOG_LSA prior_lsa = log_append_get_prior_lsa ();
 
   fprintf (out_fp, " Next IO_LSA = %lld|%d, Current append LSA = %lld|%d, Prev append LSA = %lld|%d\n"
 	   " Prior LSA = %lld|%d\n\n",
@@ -1374,7 +1374,7 @@ logpb_fetch_header (THREAD_ENTRY * thread_p, LOG_HEADER * hdr)
   logpb_fetch_header_with_buffer (thread_p, hdr, log_Gl.loghdr_pgptr);
 
   /* sync append_lsa to prior_lsa */
-  log_Gl.prior_info.prior_lsa.store (log_Gl.hdr.append_lsa.load ());
+  log_append_reset_prior_lsa (log_Gl.hdr.append_lsa.load ());
 }
 
 /*
@@ -1661,7 +1661,7 @@ logpb_fetch_page (THREAD_ENTRY * thread_p, const LOG_LSA * req_lsa, LOG_CS_ACCES
   logpb_log ("called logpb_fetch_page with pageid = %lld\n", (long long int) req_lsa->pageid);
 
   /* the record may still be on its way into the log page buffer; behind the end of the log there is nothing to wait for */
-  (void) log_append_wait_copied (*req_lsa);
+  (void) log_append_wait_copied (thread_p, *req_lsa);
 
   /*
    * most of the cases, we don't need calling logpb_copy_page with LOG_CS exclusive access,
@@ -2489,7 +2489,7 @@ logpb_fetch_start_append_page (THREAD_ENTRY * thread_p)
 
   log_Gl.append.set_nxio_lsa (log_Gl.hdr.append_lsa);
   log_Gl.append.set_copied_lsa (log_Gl.hdr.append_lsa);	/* same value here, different axis */
-  log_Gl.prior_info.prior_lsa.store (append_lsa);	/* not set yet when the log is created */
+  log_append_reset_prior_lsa (append_lsa);	/* not set yet when the log is created */
   log_Gl.prior_info.walked_lsa = append_lsa;
 
   log_Pb.has_long_first_page = false;
@@ -2752,11 +2752,12 @@ logpb_open_append_pages (THREAD_ENTRY * thread_p, const LOG_LSA & start_lsa, con
 class logpb_record_writer
 {
   public:
-    logpb_record_writer (const LOG_PRIOR_NODE *node, const std::function<void (LOG_PAGEID)> *begin_page)
-      : m_forw_lsa (node->log_header.forw_lsa)
+    logpb_record_writer (const LOG_LSA &start_lsa, const LOG_LSA &forw_lsa,
+			 const std::function<void (LOG_PAGEID)> *begin_page)
+      : m_forw_lsa (forw_lsa)
       , m_begin_page (begin_page)
-      , m_pageid (node->start_lsa.pageid)
-      , m_offset ((int) node->start_lsa.offset)
+      , m_pageid (start_lsa.pageid)
+      , m_offset ((int) start_lsa.offset)
       , m_page (log_Pb.buffers[logpb_get_log_buffer_index (m_pageid)].logpage)
     {
       if (m_offset == 0)
@@ -2799,10 +2800,20 @@ class logpb_record_writer
 	}
     }
 
-    bool is_at_end () const
+    /* up to the start of the next record */
+    void fill_rest ()
     {
-      return ((m_offset < (int) LOGAREA_SIZE) ? (m_forw_lsa == LOG_LSA (m_pageid, (std::int16_t) m_offset))
-	      : (m_forw_lsa == LOG_LSA (m_pageid + 1, 0)));
+      assert (LOG_LSA (m_pageid, (std::int16_t) m_offset) <= m_forw_lsa);
+      while (m_pageid < m_forw_lsa.pageid)
+	{
+	  fill (LOGAREA_SIZE);
+	  if (m_pageid + 1 == m_forw_lsa.pageid && m_forw_lsa.offset == 0)
+	    {
+	      return;		/* nobody opens the next page before it has a byte */
+	    }
+	  next_page ();
+	}
+      fill (m_forw_lsa.offset);
     }
 
   private:
@@ -2810,7 +2821,7 @@ class logpb_record_writer
     {
       if (end > m_offset)
 	{
-	  memset (m_page->area + m_offset, LOG_PAGE_INIT_VALUE, end - m_offset);
+	  memset (m_page->area + m_offset, m_fill_value, end - m_offset);
 	  m_offset = end;
 	}
     }
@@ -2845,6 +2856,7 @@ class logpb_record_writer
 
   public:
     bool m_is_started = false;	/* its first byte is written */
+    int m_fill_value = LOG_PAGE_INIT_VALUE;
 
   private:
     const LOG_LSA m_forw_lsa;
@@ -2867,7 +2879,7 @@ class logpb_record_writer
 void
 logpb_write_record (const LOG_PRIOR_NODE * node, const std::function < void (LOG_PAGEID) > *begin_page)
 {
-  logpb_record_writer writer (node, begin_page);
+  logpb_record_writer writer (node->start_lsa, node->log_header.forw_lsa, begin_page);
 
   writer.m_is_started = true;
   writer.write (&node->log_header, sizeof (LOG_RECORD_HEADER));
@@ -2888,8 +2900,33 @@ logpb_write_record (const LOG_PRIOR_NODE * node, const std::function < void (LOG
       writer.write (node->rcrumbs[i].data, node->rcrumbs[i].length);
     }
   writer.align ();
-  writer.skip_page_end (sizeof (LOG_RECORD_HEADER));
-  assert (writer.is_at_end ());
+  writer.fill_rest ();
+}
+
+/*
+ * logpb_write_empty_record - fill a place that has no other record; its bytes may not keep what the slot had before
+ *
+ * NOTE: Its body is not left as in a new page: the recovery takes a record that ends in a block of such bytes for the end of the
+ *	 log. log_recovery_analysis ()
+ */
+void
+logpb_write_empty_record (const LOG_LSA & start_lsa, const LOG_LSA & forw_lsa)
+{
+  logpb_record_writer writer (start_lsa, forw_lsa, NULL);
+  LOG_RECORD_HEADER header;
+
+  memset ((void *) &header, 0, sizeof (header));
+  header.type = LOG_DUMMY_GENERIC;
+  /* it belongs to no transaction: the place can be behind the commit */
+  header.trid = LOG_SYSTEM_TRANID;
+  LSA_SET_NULL (&header.prev_tranlsa);
+  LSA_SET_NULL (&header.back_lsa);
+  header.forw_lsa = forw_lsa;
+
+  writer.m_is_started = true;
+  writer.write (&header, sizeof (header));
+  writer.m_fill_value = 0;
+  writer.fill_rest ();
 }
 
 /*
@@ -3166,7 +3203,7 @@ logpb_flush_all_append_pages (THREAD_ENTRY * thread_p)
 
   /* first the MVCCID, then the end of the log: see log_append_walk () */
   const MVCCID oldest_visible = log_Gl.mvcc_table.get_global_oldest_visible ();
-  const LOG_LSA prior_lsa = log_Gl.prior_info.prior_lsa.load ();
+  const LOG_LSA prior_lsa = log_append_get_prior_lsa ();
 
   log_append_get_flush_target (end_lsa, long_lsa);
   nxio_lsa = log_Gl.append.get_nxio_lsa ();
@@ -3617,7 +3654,7 @@ logpb_flush_log_for_wal (THREAD_ENTRY * thread_p, const LOG_LSA * lsa_ptr)
 	    {
 	      logpb_flush_pages_direct (thread_p);
 	    }
-	  while (logpb_need_wal (lsa_ptr) && *lsa_ptr < log_Gl.prior_info.prior_lsa.load ());
+	  while (logpb_need_wal (lsa_ptr) && *lsa_ptr < log_append_get_prior_lsa ());
 	}
       else
 	{
