@@ -1809,6 +1809,7 @@ logpb_copy_page (THREAD_ENTRY * thread_p, LOG_PAGEID pageid, LOG_CS_ACCESS_MODE 
   PERF_PAGE_MODE stat_page_found = PERF_PAGE_MODE_OLD_IN_BUFFER;
   bool log_csect_entered = false;
   int rv = NO_ERROR, index;
+  LOG_LSA copied_lsa;
 
   assert (log_pgptr != NULL);
   assert (pageid != NULL_PAGEID);
@@ -1862,11 +1863,11 @@ logpb_copy_page (THREAD_ENTRY * thread_p, LOG_PAGEID pageid, LOG_CS_ACCESS_MODE 
       goto exit;
     }
 
+  /* loaded before the slot is looked at and copied: what is below it is whole in the copy */
+  copied_lsa = log_Gl.append.get_copied_lsa ();
+  std::atomic_thread_fence (std::memory_order_acquire);
   if (log_bufptr->pageid == pageid)
     {
-      /* loaded before the copy: what is below it is whole in the copy */
-      const LOG_LSA copied_lsa = log_Gl.append.get_copied_lsa ();
-
       /* Copy page from log_bufptr into log_pgptr */
       std::atomic_thread_fence (std::memory_order_acquire);
       memcpy (log_pgptr, log_bufptr->logpage, LOG_PAGESIZE);
@@ -1879,6 +1880,13 @@ logpb_copy_page (THREAD_ENTRY * thread_p, LOG_PAGEID pageid, LOG_CS_ACCESS_MODE 
 	    }
 	  goto exit;
 	}
+    }
+
+  if (log_Gl.append.log_pgptr != NULL && copied_lsa == LOG_LSA (pageid, 0))
+    {
+      /* The log ends where this page begins. Nobody has opened the page, and its place on disk can have an old one. */
+      logpb_end_page_copy (log_pgptr, pageid, copied_lsa);
+      goto exit;
     }
 
   /* Could not get from log page buffer cache */
