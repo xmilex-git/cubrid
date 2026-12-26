@@ -879,7 +879,7 @@ log_append_link_flushed (THREAD_ENTRY *thread_p, LOG_RECORD_HEADER *header, char
     case LOG_SYSOP_END:
       if (((LOG_REC_SYSOP_END *) data_header)->type == LOG_SYSOP_END_LOGICAL_MVCC_UNDO)
 	{
-	  LOG_REC_MVCC_UNDO *mvcc_undo = &((LOG_REC_SYSOP_END *) data_header)->mvcc_undo;
+	  LOG_REC_MVCC_UNDO *mvcc_undo = & ((LOG_REC_SYSOP_END *) data_header)->mvcc_undo;
 
 	  vacuum_info = &mvcc_undo->vacuum_info;
 	  mvccid = mvcc_undo->mvccid;
@@ -910,8 +910,8 @@ log_append_link_flushed (THREAD_ENTRY *thread_p, LOG_RECORD_HEADER *header, char
  */
 struct alignas (64) log_append_slot
 {
-  std::atomic<LOG_LSA> lsa;	/* NULL_LSA when all its records are whole */
-  LOG_LSA last_end_lsa;		/* only its thread uses it */
+	std::atomic<LOG_LSA> lsa;	/* NULL_LSA when all its records are whole */
+	LOG_LSA last_end_lsa;		/* only its thread uses it */
 };
 static log_append_slot *log_Append_slots = NULL;
 static size_t log_Append_slot_count = 0;
@@ -1013,7 +1013,8 @@ log_lsa_add_align (LOG_LSA_UNPACKED &lsa, int length)
 static LOG_LSA
 log_counter_to_lsa (std::uint64_t counter)
 {
-  return LOG_LSA ((std::int64_t) (counter / (std::uint64_t) LOGAREA_SIZE), (std::int16_t) (counter % (std::uint64_t) LOGAREA_SIZE));
+  return LOG_LSA ((std::int64_t) (counter / (std::uint64_t) LOGAREA_SIZE),
+		  (std::int16_t) (counter % (std::uint64_t) LOGAREA_SIZE));
 }
 
 static std::uint64_t
@@ -1690,7 +1691,8 @@ log_append_take_place (log_append_slot &slot, LOG_PRIOR_NODE *const *nodes, int 
    * same fault for ever: when the size is that of a page, it starts at the same offset. So this one has room for a gap at each
    * page that it can touch, and for an empty record in what is left. */
   empty = place;
-  size += (size / (std::uint64_t) LOGAREA_SIZE + 2) * (sizeof (LOG_RECORD_HEADER) + LOG_DATA_HEADER_MAX_SIZE) + LOG_MIN_PLACE;
+  size += (size / (std::uint64_t) LOGAREA_SIZE + 2) * (sizeof (LOG_RECORD_HEADER) + LOG_DATA_HEADER_MAX_SIZE) +
+	  LOG_MIN_PLACE;
   place.start = prior.counter.fetch_add (size, std::memory_order_acq_rel);
   if ((place.start & LOG_COUNTER_CLOSED) != 0)
     {

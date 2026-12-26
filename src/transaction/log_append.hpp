@@ -145,7 +145,8 @@ struct log_prior_lsa_info
   std::mutex gate_mutex;
   std::atomic<const THREAD_ENTRY *> gate_owner;
 
-  std::mutex system_tran_mutex;	/* the place and the links of a record of the main system transaction, which many threads use */
+  std::mutex
+  system_tran_mutex;	/* the place and the links of a record of the main system transaction, which many threads use */
 
   /* The commits of an HA master and what else moves the commit order: the label, the place of the commit and the new base line
    * are one step. Before the gate; the flush never takes it. */
@@ -226,7 +227,8 @@ LOG_LSA log_append_wait_copied (THREAD_ENTRY *thread_p, const LOG_LSA &lsa);
 /* What a flush can write now: the end of the last record that is whole, or, inside a long record, the end of its last whole
  * piece and the start of that record. */
 void log_append_get_flush_target (LOG_LSA &end_lsa, LOG_LSA &long_lsa);
-LOG_LSA log_append_walk (THREAD_ENTRY *thread_p, const LOG_LSA &end_lsa, MVCCID oldest_visible, const LOG_LSA &prior_lsa);
+LOG_LSA log_append_walk (THREAD_ENTRY *thread_p, const LOG_LSA &end_lsa, MVCCID oldest_visible,
+			 const LOG_LSA &prior_lsa);
 void log_append_set_capacity (int npages);
 void log_append_set_free_pages (LOG_PAGEID end_free_pageid);
 /* until the slot of the page is free. The caller has a place in the page: it can not give up, whatever the flush does */

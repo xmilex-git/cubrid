@@ -1771,7 +1771,7 @@ log_2pc_log_saved_spaces (THREAD_ENTRY * thread_p, LOG_TDES * tdes)
   redo_crumb.data = data;
   redo_crumb.length = length;
   if (prior_lsa_prepare_crumbs (thread_p, &node, LOG_REDO_DATA, RVSP_2PC_SAVED_SPACES, &addr, 0, NULL, 1,
-					  &redo_crumb) != NO_ERROR)
+				&redo_crumb) != NO_ERROR)
     {
       ASSERT_ERROR_AND_SET (error_code);
     }
@@ -1964,7 +1964,7 @@ log_2pc_prepare_global_tran (THREAD_ENTRY * thread_p, int gtrid)
   assert (tdes->mvccinfo.sub_ids.empty ());
 
   prior_lsa_prepare_data (thread_p, &node, LOG_2PC_PREPARE, RV_NOT_DEFINED, NULL, tdes->gtrinfo.info_length,
-				   (char *) tdes->gtrinfo.info_data, size, (char *) acq_locks.locks);
+			  (char *) tdes->gtrinfo.info_data, size, (char *) acq_locks.locks);
 
   prepared = (LOG_REC_2PC_PREPCOMMIT *) node.data_header;
 
@@ -2288,8 +2288,8 @@ log_2pc_append_start (THREAD_ENTRY * thread_p, LOG_TDES * tdes)
   LOG_LSA start_lsa;
 
   prior_lsa_prepare_data (thread_p, &node, LOG_2PC_START, RV_NOT_DEFINED, NULL,
-				   (tdes->coord->particp_id_length * tdes->coord->num_particps),
-				   (char *) tdes->coord->block_particps_ids, 0, NULL);
+			  (tdes->coord->particp_id_length * tdes->coord->num_particps),
+			  (char *) tdes->coord->block_particps_ids, 0, NULL);
 
   start_2pc = (LOG_REC_2PC_START *) node.data_header;
 
