@@ -2529,13 +2529,13 @@ logpb_write_flushed_pages_to_archive (THREAD_ENTRY * thread_p)
   for (pageid = bg_arv_info->current_page_id; pageid < prev_lsa_pageid; pageid++)
     {
       bufptr = &log_Pb.buffers[logpb_get_log_buffer_index (pageid)];
-      if (bufptr->pageid == pageid)
+      if (bufptr->pageid == pageid && pageid >= log_Pb.free_pageid)
 	{
 	  log_pgptr = bufptr->logpage;
 	}
       else
 	{
-	  /* to flush all omitted pages by the previous archiving */
+	  /* to flush all omitted pages by the previous archiving, and those whose slot an appender can take now */
 	  log_pgptr = (LOG_PAGE *) PTR_ALIGN (log_pgbuf, MAX_ALIGNMENT);
 	  if (logpb_read_page_from_file (thread_p, pageid, LOG_CS_FORCE_USE, log_pgptr) != NO_ERROR)
 	    {
