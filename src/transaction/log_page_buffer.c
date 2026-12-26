@@ -3016,27 +3016,27 @@ logpb_start_log_writers (THREAD_ENTRY * thread_p, INT64 * flush_start_time)
   while (entry)
     {
       if (entry->status == LOGWR_STATUS_WAIT)
-        {
-          wait_thread_p = entry->thread_p;
-          assert (wait_thread_p != thread_p);
+	{
+	  wait_thread_p = entry->thread_p;
+	  assert (wait_thread_p != thread_p);
 
-          thread_lock_entry (wait_thread_p);
+	  thread_lock_entry (wait_thread_p);
 
-          /* If THREAD_RESUME_DUE_TO_INTERRUPT, do not set the entry status to avoid deadlock
-           * between flush_end_cond and CSECT_LOG.
-           */
-          if (thread_p->resume_status != THREAD_RESUME_DUE_TO_INTERRUPT)
-            {
-              /* Still waiting for LOGWR. */
-              entry->status = LOGWR_STATUS_FETCH;
-              if (wait_thread_p->resume_status == THREAD_LOGWR_SUSPENDED)
-                {
-                  thread_wakeup_already_had_mutex (wait_thread_p, THREAD_LOGWR_RESUMED);
-                }
-            }
+	  /* If THREAD_RESUME_DUE_TO_INTERRUPT, do not set the entry status to avoid deadlock
+	   * between flush_end_cond and CSECT_LOG.
+	   */
+	  if (thread_p->resume_status != THREAD_RESUME_DUE_TO_INTERRUPT)
+	    {
+	      /* Still waiting for LOGWR. */
+	      entry->status = LOGWR_STATUS_FETCH;
+	      if (wait_thread_p->resume_status == THREAD_LOGWR_SUSPENDED)
+		{
+		  thread_wakeup_already_had_mutex (wait_thread_p, THREAD_LOGWR_RESUMED);
+		}
+	    }
 
-          thread_unlock_entry (wait_thread_p);
-        }
+	  thread_unlock_entry (wait_thread_p);
+	}
       entry = entry->next;
     }
 
@@ -3079,9 +3079,9 @@ logpb_wait_log_writers (THREAD_ENTRY * thread_p, int flush_page_count, INT64 flu
   while (entry != NULL)
     {
       if (entry->status == LOGWR_STATUS_FETCH)
-        {
-          break;
-        }
+	{
+	  break;
+	}
       entry = entry->next;
     }
   pthread_mutex_unlock (&writer_info->wr_list_mutex);
@@ -3099,12 +3099,12 @@ logpb_wait_log_writers (THREAD_ENTRY * thread_p, int flush_page_count, INT64 flu
       all_writer_thr_end_time = log_get_clock_msec ();
 
       if (all_writer_thr_end_time - flush_start_time > thread_p->event_stats.trace_log_flush_time)
-        {
-          event_log_log_flush_thr_wait (thread_p, flush_page_count, &writer_info->last_writer_client_info,
-                                        (int) (all_writer_thr_end_time - flush_start_time),
-                                        (int) (all_writer_thr_end_time - flush_completed_time),
-                                        (int) writer_info->last_writer_elapsed_time);
-        }
+	{
+	  event_log_log_flush_thr_wait (thread_p, flush_page_count, &writer_info->last_writer_client_info,
+					(int) (all_writer_thr_end_time - flush_start_time),
+					(int) (all_writer_thr_end_time - flush_completed_time),
+					(int) writer_info->last_writer_elapsed_time);
+	}
     }
 
   pthread_mutex_unlock (&writer_info->wr_list_mutex);

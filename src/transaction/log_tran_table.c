@@ -4479,7 +4479,7 @@ logtb_tran_log_unique_stats_for_2pc (THREAD_ENTRY * thread_p, LOG_TDES * tdes)
       redo_crumb.data = data;
       redo_crumb.length = length;
       if (prior_lsa_prepare_crumbs (thread_p, &node, LOG_REDO_DATA, RVBT_2PC_UNIQUE_STATS, &addr, 0, NULL, 1,
-					      &redo_crumb) != NO_ERROR)
+				    &redo_crumb) != NO_ERROR)
 	{
 	  ASSERT_ERROR_AND_SET (error_code);
 	}

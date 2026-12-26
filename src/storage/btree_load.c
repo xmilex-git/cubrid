@@ -364,8 +364,8 @@ static int btree_log_page (THREAD_ENTRY * thread_p, LOAD_ARGS * load_args, VFID 
 static int bt_load_log_page (THREAD_ENTRY * thread_p, LOAD_ARGS * load_args, VFID * vfid, PAGE_PTR page_ptr,
 			     BT_LOAD_PAGE_LOG_MODE mode, LOG_RCVINDEX rcvindex, int offset, int length);
 static BT_LOAD_LOG_RECORD *bt_load_make_log_record (THREAD_ENTRY * thread_p, LOG_RECTYPE rectype, LOG_RCVINDEX rcvindex,
-						VFID * vfid, PAGE_PTR page_ptr, int offset, int length,
-						const char *data);
+						    VFID * vfid, PAGE_PTR page_ptr, int offset, int length,
+						    const char *data);
 static int bt_load_provider_post_mail (BT_LOAD_PROVIDER * provider, const VPID * vpid, BT_LOAD_LOG_RECORD * record);
 static int bt_load_provider_drain_mail (THREAD_ENTRY * thread_p, BT_LOAD_PROVIDER * provider);
 static void bt_load_provider_fail_locked (BT_LOAD_PROVIDER * provider, int error);
@@ -2689,7 +2689,7 @@ bt_load_log_page (THREAD_ENTRY * thread_p, LOAD_ARGS * load_args, VFID * vfid, P
     {
       assert (load_args->provider != NULL && load_args->worker_idx >= 0);
       record = bt_load_make_log_record (thread_p, LOG_REDO_DATA, rcvindex, vfid, page_ptr, offset, length,
-				      (const char *) page_ptr);
+					(const char *) page_ptr);
       if (record == NULL)
 	{
 	  pgbuf_unfix_and_init (thread_p, page_ptr);
@@ -2734,7 +2734,8 @@ bt_load_make_log_record (THREAD_ENTRY * thread_p, LOG_RECTYPE rectype, LOG_RCVIN
   crumb.data = data;
   /* prior_lsa_prepare_data () takes no LOG_REDO_DATA; the one crumb is the redo of a redo record and the
    * undo of an undo record */
-  if (prior_lsa_prepare_crumbs (thread_p, &made, rectype, rcvindex, &addr, 1 - n_redo, &crumb, n_redo, &crumb) != NO_ERROR)
+  if (prior_lsa_prepare_crumbs (thread_p, &made, rectype, rcvindex, &addr, 1 - n_redo, &crumb, n_redo, &crumb) !=
+      NO_ERROR)
     {
       goto error;
     }
@@ -5114,9 +5115,9 @@ bt_load_notify_to_vacuum (THREAD_ENTRY * thread_p, LOAD_ARGS * load_args, S_PARA
 	  BT_LOAD_LOG_RECORD *record;
 
 	  record = bt_load_make_log_record (thread_p, LOG_IS_MVCC_OPERATION (RVBT_MVCC_NOTIFY_VACUUM)
-					  ? LOG_MVCC_UNDO_DATA : LOG_UNDO_DATA, RVBT_MVCC_NOTIFY_VACUUM,
-					  &load_args->btid->sys_btid->vfid, NULL, -1, notify_vacuum_rv_data_length,
-					  *notify_vacuum_rv_data);
+					    ? LOG_MVCC_UNDO_DATA : LOG_UNDO_DATA, RVBT_MVCC_NOTIFY_VACUUM,
+					    &load_args->btid->sys_btid->vfid, NULL, -1, notify_vacuum_rv_data_length,
+					    *notify_vacuum_rv_data);
 	  if (record == NULL)
 	    {
 	      /* e.g. no MVCCID, which only a release build lets pass with a notification */

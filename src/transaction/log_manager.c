@@ -278,7 +278,7 @@ static void log_append_sysop_start_postpone (THREAD_ENTRY * thread_p, LOG_TDES *
 					     LOG_REC_SYSOP_START_POSTPONE * sysop_start_postpone, int data_size,
 					     const char *data);
 static int log_prepare_sysop_end_node (THREAD_ENTRY * thread_p, LOG_PRIOR_NODE * node, LOG_REC_SYSOP_END * sysop_end,
-						   int data_size, const char *data);
+				       int data_size, const char *data);
 static int log_make_repl_node (THREAD_ENTRY * thread_p, LOG_PRIOR_NODE * node, const LOG_REPL_RECORD * repl_rec);
 static void log_append_supplemental_info_internal (THREAD_ENTRY * thread_p, SUPPLEMENT_REC_TYPE rec_type, int length,
 						   const void *data, TDE_ALGORITHM tde_algo);
@@ -2465,7 +2465,7 @@ log_append_undoredo_crumbs (THREAD_ENTRY * thread_p, LOG_RCVINDEX rcvindex, LOG_
    */
 
   if (prior_lsa_prepare_crumbs (thread_p, &node, rectype, rcvindex, addr, num_undo_crumbs, undo_crumbs,
-					  num_redo_crumbs, redo_crumbs) != NO_ERROR)
+				num_redo_crumbs, redo_crumbs) != NO_ERROR)
     {
       return;
     }
@@ -2640,7 +2640,7 @@ log_append_undo_crumbs_internal (THREAD_ENTRY * thread_p, LOG_RCVINDEX rcvindex,
    */
 
   if (prior_lsa_prepare_crumbs (thread_p, &node, rectype, rcvindex, addr, num_crumbs, crumbs, 0, NULL,
-					  explicit_mvccid) != NO_ERROR)
+				explicit_mvccid) != NO_ERROR)
     {
       assert (false);
       ASSERT_ERROR_AND_SET (error_code);
@@ -3274,8 +3274,7 @@ log_append_run_postpone (THREAD_ENTRY * thread_p, LOG_RCVINDEX rcvindex, LOG_DAT
     }
   else
     {
-      prior_lsa_prepare_data (thread_p, &node, LOG_RUN_POSTPONE, RV_NOT_DEFINED, NULL, length, (char *) data,
-					    0, NULL);
+      prior_lsa_prepare_data (thread_p, &node, LOG_RUN_POSTPONE, RV_NOT_DEFINED, NULL, length, (char *) data, 0, NULL);
 
       /* 
        * By the comment above for this function, all the potpone log is page-oriented, 
@@ -3757,7 +3756,7 @@ log_append_savepoint (THREAD_ENTRY * thread_p, const char *savept_name)
   length = (int) strlen (savept_name) + 1;
 
   prior_lsa_prepare_data (thread_p, &node, LOG_SAVEPOINT, RV_NOT_DEFINED, NULL, length, (char *) savept_name, 0,
-				   (char *) NULL);
+			  (char *) NULL);
 
   savept = (LOG_REC_SAVEPT *) node.data_header;
   savept->length = length;
@@ -4888,7 +4887,7 @@ log_append_sysop_start_postpone (THREAD_ENTRY * thread_p, LOG_TDES * tdes,
   LOG_PRIOR_NODE node;
 
   prior_lsa_prepare_data (thread_p, &node, LOG_SYSOP_START_POSTPONE, RV_NOT_DEFINED, NULL, data_size, (char *) data,
-				   0, NULL);
+			  0, NULL);
 
   *(LOG_REC_SYSOP_START_POSTPONE *) node.data_header = *sysop_start_postpone;
   (void) prior_lsa_next_record (thread_p, &node, tdes);
@@ -4904,8 +4903,8 @@ log_append_sysop_start_postpone (THREAD_ENTRY * thread_p, LOG_TDES * tdes,
  *   data(in): recovery data
  */
 static int
-log_prepare_sysop_end_node (THREAD_ENTRY * thread_p, LOG_PRIOR_NODE * node, LOG_REC_SYSOP_END * sysop_end, int data_size,
-			    const char *data)
+log_prepare_sysop_end_node (THREAD_ENTRY * thread_p, LOG_PRIOR_NODE * node, LOG_REC_SYSOP_END * sysop_end,
+			    int data_size, const char *data)
 {
   LOG_RCVINDEX rcvindex = RV_NOT_DEFINED;
 
@@ -5107,7 +5106,7 @@ log_make_repl_node (THREAD_ENTRY * thread_p, LOG_PRIOR_NODE * node, const LOG_RE
 	   && repl_rec->rcvindex != RVREPL_DATA_UPDATE_END) || !LSA_ISNULL (&repl_rec->lsa));
 
   prior_lsa_prepare_data (thread_p, node, repl_rec->repl_type, RV_NOT_DEFINED, NULL, repl_rec->length,
-				   repl_rec->repl_data, 0, NULL);
+			  repl_rec->repl_data, 0, NULL);
   if (repl_rec->tde_encrypted && prior_set_tde_encrypted (node, repl_rec->rcvindex) != NO_ERROR)
     {
       logpb_fatal_error (thread_p, true, ARG_FILE_LINE, "cannot prepare a replication log record");
@@ -5495,8 +5494,7 @@ log_append_supplemental_info_internal (THREAD_ENTRY * thread_p, SUPPLEMENT_REC_T
   tdes = LOG_FIND_TDES (tran_index);
 
   /* supplement data will be stored at undo data */
-  prior_lsa_prepare_data (thread_p, &node, LOG_SUPPLEMENTAL_INFO, RV_NOT_DEFINED, NULL, length, (char *) data, 0,
-				   NULL);
+  prior_lsa_prepare_data (thread_p, &node, LOG_SUPPLEMENTAL_INFO, RV_NOT_DEFINED, NULL, length, (char *) data, 0, NULL);
 
   if (tde_algo != TDE_ALGORITHM_NONE)
     {
@@ -6542,7 +6540,7 @@ log_complete_for_2pc (THREAD_ENTRY * thread_p, LOG_TDES * tdes, LOG_RECTYPE isco
 		  if (tdes->state != TRAN_UNACTIVE_COMMITTED_INFORMING_PARTICIPANTS)
 		    {
 		      prior_lsa_prepare_data (thread_p, &node, LOG_2PC_COMMIT_INFORM_PARTICPS, RV_NOT_DEFINED, NULL,
-						       0, NULL, 0, NULL);
+					      0, NULL, 0, NULL);
 
 		      tdes->state = TRAN_UNACTIVE_COMMITTED_INFORMING_PARTICIPANTS;
 		      state = tdes->state;
@@ -6558,7 +6556,7 @@ log_complete_for_2pc (THREAD_ENTRY * thread_p, LOG_TDES * tdes, LOG_RECTYPE isco
 		  if (tdes->state != TRAN_UNACTIVE_ABORTED_INFORMING_PARTICIPANTS)
 		    {
 		      prior_lsa_prepare_data (thread_p, &node, LOG_2PC_ABORT_INFORM_PARTICPS, RV_NOT_DEFINED, NULL, 0,
-						       NULL, 0, NULL);
+					      NULL, 0, NULL);
 
 		      tdes->state = TRAN_UNACTIVE_ABORTED_INFORMING_PARTICIPANTS;
 		      state = tdes->state;

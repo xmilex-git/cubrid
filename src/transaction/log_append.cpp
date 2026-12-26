@@ -807,8 +807,8 @@ prior_update_header_mvcc_info (const LOG_LSA &record_lsa, MVCCID mvccid, bool is
  */
 struct alignas (64) log_append_slot
 {
-  std::atomic<LOG_LSA> lsa;	/* start of the bytes, NULL_LSA when there are none */
-  LOG_LSA back_lsa;		/* the record before; under prior_lsa_mutex */
+	std::atomic<LOG_LSA> lsa;	/* start of the bytes, NULL_LSA when there are none */
+	LOG_LSA back_lsa;		/* the record before; under prior_lsa_mutex */
 };
 static log_append_slot *log_Append_slots = NULL;
 static size_t log_Append_slot_count = 0;
