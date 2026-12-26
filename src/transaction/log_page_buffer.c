@@ -6430,7 +6430,6 @@ logpb_checkpoint_topops (THREAD_ENTRY * thread_p, LOG_INFO_CHKPT_SYSOP * &chkpt_
 	  if (ptr == NULL)
 	    {
 	      free_and_init (chkpt_trans);
-	      log_Gl.prior_info.prior_lsa_mutex.unlock ();
 	      TR_TABLE_CS_EXIT (thread_p);
 	      return ER_FAILED;
 	    }
@@ -6633,10 +6632,10 @@ logpb_checkpoint (THREAD_ENTRY * thread_p)
       goto error_cannot_chkpt;
     }
 
-  /* From the look at the transactions to the record of it no other record may come into the log. The record can be long, so it
-   * is not copied with the mutex held; the gate keeps the others out. */
+  /* From the look at the transactions to the record of it no other record may come into the log: the gate keeps the others out.
+   * Who has a place already writes it into its transaction before its line is empty. */
   log_append_close_gate (thread_p);
-  log_Gl.prior_info.prior_lsa_mutex.lock ();
+  log_append_wait_all_copied (thread_p);
 
   /* CHECKPOINT THE TRANSACTION TABLE */
 
@@ -6695,7 +6694,6 @@ logpb_checkpoint (THREAD_ENTRY * thread_p)
       if (chkpt_topops == NULL)
 	{
 	  free_and_init (chkpt_trans);
-	  log_Gl.prior_info.prior_lsa_mutex.unlock ();
 	  log_append_open_gate ();
 	  TR_TABLE_CS_EXIT (thread_p);
 	  goto error_cannot_chkpt;
@@ -6717,7 +6715,6 @@ logpb_checkpoint (THREAD_ENTRY * thread_p)
 	    logpb_checkpoint_topops (thread_p, chkpt_topops, chkpt_trans, tmp_chkpt, act_tdes, ntops, length_all_tops);
 	  if (error_code != NO_ERROR)
 	    {
-	      log_Gl.prior_info.prior_lsa_mutex.unlock ();
 	      log_append_open_gate ();
 	      TR_TABLE_CS_EXIT (thread_p);
 	      goto error_cannot_chkpt;
@@ -6732,7 +6729,6 @@ logpb_checkpoint (THREAD_ENTRY * thread_p)
       if (chkpt_topops == NULL)
 	{
 	  free_and_init (chkpt_trans);
-	  log_Gl.prior_info.prior_lsa_mutex.unlock ();
 	  log_append_open_gate ();
 	  TR_TABLE_CS_EXIT (thread_p);
 	  goto error_cannot_chkpt;
@@ -6751,7 +6747,6 @@ logpb_checkpoint (THREAD_ENTRY * thread_p)
   // *INDENT-ON*
   if (error_code != NO_ERROR)
     {
-      log_Gl.prior_info.prior_lsa_mutex.unlock ();
       log_append_open_gate ();
       TR_TABLE_CS_EXIT (thread_p);
       goto error_cannot_chkpt;
@@ -6760,8 +6755,6 @@ logpb_checkpoint (THREAD_ENTRY * thread_p)
   assert (sizeof (*chkpt_topops) * ntops <= length_all_tops);
   tmp_chkpt.ntops = ntops;
   length_all_tops = sizeof (*chkpt_topops) * tmp_chkpt.ntops;
-
-  log_Gl.prior_info.prior_lsa_mutex.unlock ();
 
   prior_lsa_prepare_data (thread_p, &node, LOG_END_CHKPT, RV_NOT_DEFINED, NULL, length_all_chkpt_trans,
 			  (char *) chkpt_trans, (int) length_all_tops, (char *) chkpt_topops);

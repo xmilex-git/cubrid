@@ -1174,6 +1174,31 @@ log_append_wait_copied (const LOG_LSA &lsa)
     }
 }
 
+/*
+ * log_append_wait_all_copied - until every record that has a place is whole and its transaction has its address
+ *
+ * NOTE: The caller has the gate, so there is no new one. With LOG_CS it flushes, because a copy may wait for that.
+ */
+void
+log_append_wait_all_copied (THREAD_ENTRY *thread_p)
+{
+  LOG_PRIOR_LSA_INFO &prior = log_Gl.prior_info;
+  int count = 0;
+
+  assert (prior.gate_owner == thread_p);
+
+  const LOG_LSA end_lsa = prior.prior_lsa.load ();
+
+  while (log_append_get_lowest (end_lsa) != end_lsa)
+    {
+      log_append_pause (count);
+      if (count % 1000 == 0 && LOG_CS_OWN_WRITE_MODE (thread_p))
+	{
+	  logpb_flush_pages_direct (thread_p);
+	}
+    }
+}
+
 void
 log_append_get_flush_target (LOG_LSA &end_lsa, LOG_LSA &long_lsa)
 {
@@ -1282,21 +1307,30 @@ log_append_walk (THREAD_ENTRY *thread_p, const LOG_LSA &end_lsa, MVCCID oldest_v
   return prior.walked_back_lsa;
 }
 
-/*
- * log_append_link - give a record its address and its links; everything of a record that needs the order of the log
- *
- * return: where the next record starts
- *
- *   node(in/out):
- *   tdes(in/out):
- *   start_lsa(in): where the record starts
- *
- * NOTE: With prior_lsa_mutex, after the place of the record is sure.
- */
+/* give a record its address; return where the next record starts */
 static LOG_LSA
-log_append_link (THREAD_ENTRY *thread_p, LOG_PRIOR_NODE *node, LOG_TDES *tdes, const LOG_LSA &start_lsa)
+log_append_set_place (LOG_PRIOR_NODE *node, const LOG_LSA &start_lsa)
 {
   node->start_lsa = start_lsa;
+  node->log_header.forw_lsa = log_append_get_end (node, start_lsa);
+  return node->log_header.forw_lsa;
+}
+
+/*
+ * log_append_link - link a record to the last one of its transaction, and keep its address there where it is needed
+ *
+ *   node(in/out): with its address
+ *   tdes(in/out):
+ *
+ * NOTE: Without prior_lsa_mutex: one thread appends for a transaction at a time, and only the checkpoint reads these fields from
+ *	 outside. The line of the thread is set, or it has the gate, so the checkpoint waits: log_append_wait_all_copied ().
+ *	 The main system transaction belongs to several threads: with prior_lsa_mutex.
+ */
+static void
+log_append_link (LOG_PRIOR_NODE *node, LOG_TDES *tdes)
+{
+  const LOG_LSA start_lsa = node->start_lsa;
+
   node->log_header.trid = tdes->trid;
 
   /*
@@ -1312,6 +1346,7 @@ log_append_link (THREAD_ENTRY *thread_p, LOG_PRIOR_NODE *node, LOG_TDES *tdes, c
     }
   else
     {
+      assert (tdes->tail_lsa.is_null () || tdes->tail_lsa < start_lsa);
       LSA_COPY (&node->log_header.prev_tranlsa, &tdes->tail_lsa);
 
       LSA_COPY (&tdes->tail_lsa, &start_lsa);
@@ -1329,12 +1364,10 @@ log_append_link (THREAD_ENTRY *thread_p, LOG_PRIOR_NODE *node, LOG_TDES *tdes, c
 
   /* the flush sets it: log_append_walk () */
   LSA_SET_NULL (&node->log_header.back_lsa);
-  node->log_header.forw_lsa = log_append_get_end (node, start_lsa);
 
   if (node->log_header.type == LOG_SYSOP_START_POSTPONE)
     {
-      /* we need the system operation start postpone LSA for recovery. we have to save it under prior_lsa_mutex
-       * protection.
+      /* we need the system operation start postpone LSA for recovery.
        * at the same time, tdes->rcv.atomic_sysop_start_lsa must be reset if it was inside this system op. */
       LOG_REC_SYSOP_START_POSTPONE *sysop_start_postpone = NULL;
 
@@ -1348,7 +1381,7 @@ log_append_link (THREAD_ENTRY *thread_p, LOG_PRIOR_NODE *node, LOG_TDES *tdes, c
 	  LSA_SET_NULL (&tdes->rcv.atomic_sysop_start_lsa);
 	}
 
-      /* for correct checkpoint, this state change must be done under the protection of prior_lsa_mutex */
+      /* for correct checkpoint, this state change must be done before the line of the thread is cleared */
       tdes->state = TRAN_UNACTIVE_TOPOPE_COMMITTED_WITH_POSTPONE;
     }
   else if (node->log_header.type == LOG_SYSOP_END
@@ -1375,7 +1408,7 @@ log_append_link (THREAD_ENTRY *thread_p, LOG_PRIOR_NODE *node, LOG_TDES *tdes, c
   else if (node->log_header.type == LOG_COMMIT_WITH_POSTPONE
 	   || node->log_header.type == LOG_COMMIT_WITH_POSTPONE_OBSOLETE)
     {
-      /* we need the commit with postpone LSA for recovery. we have to save it under prior_lsa_mutex protection */
+      /* we need the commit with postpone LSA for recovery */
       tdes->rcv.tran_start_postpone_lsa = start_lsa;
     }
   else if (node->log_header.type == LOG_SYSOP_ATOMIC_START)
@@ -1390,8 +1423,6 @@ log_append_link (THREAD_ENTRY *thread_p, LOG_PRIOR_NODE *node, LOG_TDES *tdes, c
       assert (tdes->commit_abort_lsa.is_null ());
       LSA_COPY (&tdes->commit_abort_lsa, &start_lsa);
     }
-
-  return node->log_header.forw_lsa;
 }
 
 /*
@@ -1416,8 +1447,9 @@ log_append_long_record (THREAD_ENTRY *thread_p, LOG_PRIOR_NODE *node, LOG_TDES *
 
     prior.long_lsa = start_lsa;
     prior.readable_lsa.store (start_lsa);
-    end_lsa = log_append_link (thread_p, node, tdes, start_lsa);
+    end_lsa = log_append_set_place (node, start_lsa);
   }
+  log_append_link (node, tdes);
 
   /* The first pages of the record leave the buffer before it is whole, so the walk of the flush can not link it. Nobody else
    * appends now: when everything before it is on disk, the walk is here. */
@@ -1486,6 +1518,7 @@ prior_lsa_next_record_group (THREAD_ENTRY *thread_p, LOG_PRIOR_NODE *const *node
   LOG_LSA start_lsa, end_lsa;
   LOG_PAGEID last_pageid;
   bool is_tde = false;
+  const bool is_system_main = tdes->is_system_main_transaction ();
 
   assert (count > 0);
   if (thread_p == NULL)
@@ -1562,7 +1595,11 @@ prior_lsa_next_record_group (THREAD_ENTRY *thread_p, LOG_PRIOR_NODE *const *node
   end_lsa = start_lsa;
   for (int i = 0; i < count; i++)
     {
-      end_lsa = log_append_link (thread_p, nodes[i], tdes, end_lsa);
+      end_lsa = log_append_set_place (nodes[i], end_lsa);
+      if (is_system_main)
+	{
+	  log_append_link (nodes[i], tdes);
+	}
       is_tde = is_tde || nodes[i]->tde_encrypted;
     }
   if (after != NULL)
@@ -1576,6 +1613,10 @@ prior_lsa_next_record_group (THREAD_ENTRY *thread_p, LOG_PRIOR_NODE *const *node
 
   for (int i = 0; i < count; i++)
     {
+      if (!is_system_main)
+	{
+	  log_append_link (nodes[i], tdes);
+	}
       logpb_write_record (nodes[i], NULL);
     }
   slot.lsa.store (NULL_LSA, std::memory_order_release);

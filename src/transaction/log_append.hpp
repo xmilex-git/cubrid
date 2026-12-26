@@ -199,6 +199,7 @@ void prior_lsa_next_record_group (THREAD_ENTRY *thread_p, LOG_PRIOR_NODE *const 
 /* From close to open no other thread appends. The owner may not wait for anything another appender can hold. */
 void log_append_close_gate (THREAD_ENTRY *thread_p);
 void log_append_open_gate ();
+void log_append_wait_all_copied (THREAD_ENTRY *thread_p);
 
 /* Until every record below lsa, or below the end of the log now, is copied. Never waits for a flush. */
 LOG_LSA log_append_wait_copied (const LOG_LSA &lsa);
