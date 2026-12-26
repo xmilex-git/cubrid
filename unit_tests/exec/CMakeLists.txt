@@ -116,9 +116,14 @@ exec_item(test_exec_mem_budget test_exec_mem_budget 60 "MemArea*:MemBudget*")
 # (CBRD-28932); a SERVER_MODE server of its own
 exec_server_binary(test_exec_mem_server)
 exec_item(test_exec_mem_server_spill test_exec_mem_server 60 "MemServer.*Spill*")
+exec_item(test_exec_mem_server_comes_back test_exec_mem_server 60 "MemServer.*ComesBack*")
 exec_item(test_exec_mem_server_end test_exec_mem_server 60 "MemServer.*Zero*")
 exec_item(test_exec_mem_server_workers test_exec_mem_server 60 "MemServer.*Workers*")
 exec_item(test_exec_mem_server_refused test_exec_mem_server 60 "MemServer.*Refused*")
+exec_server_binary(test_exec_work_memory)
+exec_item(test_exec_work_memory_grant test_exec_work_memory 60 "WorkMemory.*Grant*")
+exec_item(test_exec_work_memory_workers test_exec_work_memory 60 "WorkMemory.*Workers*")
+exec_item(test_exec_work_memory_lanes test_exec_work_memory 60 "WorkMemory.*Lanes*")
 
 # the partitions a blocking operator spills to (CBRD-28932); boots a database for the list files and their temp files
 exec_binary(test_exec_temp_spill)

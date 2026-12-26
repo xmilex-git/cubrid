@@ -37,6 +37,7 @@
 #include "system_parameter.h"
 #include "storage_common.h"
 #include "error_manager.h"
+#include "exec_test_hooks.h"
 #include "xasl_cache.h"
 #if defined (SERVER_MODE)
 #include "connection_defs.h"
@@ -56,6 +57,13 @@
 #define WORKMEM_MIN_RESERVE_STEP	((size_t) 256U * 1024U)
 #define WORKMEM_BOUND_UNTUN_DRIFT   ((int64_t) 1U * 1024U * 1024U)	/* recompute bound on 1 MiB untunable drift */
 
+/* The classes of the areas' maxima that workmem_share_target () looks at: up to 1 MiB, 8 MiB, 64 MiB, 512 MiB, 4 GiB. An
+ * area that may take more is in none of them. A word has the count in its upper 20 bits, the sum in pages of 4 KiB below. */
+#define WORKMEM_MAX_CLASSES		5
+#define WORKMEM_CLASS_LIMIT(c)		((size_t) 1 << (20 + 3 * (c)))
+#define WORKMEM_CLASS_COUNT_SHIFT	44
+#define WORKMEM_CLASS_PAGE_SHIFT	12
+
 /* Read-mostly configuration (packed into one 64B cache line) */
 struct alignas (64) wm_config_line
 {
@@ -72,9 +80,12 @@ struct alignas (64) wm_grant_line
   int64_t active_workareas;
   int64_t granted_bytes;
   int64_t heap_backed_used_bytes;
+  uint64_t by_max[WORKMEM_MAX_CLASSES];	/* the areas of active_workareas by their maximum: count and sum in one word */
 };
 
-static wm_grant_line g_wm_grant = { 0, 0, 0 };
+static_assert (sizeof (wm_grant_line) == 64, "an acquire and a release write this line only");
+
+static wm_grant_line g_wm_grant = { 0, 0, 0, {0, 0, 0, 0, 0} };
 
 /* Pull-checked global per-operator bound and its last-computed snapshot (own 64B line) */
 struct alignas (64) wm_bound_line
@@ -152,6 +163,93 @@ workmem_get_non_workarea_untunable_bytes (void)
   return (pure_u > 0) ? pure_u : 0;
 }
 
+static inline int
+workmem_get_max_class (size_t max_bytes)
+{
+  int c = 0;
+  while (c < WORKMEM_MAX_CLASSES && max_bytes > WORKMEM_CLASS_LIMIT (c))
+    {
+      c++;
+    }
+  return c;
+}
+
+/* An area of this maximum enters (sign 1) or leaves (-1) its class. */
+static void
+workmem_count_by_max (size_t max_bytes, int sign)
+{
+  int c = workmem_get_max_class (max_bytes);
+  if (c < WORKMEM_MAX_CLASSES)
+    {
+      uint64_t pages = (max_bytes + ((1U << WORKMEM_CLASS_PAGE_SHIFT) - 1U)) >> WORKMEM_CLASS_PAGE_SHIFT;
+      uint64_t one = (1ULL << WORKMEM_CLASS_COUNT_SHIFT) + pages;
+      EXEC_TEST_COUNT (EXEC_TEST_COUNTER_WORK_MEMORY_WRITE);
+      __atomic_fetch_add (&g_wm_grant.by_max[c], (sign > 0) ? one : (uint64_t) 0 - one, __ATOMIC_RELAXED);
+    }
+}
+
+/*
+ * workmem_get_worker_max () - what one of n_workers parallel workers of a statement may have, who share half of the target
+ *   return: SIZE_MAX for no such limit: less than two workers, or WORKMEM_POLICY_MANUAL
+ */
+size_t
+workmem_get_worker_max (int n_workers)
+{
+  if (n_workers < 2 || workmem_get_policy () == WORKMEM_POLICY_MANUAL
+      || !__atomic_load_n (&g_wm_cfg.initialized, __ATOMIC_ACQUIRE))
+    {
+      return SIZE_MAX;
+    }
+  return __atomic_load_n (&g_wm_cfg.target_bytes, __ATOMIC_RELAXED) / 2U / (size_t) n_workers;
+}
+
+/* The most the area may have with the workers that its statement has now. They come and go, so every ask makes it anew. */
+static inline size_t
+workmem_area_get_max (const workmem_area_t * area)
+{
+  if (!area->of_worker)
+    {
+      return area->op_max_bytes;
+    }
+  size_t part = workmem_get_worker_max (rtmem_account_get_worker_count (area->account));
+  return MAX (MIN (area->op_max_bytes, part), area->floor_bytes);
+}
+
+/*
+ * workmem_share_target () - the most one area may hold of bytes that active areas share
+ *
+ * Note: The areas whose own maximum is below an equal share take only that maximum, and what they leave goes to the others.
+ *       The words of the classes are read one by one; a share that is off for a moment is no harm, as every byte is
+ *       reserved against the target.
+ */
+static size_t
+workmem_share_target (int64_t active, size_t bytes)
+{
+  size_t left = bytes;
+  int64_t n = MAX (active, 1);
+  for (int c = 0; c < WORKMEM_MAX_CLASSES; c++)
+    {
+      uint64_t word = __atomic_load_n (&g_wm_grant.by_max[c], __ATOMIC_RELAXED);
+      int64_t count = (int64_t) (word >> WORKMEM_CLASS_COUNT_SHIFT);
+      size_t sum = (size_t) (word & ((1ULL << WORKMEM_CLASS_COUNT_SHIFT) - 1ULL)) << WORKMEM_CLASS_PAGE_SHIFT;
+      if (count == 0 || count >= (1LL << 19))
+	{
+	  continue;		/* none, or two lanes move one area on and the second is ahead of the first */
+	}
+      if (sum / (size_t) count > left / (size_t) n || sum > left)
+	{
+	  break;
+	}
+      if (count >= n)
+	{
+	  return bytes;		/* each has room for all it may take */
+	}
+      left -= sum;
+      n -= count;
+    }
+  return left / (size_t) n;
+}
+
 static void
 workmem_maybe_recompute_bound (int64_t active, int64_t untunable, bool force)
 {
@@ -179,11 +277,27 @@ workmem_maybe_recompute_bound (int64_t active, int64_t untunable, bool force)
     }
 
   size_t auto_target = (untunable >= 0 && target > (size_t) untunable) ? (target - (size_t) untunable) : 0;
-  int64_t nactive = (active > 0) ? active : 1;
-  size_t bound = (auto_target > 0) ? (auto_target / (size_t) nactive) : 0;
+  size_t bound = workmem_share_target (active, auto_target);
   __atomic_store_n (&g_wm_bound.last_active, active, __ATOMIC_RELAXED);
   __atomic_store_n (&g_wm_bound.last_untunable, untunable, __ATOMIC_RELAXED);
   __atomic_store_n (&g_wm_bound.global_bound, bound, __ATOMIC_RELEASE);
+}
+
+/* The maximum has changed: the area moves to the class of the new one. It leaves the class it stands in, by what it was
+ * counted with; of lanes that ask at once, the one whose CAS succeeds moves it. */
+static void
+workmem_area_move_class (workmem_area_t * area, size_t max_bytes)
+{
+  size_t counted = __atomic_load_n (&area->counted_max_bytes, __ATOMIC_RELAXED);
+  if (workmem_get_max_class (counted) != workmem_get_max_class (max_bytes)
+      && __atomic_compare_exchange_n (&area->counted_max_bytes, &counted, max_bytes, 0, __ATOMIC_ACQ_REL,
+				      __ATOMIC_RELAXED))
+    {
+      workmem_count_by_max (counted, -1);
+      workmem_count_by_max (max_bytes, 1);
+      workmem_maybe_recompute_bound (__atomic_load_n (&g_wm_grant.active_workareas, __ATOMIC_RELAXED),
+				     workmem_get_non_workarea_untunable_bytes (), true);
+    }
 }
 
 static void
@@ -336,6 +450,14 @@ workmem_get_reservable_bytes (void)
   return __atomic_load_n (&g_wm_cfg.target_bytes, __ATOMIC_RELAXED);
 }
 
+/* What no area has reserved yet of the target, when others hold untunable bytes. */
+static inline size_t
+workmem_get_left_bytes (int64_t untunable, size_t target)
+{
+  int64_t committed = untunable + __atomic_load_n (&g_wm_grant.granted_bytes, __ATOMIC_ACQUIRE);
+  return (committed < 0) ? target : (target > (size_t) committed) ? target - (size_t) committed : 0;
+}
+
 /*
  * workmem_reserve () - lock-free pre-reservation against granted_bytes, so that concurrent areas cannot overshoot the target
  *   return: the bytes reserved: most_bytes, or what is left, but at least least_bytes
@@ -353,6 +475,7 @@ workmem_reserve (size_t least_bytes, size_t most_bytes, size_t target)
       int64_t committed = workmem_get_non_workarea_untunable_bytes () + prev;
       size_t avail = (committed >= 0 && target > (size_t) committed) ? (target - (size_t) committed) : 0;
       taken = MIN (most_bytes, MAX (avail, least_bytes));
+      EXEC_TEST_COUNT (EXEC_TEST_COUNTER_WORK_MEMORY_WRITE);
     }
   while (!__atomic_compare_exchange_n (&g_wm_grant.granted_bytes, &prev, prev + (int64_t) taken,
 				       1, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE));
@@ -362,6 +485,7 @@ workmem_reserve (size_t least_bytes, size_t most_bytes, size_t target)
 static inline void
 workmem_unreserve (size_t bytes)
 {
+  EXEC_TEST_COUNT (EXEC_TEST_COUNTER_WORK_MEMORY_WRITE);
   int64_t prev = __atomic_fetch_sub (&g_wm_grant.granted_bytes, (int64_t) bytes, __ATOMIC_ACQ_REL);
   assert (prev >= (int64_t) bytes);
   (void) prev;
@@ -386,6 +510,9 @@ workmem_area_acquire (workmem_area_t * area, bool backed_by_heap, bool reserve_a
     }
 
   area->backed_by_heap = backed_by_heap;
+#if defined (SERVER_MODE)
+  area->of_worker = thread_p != NULL && thread_is_px_worker (thread_p);
+#endif
   area->floor_bytes = floor_bytes;
   area->op_max_bytes = op_max_bytes;
   rtmem_account_ref (account);
@@ -402,16 +529,18 @@ workmem_area_acquire (workmem_area_t * area, bool backed_by_heap, bool reserve_a
     }
 
   int64_t n_new = __atomic_fetch_add (&g_wm_grant.active_workareas, 1, __ATOMIC_RELAXED) + 1;
+  area->counted_max_bytes = workmem_area_get_max (area);
+  workmem_count_by_max (area->counted_max_bytes, 1);
   int64_t untunable = workmem_get_non_workarea_untunable_bytes ();
   size_t auto_target = (untunable >= 0 && target > (size_t) untunable) ? (target - (size_t) untunable) : 0;
-  size_t b = manual ? op_max_bytes : (auto_target > 0) ? (auto_target / (size_t) n_new) : floor_bytes;
+  size_t b = manual ? op_max_bytes : workmem_share_target (n_new, auto_target);
   if (b < floor_bytes)
     {
       b = floor_bytes;
     }
-  if (b > op_max_bytes)
+  if (b > area->counted_max_bytes)
     {
-      b = op_max_bytes;
+      b = area->counted_max_bytes;
     }
 
   size_t grant = b;
@@ -445,6 +574,10 @@ static size_t
 workmem_area_lower_grant (workmem_area_t * area, size_t new_grant)
 {
   size_t cur = __atomic_load_n (&area->grant_bytes, __ATOMIC_RELAXED);
+  if (cur > new_grant)
+    {
+      EXEC_TEST_COUNT (EXEC_TEST_COUNTER_WORK_MEMORY_WRITE);
+    }
   while (cur > new_grant
 	 && !__atomic_compare_exchange_n (&area->grant_bytes, &cur, new_grant, 1, __ATOMIC_ACQ_REL, __ATOMIC_RELAXED))
     {
@@ -463,6 +596,43 @@ workmem_area_lower_grant (workmem_area_t * area, size_t new_grant)
   return MIN (cur, new_grant);
 }
 
+/*
+ * workmem_area_raise_grant () - give a work area more again, up to most_bytes, when the target has room for it
+ *   return: the grant now
+ *
+ * Note: An operator that spills comes here at every row, so without room for a step nothing shared is written. The sum of
+ *       the untunable memory is in many cache lines: it is read only when its last value says that there may be room.
+ *       The caller reserves what it wants of the grant.
+ */
+static size_t
+workmem_area_raise_grant (workmem_area_t * area, size_t cur, size_t most_bytes, size_t target)
+{
+  size_t reserved = __atomic_load_n (&area->reserved_bytes, __ATOMIC_ACQUIRE);
+  if (reserved >= most_bytes)
+    {
+      return cur;
+    }
+  size_t step = MIN (WORKMEM_MIN_RESERVE_STEP, most_bytes - reserved);
+  size_t left = workmem_get_left_bytes (__atomic_load_n (&g_wm_bound.last_untunable, __ATOMIC_RELAXED), target);
+  if (left < step)
+    {
+      return cur;
+    }
+  left = workmem_get_left_bytes (workmem_get_non_workarea_untunable_bytes (), target);
+  if (left < step)
+    {
+      return cur;
+    }
+  most_bytes = MIN (most_bytes, reserved + left);
+  EXEC_TEST_COUNT (EXEC_TEST_COUNTER_WORK_MEMORY_WRITE);
+  while (cur < most_bytes
+	 && !__atomic_compare_exchange_n (&area->grant_bytes, &cur, most_bytes, 1, __ATOMIC_ACQ_REL, __ATOMIC_RELAXED))
+    {
+      ;
+    }
+  return MAX (cur, most_bytes);
+}
+
 size_t
 workmem_area_check_grant (workmem_area_t * area, size_t want_bytes)
 {
@@ -478,11 +648,22 @@ workmem_area_check_grant (workmem_area_t * area, size_t want_bytes)
       return cur;
     }
 
-  size_t b = (workmem_get_policy () == WORKMEM_POLICY_MANUAL) ? SIZE_MAX
-    : __atomic_load_n (&g_wm_bound.global_bound, __ATOMIC_RELAXED);
-  if (__builtin_expect (cur > b, 0))
+  if (workmem_get_policy () != WORKMEM_POLICY_MANUAL)
     {
-      cur = workmem_area_lower_grant (area, MAX (b, area->floor_bytes));
+      size_t most = workmem_area_get_max (area);
+      if (area->of_worker)
+	{
+	  workmem_area_move_class (area, most);
+	}
+      most = MIN (most, __atomic_load_n (&g_wm_bound.global_bound, __ATOMIC_RELAXED));
+      if (__builtin_expect (cur > most, 0))
+	{
+	  cur = workmem_area_lower_grant (area, MAX (most, area->floor_bytes));
+	}
+      else if (__builtin_expect (want_bytes > cur && cur < most, 0))
+	{
+	  cur = workmem_area_raise_grant (area, cur, most, reservable);
+	}
     }
 
   size_t reserved = __atomic_load_n (&area->reserved_bytes, __ATOMIC_RELAXED);
@@ -551,6 +732,7 @@ workmem_area_finish_growth (workmem_area_t * area)
     }
   int64_t n_after = __atomic_fetch_sub (&g_wm_grant.active_workareas, 1, __ATOMIC_RELAXED) - 1;
   assert (n_after >= 0);
+  workmem_count_by_max (area->counted_max_bytes, -1);
   workmem_maybe_recompute_bound (n_after, workmem_get_non_workarea_untunable_bytes (), false);
 }
 
@@ -693,6 +875,10 @@ workmem_area_release (workmem_area_t * area)
     {
       int64_t n_after = __atomic_fetch_sub (&g_wm_grant.active_workareas, area->growing ? 1 : 0, __ATOMIC_RELAXED)
 	- (area->growing ? 1 : 0);
+      if (area->growing)
+	{
+	  workmem_count_by_max (area->counted_max_bytes, -1);
+	}
       workmem_unreserve (__atomic_load_n (&area->reserved_bytes, __ATOMIC_ACQUIRE));
       workmem_maybe_recompute_bound ((n_after > 0) ? n_after : 0, workmem_get_non_workarea_untunable_bytes (), false);
     }
@@ -703,6 +889,7 @@ workmem_area_release (workmem_area_t * area)
   area->account = NULL;
   area->counted = false;
   area->backed_by_heap = false;
+  area->of_worker = false;
   area->fixed_grant = false;
   area->registered = false;
   rtmem_account_unref (old_account);

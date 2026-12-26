@@ -1119,6 +1119,14 @@ rtmem_account_add_tunable (rtmem_query_account_t * acc, int64_t delta)
     }
 }
 
+int
+rtmem_account_get_worker_count (const rtmem_query_account_t * acc)
+{
+  /* the heap of the leader is bound to the account for the whole call */
+  int bound = (acc != NULL) ? (int) (__atomic_load_n (&acc->ref_and_bound, __ATOMIC_RELAXED) >> 32) : 0;
+  return (bound > 1) ? bound - 1 : 0;
+}
+
 size_t
 rtmem_account_get_used_bytes (const rtmem_query_account_t * acc)
 {

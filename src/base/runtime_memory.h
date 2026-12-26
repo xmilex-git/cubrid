@@ -206,6 +206,8 @@ extern void rtmem_session_account_cancel_kill (rtmem_query_account_t * acc);
 extern bool rtmem_session_account_is_chosen (rtmem_query_account_t * acc, int64_t growth_bytes);
 extern void rtmem_session_account_destroy (rtmem_query_account_t * acc);
 extern size_t rtmem_account_get_used_bytes (const rtmem_query_account_t * acc);
+/* The parallel workers at work for the statement now, those that wait for workers of their own too; without its leader. */
+extern int rtmem_account_get_worker_count (const rtmem_query_account_t * acc);
 extern void rtmem_account_ref (rtmem_query_account_t * acc);
 extern void rtmem_account_unref (rtmem_query_account_t * acc);
 extern void rtmem_account_add_tunable (rtmem_query_account_t * acc, int64_t delta_bytes);

@@ -21,6 +21,8 @@
  * MemServer.AShareThatDropsMakesTheOperatorSpill: an operator that holds rows (hold_*) keeps them all while it has the
  * server for itself; when other operators start and its share drops below what it holds, it writes them to a spill at the
  * next rowset and goes on in its share. Every row comes back in both runs.
+ * MemServer.AShareThatComesBackEndsTheSpill: when those others end again, the operator gets more than their short stay had
+ * left it and writes nothing out any more.
  * MemServer.EveryEndLeavesTheAccountAtZero: an execution that ends normally, with an error of its spill or by an
  * interrupt leaves no byte in the account of its query, and no temp file.
  * MemServer.TwoWorkersCountInOneAccount: what two workers hold, in work buffers, contexts and rowset values, is the sum
@@ -114,11 +116,13 @@ namespace
     uint32_t last_rows;		// in the last block
     uint32_t emitted;		// of the rows in the blocks
     uint32_t spills;
+    uint32_t spills_with_others;	// of these, before the others ended
     size_t max_after_drop;	// the most it held at a rowset after others took a share
   };
 
   std::vector<workmem_area_t> others;	// the operators that start while it runs
   uint32_t others_at_block;		// at its block of this number; 0 for never
+  uint32_t others_end_at_block;		// and these end at its block of this number; 0 for its end
   uint32_t interrupt_at_block;		// the session is interrupted there; 0 for never
 
   void end_others ()
@@ -192,6 +196,11 @@ namespace
 	      {
 		(void) workmem_area_acquire (&other, true, false, 0, 32 * MB, nullptr);
 	      }
+	  }
+	if (s->last_rows == HOLD_ROWS && blocks == others_end_at_block)
+	  {
+	    end_others ();
+	    s->spills_with_others = s->spills;
 	  }
 	if (s->last_rows == HOLD_ROWS && blocks == interrupt_at_block)
 	  {
@@ -372,6 +381,26 @@ TEST (MemServer, AShareThatDropsMakesTheOperatorSpill)
     EXPECT_GE (crowded.spills, 2U);
     EXPECT_LE (crowded.max_after_drop, SHARE_OF_64);
     EXPECT_LE (crowded.area.grant_bytes, SHARE_OF_64);
+  });
+}
+
+TEST (MemServer, AShareThatComesBackEndsTheSpill)
+{
+  memory_param target (PRM_ID_RUNTIME_MEMORY_TARGET, 64 * MB);
+
+  register_hold ();
+  run_together (1, [&] (THREAD_ENTRY *thread_p, int)
+  {
+    hold_state end = {};
+
+    // the others start at its 65th block and end at the 90th of 128
+    others_end_at_block = 90;
+    run_hold (thread_p, 1024 * 1024, 65, &end);
+    others_end_at_block = 0;
+    EXPECT_GE (end.spills_with_others, 2U);
+    EXPECT_EQ (end.spills, end.spills_with_others);
+    EXPECT_GE (end.area.used_bytes, 2 * MB);
+    EXPECT_GT (end.area.grant_bytes, SHARE_OF_64);
   });
 }
 

@@ -36,6 +36,7 @@ typedef enum
   EXEC_TEST_COUNTER_PAGE_FIX,	/* page fix requests, through every pgbuf_fix entry point */
   EXEC_TEST_COUNTER_LEGACY_BRIDGE,	/* legacy XASL trees RS_LEGACY_XASL_BRIDGE ran */
   EXEC_TEST_COUNTER_ROWSET_DECODE,	/* values decoded into a rowset cell, NULLs included */
+  EXEC_TEST_COUNTER_WORK_MEMORY_WRITE,	/* atomic writes of a work area's ask, a CAS that fails too */
   EXEC_TEST_COUNTER_COUNT
 } EXEC_TEST_COUNTER;
 

@@ -48,10 +48,12 @@ typedef struct workmem_area
   bool backed_by_heap;		/* true if operator allocates from db_private_alloc / query_ctx (already in untunable) */
   bool fixed_grant;		/* true if grant backs a non-shrinkable buffer (e.g. sort internal_memory) */
   bool growing;			/* false after workmem_area_finish_growth () */
+  bool of_worker;		/* a parallel worker acquired it: its maximum follows the number of workers */
   size_t floor_bytes;
   size_t op_max_bytes;
-  size_t grant_bytes;		/* atomic: the most the operator may hold; updated via CAS so shared workareas can check
-				 * concurrently */
+  size_t counted_max_bytes;	/* atomic: the maximum it stands with in the classes that global_bound is shared out by */
+  size_t grant_bytes;		/* atomic: the most the operator may hold, down and up again; updated via CAS so shared
+				 * workareas can check concurrently */
   size_t reserved_bytes;	/* atomic: its part of granted_bytes, at most grant_bytes */
   size_t used_bytes;		/* exact operator-reported used bytes */
   size_t reported_used_bytes;	/* atomic: last byte count flushed to global/account atomics */
@@ -70,8 +72,12 @@ extern workmem_policy_t workmem_get_policy (void);
  * Set reserve_all=true for an operator that takes all it is granted at once; the others reserve as they grow. */
 extern size_t workmem_area_acquire (workmem_area_t * area, bool backed_by_heap, bool reserve_all,
 				    size_t floor_bytes, size_t op_max_bytes, rtmem_query_account_t * account);
+/* What one of n_workers parallel workers may have. An area that a worker acquires is kept within it at every ask, by the
+ * workers of that moment; this is for a leader that acquires the buffers of its workers before they run. */
+extern size_t workmem_get_worker_max (int n_workers);
 /* What the operator may hold now, asked before it holds want_bytes in all: less than before when global_bound dropped or
- * when no more can be reserved. */
+ * when no more can be reserved, more again, up to op_max_bytes, when it wants more and the target has room (not with
+ * WORKMEM_POLICY_MANUAL). */
 extern size_t workmem_area_check_grant (workmem_area_t * area, size_t want_bytes);
 /* The operator will not grow again (a hash table that is built): it keeps what it holds and gives back the rest. */
 extern void workmem_area_finish_growth (workmem_area_t * area);
