@@ -29,17 +29,29 @@
  *   that is the same in every pass (a hash table, a sorted result) it returns again and leaves that child alone; a
  *   child whose rows it needs anew it opens again. After an open that failed the source is open too, so that its close
  *   ends what it had begun: a close_pass takes a state in which open stopped anywhere.
- * - next_fn returns rows: RS_MORE with a batch of 1 to max_rows rows in out while there are more, then RS_EOF with
- *   none, or RS_ERROR with the error set. It resets out before it fills it (rowset_reset), so the parent reads a
- *   batch before it asks for the next one; out is usually the node's own output rowset (state->out), and max_rows
- *   is at most out->cap. The parent calls it through qexec_rs_next (). An operator whose way of producing rows is
- *   settled during the run stores another function in next_fn once, and every later call goes straight to it.
+ * - next_fn puts a batch of at most max_rows rows (max_rows is at most the rowset's cap) into the node's output rowset,
+ *   state->out: the plan settles where a node writes, so its parent knows the place before it asks. It returns
+ *     RS_MORE	at least one row of the batch is active, and there may be more after it;
+ *     RS_EOF	the pass has ended, and the batch is its last: it may be empty, or not. A node that knows its end tells
+ *		it with the last row, so the inner side of a join on a unique key is asked once for each outer row;
+ *     RS_ERROR	the error is set. The batch is not read, whatever it holds.
+ *   So a parent reads the batch first and looks for the end after that:
+ *     do
+ *       status = qexec_rs_next (thread_p, ctx, child, max_rows);
+ *       if (status == RS_ERROR) return RS_ERROR;
+ *       the active rows of child->out, none or more
+ *     while (status == RS_MORE);
+ *   After RS_EOF it does not ask again before it has opened the node again. A call resets the rowset before it fills it
+ *   (rowset_reset), so the parent is done with a batch before it asks for the next one. The parent calls next_fn through
+ *   qexec_rs_next (). An operator whose way of producing rows is settled during the run stores another function in
+ *   next_fn once, and every later call goes straight to it.
  * - close_pass ends the last pass of a node and keeps what it allocated, so a node opened again does not allocate it
  *   again. qexec_rs_close_pass () then closes the children that are open: a type's close_pass ends only its own part.
  * - Between two calls a node holds no page fix or latch, and nothing that belongs to the thread that called it: memory
  *   of its private heap (but the DBVAL cells of its batch), a scan cache, a lock entry. Its parent may work for long, run
  *   a nested statement or wait, and another thread may go on with the execution. So an execution can stop between two
- *   batches without a word to its nodes. A node that cannot keep to this says so in its own issue.
+ *   batches without a word to its nodes. A node that cannot keep to this says so in its own issue. A debug build checks
+ *   the page fixes at the end of qexec_rs_next ().
  * - release gives back everything at the end of an execution, after the close of the root and all that is open below
  *   it. Only the nodes whose type has a release are visited, children before their parents; release accepts a state
  *   that was never opened, and gives back the node's work area
@@ -108,9 +120,10 @@ typedef enum rs_status
 } RS_STATUS;
 
 typedef RS_STATUS (*RS_NEXT_FN) (THREAD_ENTRY * thread_p, QUERY_EXEC_CTX * ctx, ROW_SOURCE_STATE * state,
-				 ROWSET * out, uint32_t max_rows);
+				 uint32_t max_rows);
 
 #define RS_STATE_OPEN    0x1	/* between the first open and close_pass */
+#define RS_STATE_ENDED   0x2	/* between RS_EOF and the next open; only a debug build sets it, to check its callers */
 
 /* the head of every row source's state; the type's own fields follow it */
 struct row_source_state
@@ -121,7 +134,7 @@ struct row_source_state
   ROW_SOURCE_STATE *parent;
   ROW_SOURCE_STATE *first_child;
   ROW_SOURCE_STATE *next_sibling;
-  ROWSET *out;			/* the node's output rowset, NULL for a node that returns no rows */
+  ROWSET *out;			/* the node's output rowset, where next_fn puts its rows; NULL for a node that returns none */
   uint32_t state_flags;		/* RS_STATE_* */
 };
 
@@ -212,17 +225,33 @@ extern int qexec_check_stop (THREAD_ENTRY * thread_p, const QUERY_EXEC_CTX * ctx
 extern int qexec_rs_open (THREAD_ENTRY * thread_p, QUERY_EXEC_CTX * ctx, ROW_SOURCE_STATE * state);
 extern int qexec_rs_close_pass (THREAD_ENTRY * thread_p, QUERY_EXEC_CTX * ctx, ROW_SOURCE_STATE * state);
 extern RS_STATUS qexec_rs_next_eof (THREAD_ENTRY * thread_p, QUERY_EXEC_CTX * ctx, ROW_SOURCE_STATE * state,
-				    ROWSET * out, uint32_t max_rows);
+				    uint32_t max_rows);
+#if !defined (NDEBUG)
+extern int qexec_rs_check_call (THREAD_ENTRY * thread_p, const ROW_SOURCE_STATE * state);
+extern void qexec_rs_check_batch (THREAD_ENTRY * thread_p, ROW_SOURCE_STATE * state, RS_STATUS status,
+				  uint32_t max_rows, int held_pages);
+#endif
 
-/* the next batch of a row source: the only way a parent asks for one */
+/* the next batch of a row source, in state->out: the only way a parent asks for one */
 static inline RS_STATUS
-qexec_rs_next (THREAD_ENTRY * thread_p, QUERY_EXEC_CTX * ctx, ROW_SOURCE_STATE * state, ROWSET * out, uint32_t max_rows)
+qexec_rs_next (THREAD_ENTRY * thread_p, QUERY_EXEC_CTX * ctx, ROW_SOURCE_STATE * state, uint32_t max_rows)
 {
+#if !defined (NDEBUG)
+  const int held_pages = qexec_rs_check_call (thread_p, state);
+  RS_STATUS status;
+#endif
+
   if (qexec_check_stop (thread_p, ctx) != NO_ERROR)
     {
       return RS_ERROR;
     }
-  return state->next_fn (thread_p, ctx, state, out, max_rows);
+#if !defined (NDEBUG)
+  status = state->next_fn (thread_p, ctx, state, max_rows);
+  qexec_rs_check_batch (thread_p, state, status, max_rows, held_pages);
+  return status;
+#else
+  return state->next_fn (thread_p, ctx, state, max_rows);
+#endif
 }
 
 extern const ROW_SOURCE_VTABLE rs_Legacy_bridge_vtable;

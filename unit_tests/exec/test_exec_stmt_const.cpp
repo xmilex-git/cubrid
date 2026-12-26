@@ -82,7 +82,7 @@ namespace
   };
   bridge_view seen;
 
-  RS_STATUS recording_next (THREAD_ENTRY *thread_p, QUERY_EXEC_CTX *ctx, ROW_SOURCE_STATE *state, ROWSET *out,
+  RS_STATUS recording_next (THREAD_ENTRY *thread_p, QUERY_EXEC_CTX *ctx, ROW_SOURCE_STATE *state,
 			    uint32_t max_rows)
   {
     seen.runs++;
@@ -90,7 +90,7 @@ namespace
     seen.state_query_id = ctx->legacy_xasl_state->query_id;
     seen.stmt_const = ctx->stmt_const;
     seen.vd = ctx->legacy_xasl_state->vd;
-    return rs_Legacy_bridge_vtable.default_next (thread_p, ctx, state, out, max_rows);
+    return rs_Legacy_bridge_vtable.default_next (thread_p, ctx, state, max_rows);
   }
 }
 

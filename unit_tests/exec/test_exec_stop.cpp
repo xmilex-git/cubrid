@@ -103,9 +103,10 @@ namespace
   }
 
   // the input: rows of one BIGINT
-  RS_STATUS input_next (THREAD_ENTRY *, QUERY_EXEC_CTX *, ROW_SOURCE_STATE *state, ROWSET *out, uint32_t max_rows)
+  RS_STATUS input_next (THREAD_ENTRY *, QUERY_EXEC_CTX *, ROW_SOURCE_STATE *state, uint32_t max_rows)
   {
     mock_values_state *s = reinterpret_cast<mock_values_state *> (state);
+    ROWSET *out = state->out;
 
     rowset_reset (out);
     if ((input_batches != 0 && s->emitted == input_batches) || gives_up ())
@@ -185,14 +186,14 @@ namespace
     return temp_spill_write_rowset (thread_p, &s->spill, 0, in);
   }
 
-  RS_STATUS op_next (THREAD_ENTRY *thread_p, QUERY_EXEC_CTX *ctx, ROW_SOURCE_STATE *state, ROWSET *out, uint32_t)
+  RS_STATUS op_next (THREAD_ENTRY *thread_p, QUERY_EXEC_CTX *ctx, ROW_SOURCE_STATE *state, uint32_t)
   {
     op_state *s = reinterpret_cast<op_state *> (state);
     ROW_SOURCE_STATE *child = state->first_child;
     const uint32_t mode = static_cast<const op_spec *> (qexec_rs_spec (ctx, state))->mode;
     RS_STATUS status = RS_MORE;
 
-    rowset_reset (out);
+    rowset_reset (state->out);
     if (mode == WALK)
       {
 	// ROWSET_MAX_CAP rows of a table in memory at a time
@@ -210,7 +211,8 @@ namespace
 	  }
 	return RS_EOF;
       }
-    while ((status = qexec_rs_next (thread_p, ctx, child, child->out, child->out->cap)) == RS_MORE)
+    // the last batch of the input is empty
+    while ((status = qexec_rs_next (thread_p, ctx, child, child->out->cap)) == RS_MORE)
       {
 	if (op_take (thread_p, ctx, s, mode, child->out) != NO_ERROR)
 	  {
@@ -301,7 +303,7 @@ namespace
       RS_STATUS status = qexec_rs_open (thread_p, ctx, ctx->root) == NO_ERROR ? RS_MORE : RS_ERROR;
       while (status == RS_MORE)
 	{
-	  status = qexec_rs_next (thread_p, ctx, ctx->root, ctx->root->out, ctx->root->out->cap);
+	  status = qexec_rs_next (thread_p, ctx, ctx->root, ctx->root->out->cap);
 	}
       const int64_t ended_at = now_usec ();
       EXPECT_EQ (status, error == NO_ERROR ? RS_EOF : RS_ERROR);

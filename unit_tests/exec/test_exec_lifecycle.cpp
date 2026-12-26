@@ -33,6 +33,7 @@
 #include "exec_plan_builder.hpp"
 
 #include <sys/mman.h>
+#include <sys/resource.h>
 
 #include <atomic>
 #include <cstring>
@@ -55,8 +56,13 @@ namespace
     return node (RS_MOCK_VALUES, {}, spec_bytes (spec), mock_out ());
   }
 
+  // its children return batches of the same cap
   plan_node capture (std::vector<plan_node> children, uint16_t cap = 1)
   {
+    for (plan_node &child : children)
+      {
+	child.out.cap = cap;
+      }
     return node (RS_MOCK_CAPTURE, std::move (children), {}, mock_out (cap));
   }
 
@@ -73,7 +79,7 @@ namespace
     int64_t sum = 0;
   };
 
-  // opens the root and pulls batches of up to batch rows into its output rowset until it has max_rows rows; RS_MORE
+  // opens the root and pulls batches of up to batch rows until it has max_rows rows or the pass ends; RS_MORE
   // means it stopped there
   run_result run (QUERY_EXEC_CTX *ctx, uint32_t max_rows = UINT32_MAX, uint32_t batch = 1)
   {
@@ -85,8 +91,8 @@ namespace
       }
     while (result.rows < max_rows)
       {
-	result.end = qexec_rs_next (nullptr, ctx, ctx->root, ctx->root->out, batch);
-	if (result.end != RS_MORE)
+	result.end = qexec_rs_next (nullptr, ctx, ctx->root, batch);
+	if (result.end == RS_ERROR)
 	  {
 	    break;
 	  }
@@ -95,6 +101,10 @@ namespace
 	    result.sum += mock_row_value (ctx->root->out, row);
 	  }
 	result.rows += ctx->root->out->cnt;
+	if (result.end == RS_EOF)
+	  {
+	    break;
+	  }
       }
     return result;
   }
@@ -127,19 +137,32 @@ namespace
 	  {
 	    return error;
 	  }
-	while (qexec_rs_next (thread_p, ctx, input, input->out, 1) == RS_MORE)
+	RS_STATUS status;
+	do
 	  {
+	    status = qexec_rs_next (thread_p, ctx, input, 1);
+	    if (status == RS_ERROR)
+	      {
+		return er_errid ();
+	      }
 	    s->sum += mock_row_value (input->out, 0);
 	  }
+	while (status == RS_MORE);
 	s->built = true;
       }
     return qexec_rs_open (thread_p, ctx, input->next_sibling);
   }
 
-  RS_STATUS build_next (THREAD_ENTRY *thread_p, QUERY_EXEC_CTX *ctx, ROW_SOURCE_STATE *state, ROWSET *out,
-			uint32_t max_rows)
+  RS_STATUS build_next (THREAD_ENTRY *thread_p, QUERY_EXEC_CTX *ctx, ROW_SOURCE_STATE *state, uint32_t max_rows)
   {
-    return qexec_rs_next (thread_p, ctx, state->first_child->next_sibling, out, max_rows);
+    ROW_SOURCE_STATE *child = state->first_child->next_sibling;
+    const RS_STATUS status = qexec_rs_next (thread_p, ctx, child, max_rows);
+
+    if (status != RS_ERROR)
+      {
+	mock_copy_batch (state->out, child->out);
+      }
+    return status;
   }
 
   int build_close_pass (THREAD_ENTRY *, QUERY_EXEC_CTX *, ROW_SOURCE_STATE *state)
@@ -314,8 +337,11 @@ TEST_F (Lifecycle, BatchesFillTheRowsetUpToMaxRows)
   ASSERT_EQ (qexec_rs_open (nullptr, ctx, ctx->root), NO_ERROR);
   std::vector<uint32_t> batches;
   int64_t expect = 1;
-  while (qexec_rs_next (nullptr, ctx, ctx->root, out, ROWSET_DEFAULT_CAP) == RS_MORE)
+  RS_STATUS status;
+  do
     {
+      status = qexec_rs_next (nullptr, ctx, ctx->root, ROWSET_DEFAULT_CAP);
+      ASSERT_NE (status, RS_ERROR);
       batches.push_back (out->cnt);
       EXPECT_TRUE (rowset_all_active (out));
       for (uint32_t row = 0; row < out->cnt; row++, expect++)
@@ -324,8 +350,10 @@ TEST_F (Lifecycle, BatchesFillTheRowsetUpToMaxRows)
 	  ASSERT_EQ (mock_row_value (out, row), expect);
 	}
     }
+  while (status == RS_MORE);
+  // the end comes with the last rows: 600 rows are three calls
   EXPECT_EQ (batches, (std::vector<uint32_t> { 256, 256, 88 }));
-  EXPECT_EQ (out->cnt, 0u) << "RS_EOF carries no rows";
+  EXPECT_EQ (mock_trace ("n"), "n1 n1 n1");
 
   // a parent that asks for fewer rows than the rowset holds gets no more
   qexec_ctx_reuse_reset (nullptr, 0, ctx);
@@ -345,14 +373,12 @@ TEST_F (Lifecycle, ClosePassKeepsTheBufferAndReleaseFreesIt)
   // the inner side of a nested loop: opened and read once per outer row, closed after the last
   for (int pass = 0; pass < 3; pass++)
     {
-      uint32_t rows = 0;
       ASSERT_EQ (qexec_rs_open (nullptr, ctx, inner), NO_ERROR);
       EXPECT_TRUE (inner->state_flags & RS_STATE_OPEN);
-      while (qexec_rs_next (nullptr, ctx, inner, inner->out, 1) == RS_MORE)
-	{
-	  rows++;
-	}
-      EXPECT_EQ (rows, 2u) << "pass " << pass;
+      EXPECT_EQ (qexec_rs_next (nullptr, ctx, inner, 1), RS_MORE) << "pass " << pass;
+      EXPECT_EQ (inner->out->cnt, 1u);
+      EXPECT_EQ (qexec_rs_next (nullptr, ctx, inner, 1), RS_EOF);
+      EXPECT_EQ (inner->out->cnt, 1u);
     }
   ASSERT_EQ (qexec_rs_close_pass (nullptr, ctx, inner), NO_ERROR);
   EXPECT_FALSE (inner->state_flags & RS_STATE_OPEN);
@@ -378,14 +404,14 @@ TEST_F (Lifecycle, NextFnSwapsOnceAndResetRestoresIt)
   ASSERT_EQ (qexec_ctx_init (nullptr, 0, plan.head (), &ctx), NO_ERROR);
 
   ASSERT_EQ (run (ctx).rows, 3u);
-  EXPECT_EQ (mock_trace ("nf"), "n0 f0 f0 f0");
+  EXPECT_EQ (mock_trace ("nf"), "n0 f0 f0");
   EXPECT_EQ ((void *) ctx->root->next_fn, (void *) mock_values_next_fast);
 
   qexec_ctx_reuse_reset (nullptr, 0, ctx);
   EXPECT_EQ ((void *) ctx->root->next_fn, (void *) mock_values_next);
   mock_log_clear ();
   ASSERT_EQ (run (ctx).rows, 3u);
-  EXPECT_EQ (mock_trace ("nf"), "n0 f0 f0 f0");
+  EXPECT_EQ (mock_trace ("nf"), "n0 f0 f0");
 
   qexec_ctx_destroy (nullptr, ctx);
 }
@@ -408,6 +434,45 @@ TEST_F (Lifecycle, ErrorReleasesEveryNodeOnce)
   EXPECT_EQ (mock_trace ("ocx"), "o0 o1 c1 o2 o3 c0 c2 c3 x4 x3 x1");
   qexec_ctx_destroy (nullptr, ctx);
 }
+
+TEST_F (Lifecycle, AnErrorAfterRowsOfABatchGivesNone)
+{
+  mock_values_spec fails = {};
+  fails.fail_at_row = 3;
+  plan_blob plan = build_plan (capture ({ values (4, 10, fails) }, 4));
+  QUERY_EXEC_CTX *ctx = nullptr;
+  ASSERT_EQ (qexec_ctx_init (nullptr, 0, plan.head (), &ctx), NO_ERROR);
+
+  const run_result result = run (ctx, UINT32_MAX, 4);
+  EXPECT_EQ (state_of (ctx, plan, 1)->out->cnt, 2u) << "the rows before the error lie in the batch";
+  EXPECT_EQ (result.end, RS_ERROR);
+  EXPECT_EQ (result.rows, 0u);
+  qexec_ctx_destroy (nullptr, ctx);
+}
+
+#if !defined (NDEBUG)
+// a parent that asks again after the end, and one that asks a closed source, stop in the driver
+TEST_F (Lifecycle, ADebugBuildStopsAWrongCall)
+{
+  plan_blob plan = build_plan (values (1));
+  QUERY_EXEC_CTX *ctx = nullptr;
+  ASSERT_EQ (qexec_ctx_init (nullptr, 0, plan.head (), &ctx), NO_ERROR);
+  const auto ask = [ctx]
+  {
+    const rlimit no_core = { 0, 0 };
+    (void) setrlimit (RLIMIT_CORE, &no_core);
+    (void) qexec_rs_next (nullptr, ctx, ctx->root, 1);
+  };
+
+  EXPECT_DEATH (ask (), "state_flags & 0x1");
+  ASSERT_EQ (qexec_rs_open (nullptr, ctx, ctx->root), NO_ERROR);
+  ASSERT_EQ (qexec_rs_next (nullptr, ctx, ctx->root, 1), RS_EOF);
+  EXPECT_DEATH (ask (), "state_flags & 0x2");
+  ASSERT_EQ (qexec_rs_open (nullptr, ctx, ctx->root), NO_ERROR);
+  EXPECT_EQ (qexec_rs_next (nullptr, ctx, ctx->root, 1), RS_EOF);
+  qexec_ctx_destroy (nullptr, ctx);
+}
+#endif
 
 TEST_F (Lifecycle, EarlyEndReleasesEveryNodeOnce)
 {

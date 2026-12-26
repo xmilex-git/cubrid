@@ -37,15 +37,14 @@
 #include "memory_wrapper.hpp"
 
 static RS_STATUS rs_legacy_bridge_next (THREAD_ENTRY * thread_p, QUERY_EXEC_CTX * ctx, ROW_SOURCE_STATE * state,
-					ROWSET * out, uint32_t max_rows);
+					uint32_t max_rows);
 
 const ROW_SOURCE_VTABLE rs_Legacy_bridge_vtable = {
   NULL, rs_legacy_bridge_next, NULL, NULL
 };
 
 static RS_STATUS
-rs_legacy_bridge_next (THREAD_ENTRY * thread_p, QUERY_EXEC_CTX * ctx, ROW_SOURCE_STATE * state, ROWSET * out,
-		       uint32_t max_rows)
+rs_legacy_bridge_next (THREAD_ENTRY * thread_p, QUERY_EXEC_CTX * ctx, ROW_SOURCE_STATE * state, uint32_t max_rows)
 {
   RS_LEGACY_BRIDGE_STATE *bridge = (RS_LEGACY_BRIDGE_STATE *) state;
 
@@ -99,7 +98,7 @@ qexec_execute_legacy_bridge (THREAD_ENTRY * thread_p, const XASL_PLAN_BLOB * pla
     {
       /* the bridge fills no rowset: its rows are in the tree's list file. Not through qexec_rs_next (): the tree
        * looks for a stop where the legacy executor does */
-      if (ctx->root->next_fn (thread_p, ctx, ctx->root, NULL, 0) == RS_ERROR)
+      if (ctx->root->next_fn (thread_p, ctx, ctx->root, 0) == RS_ERROR)
 	{
 	  error = ((RS_LEGACY_BRIDGE_STATE *) ctx->root)->error;
 	}

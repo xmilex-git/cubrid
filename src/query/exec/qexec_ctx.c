@@ -29,6 +29,7 @@
 #include "exec_test_hooks.h"
 #include "log_impl.h"
 #include "memory_alloc.h"
+#include "page_buffer.h"
 #include "query_manager.h"
 #include "runtime_memory.h"
 #include "tz_support.h"
@@ -468,7 +469,7 @@ qexec_rs_open (THREAD_ENTRY * thread_p, QUERY_EXEC_CTX * ctx, ROW_SOURCE_STATE *
   const int error = state->vtbl->open != NULL ? state->vtbl->open (thread_p, ctx, state) : NO_ERROR;
 
   /* after a failure too: a child it had opened is closed with it */
-  state->state_flags |= RS_STATE_OPEN;
+  state->state_flags = RS_STATE_OPEN;
   return error;
 }
 
@@ -504,8 +505,47 @@ qexec_rs_close_pass (THREAD_ENTRY * thread_p, QUERY_EXEC_CTX * ctx, ROW_SOURCE_S
  * qexec_rs_next_eof () - the next_fn of a row source that has nothing more to return
  */
 RS_STATUS
-qexec_rs_next_eof (THREAD_ENTRY * thread_p, QUERY_EXEC_CTX * ctx, ROW_SOURCE_STATE * state, ROWSET * out,
-		   uint32_t max_rows)
+qexec_rs_next_eof (THREAD_ENTRY * thread_p, QUERY_EXEC_CTX * ctx, ROW_SOURCE_STATE * state, uint32_t max_rows)
 {
+  if (state->out != NULL)
+    {
+      rowset_reset (state->out);
+    }
   return RS_EOF;
 }
+
+#if !defined (NDEBUG)
+/*
+ * qexec_rs_check_call () - what a parent has to keep to when it asks for a batch
+ *   return: the pages the thread has fixed, for qexec_rs_check_batch ()
+ */
+int
+qexec_rs_check_call (THREAD_ENTRY * thread_p, const ROW_SOURCE_STATE * state)
+{
+  assert (state->state_flags & RS_STATE_OPEN);
+  assert (!(state->state_flags & RS_STATE_ENDED));	/* it got RS_EOF and did not open the source again */
+  return thread_p != NULL ? pgbuf_get_hold_count (thread_p) : 0;
+}
+
+/*
+ * qexec_rs_check_batch () - what a row source has to keep to when it returns one
+ *   held_pages(in): the pages the thread had fixed before the call
+ */
+void
+qexec_rs_check_batch (THREAD_ENTRY * thread_p, ROW_SOURCE_STATE * state, RS_STATUS status, uint32_t max_rows,
+		      int held_pages)
+{
+  if (status == RS_ERROR)
+    {
+      return;
+    }
+  assert (state->out == NULL || state->out->cnt <= max_rows);
+  assert (state->out == NULL || status == RS_EOF || state->out->mask.active_cnt > 0);
+  /* a page stays fixed between two calls */
+  assert (thread_p == NULL || pgbuf_get_hold_count (thread_p) <= held_pages);
+  if (status == RS_EOF)
+    {
+      state->state_flags |= RS_STATE_ENDED;
+    }
+}
+#endif /* !NDEBUG */

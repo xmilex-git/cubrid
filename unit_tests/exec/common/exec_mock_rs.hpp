@@ -19,9 +19,9 @@
  * exec_mock_rs.hpp - row sources a test drives: RS_MOCK_VALUES and RS_MOCK_CAPTURE
  *
  * RS_MOCK_VALUES is a leaf whose spec (mock_values_spec) says how many rows a pass returns, from which value, and
- * where it fails. RS_MOCK_CAPTURE returns the rows of its children, opening each child when the one before it ends.
- * Both fill the rowset their parent passes (out), whose column 0 is a BIGINT (mock_out): a call returns up to
- * max_rows rows, numbered on from the value of the row before.
+ * where it fails. Its rows are numbered on from the value of the row before, and its end comes with the last of them.
+ * RS_MOCK_CAPTURE returns the rows of its children, opening each child when the one before it ends. The output rowset of
+ * both has a BIGINT as column 0 (mock_out).
  *
  * Each call logs one event of this thread into a fixed array, so the log itself allocates nothing:
  * o open, n next, f the fast next a node swaps in, c close_pass, x release.
@@ -156,9 +156,9 @@ namespace exec_test
     return NO_ERROR;
   }
 
-  inline RS_STATUS mock_values_step (QUERY_EXEC_CTX *ctx, ROW_SOURCE_STATE *state, char kind, ROWSET *out,
-				     uint32_t max_rows)
+  inline RS_STATUS mock_values_step (QUERY_EXEC_CTX *ctx, ROW_SOURCE_STATE *state, char kind, uint32_t max_rows)
   {
+    ROWSET *out = state->out;
     mock_values_state *s = reinterpret_cast<mock_values_state *> (state);
     const mock_values_spec *spec = mock_values_spec_of (ctx, state);
     ROWSET_COL *col = &out->cols[0];
@@ -178,22 +178,21 @@ namespace exec_test
 	s->emitted++;
       }
     rowset_mask_fill (out);
-    return out->cnt > 0 ? RS_MORE : RS_EOF;
+    return s->emitted < spec->rows ? RS_MORE : RS_EOF;
   }
 
-  inline RS_STATUS mock_values_next_fast (THREAD_ENTRY *, QUERY_EXEC_CTX *ctx, ROW_SOURCE_STATE *state, ROWSET *out,
+  inline RS_STATUS mock_values_next_fast (THREAD_ENTRY *, QUERY_EXEC_CTX *ctx, ROW_SOURCE_STATE *state,
 					  uint32_t max_rows)
   {
-    return mock_values_step (ctx, state, 'f', out, max_rows);
+    return mock_values_step (ctx, state, 'f', max_rows);
   }
 
-  inline RS_STATUS mock_values_next (THREAD_ENTRY *, QUERY_EXEC_CTX *ctx, ROW_SOURCE_STATE *state, ROWSET *out,
-				     uint32_t max_rows)
+  inline RS_STATUS mock_values_next (THREAD_ENTRY *, QUERY_EXEC_CTX *ctx, ROW_SOURCE_STATE *state, uint32_t max_rows)
   {
     const mock_values_state *s = reinterpret_cast<mock_values_state *> (state);
     const uint32_t swap_after = mock_values_spec_of (ctx, state)->swap_after;
     const uint32_t before = s->emitted;
-    const RS_STATUS status = mock_values_step (ctx, state, 'n', out, max_rows);
+    const RS_STATUS status = mock_values_step (ctx, state, 'n', max_rows);
     if (status == RS_MORE && swap_after != 0 && before < swap_after && s->emitted >= swap_after)
       {
 	state->next_fn = mock_values_next_fast;
@@ -230,29 +229,47 @@ namespace exec_test
     return s->current != nullptr ? qexec_rs_open (thread_p, ctx, s->current) : NO_ERROR;
   }
 
+  // the batch of from, rows of one BIGINT, copied into to
+  inline void mock_copy_batch (ROWSET *to, const ROWSET *from)
+  {
+    rowset_reset (to);
+    for (uint32_t row = 0; row < from->cnt; row++)
+      {
+	static_cast<int64_t *> (to->cols[0].data)[row] = mock_row_value (from, row);
+	to->cols[0].null_bits[row / 64] &= ~ ((uint64_t) 1 << (row % 64));
+      }
+    to->cnt = from->cnt;
+    rowset_mask_fill (to);
+  }
+
   inline RS_STATUS mock_capture_next (THREAD_ENTRY *thread_p, QUERY_EXEC_CTX *ctx, ROW_SOURCE_STATE *state,
-				      ROWSET *out, uint32_t max_rows)
+				      uint32_t max_rows)
   {
     mock_capture_state *s = reinterpret_cast<mock_capture_state *> (state);
 
-    while (s->current != nullptr)
+    rowset_reset (state->out);
+    while (s->current != nullptr && state->out->cnt == 0)
       {
-	const RS_STATUS status = qexec_rs_next (thread_p, ctx, s->current, out, max_rows);
-	if (status != RS_EOF)
-	  {
-	    return status;
-	  }
-	if (qexec_rs_close_pass (thread_p, ctx, s->current) != NO_ERROR)
+	const RS_STATUS status = qexec_rs_next (thread_p, ctx, s->current, max_rows);
+	if (status == RS_ERROR)
 	  {
 	    return RS_ERROR;
 	  }
-	s->current = s->current->next_sibling;
-	if (s->current != nullptr && qexec_rs_open (thread_p, ctx, s->current) != NO_ERROR)
+	mock_copy_batch (state->out, s->current->out);
+	if (status == RS_EOF)
 	  {
-	    return RS_ERROR;
+	    if (qexec_rs_close_pass (thread_p, ctx, s->current) != NO_ERROR)
+	      {
+		return RS_ERROR;
+	      }
+	    s->current = s->current->next_sibling;
+	    if (s->current != nullptr && qexec_rs_open (thread_p, ctx, s->current) != NO_ERROR)
+	      {
+		return RS_ERROR;
+	      }
 	  }
       }
-    return RS_EOF;
+    return s->current != nullptr ? RS_MORE : RS_EOF;
   }
 
   // its open child is closed by qexec_rs_close_pass ()

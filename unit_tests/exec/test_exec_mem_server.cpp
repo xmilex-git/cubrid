@@ -150,8 +150,13 @@ namespace
 	return error;
       }
     s->last_rows = HOLD_ROWS;
-    while ((status = qexec_rs_next (thread_p, ctx, child, in, in->cap)) == RS_MORE)
+    do
       {
+	status = qexec_rs_next (thread_p, ctx, child, in->cap);
+	if (status == RS_ERROR)
+	  {
+	    return er_errid ();
+	  }
 	if (s->last_rows == HOLD_ROWS && ++blocks == others_at_block)
 	  {
 	    others.assign (63, {});
@@ -197,12 +202,14 @@ namespace
 	    s->max_after_drop = std::max (s->max_after_drop, s->area.used_bytes);
 	  }
       }
-    return status == RS_EOF ? qexec_rs_close_pass (thread_p, ctx, child) : er_errid ();
+    while (status == RS_MORE);
+    return qexec_rs_close_pass (thread_p, ctx, child);
   }
 
-  RS_STATUS hold_next (THREAD_ENTRY *thread_p, QUERY_EXEC_CTX *, ROW_SOURCE_STATE *state, ROWSET *out, uint32_t max_rows)
+  RS_STATUS hold_next (THREAD_ENTRY *thread_p, QUERY_EXEC_CTX *, ROW_SOURCE_STATE *state, uint32_t max_rows)
   {
     hold_state *s = reinterpret_cast<hold_state *> (state);
+    ROWSET *out = state->out;
     const uint32_t rows = s->block_cnt == 0 ? 0 : (s->block_cnt - 1) * HOLD_ROWS + s->last_rows;
 
     rowset_reset (out);
@@ -288,7 +295,7 @@ namespace
       er_clear ();
       status = qexec_rs_open (thread_p, ctx, ctx->root) == NO_ERROR ? RS_MORE : RS_ERROR;
       while (status == RS_MORE
-	     && (status = qexec_rs_next (thread_p, ctx, ctx->root, ctx->root->out, 1000)) == RS_MORE)
+	     && (status = qexec_rs_next (thread_p, ctx, ctx->root, 1000)) == RS_MORE)
 	{
 	  for (uint32_t r = 0; r < ctx->root->out->cnt; r++, cnt++)
 	    {
@@ -296,6 +303,7 @@ namespace
 	    }
 	}
       EXPECT_EQ (status, error == NO_ERROR ? RS_EOF : RS_ERROR) << er_msg ();
+      EXPECT_TRUE (status != RS_EOF || ctx->root->out->cnt == 0) << "the hold operator's last batch is empty";
       EXPECT_EQ (er_errid (), error) << er_msg ();
       if (error == NO_ERROR)
 	{
