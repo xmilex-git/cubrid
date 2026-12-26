@@ -27,8 +27,8 @@
  * - next_fn returns rows: RS_MORE with a batch of 1 to max_rows rows in out while there are more, then RS_EOF with
  *   none, or RS_ERROR with the error set. It resets out before it fills it (rowset_reset), so the parent reads a
  *   batch before it asks for the next one; out is usually the node's own output rowset (state->out), and max_rows
- *   is at most out->cap. The parent calls state->next_fn directly. An operator whose way of producing rows is settled
- *   during the run stores another function there once, and every later call goes straight to it.
+ *   is at most out->cap. The parent calls it through qexec_rs_next (). An operator whose way of producing rows is
+ *   settled during the run stores another function in next_fn once, and every later call goes straight to it.
  * - close_pass ends a pass and keeps what the pass allocated, so a node opened again (the inner side of a nested
  *   loop, a correlated subquery) does not allocate it again.
  * - save_cursor / restore_cursor let go of what a node holds while its execution is suspended and take it back.
@@ -39,6 +39,31 @@
  *   children before their parents; release accepts a state that was never opened, and gives back the node's work area
  *   (exec_mem_mgr.h). Then the output rowsets that can hold values (SLICE, DBVAL, deferred columns) are
  *   reset, on the thread that ran the execution.
+ *
+ * What every operator keeps to, so that a statement stops, encrypts and counts as on the legacy executor:
+ * - Stop: an interrupt, killtran, query_timeout and runtime_memory_limit end a statement where qexec_check_stop () looks.
+ *   qexec_rs_next () looks before every batch, so next_fn is never called without it. A loop of an operator that works
+ *   on more than a page or ROWSET_MAX_CAP rows without a call of qexec_rs_next () (a sort of rows in memory, the walk
+ *   of a hash table) calls qexec_check_stop () itself, once for each such part. On RS_ERROR or an error of the look an
+ *   operator returns at once and cleans up nothing: that is what release is for.
+ * - The look leaves the interrupt set, so each worker of a parallel statement finds it by itself. What ends the
+ *   statement clears it (qexec_execute_query ()). A page fix or a new page of a list file that finds it does clear it:
+ *   nobody else sees it then. So an operator hands an error on as RS_ERROR, never as the end of the rows, and a parallel
+ *   section tells its other workers, also those in the middle of a subquery.
+ * - close_pass and release at the end of an execution run with the interrupt check of the thread off: the interrupt
+ *   or the deadline that ended it still stands, and would fail every page fix of the clean-up. They must not wait.
+ * - TDE: rows go to disk only through temp_spill.h or a list file of ctx->query_id. Both are encrypted when the query
+ *   reads a TDE class; a temp file an operator made itself would not be.
+ * - Counters (perf_monitor.h) are raised by the operator that takes the work over, as often as the legacy executor does:
+ *     Num_query_selects	the root of a query block, at each end of the block without an error
+ *     Num_query_sscans, _lscans, _setscans, _methscans	a scan, once for each execution of its block, not for each rescan
+ *     Num_query_iscans	an index scan, twice for each execution of its block (the legacy one counts its open and its close)
+ *     Num_query_nljoins, _mjoins	a join, once for each execution of its block
+ *     Num_query_hashjoins, _partitioned, _parallel	a hash join, one of the three for each execution of its block
+ *     Num_query_inserts, _updates, _deletes	a DML block, at its end without an error; MERGE one for each part
+ *     Num_sort_io_pages, _data_pages	the page buffer, while the sort has thread_set_sort_stats_active () on
+ *     Num_regu_*	the call of a stored procedure (fetch.c)
+ *   The slow query log, the event log and tranlist read these counters and the transaction; an operator does nothing.
  *
  * Memory: what an execution allocates is from ctx->heap_id, the context of its query (rtmem_qctx_to_heap_id ()). Any
  * thread of the query may free it there, as the FETCH of a cursor needs, and it is counted once, in the account of the
@@ -85,7 +110,7 @@ typedef RS_STATUS (*RS_NEXT_FN) (THREAD_ENTRY * thread_p, QUERY_EXEC_CTX * ctx, 
 /* the head of every row source's state; the type's own fields follow it */
 struct row_source_state
 {
-  RS_NEXT_FN next_fn;		/* first: the parent calls it directly */
+  RS_NEXT_FN next_fn;		/* first; called by qexec_rs_next () */
   const ROW_SOURCE *plan;
   const ROW_SOURCE_VTABLE *vtbl;
   ROW_SOURCE_STATE *parent;
@@ -149,6 +174,7 @@ struct query_exec_ctx
   uint32_t live_area_cnt;	/* work areas the operators have acquired and not released (exec_mem_mgr.h) */
   HL_HEAPID heap_id;		/* what the running execution allocates from: the context of its query */
   HL_HEAPID block_heap_id;	/* what this block is from */
+  const struct rtmem_query_account *account;	/* that of heap_id, for qexec_check_stop () */
   QUERY_ID query_id;		/* the execution's query, which owns the temp files of its operators (temp_spill.h) */
   STMT_CONST_SNAPSHOT stmt_const;	/* the execution's constants */
 
@@ -179,12 +205,24 @@ extern int qexec_ctx_release (THREAD_ENTRY * thread_p, QUERY_EXEC_CTX * ctx);
 extern void qexec_ctx_reuse_reset (THREAD_ENTRY * thread_p, HL_HEAPID heap_id, QUERY_EXEC_CTX * ctx);
 extern void qexec_ctx_destroy (THREAD_ENTRY * thread_p, QUERY_EXEC_CTX * ctx);
 
+extern int qexec_check_stop (THREAD_ENTRY * thread_p, const QUERY_EXEC_CTX * ctx);
 extern int qexec_rs_open (THREAD_ENTRY * thread_p, QUERY_EXEC_CTX * ctx, ROW_SOURCE_STATE * state);
 extern int qexec_rs_close_pass (THREAD_ENTRY * thread_p, QUERY_EXEC_CTX * ctx, ROW_SOURCE_STATE * state);
 extern int qexec_rs_save_cursor (THREAD_ENTRY * thread_p, QUERY_EXEC_CTX * ctx, ROW_SOURCE_STATE * subtree);
 extern int qexec_rs_restore_cursor (THREAD_ENTRY * thread_p, QUERY_EXEC_CTX * ctx, ROW_SOURCE_STATE * subtree);
 extern RS_STATUS qexec_rs_next_eof (THREAD_ENTRY * thread_p, QUERY_EXEC_CTX * ctx, ROW_SOURCE_STATE * state,
 				    ROWSET * out, uint32_t max_rows);
+
+/* the next batch of a row source: the only way a parent asks for one */
+static inline RS_STATUS
+qexec_rs_next (THREAD_ENTRY * thread_p, QUERY_EXEC_CTX * ctx, ROW_SOURCE_STATE * state, ROWSET * out, uint32_t max_rows)
+{
+  if (qexec_check_stop (thread_p, ctx) != NO_ERROR)
+    {
+      return RS_ERROR;
+    }
+  return state->next_fn (thread_p, ctx, state, out, max_rows);
+}
 
 extern const ROW_SOURCE_VTABLE rs_Legacy_bridge_vtable;
 extern int qexec_execute_legacy_bridge (THREAD_ENTRY * thread_p, const XASL_PLAN_BLOB * plan, QUERY_EXEC_CTX * kept,

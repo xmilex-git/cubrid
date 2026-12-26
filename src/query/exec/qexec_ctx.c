@@ -27,6 +27,7 @@
 
 #include "error_manager.h"
 #include "exec_test_hooks.h"
+#include "log_impl.h"
 #include "memory_alloc.h"
 #include "query_manager.h"
 #include "runtime_memory.h"
@@ -291,6 +292,7 @@ qexec_ctx_init (THREAD_ENTRY * thread_p, HL_HEAPID heap_id, const XASL_PLAN_BLOB
   ctx->live_area_cnt = 0;
   ctx->heap_id = heap_id;
   ctx->block_heap_id = heap_id;
+  ctx->account = rtmem_heap_get_account (heap_id);
   ctx->query_id = NULL_QUERY_ID;
   memset (&ctx->stmt_const, 0, sizeof (ctx->stmt_const));
 
@@ -340,6 +342,7 @@ qexec_ctx_release (THREAD_ENTRY * thread_p, QUERY_EXEC_CTX * ctx)
 {
   ROW_SOURCE_STATE *state;
   int error = NO_ERROR, close_error;
+  bool old_check_interrupt;
   uint32_t i;
 
   if (ctx->released)
@@ -347,6 +350,7 @@ qexec_ctx_release (THREAD_ENTRY * thread_p, QUERY_EXEC_CTX * ctx)
       return NO_ERROR;
     }
   ctx->released = true;
+  old_check_interrupt = logtb_set_check_interrupt (thread_p, false);
 
   /* pre-order puts a node before its descendants, so the reverse order releases them first */
   for (i = ctx->close_cnt; i-- > 0;)
@@ -365,6 +369,7 @@ qexec_ctx_release (THREAD_ENTRY * thread_p, QUERY_EXEC_CTX * ctx)
     {
       rowset_reset (ctx->clear_rowsets[i]);
     }
+  (void) logtb_set_check_interrupt (thread_p, old_check_interrupt);
   return error;
 }
 
@@ -394,6 +399,7 @@ qexec_ctx_reuse_reset (THREAD_ENTRY * thread_p, HL_HEAPID heap_id, QUERY_EXEC_CT
     }
   qexec_ctx_bind_states (ctx);
   ctx->heap_id = heap_id;
+  ctx->account = rtmem_heap_get_account (heap_id);
   ctx->legacy_xasl = NULL;
   ctx->legacy_xasl_state = NULL;
   ctx->released = false;
@@ -409,6 +415,51 @@ qexec_ctx_destroy (THREAD_ENTRY * thread_p, QUERY_EXEC_CTX * ctx)
 {
   (void) qexec_ctx_release (thread_p, ctx);
   (void) rtmem_free (ctx->block_heap_id, ctx);
+}
+
+/* The part of the look that a statement that goes on pays, for each row when a parent asks for one row at a time: false
+ * when no reason to stop is there. true when one may be there, also that of another statement or of work that may not be
+ * interrupted. Any order of the loads does: a reason that comes now is found by the next look. */
+static inline bool
+qexec_may_have_to_stop (THREAD_ENTRY * thread_p, const QUERY_EXEC_CTX * ctx)
+{
+  const rtmem_query_account_t *acc = ctx->account;
+  const LOG_TDES *tdes = LOG_FIND_CURRENT_TDES (thread_p);
+  INT64 now;
+
+  return __atomic_load_n (&g_rtmem_pending_aborts, __ATOMIC_RELAXED) != 0
+    || (acc != NULL && ((__atomic_load_n (&acc->flags, __ATOMIC_RELAXED) & RTMEM_ACC_FLAG_MUST_FAIL) != 0
+			|| __atomic_load_n (&acc->no_memory, __ATOMIC_RELAXED) != 0))
+    || (tdes != NULL && (tdes->interrupt || (tdes->query_timeout > 0 && logtb_is_query_deadline_passed (tdes, &now))));
+}
+
+/*
+ * qexec_check_stop () - whether the statement has to end now: interrupted, over its query_timeout, refused memory, or
+ *			 chosen to end for runtime_memory_limit
+ *   return: NO_ERROR, or ER_INTERRUPTED with the error set; the end of the query names the limit if that was the reason
+ *   thread_p(in):
+ *   ctx(in): the execution, whose account the limit marks
+ *
+ * With the interrupt check of the thread off, only the memory still ends the statement, as in
+ * qmgr_is_query_interrupted (). It only reads what other threads share. For a statement that goes on that is a few
+ * loads and no write.
+ */
+int
+qexec_check_stop (THREAD_ENTRY * thread_p, const QUERY_EXEC_CTX * ctx)
+{
+  bool continue_checking;
+
+  if (__builtin_expect (!qexec_may_have_to_stop (thread_p, ctx), 1))
+    {
+      return NO_ERROR;
+    }
+  if (rtmem_heap_is_aborted_fast (ctx->heap_id, true) || rtmem_heap_must_fail (ctx->heap_id)
+      || (logtb_get_check_interrupt (thread_p) && logtb_is_interrupted (thread_p, false, &continue_checking)))
+    {
+      er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, ER_INTERRUPTED, 0);
+      return ER_INTERRUPTED;
+    }
+  return NO_ERROR;
 }
 
 /*

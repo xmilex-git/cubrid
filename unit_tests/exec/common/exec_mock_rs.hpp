@@ -248,7 +248,7 @@ namespace exec_test
 
     while (s->current != nullptr)
       {
-	const RS_STATUS status = s->current->next_fn (thread_p, ctx, s->current, out, max_rows);
+	const RS_STATUS status = qexec_rs_next (thread_p, ctx, s->current, out, max_rows);
 	if (status != RS_EOF)
 	  {
 	    return status;

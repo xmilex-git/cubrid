@@ -90,7 +90,7 @@ namespace
       }
     do
       {
-	status = ctx->root->next_fn (nullptr, ctx, ctx->root, ctx->root->out, ctx->root->out->cap);
+	status = qexec_rs_next (nullptr, ctx, ctx->root, ctx->root->out, ctx->root->out->cap);
       }
     while (status == RS_MORE);
     return status;

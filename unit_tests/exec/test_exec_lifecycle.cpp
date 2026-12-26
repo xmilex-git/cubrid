@@ -84,7 +84,7 @@ namespace
       }
     while (result.rows < max_rows)
       {
-	result.end = ctx->root->next_fn (nullptr, ctx, ctx->root, ctx->root->out, batch);
+	result.end = qexec_rs_next (nullptr, ctx, ctx->root, ctx->root->out, batch);
 	if (result.end != RS_MORE)
 	  {
 	    break;
@@ -263,7 +263,7 @@ TEST_F (Lifecycle, BatchesFillTheRowsetUpToMaxRows)
   ASSERT_EQ (qexec_rs_open (nullptr, ctx, ctx->root), NO_ERROR);
   std::vector<uint32_t> batches;
   int64_t expect = 1;
-  while (ctx->root->next_fn (nullptr, ctx, ctx->root, out, ROWSET_DEFAULT_CAP) == RS_MORE)
+  while (qexec_rs_next (nullptr, ctx, ctx->root, out, ROWSET_DEFAULT_CAP) == RS_MORE)
     {
       batches.push_back (out->cnt);
       EXPECT_TRUE (rowset_all_active (out));
@@ -295,7 +295,7 @@ TEST_F (Lifecycle, ClosePassKeepsTheBufferAndReleaseFreesIt)
   for (int pass = 0; pass < 3; pass++)
     {
       ASSERT_EQ (qexec_rs_open (nullptr, ctx, inner), NO_ERROR);
-      while (inner->next_fn (nullptr, ctx, inner, inner->out, 1) == RS_MORE)
+      while (qexec_rs_next (nullptr, ctx, inner, inner->out, 1) == RS_MORE)
 	{
 	}
       ASSERT_EQ (qexec_rs_close_pass (nullptr, ctx, inner), NO_ERROR);

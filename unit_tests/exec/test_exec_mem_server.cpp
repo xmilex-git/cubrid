@@ -38,6 +38,7 @@
 
 #include "exec_mock_rs.hpp"
 #include "exec_plan_builder.hpp"
+#include "exec_query.hpp"
 #include "exec_server_mode_env.hpp"
 
 #include <atomic>
@@ -61,47 +62,6 @@ using namespace exec_test;
 
 namespace
 {
-  const size_t MB = 1024 * 1024;
-
-  // use_system_malloc (the _mc items of a debug build) takes what the runtime heaps give from malloc and counts nothing
-  bool heaps_are_counted ()
-  {
-#if defined (NDEBUG)
-    return true;
-#else
-    return !prm_get_bool_value (PRM_ID_USE_SYSTEM_MALLOC);
-#endif
-  }
-
-  // a memory parameter for one test, applied as a change of it by a session is
-  class memory_param
-  {
-    public:
-      memory_param (PARAM_ID id, size_t bytes)
-	: m_id (id)
-	, m_old (prm_get_bigint_value (id))
-      {
-	set (bytes);
-      }
-      ~memory_param ()
-      {
-	set (m_old);
-      }
-
-    private:
-      void set (UINT64 bytes)
-      {
-	// as the server does it: a parameter that was not in the conf is no longer at its default (a limit of its own)
-	SYSPRM_ASSIGN_VALUE assignment = {};
-	assignment.prm_id = m_id;
-	assignment.value.bi = bytes;
-	sysprm_change_parameter_values (&assignment, false, true);
-      }
-
-      PARAM_ID m_id;
-      UINT64 m_old;
-  };
-
   // RS_MOCK_CAPTURE as an operator that holds the rows of its child, 8,192 to a block of 64 KB, and returns them
   const uint32_t HOLD_ROWS = 8192;
   const size_t HOLD_BLOCK = HOLD_ROWS * sizeof (int64_t);
@@ -190,7 +150,7 @@ namespace
 	return error;
       }
     s->last_rows = HOLD_ROWS;
-    while ((status = child->next_fn (thread_p, ctx, child, in, in->cap)) == RS_MORE)
+    while ((status = qexec_rs_next (thread_p, ctx, child, in, in->cap)) == RS_MORE)
       {
 	if (s->last_rows == HOLD_ROWS && ++blocks == others_at_block)
 	  {
@@ -208,12 +168,6 @@ namespace
 	if (s->last_rows == HOLD_ROWS && blocks == interrupt_at_block)
 	  {
 	    logtb_set_tran_index_interrupt (thread_p, LOG_FIND_THREAD_TRAN_INDEX (thread_p), true);
-	  }
-	bool more;
-	if (s->last_rows == HOLD_ROWS && logtb_is_interrupted (thread_p, true, &more))
-	  {
-	    er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, ER_INTERRUPTED, 0);
-	    return ER_INTERRUPTED;
 	  }
 	if (!exec_mem_area_has_room (&s->area, s->last_rows == HOLD_ROWS ? HOLD_BLOCK : 0) && s->block_cnt > 0)
 	  {
@@ -298,27 +252,6 @@ namespace
     exec_test_set_rs_size (RS_MOCK_CAPTURE, sizeof (hold_state), 0);
   }
 
-  // runs body with a query of the thread's transaction, whose context is attached as an execution attaches it; the
-  // account of the query holds nothing after its end
-  template <typename Body>
-  void with_query (THREAD_ENTRY *thread_p, const Body &body)
-  {
-    QUERY_ID query_id;
-    ASSERT_EQ (bridge_qmgr_add_test_query (thread_p, false, &query_id), NO_ERROR);
-    rtmem_query_ctx_t *qctx = qmgr_get_query_ctx (thread_p, query_id);
-    ASSERT_NE (qctx, nullptr);
-    rtmem_query_account_t *acc = rtmem_qctx_get_account (qctx);
-    rtmem_account_ref (acc);
-    {
-      rtmem_worker_guard guard (thread_p->private_heap_id, acc, qctx);
-      body (query_id, qctx);
-    }
-    EXPECT_EQ (xqmgr_end_query (thread_p, query_id), NO_ERROR);
-    EXPECT_EQ (acc->untunable_bytes, 0);
-    EXPECT_EQ (acc->tunable_bytes, 0);
-    rtmem_account_unref (acc);
-  }
-
   plan_blob hold_plan (uint32_t rows)
   {
     mock_values_spec spec = {};
@@ -355,7 +288,7 @@ namespace
       er_clear ();
       status = qexec_rs_open (thread_p, ctx, ctx->root) == NO_ERROR ? RS_MORE : RS_ERROR;
       while (status == RS_MORE
-	     && (status = ctx->root->next_fn (thread_p, ctx, ctx->root, ctx->root->out, 1000)) == RS_MORE)
+	     && (status = qexec_rs_next (thread_p, ctx, ctx->root, ctx->root->out, 1000)) == RS_MORE)
 	{
 	  for (uint32_t r = 0; r < ctx->root->out->cnt; r++, cnt++)
 	    {

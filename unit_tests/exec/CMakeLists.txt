@@ -173,3 +173,8 @@ foreach(variant "" "_mc")
     set_property(TEST ${item}${variant} APPEND PROPERTY ENVIRONMENT "EXEC_PLAN_FILE=${CMAKE_CURRENT_BINARY_DIR}/plan_file${variant}")
   endforeach()
 endforeach()
+
+# an interrupt, query_timeout and runtime_memory_limit end an execution, and its release leaves nothing (CBRD-28985)
+exec_server_binary(test_exec_stop)
+exec_item(test_exec_stop_reasons test_exec_stop 60 "Stop.EveryReason*")
+exec_item(test_exec_stop_error test_exec_stop 60 "Stop.TheLook*:Stop.A*")
