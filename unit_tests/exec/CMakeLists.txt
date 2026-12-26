@@ -133,7 +133,8 @@ exec_item(test_exec_work_memory_lanes test_exec_work_memory 60 "WorkMemory.*Lane
 # the partitions a blocking operator spills to (CBRD-28932); boots a database for the list files and their temp files
 exec_binary(test_exec_temp_spill)
 exec_item(test_exec_temp_spill test_exec_temp_spill 60 "TempSpill.*")
-exec_item(test_exec_temp_spill_tde test_exec_temp_spill 60 "TempSpillTde.*")
+exec_item(test_exec_temp_spill_tde test_exec_temp_spill 60 "TempSpillTde.TempFiles*")
+exec_item(test_exec_temp_spill_statements test_exec_temp_spill 60 "TempSpillTde.Statements*")
 exec_item(test_exec_temp_spill_cleanup test_exec_temp_spill 60 "TempSpillCleanup.*")
 
 # the meta of a plan answers what the server reads from an XASL stream (CBRD-28984); boots a database for the statements
@@ -178,3 +179,7 @@ endforeach()
 exec_server_binary(test_exec_stop)
 exec_item(test_exec_stop_reasons test_exec_stop 60 "Stop.EveryReason*")
 exec_item(test_exec_stop_error test_exec_stop 60 "Stop.TheLook*:Stop.A*")
+
+# a statement raises the same statistics on both executors (CBRD-28985); boots a database for the statements
+exec_binary(test_exec_counters)
+exec_item(test_exec_counters test_exec_counters 60 "Counters.*")

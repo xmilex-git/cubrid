@@ -61,6 +61,7 @@
 #include "vacuum.h"
 #include "btree_load.h"
 #include "critical_section.h"
+#include "exec_test_hooks.h"
 #if defined(SERVER_MODE)
 #include "connection_error.h"
 #endif /* SERVER_MODE */
@@ -4508,6 +4509,7 @@ file_temp_retire_internal (THREAD_ENTRY * thread_p, const VFID * vfid, bool was_
   FILE_TEMPCACHE_ENTRY *entry = NULL;
   int error_code = NO_ERROR;
 
+  EXEC_TEST_CALL (EXEC_TEST_CALL_TEMP_FILE_RETIRE, (size_t) vfid);
   if (was_preserved)
     {
       file_tempcache_lock ();

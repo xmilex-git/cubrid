@@ -23,17 +23,20 @@
  * of every size with the same values in the same order; 100 seeks to places told during the reads read on from the
  * right row; no call returns with a page fixed; the partitions reach their temp files and the work area counts the
  * spill's memory; rows longer than a page come back whole; a rowset with deferred columns points into the spill's
- * read buffer. TempSpillTde: the partitions' temp files are encrypted exactly when the query reads a TDE class.
+ * read buffer. TempSpillTde: the partitions' temp files are encrypted when the query reads a TDE class, also a file
+ * another query gave back, and so is every temp file a statement of either executor writes for such a class.
  * TempSpillCleanup: after a write error, a read error, or an end before the last row, destroying the spill leaves the
  * transaction and the query no temp file.
  */
 
 #include "gtest/gtest.h"
 
+#include "exec_diff.hpp"
 #include "exec_plan_builder.hpp"
 #include "exec_server_env.hpp"
 
 #include <algorithm>
+#include <cstdio>
 #include <random>
 #include <string>
 #include <vector>
@@ -602,14 +605,14 @@ TEST (TempSpillTde, TempFilesFollowTheQuery)
   THREAD_ENTRY *thread_p = thread_get_thread_entry_info ();
   const int hold_base = pgbuf_get_hold_count (thread_p);
   row_set set (4000);
-  std::vector<VFID> plain_files;
-  int reused = 0;
+  std::vector<VFID> plain_files, tde_files;
+  int reused = 0, reused_encrypted = 0;
 
   // without TDE first: the temp file cache keeps a file's algorithm when it hands the file to the next query, so
   // the TDE query below gets the files the first one gave back and must encrypt them
   for (bool tde :
        {
-	       false, true
+	       false, true, false
        })
     {
       test_query q (tde);
@@ -629,15 +632,25 @@ TEST (TempSpillTde, TempFilesFollowTheQuery)
 	  ASSERT_FALSE (VFID_ISNULL (&list->tfile_vfid->temp_vfid));
 	  ASSERT_EQ (file_get_tde_algorithm (thread_p, &list->tfile_vfid->temp_vfid, PGBUF_UNCONDITIONAL_LATCH, &algo),
 		     NO_ERROR);
-	  EXPECT_EQ (algo, tde ? (TDE_ALGORITHM) prm_get_integer_value (PRM_ID_TDE_DEFAULT_ALGORITHM)
-		     : TDE_ALGORITHM_NONE) << "partition " << p;
-	  EXPECT_NE (algo == TDE_ALGORITHM_NONE, tde);
-	  for (const VFID &plain : plain_files)
+	  const auto is_file = [&] (const VFID &vfid)
+	  {
+	    return VFID_EQ (&vfid, &list->tfile_vfid->temp_vfid);
+	  };
+	  if (tde)
 	    {
-	      reused += tde && VFID_EQ (&plain, &list->tfile_vfid->temp_vfid);
+	      EXPECT_EQ (algo, (TDE_ALGORITHM) prm_get_integer_value (PRM_ID_TDE_DEFAULT_ALGORITHM)) << "partition " << p;
+	      EXPECT_NE (algo, TDE_ALGORITHM_NONE);
+	      reused += std::any_of (plain_files.begin (), plain_files.end (), is_file);
+	      tde_files.push_back (list->tfile_vfid->temp_vfid);
 	    }
-	  if (!tde)
+	  else if (std::any_of (tde_files.begin (), tde_files.end (), is_file))
 	    {
+	      // the rows of a query without TDE are encrypted for nothing in a file such a query gave back
+	      reused_encrypted += algo != TDE_ALGORITHM_NONE;
+	    }
+	  else
+	    {
+	      EXPECT_EQ (algo, TDE_ALGORITHM_NONE) << "partition " << p;
 	      plain_files.push_back (list->tfile_vfid->temp_vfid);
 	    }
 
@@ -657,6 +670,95 @@ TEST (TempSpillTde, TempFilesFollowTheQuery)
       EXPECT_EQ (q.temp_files (), 0);
     }
   EXPECT_GT (reused, 0) << "the TDE query got none of the files the other query gave back";
+  printf ("  files of the cache: %d plain ones encrypted for the TDE query, %d encrypted ones kept for the one after it\n",
+	  reused, reused_encrypted);
+}
+
+namespace
+{
+  // the temp files a statement gave back, by whether they were encrypted
+  int files_encrypted, files_plain;
+
+  void see_retired_file (size_t vfid)
+  {
+    TDE_ALGORITHM algo = TDE_ALGORITHM_NONE;
+    EXPECT_EQ (file_get_tde_algorithm (thread_get_thread_entry_info (), reinterpret_cast<const VFID *> (vfid),
+				       PGBUF_UNCONDITIONAL_LATCH, &algo), NO_ERROR);
+    (algo == TDE_ALGORITHM_NONE ? files_plain : files_encrypted)++;
+  }
+
+  void see_files_of (const char *arm, const std::string &sql)
+  {
+    ASSERT_EQ (run_sql (arm).error, NO_ERROR);
+    files_encrypted = files_plain = 0;
+    exec_test_set_call (EXEC_TEST_CALL_TEMP_FILE_RETIRE, see_retired_file);
+    const sql_result result = run_sql (sql.c_str ());
+    exec_test_set_call (EXEC_TEST_CALL_TEMP_FILE_RETIRE, nullptr);
+    ASSERT_EQ (result.error, NO_ERROR) << sql;
+    EXPECT_GT (result.rows.size (), 0u) << sql;
+    printf ("  %d encrypted, %d plain: %s\n", files_encrypted, files_plain, sql.c_str ());
+  }
+}
+
+TEST (TempSpillTde, StatementsOfBothExecutors)
+{
+  // no file goes to the cache, so none comes with the algorithm of an earlier statement
+  const int cached_pages = prm_get_integer_value (PRM_ID_MAX_PAGES_IN_TEMP_FILE_CACHE);
+  prm_set_integer_value (PRM_ID_MAX_PAGES_IN_TEMP_FILE_CACHE, 0);
+
+  const std::string rows =
+	  " AS SELECT ROWNUM a, MOD (ROWNUM * 7919, 20011) b, RPAD (CAST (ROWNUM AS VARCHAR), 100, 'x') s"
+	  " FROM db_class x, db_class y, db_class z LIMIT 20000";
+  ASSERT_EQ (run_sql (("CREATE TABLE plain_t (a INT, b INT, s VARCHAR (100))" + rows).c_str ()).error,
+	     NO_ERROR) << er_msg ();
+  ASSERT_EQ (run_sql (("CREATE TABLE tde_t (a INT, b INT, s VARCHAR (100)) ENCRYPT" + rows).c_str ()).error, NO_ERROR)
+      << er_msg ();
+  ASSERT_EQ (db_commit_transaction (), NO_ERROR);
+
+  const int sort_buffers = prm_get_integer_value (PRM_ID_SR_NBUFFERS);
+  const UINT64 hash_bytes = prm_get_bigint_value (PRM_ID_MAX_HASH_LIST_SCAN_SIZE);
+  const UINT64 agg_bytes = prm_get_bigint_value (PRM_ID_MAX_AGG_HASH_SIZE);
+  prm_set_integer_value (PRM_ID_SR_NBUFFERS, 8);
+  prm_set_bigint_value (PRM_ID_MAX_HASH_LIST_SCAN_SIZE, 128 * 1024);
+  prm_set_bigint_value (PRM_ID_MAX_AGG_HASH_SIZE, 128 * 1024);
+
+  for (const char *arm :
+       {
+	       ARM_LEGACY_EXECUTOR, ARM_ROW_SOURCE_EXECUTOR
+       })
+    {
+      for (const char *sql :
+	   {
+		   "SELECT a, s FROM %t ORDER BY b",	// a sort, then its result
+		   "SELECT /*+ USE_HASH */ x.a, y.s FROM %t x, %t y WHERE x.b = y.b",	// a hash join with partitions
+		   "SELECT s, COUNT (*) FROM %t GROUP BY s",	// a hash GROUP BY that spills
+		   "SELECT a, ROW_NUMBER () OVER (PARTITION BY MOD (a, 7) ORDER BY s) FROM %t",
+		   "SELECT s FROM %t UNION SELECT s FROM %t",
+		   "WITH c AS (SELECT a, b, s FROM %t WHERE a > 5) SELECT a, s FROM c UNION ALL SELECT b, s FROM c"
+	   })
+	{
+	  for (const char *table :
+	       { "plain_t", "tde_t"
+	       })
+	    {
+	      std::string text = sql;
+	      for (size_t at; (at = text.find ("%t")) != std::string::npos;)
+		{
+		  text.replace (at, 2, table);
+		}
+	      see_files_of (arm, text);
+	      const bool tde = std::string (table) == "tde_t";
+	      EXPECT_GT (tde ? files_encrypted : files_plain, 0) << text;
+	      EXPECT_EQ (tde ? files_plain : files_encrypted, 0) << text;
+	    }
+	}
+    }
+
+  prm_set_integer_value (PRM_ID_MAX_PAGES_IN_TEMP_FILE_CACHE, cached_pages);
+  prm_set_integer_value (PRM_ID_SR_NBUFFERS, sort_buffers);
+  prm_set_bigint_value (PRM_ID_MAX_HASH_LIST_SCAN_SIZE, hash_bytes);
+  prm_set_bigint_value (PRM_ID_MAX_AGG_HASH_SIZE, agg_bytes);
+  EXPECT_EQ (run_sql (ARM_LEGACY_EXECUTOR).error, NO_ERROR);
 }
 
 namespace

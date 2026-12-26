@@ -60,6 +60,7 @@ typedef enum
   EXEC_TEST_CALL_HASH_GBY_ASK,	/* a hash GROUP BY's table is about to ask its work area; what its
 				 * work buffers have */
   EXEC_TEST_CALL_HASH_GBY_GROUPS,	/* it asks because of the group that it just took, before that group's row is done */
+  EXEC_TEST_CALL_TEMP_FILE_RETIRE,	/* a temp file is given back; the address of its VFID */
   EXEC_TEST_CALL_COUNT
 } EXEC_TEST_CALL_POINT;
 
