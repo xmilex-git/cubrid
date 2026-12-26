@@ -109,6 +109,14 @@ exec_binary(test_exec_collation)
 exec_item(test_exec_collation_rule test_exec_collation 60 "CollationRule.*")
 exec_item(test_exec_collation_like test_exec_collation 60 "CollationLike.*")
 
+# the batch functions for strings against the row path, with trailing spaces counted and ignored (CBRD-28989)
+exec_binary(test_exec_rowset_string)
+exec_item(test_exec_rowset_string test_exec_rowset_string 60 "StringBatch.*")
+exec_item(test_exec_rowset_string_ti test_exec_rowset_string 60 "StringBatch.*")
+foreach(variant "" "_mc")
+  set_property(TEST test_exec_rowset_string_ti${variant} APPEND PROPERTY ENVIRONMENT "CUBRID_IGNORE_TRAILING_SPACE=yes")
+endforeach()
+
 # operators in a chain: shared columns, the outer row of an inner side, the calls and copies for a row; boots a database
 # for the types and the page buffer
 exec_binary(test_exec_chain)

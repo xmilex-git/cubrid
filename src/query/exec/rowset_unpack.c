@@ -584,6 +584,11 @@ rowset_get_dbval (const ROWSET * rs, uint32_t col, uint32_t row, DB_VALUE * out)
 	  or_init (&buf, (char *) slice->ptr, (int) slice->len);
 	  return dom->type->index_readval (&buf, out, (TP_DOMAIN *) dom, (int) slice->len, false, NULL, 0);
 	}
+      if (slice->flags & RCOL_SLICE_MAX)
+	{
+	  return db_value_domain_max (out, (DB_TYPE) c->type_id, dom->precision, 0, TP_DOMAIN_CODESET (dom),
+				      TP_DOMAIN_COLLATION (dom), NULL);
+	}
       if (c->type_id == DB_TYPE_CHAR || c->type_id == DB_TYPE_NCHAR_DEPRECATED)
 	{
 	  db_make_char (out, dom->precision, slice->ptr, (int) slice->len, TP_DOMAIN_CODESET (dom),

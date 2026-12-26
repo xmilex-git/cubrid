@@ -92,6 +92,8 @@ typedef enum rowset_col_fmt
 
 #define RCOL_SLICE_ENCODED    0x1	/* the value as its column stores it, read only through rowset_get_dbval ()
 					 * (a VARCHAR that carries a LOB stream marker) */
+#define RCOL_SLICE_MAX        0x2	/* the maximum string, above every other: the bound of a LIKE in a constant column. It
+					 * has no bytes; read only through rowset_get_dbval () */
 
 typedef struct rowset_slice
 {
