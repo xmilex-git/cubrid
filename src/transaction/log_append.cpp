@@ -18,6 +18,7 @@
 
 #include "log_append.hpp"
 
+#include "boot_sr.h"
 #include "file_manager.h"
 #include "log_compress.h"
 #include "log_impl.h"
@@ -28,6 +29,9 @@
 #include "thread_entry.hpp"
 #include "thread_manager.hpp"
 #include "vacuum.h"
+
+#include <chrono>
+#include <thread>
 // XXX: SHOULD BE THE LAST INCLUDE HEADER
 #include "memory_wrapper.hpp"
 

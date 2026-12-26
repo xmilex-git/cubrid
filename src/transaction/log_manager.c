@@ -5227,6 +5227,10 @@ log_append_repl_info_and_commit_log (THREAD_ENTRY * thread_p, LOG_TDES * tdes, L
 
 	  if (log_make_repl_node (thread_p, node, &tdes->repl_records[i]) != NO_ERROR)
 	    {
+	      if (is_gate_closed)
+		{
+		  log_append_open_gate ();
+		}
 	      return;
 	    }
 	  if (is_gate_closed)
