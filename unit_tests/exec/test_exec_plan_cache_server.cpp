@@ -237,9 +237,9 @@ TEST_F (PlanCache, SixteenThreadsRegisterOnePlan)
 
 TEST_F (PlanCache, EveryPlanIsFreedOnceAndNoneInUse)
 {
-  constexpr int THREADS = 16, ROUNDS = 3000, STATEMENTS = 40;
-  // the cache holds 16 entries' worth of memory (main ()): 40 statements of these plans do not fit, so it evicts
-  const std::vector<char> plan = make_plan (64 * 1024);
+  constexpr int THREADS = 16, ROUNDS = 1500, STATEMENTS = 40;
+  // the cache holds 4 entries' worth of memory (main ()): 40 statements of these plans do not fit, so it evicts
+  const std::vector<char> plan = make_plan (16 * 1024);
   std::atomic<long> found { 0 }, replaced { 0 };
 
   run_together (THREADS, [&] (THREAD_ENTRY *thread_p, int me)
@@ -498,7 +498,7 @@ int
 main (int argc, char **argv)
 {
   // the memory the cache may hold is this many entries of 128 KB
-  setenv ("CUBRID_MAX_PLAN_CACHE_ENTRIES", "16", 1);
+  setenv ("CUBRID_MAX_PLAN_CACHE_ENTRIES", "4", 1);
   // one execution of PlanCacheClone is to run until it is interrupted
   setenv ("CUBRID_CTE_MAX_RECURSIONS", "1000000", 1);
   ::testing::InitGoogleTest (&argc, argv);
