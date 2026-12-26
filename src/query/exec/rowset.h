@@ -199,10 +199,12 @@ rowset_arena_alloc (ROWSET_ARENA * arena, size_t len)
   return rowset_arena_alloc_overflow (arena, len);
 }
 
-/* rows [0, rs->cnt) become the active rows */
+/* rows [0, rs->cnt) become the active rows. Only the words of rs->cap are written, one for a single-row plan: the ones
+ * past them stay 0 from the layout */
 static inline void
 rowset_mask_fill (ROWSET * rs)
 {
+  const uint32_t words = (rs->cap + 63U) / 64U;
   uint32_t full = rs->cnt / 64U, i;
 
   for (i = 0; i < full; i++)
@@ -213,7 +215,7 @@ rowset_mask_fill (ROWSET * rs)
     {
       rs->mask.active_bits[full++] = (~(uint64_t) 0) >> (64U - rs->cnt % 64U);
     }
-  for (i = full; i < ROWSET_MASK_WORDS; i++)
+  for (i = full; i < words; i++)
     {
       rs->mask.active_bits[i] = 0;
     }

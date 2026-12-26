@@ -19,7 +19,8 @@
  * test_exec_rowset.cpp - the rowset's layout, mask and arena (CBRD-28931)
  *
  * RowsetLayout: rowset_layout () measures what it lays out, keeps every array inside it, apart and aligned, and gives
- * each type its format. RowsetMask: fill, exclude and the active count agree for every count up to ROWSET_MAX_CAP.
+ * each type its format. RowsetMask: fill, exclude and the active count agree for every count up to ROWSET_MAX_CAP, and a
+ * rowset writes only the mask words of its cap.
  * RowsetArena: values are 8-aligned in a 64-aligned slab; 1,000 batches that fit the slab allocate nothing; a value
  * the slab cannot hold goes into a chunk the next reset frees, so the thread's allocations and frees balance.
  */
@@ -215,6 +216,32 @@ TEST (RowsetMask, FillExcludeAndCountAgree)
       for (uint32_t r = 0; r < cnt; r++)
 	{
 	  ASSERT_EQ (rowset_row_active (rs, r), r % 3 != 0) << r;
+	}
+    }
+}
+
+TEST (RowsetMask, WritesOnlyTheWordsOfTheCap)
+{
+  const uint16_t caps[] = { 1, 64, 65, ROWSET_DEFAULT_CAP };
+
+  for (uint16_t cap : caps)
+    {
+      rowset_buffer l (out_of ({ DB_TYPE_INTEGER }, cap));
+      ROWSET *rs = l.rs ();
+      const uint32_t words = (cap + 63) / 64;
+      for (uint32_t w = 0; w < ROWSET_MASK_WORDS; w++)
+	{
+	  EXPECT_EQ (rs->mask.active_bits[w], 0u);
+	  rs->mask.active_bits[w] = 0x5a;
+	}
+
+      rs->cnt = 1;
+      rowset_mask_fill (rs);
+      EXPECT_EQ (rs->mask.active_bits[0], 1u);
+      rowset_reset (rs);
+      for (uint32_t w = 0; w < ROWSET_MASK_WORDS; w++)
+	{
+	  EXPECT_EQ (rs->mask.active_bits[w], w < words ? 0u : 0x5au) << "cap " << cap << " word " << w;
 	}
     }
 }
