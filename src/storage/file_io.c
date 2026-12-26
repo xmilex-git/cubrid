@@ -2193,7 +2193,8 @@ fileio_format (THREAD_ENTRY * thread_p, const char *db_full_name_p, const char *
 	       int kbytes_to_be_written_per_sec, bool reuse_file)
 {
   int vol_fd;
-  FILEIO_PAGE *malloc_io_page_p;
+  char io_page_buf[IO_MAX_PAGE_SIZE + MAX_ALIGNMENT];
+  FILEIO_PAGE *io_page_p = (FILEIO_PAGE *) PTR_ALIGN (io_page_buf, MAX_ALIGNMENT);
   off_t offset;
   DKNPAGES max_npages;
   struct stat buf;
@@ -2267,15 +2268,9 @@ fileio_format (THREAD_ENTRY * thread_p, const char *db_full_name_p, const char *
       return NULL_VOLDES;
     }
 
-  malloc_io_page_p = (FILEIO_PAGE *) malloc (page_size);
-  if (malloc_io_page_p == NULL)
-    {
-      er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, ER_OUT_OF_VIRTUAL_MEMORY, 1, page_size);
-      return NULL_VOLDES;
-    }
-
-  memset ((char *) malloc_io_page_p, 0, page_size);
-  (void) fileio_initialize_res (thread_p, malloc_io_page_p, (PGLENGTH) page_size);
+  assert (page_size <= IO_MAX_PAGE_SIZE);
+  memset ((char *) io_page_p, 0, page_size);
+  (void) fileio_initialize_res (thread_p, io_page_p, (PGLENGTH) page_size);
 
   vol_fd = fileio_create (thread_p, db_full_name_p, vol_label_p, vol_id, is_do_lock, is_do_sync);
   FI_TEST (thread_p, FI_TEST_FILE_IO_FORMAT, 0);
@@ -2285,7 +2280,6 @@ fileio_format (THREAD_ENTRY * thread_p, const char *db_full_name_p, const char *
 	{
 	  fileio_dismount (thread_p, vol_fd);
 	  fileio_unformat (thread_p, vol_label_p);
-	  free_and_init (malloc_io_page_p);
 	  return NULL_VOLDES;
 	}
 
@@ -2294,7 +2288,7 @@ fileio_format (THREAD_ENTRY * thread_p, const char *db_full_name_p, const char *
       /* initialize at least two pages, the header page and the last page. in case of is_sweep_clean == true, every
        * page of the volume will be written. */
 
-      if (fileio_write_or_add_to_dwb (thread_p, vol_fd, malloc_io_page_p, 0, page_size, false) == NULL)
+      if (fileio_write_or_add_to_dwb (thread_p, vol_fd, io_page_p, 0, page_size, false) == NULL)
 	{
 	  if (er_errid () != ER_INTERRUPTED)
 	    {
@@ -2303,22 +2297,20 @@ fileio_format (THREAD_ENTRY * thread_p, const char *db_full_name_p, const char *
 
 	  fileio_dismount (thread_p, vol_fd);
 	  fileio_unformat (thread_p, vol_label_p);
-	  free_and_init (malloc_io_page_p);
 	  return NULL_VOLDES;
 	}
 
 #if defined(HPUX)
       if ((is_sweep_clean == true
-	   && !fileio_initialize_pages (vol_fd, malloc_io_page_p, npages, page_size, false,
+	   && !fileio_initialize_pages (vol_fd, io_page_p, npages, page_size, false,
 					kbytes_to_be_written_per_sec)) ||
 	  (is_sweep_clean == false
-	   && !fileio_write (vol_fd, malloc_io_page_p, npages - 1, page_size, FILEIO_WRITE_DEFAULT_WRITE)))
+	   && !fileio_write (vol_fd, io_page_p, npages - 1, page_size, FILEIO_WRITE_DEFAULT_WRITE)))
 #else /* HPUX */
-      if (!((fileio_write_or_add_to_dwb (thread_p, vol_fd, malloc_io_page_p, npages - 1, page_size, true) ==
-	     malloc_io_page_p) && (is_sweep_clean == false
-				   || fileio_initialize_pages (thread_p, vol_fd, malloc_io_page_p, 0, npages, page_size,
-							       false,
-							       kbytes_to_be_written_per_sec) == malloc_io_page_p)))
+      if (!((fileio_write_or_add_to_dwb (thread_p, vol_fd, io_page_p, npages - 1, page_size, true) ==
+	     io_page_p) && (is_sweep_clean == false
+			    || fileio_initialize_pages (thread_p, vol_fd, io_page_p, 0, npages, page_size,
+							false, kbytes_to_be_written_per_sec) == io_page_p)))
 #endif /* !HPUX */
 	{
 	  /* It is likely that we run of space. The partition where the volume was created has been used since we
@@ -2334,7 +2326,6 @@ fileio_format (THREAD_ENTRY * thread_p, const char *db_full_name_p, const char *
 
 	  fileio_dismount (thread_p, vol_fd);
 	  fileio_unformat (thread_p, vol_label_p);
-	  free_and_init (malloc_io_page_p);
 	  return NULL_VOLDES;
 	}
     }
@@ -2344,7 +2335,6 @@ fileio_format (THREAD_ENTRY * thread_p, const char *db_full_name_p, const char *
 			   er_get_msglog_filename ());
     }
 
-  free_and_init (malloc_io_page_p);
   return vol_fd;
 }
 
