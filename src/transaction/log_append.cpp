@@ -813,6 +813,11 @@ struct alignas (64) log_append_slot
 static log_append_slot *log_Append_slots = NULL;
 static size_t log_Append_slot_count = 0;
 
+/* A thread takes the next line when it appends for the first time, so the used lines are the first ones and a scan reads
+ * no line of a thread that never logs. Written by its thread only. */
+static int *log_Append_slot_of_thread = NULL;
+static std::atomic<int> log_Append_used_count (0);
+
 /* half of the pages that the append can fill before a flush: a longer record or group goes piece by piece */
 static LOG_PAGEID log_Append_half_pages = 0;
 
@@ -826,7 +831,16 @@ static log_append_slot &
 log_append_get_slot (THREAD_ENTRY *thread_p)
 {
   assert (thread_p != NULL && thread_p->index >= 0 && (size_t) thread_p->index < log_Append_slot_count);
-  return log_Append_slots[thread_p->index];
+
+  int &slot = log_Append_slot_of_thread[thread_p->index];
+
+  if (slot < 0)
+    {
+      /* before this thread moves prior_lsa: who sees its records sees the line too */
+      slot = log_Append_used_count.fetch_add (1);
+      assert ((size_t) slot < log_Append_slot_count);
+    }
+  return log_Append_slots[slot];
 }
 
 void
@@ -836,10 +850,12 @@ log_append_initialize ()
 
   log_Append_slot_count = cubthread::get_max_thread_count () + 1;
   log_Append_slots = new log_append_slot[log_Append_slot_count];
+  log_Append_slot_of_thread = new int[log_Append_slot_count];
   for (size_t i = 0; i < log_Append_slot_count; i++)
     {
       log_Append_slots[i].lsa.store (NULL_LSA, std::memory_order_relaxed);
       log_Append_slots[i].back_lsa = NULL_LSA;
+      log_Append_slot_of_thread[i] = -1;
     }
 }
 
@@ -848,6 +864,9 @@ log_append_finalize ()
 {
   delete [] log_Append_slots;
   log_Append_slots = NULL;
+  delete [] log_Append_slot_of_thread;
+  log_Append_slot_of_thread = NULL;
+  log_Append_used_count = 0;
   log_Append_slot_count = 0;
 }
 
@@ -1005,7 +1024,9 @@ log_append_open_gate ()
 static LOG_LSA
 log_append_get_lowest (LOG_LSA end, LOG_LSA *back_lsa)
 {
-  for (size_t i = 0; i < log_Append_slot_count; i++)
+  const int count = log_Append_used_count.load (std::memory_order_acquire);
+
+  for (int i = 0; i < count; i++)
     {
       const LOG_LSA lsa = log_Append_slots[i].lsa.load (std::memory_order_acquire);
 
