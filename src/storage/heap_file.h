@@ -46,6 +46,9 @@
 #include "storage_common.h"
 #include "thread_compat.hpp"
 #include "tde.h"
+#if defined (SERVER_MODE) && !defined (NDEBUG)
+#include "resource_origin.hpp"
+#endif
 
 // forward declarations
 class multi_index_unique_stats;
@@ -198,10 +201,10 @@ struct heap_scancache
 
     void start_area ();
     void end_area ();
-    void reserve_area (size_t size = 0);
-    void assign_recdes_to_area (RECDES & recdes, size_t size = 0);
+    /* NO_ERROR, or ER_OUT_OF_VIRTUAL_MEMORY with the error set: then the area and recdes stay as they were */
+    int reserve_area (size_t size = 0);
+    int assign_recdes_to_area (RECDES & recdes, size_t size = 0);
     bool is_recdes_assigned_to_area (const RECDES & recdes) const;
-    const cubmem::block_allocator &get_area_block_allocator ();
 
     // todo - add constructor/destructor; should automatically call heap_scancache_end on destructor if started
 
@@ -662,7 +665,7 @@ extern void heap_attrinfo_end (THREAD_ENTRY * thread_p, HEAP_CACHE_ATTRINFO * at
 extern int heap_attrinfo_switch_class (THREAD_ENTRY * thread_p, const OID * class_oid, HEAP_CACHE_ATTRINFO * attr_info);
 extern int heap_attrinfo_clear_dbvalues (HEAP_CACHE_ATTRINFO * attr_info);
 extern void heap_attrinfo_bind_unset_to_null (HEAP_CACHE_ATTRINFO * attr_info);
-extern int heap_attrinfo_cache_record_repr (THREAD_ENTRY * thread_p, RECDES * recdes, HEAP_CACHE_ATTRINFO * attr_info);
+extern int heap_attrvalue_ensure_oos_buf (THREAD_ENTRY * thread_p, HEAP_ATTRVALUE * value, int needed_size);
 /* *INDENT-OFF* */
 extern int heap_attrinfo_read_dbvalues (THREAD_ENTRY * thread_p, const OID * inst_oid, RECDES * recdes,
 					HEAP_CACHE_ATTRINFO * attr_info, const heap_pending_record *pending = nullptr);
@@ -773,6 +776,14 @@ extern int heap_dump_capacity (THREAD_ENTRY * thread_p, FILE * fp, const HFID * 
 extern OR_CLASSREP *heap_classrepr_get (THREAD_ENTRY * thread_p, const OID * class_oid, RECDES * class_recdes,
 					REPR_ID reprid, int *idx_incache);
 extern int heap_classrepr_free (OR_CLASSREP * classrep, int *idx_incache);
+#if defined (SERVER_MODE) && !defined (NDEBUG)
+/* a fix that is not given back names the caller of these */
+#define heap_classrepr_get(thread_p, class_oid, class_recdes, reprid, idx_incache) \
+  (RESTRACK_HERE ("class representation"), heap_classrepr_get (thread_p, class_oid, class_recdes, reprid, idx_incache))
+#define heap_attrinfo_start(thread_p, class_oid, requested_num_attrs, attrid, attr_info) \
+  (RESTRACK_HERE ("attribute information"), \
+   heap_attrinfo_start (thread_p, class_oid, requested_num_attrs, attrid, attr_info))
+#endif /* SERVER_MODE && !NDEBUG */
 extern void heap_classrepr_pin_begin (void);
 extern void heap_classrepr_pin_end (void);
 extern REPR_ID heap_get_class_repr_id (THREAD_ENTRY * thread_p, OID * class_oid);
