@@ -30,6 +30,7 @@
 #include "object_primitive.h"
 #include "object_representation.h"
 #include "xasl.h"
+#include "xasl_plan_blob.h"
 #include "xasl_unpack_info.hpp"
 // XXX: SHOULD BE THE LAST INCLUDE HEADER
 #include "memory_wrapper.hpp"
@@ -818,13 +819,18 @@ xasl_stream_unpack_class_oid_count (char *xasl_stream, int &n_oid_list)
 /*
  * xasl_stream_get_stmt_flags () - the stmt_flags of an XASL stream header (xts_map_xasl_to_stream ())
  *   return: XASL_STMT_* flags
- *   xasl_stream(in): the XASL stream
+ *   xasl_stream(in): the XASL stream, or the plan sent in its place
  */
 int
 xasl_stream_get_stmt_flags (char *xasl_stream)
 {
   char *ptr;
   int n_oid_list, stmt_flags;
+
+  if (xasl_plan_of (xasl_stream) != NULL)
+    {
+      return xasl_plan_meta (xasl_plan_of (xasl_stream))->stmt_flags;
+    }
 
   ptr = xasl_stream_unpack_class_oid_count (xasl_stream, n_oid_list);
   ptr += n_oid_list * (OR_OID_SIZE + OR_INT_SIZE + OR_INT_SIZE);
@@ -836,7 +842,7 @@ xasl_stream_get_stmt_flags (char *xasl_stream)
 /*
  * xasl_stream_get_stmt_info () - the classes an XASL stream header (xts_map_xasl_to_stream ()) says the statement
  *                                reads and writes, and its stmt_flags
- *   xasl_stream(in): the XASL stream
+ *   xasl_stream(in): the XASL stream, or the plan sent in its place
  *   stmt_info(out): the statement information
  */
 void
@@ -845,6 +851,12 @@ xasl_stream_get_stmt_info (char *xasl_stream, xasl_stmt_info &stmt_info)
   char *ptr;
   int n_oid_list, n_write_oid_list, n_read_oid_list, lock, i;
   OID oid;
+
+  if (xasl_plan_of (xasl_stream) != NULL)
+    {
+      xasl_plan_meta_stmt_info (xasl_plan_of (xasl_stream), &stmt_info);
+      return;
+    }
 
   stmt_info.class_oids.clear ();
   stmt_info.write_class_oids.clear ();

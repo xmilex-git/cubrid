@@ -18,9 +18,9 @@
 /*
  * test_exec_plan_meta.cpp - the meta of a plan answers what the server reads from an XASL stream today (CBRD-28984)
  *
- * Each statement runs in SA_MODE with row_source_executor on and leaves its XASL stream in the plan cache. The test
- * takes the plan the client compiled for it, whose bridge node carries that stream, and compares what the plan's meta
- * answers with what the legacy readers answer from the stream: the root's XASL_NODE_HEADER
+ * Each statement runs in SA_MODE with row_source_executor on and leaves its plan in the plan cache. The test takes the
+ * plan the client compiled for it and the XASL stream its bridge node carries in the cache, and compares what the
+ * plan's meta answers with what the legacy readers answer from the stream: the root's XASL_NODE_HEADER
  * (stx_map_stream_to_xasl_node_header ()), the statement information (xasl_stream_get_stmt_info ()) and the related
  * objects xcache_insert () made of the header (class, lock, tcard).
  *
@@ -166,7 +166,11 @@ namespace
       {
 	return ::testing::AssertionFailure () << sql << ": not in the plan cache";
       }
-    plan.stream.assign (entry->stream.buffer, entry->stream.buffer + entry->stream.buffer_size);
+    // the entry holds the plan, whose bridge node carries the stream
+    EXPECT_NE (entry->stream.linked, nullptr);
+    int stream_size = 0;
+    const char *stream = xasl_plan_legacy_stream (xasl_plan_of (entry->stream.buffer), &stream_size);
+    plan.stream.assign (stream, stream + stream_size);
     plan.related.assign (entry->related_objects, entry->related_objects + entry->n_related_objects);
     xcache_unfix (thread_p, entry);
 

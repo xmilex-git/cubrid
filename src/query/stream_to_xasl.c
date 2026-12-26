@@ -45,6 +45,7 @@
 #include "xasl.h"
 #include "xasl_aggregate.hpp"
 #include "xasl_analytic.hpp"
+#include "xasl_plan_blob.h"
 #include "xasl_predicate.hpp"
 #include "xasl_stream.hpp"
 #include "xasl_unpack_info.hpp"
@@ -190,7 +191,7 @@ static char *stx_unpack_long (char *tmp, long *ptr);
  * return	       : error code.
  * thread_p (in)       : thread entry.
  * xasl_header_p (out) : pointer to xasl node header.
- * xasl_stream (in)    : xasl stream.
+ * xasl_stream (in)    : xasl stream, or the plan sent in its place.
  */
 int
 stx_map_stream_to_xasl_node_header (THREAD_ENTRY * thread_p, xasl_node_header * xasl_header_p, char *xasl_stream)
@@ -202,6 +203,12 @@ stx_map_stream_to_xasl_node_header (THREAD_ENTRY * thread_p, xasl_node_header * 
     {
       assert (0);
       return ER_FAILED;
+    }
+  if (xasl_plan_of (xasl_stream) != NULL)
+    {
+      xasl_header_p->xasl_flag = xasl_plan_meta (xasl_plan_of (xasl_stream))->xasl_flag;
+      xasl_header_p->id = xasl_plan_meta (xasl_plan_of (xasl_stream))->header_id;
+      return NO_ERROR;
     }
   (void) or_unpack_int (xasl_stream, &xasl_stream_header_size);
   offset = OR_INT_SIZE +	/* xasl stream header size */
@@ -219,7 +226,7 @@ stx_map_stream_to_xasl_node_header (THREAD_ENTRY * thread_p, xasl_node_header * 
  *   xasl_tree(in)      : pointer to where to return the
  *                        root of the unpacked XASL tree
  *   use_xasl_clone(in) : true, if XASL clone is used
- *   xasl_stream(in)    : pointer to xasl stream
+ *   xasl_stream(in)    : pointer to xasl stream, or to the plan sent in its place, whose stream is mapped
  *   xasl_stream_size(in)       : # of bytes in xasl_stream
  *   xasl_unpack_info_ptr(in)   : pointer to where to return the pack info
  *
@@ -242,6 +249,15 @@ stx_map_stream_to_xasl (THREAD_ENTRY * thread_p, xasl_node ** xasl_tree, bool us
   if (!xasl_tree || !xasl_stream || !xasl_unpack_info_ptr || xasl_stream_size <= 0)
     {
       return ER_QPROC_INVALID_XASLNODE;
+    }
+  if (xasl_plan_of (xasl_stream) != NULL)
+    {
+      xasl_stream = xasl_plan_legacy_stream (xasl_plan_of (xasl_stream), &xasl_stream_size);
+      if (xasl_stream == NULL)
+	{
+	  assert (false);
+	  return ER_QPROC_INVALID_XASLNODE;
+	}
     }
 
   /* a tree that is half built cannot be cleared: the constants in it would be lost. They are not refused either. */

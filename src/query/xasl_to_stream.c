@@ -320,7 +320,7 @@ static char *xts_process_regu_variable_list (char *ptr, const REGU_VARIABLE_LIST
  * # of bytes allocated for the stream
  *
  * Note: the caller should be responsible for free the memory of
- * xasl_stream. the free function should be free_and_init().
+ * xasl_stream. the free function should be db_private_free_and_init().
  */
 int
 xts_map_xasl_to_stream (const XASL_NODE * xasl_tree, XASL_STREAM * stream)
@@ -366,7 +366,7 @@ xts_map_xasl_to_stream (const XASL_NODE * xasl_tree, XASL_STREAM * stream)
     {
       if (xts_Stream_buffer)
 	{
-	  free_and_init (xts_Stream_buffer);
+	  db_private_free_and_init (NULL, xts_Stream_buffer);
 	}
       goto end;
     }
@@ -459,7 +459,7 @@ xts_map_filter_pred_to_stream (const PRED_EXPR_WITH_CONTEXT * pred, char **pred_
     {
       if (xts_Stream_buffer)
 	{
-	  free_and_init (xts_Stream_buffer);
+	  db_private_free_and_init (NULL, xts_Stream_buffer);
 	}
       goto end;
     }
@@ -495,7 +495,7 @@ end:
  *   xasl_stream_size(out): # of bytes in xasl_stream
  *
  *   Note: the caller should be responsible for free the memory of
- *   xasl_stream. the free function should be free_and_init().
+ *   xasl_stream. the free function should be db_private_free_and_init().
  */
 int
 xts_map_func_pred_to_stream (const FUNC_PRED * xasl_tree, char **xasl_stream, int *xasl_stream_size)
@@ -528,7 +528,7 @@ xts_map_func_pred_to_stream (const FUNC_PRED * xasl_tree, char **xasl_stream, in
     {
       if (xts_Stream_buffer)
 	{
-	  free_and_init (xts_Stream_buffer);
+	  db_private_free_and_init (NULL, xts_Stream_buffer);
 	}
       goto end;
     }
@@ -9388,7 +9388,7 @@ xts_reserve_location_in_stream (int size)
        * freed and the bytes not used yet are poisoned, so a pointer kept into the buffer across a growth, or a
        * location reserved and never written, gives the same wrong stream on every run instead of only when realloc ()
        * happens to move the buffer. */
-      char *new_buffer = (char *) malloc (xts_Stream_size);
+      char *new_buffer = (char *) db_private_alloc (NULL, xts_Stream_size);
       if (new_buffer == NULL)
 	{
 	  /* the old buffer is kept and freed by the caller */
@@ -9399,7 +9399,7 @@ xts_reserve_location_in_stream (int size)
 	{
 	  memcpy (new_buffer, xts_Stream_buffer, xts_Free_offset_in_stream);
 	  memset (xts_Stream_buffer, XTS_STREAM_POISON, old_size);
-	  free_and_init (xts_Stream_buffer);
+	  db_private_free_and_init (NULL, xts_Stream_buffer);
 	}
       memset (new_buffer + xts_Free_offset_in_stream, XTS_STREAM_POISON, xts_Stream_size - xts_Free_offset_in_stream);
       xts_Stream_buffer = new_buffer;
@@ -9408,11 +9408,11 @@ xts_reserve_location_in_stream (int size)
 
       if (xts_Stream_buffer == NULL)
 	{
-	  xts_Stream_buffer = (char *) malloc (xts_Stream_size);
+	  xts_Stream_buffer = (char *) db_private_alloc (NULL, xts_Stream_size);
 	}
       else
 	{
-	  xts_Stream_buffer = (char *) realloc (xts_Stream_buffer, xts_Stream_size);
+	  xts_Stream_buffer = (char *) db_private_realloc (NULL, xts_Stream_buffer, xts_Stream_size);
 	}
 
       if (xts_Stream_buffer == NULL)

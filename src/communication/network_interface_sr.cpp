@@ -504,7 +504,7 @@ server_capabilities (void)
 {
   int capabilities = 0;
 
-  capabilities |= NET_CAP_INTERRUPT_ENABLED;
+  capabilities |= NET_CAP_INTERRUPT_ENABLED | NET_CAP_XASL_PLAN;
   if (db_Disable_modifications > 0)
     {
       capabilities |= NET_CAP_UPDATE_DISABLED;
@@ -6149,7 +6149,7 @@ sqmgr_prepare_query (THREAD_ENTRY *thread_p, unsigned int rid, char *request, in
   OR_ALIGNED_BUF (OR_INT_SIZE + OR_INT_SIZE + OR_XASL_ID_SIZE) a_reply;
   int error = NO_ERROR;
   COMPILE_CONTEXT context = { NULL, NULL, 0, NULL, NULL, NULL, 0, false, false, false, SHA1_HASH_INITIALIZER };
-  XASL_STREAM stream = { NULL, NULL, NULL, 0, NULL };
+  XASL_STREAM stream = { NULL, NULL, NULL, 0, NULL, NULL };
   bool was_recompile_xasl = false;
   bool force_recompile = false;
   char *buffer = NULL;
@@ -6234,11 +6234,7 @@ sqmgr_prepare_query (THREAD_ENTRY *thread_p, unsigned int rid, char *request, in
   was_recompile_xasl = context.recompile_xasl;
 
   error = xqmgr_prepare_query (thread_p, &context, &stream);
-  if (stream.buffer)
-    {
-      xcache_free_block (stream.buffer);
-      stream.buffer = NULL;
-    }
+  xcache_free_stream (&stream);
   if (error != NO_ERROR)
     {
       ASSERT_ERROR ();

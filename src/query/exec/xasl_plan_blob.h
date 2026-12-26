@@ -102,9 +102,8 @@ typedef struct row_source
 /* the spec of RS_LEGACY_XASL_BRIDGE */
 typedef struct rs_legacy_bridge_spec
 {
-  uint32_t stream_off;		/* the XASL stream it runs, as xts_map_xasl_to_stream () made it; XASL_PLAN_NULL_OFF for the
-				 * XASL tree bound to the context */
-  uint32_t stream_size;		/* 0 for none */
+  uint32_t stream_off;		/* the XASL stream it runs, as xts_map_xasl_to_stream () made it */
+  uint32_t stream_size;
 } RS_LEGACY_BRIDGE_SPEC;
 
 /* one domain of the plan's domain table: the bytes or_pack_domain () writes for it, as in an XASL stream; what names a
@@ -125,8 +124,8 @@ typedef struct xasl_plan_blob
   uint32_t node_cnt;
   uint32_t seg_desc_off;	/* EXEC_SEG_DESC[seg_cnt] */
   uint32_t seg_cnt;
-  uint32_t meta_off;		/* XASL_PLAN_META, XASL_PLAN_NULL_OFF for a plan run under the identity of another (the
-				 * legacy bridge's plan, which runs the XASL tree of a cache entry) */
+  uint32_t meta_off;		/* XASL_PLAN_META, XASL_PLAN_NULL_OFF for none, which the server does not take from a client
+				 * (xasl_plan_accept ()) */
   uint32_t domain_off;		/* XASL_PLAN_DOMAIN[domain_cnt], XASL_PLAN_NULL_OFF when domain_cnt is 0 */
   uint32_t domain_cnt;
   uint32_t reserved;		/* 0; keeps the header a multiple of XASL_PLAN_ALIGN */
@@ -190,6 +189,16 @@ typedef struct xasl_plan_meta_src
 
 #define XASL_PLAN_CHECKSUM_START (offsetof (XASL_PLAN_BLOB, checksum) + sizeof (uint32_t))
 
+/* the plan at bytes, or NULL when they are an XASL stream. A client sends either one in the same place: an XASL stream
+ * starts with the big-endian size of its header, which the magic would make more than 1 GB */
+static inline const XASL_PLAN_BLOB *
+xasl_plan_of (const char *bytes)
+{
+  const XASL_PLAN_BLOB *plan = (const XASL_PLAN_BLOB *) bytes;
+
+  return plan->magic == XASL_PLAN_BLOB_MAGIC ? plan : NULL;
+}
+
 static inline const ROW_SOURCE *
 xasl_plan_node (const XASL_PLAN_BLOB * plan, uint32_t off)
 {
@@ -224,6 +233,7 @@ xasl_plan_meta_ints (const XASL_PLAN_BLOB * plan, uint32_t off)
 extern bool xasl_plan_rs_size (uint32_t type, uint32_t * state_size, uint32_t * spec_size);
 extern int xasl_plan_validate (const XASL_PLAN_BLOB * plan, size_t byte_len);
 extern uint32_t xasl_plan_checksum (const XASL_PLAN_BLOB * plan);
+extern char *xasl_plan_legacy_stream (const XASL_PLAN_BLOB * plan, int *stream_size);
 extern const ROW_SOURCE *xasl_plan_next_node (const XASL_PLAN_BLOB * plan, const ROW_SOURCE * node);
 extern uint32_t xasl_plan_meta_size (const XASL_PLAN_META_SRC * src);
 extern void xasl_plan_meta_write (XASL_PLAN_BLOB * plan, uint32_t meta_off, const XASL_PLAN_META_SRC * src);

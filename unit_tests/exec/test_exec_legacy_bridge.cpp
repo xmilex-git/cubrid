@@ -28,6 +28,8 @@
 
 #include "exec_test_hooks.h"
 
+#include <vector>
+
 using namespace exec_test;
 
 namespace
@@ -112,11 +114,26 @@ TEST_F (LegacyBridge, ErrorsAreTheSame)
 
 TEST_F (LegacyBridge, PreparedStatementsReturnTheSameRows)
 {
-  must_run ("PREPARE rs_p FROM 'SELECT a, b FROM rs_t WHERE a > ? ORDER BY a'");
-  expect_same ("EXECUTE rs_p USING 3");
-  expect_same ("EXECUTE rs_p USING 8");
-  expect_same ("EXECUTE rs_p USING 3");
-  must_run ("DEALLOCATE PREPARE rs_p");
+  // a prepared statement keeps the executor it was prepared for, so each arm prepares its own
+  std::vector<arm_run> runs[2];
+  for (int row_source = 0; row_source < 2; row_source++)
+    {
+      const char *const arm = row_source ? ARM_ROW_SOURCE_EXECUTOR : ARM_LEGACY_EXECUTOR;
+      must_run (arm);
+      must_run ("PREPARE rs_p FROM 'SELECT a, b FROM rs_t WHERE a > ? ORDER BY a'");
+      for (const char *execute :
+	   { "EXECUTE rs_p USING 3", "EXECUTE rs_p USING 8", "EXECUTE rs_p USING 3"
+	   })
+	{
+	  runs[row_source].push_back (run_after (arm, execute));
+	  EXPECT_EQ (runs[row_source].back ().bridge_runs, row_source ? 1u : 0u) << execute;
+	}
+      must_run ("DEALLOCATE PREPARE rs_p");
+    }
+  for (size_t i = 0; i < runs[0].size (); i++)
+    {
+      EXPECT_EQ (diff (runs[0][i].result, runs[1][i].result, true), "") << i;
+    }
 }
 
 TEST_F (LegacyBridge, DmlChangesTheSameRows)

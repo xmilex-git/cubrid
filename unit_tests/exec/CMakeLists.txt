@@ -152,3 +152,13 @@ exec_item(test_exec_plan_compile_results test_exec_plan_compile 60 "PlanCompile.
 # the table of what a plan names in the server process (CBRD-28983); boots a database for the types
 exec_binary(test_exec_plan_link)
 exec_item(test_exec_plan_link test_exec_plan_link 60 "PlanLink.*")
+
+# the plan a client sends, received, cached and run (CBRD-28963); boots a database for the statements
+exec_binary(test_exec_plan_wire)
+exec_item(test_exec_plan_wire test_exec_plan_wire 60 "PlanWire.ADamaged*:PlanWire.Bytes*:PlanWire.The*")
+exec_item(test_exec_plan_wire_recompile test_exec_plan_wire 60 "PlanWire.BothArms*:PlanWire.ATable*")
+
+# 16 threads register, use, invalidate and evict plans in the plan cache (CBRD-28963); a SERVER_MODE server of its own
+exec_server_binary(test_exec_plan_cache_server)
+exec_item(test_exec_plan_cache_register test_exec_plan_cache_server 60 "PlanCache.SixteenThreads*")
+exec_item(test_exec_plan_cache_lifetime test_exec_plan_cache_server 60 "PlanCache.EveryPlan*")

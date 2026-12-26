@@ -931,10 +931,12 @@ struct xasl_stream
   XASL_ID *xasl_id;
   XASL_NODE_HEADER *xasl_header;
 
-  char *buffer;
+  char *buffer;			/* the XASL stream, or the plan of the row source executor (xasl_plan_blob.h) */
   int buffer_size;
 
   struct xasl_stmt_info *stmt_info;	/* requested by prepare when not NULL (xasl_stream.hpp) */
+  struct xasl_plan_linked *linked;	/* server: what the plan in buffer names in this process (xasl_plan_link.h), owned
+					 * and freed with buffer; NULL for an XASL stream */
 };
 
 #define XASL_STREAM_HEADER_PTR(stream) \

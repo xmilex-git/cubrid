@@ -27,6 +27,7 @@
 #include "exec_alloc_count.hpp"
 #include "exec_diff.hpp"
 #include "exec_plan_builder.hpp"
+#include "exec_pool_count.hpp"
 #include "exec_server_env.hpp"
 
 #include <cstdlib>
@@ -39,8 +40,6 @@
 #include "language_support.h"
 #include "object_domain.h"
 #include "object_representation.h"
-#include "runtime_memory.h"
-#include "system_parameter.h"
 #include "xasl_plan_link.h"
 
 using namespace exec_test;
@@ -73,23 +72,6 @@ namespace
   XASL_PLAN_DOMAIN *place_of (plan_blob &plan, uint32_t index)
   {
     return reinterpret_cast<XASL_PLAN_DOMAIN *> (plan.data () + plan.head ()->domain_off) + index;
-  }
-
-  size_t pool_bytes_in_use ()
-  {
-    size_t free_bytes = 0;
-    const size_t held = rtmem_get_pool_bytes (&free_bytes);
-    return held - free_bytes;
-  }
-
-  // use_system_malloc (the _mc items of a debug build) takes what the pool gives from malloc
-  bool pool_is_counted ()
-  {
-#if defined (NDEBUG)
-    return true;
-#else
-    return !prm_get_bool_value (PRM_ID_USE_SYSTEM_MALLOC);
-#endif
   }
 
   // the plan passes the validator, and the link step refuses it with error, whose message has text; nothing is left
@@ -218,6 +200,28 @@ TEST_F (PlanLink, TheTableIsInThePlanPoolUntilItIsUnlinked)
   xasl_plan_unlink (linked);
   xasl_plan_unlink (nullptr);
   EXPECT_EQ (pool_bytes_in_use (), pool_before);
+}
+
+// what the server does with a plan it received: checks it, asks for the meta its cache entry is filled from, links it
+TEST_F (PlanLink, AStatementsPlanIsAcceptedOnlyWithItsMeta)
+{
+  XASL_PLAN_META_SRC meta = {};
+  plan_blob plan = build_plan (bridge_node (), &meta, { &tp_Integer_domain });
+  XASL_PLAN_LINKED *linked = nullptr;
+  ASSERT_EQ (xasl_plan_accept (plan.head (), plan.bytes, &linked), NO_ERROR) << er_msg ();
+  ASSERT_NE (linked, nullptr);
+  EXPECT_EQ (linked->domains[0], &tp_Integer_domain);
+  xasl_plan_unlink (linked);
+
+  EXPECT_EQ (xasl_plan_accept (plan.head (), plan.bytes - XASL_PLAN_ALIGN, &linked), ER_QPROC_CORRUPT_PLAN_BLOB);
+  EXPECT_EQ (linked, nullptr);
+
+  plan = build_plan (bridge_node (), nullptr, { &tp_Integer_domain });
+  ASSERT_EQ (plan.validate (), NO_ERROR) << er_msg ();
+  linked = reinterpret_cast<XASL_PLAN_LINKED *> (&plan);
+  EXPECT_EQ (xasl_plan_accept (plan.head (), plan.bytes, &linked), ER_QPROC_CORRUPT_PLAN_BLOB);
+  EXPECT_NE (std::string (er_msg ()).find ("has no meta"), std::string::npos) << er_msg ();
+  EXPECT_EQ (linked, nullptr);
 }
 
 TEST_F (PlanLink, ANumericWithoutAScaleFillsItsSize)

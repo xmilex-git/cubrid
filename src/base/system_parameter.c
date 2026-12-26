@@ -6055,12 +6055,13 @@ SYSPRM_PARAM prm_Def[] = {
    (char *) NULL,
    (DUP_PRM_FUNC) NULL,
    (DUP_PRM_FUNC) NULL},
-  /* the client compiles every query to a plan of the row source executor (CBRD-28929) and the server runs it there: a
-   * statement without row sources of its own runs under RS_LEGACY_XASL_BRIDGE; removed with the legacy executor
-   * (CBRD-28951) */
+  /* the client compiles every query to a plan of the row source executor (CBRD-28929), and the server runs what it is
+   * sent: a plan there, an XASL stream on the legacy executor. A statement without row sources of its own runs under
+   * RS_LEGACY_XASL_BRIDGE; removed with the legacy executor (CBRD-28951). In the plan cache key, or a session would run
+   * what a session with the other setting compiled. */
   {PRM_ID_ROW_SOURCE_EXECUTOR,
    PRM_NAME_ROW_SOURCE_EXECUTOR,
-   (PRM_FOR_CLIENT | PRM_FOR_SERVER | PRM_USER_CHANGE | PRM_HIDDEN),
+   (PRM_FOR_CLIENT | PRM_USER_CHANGE | PRM_FOR_QRY_STRING | PRM_HIDDEN),
    PRM_BOOLEAN,
    PRM_CLEAR_DYNAMIC_FLAG,
    {false, {.b = false}},

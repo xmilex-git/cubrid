@@ -182,9 +182,8 @@ extern RS_STATUS qexec_rs_next_eof (THREAD_ENTRY * thread_p, QUERY_EXEC_CTX * ct
 				    ROWSET * out, uint32_t max_rows);
 
 extern const ROW_SOURCE_VTABLE rs_Legacy_bridge_vtable;
-extern int qexec_execute_legacy_bridge (THREAD_ENTRY * thread_p, struct xasl_node *xasl, struct xasl_state *xasl_state,
-					const STMT_CONST_SNAPSHOT * stmt_const);
-extern const XASL_PLAN_BLOB *qexec_legacy_bridge_plan (size_t * byte_len);
+extern int qexec_execute_legacy_bridge (THREAD_ENTRY * thread_p, const XASL_PLAN_BLOB * plan, struct xasl_node *xasl,
+					struct xasl_state *xasl_state, const STMT_CONST_SNAPSHOT * stmt_const);
 
 #if defined (CUBRID_UNIT_TEST_ENABLED)
 /* unit_tests/exec: run a type with the test's own functions */

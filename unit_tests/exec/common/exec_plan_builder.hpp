@@ -149,7 +149,7 @@ namespace exec_test
     return std::vector<char> (bytes, bytes + sizeof (T));
   }
 
-  // a bridge node that runs the XASL tree bound to the context
+  // a bridge node; build_plan () gives it a stream of a few bytes, which no test unpacks
   inline plan_node bridge_node ()
   {
     return node (RS_LEGACY_XASL_BRIDGE, {}, spec_bytes (RS_LEGACY_BRIDGE_SPEC { XASL_PLAN_NULL_OFF, 0 }));
@@ -205,7 +205,15 @@ namespace exec_test
 	desc_words = rowset_desc_words (src.out);
 	desc = reinterpret_cast<ROWSET_DESC *> (desc_words.data ());
       }
-    const uint32_t off = xasl_blob_builder_node (&builder, parent_off, src.type, src.spec.data (), desc);
+    RS_LEGACY_BRIDGE_SPEC bridge;
+    const void *spec = src.spec.data ();
+    if (src.type == RS_LEGACY_XASL_BRIDGE)
+      {
+	bridge.stream_off = xasl_blob_builder_put (&builder, "stream", 7);
+	bridge.stream_size = 7;
+	spec = &bridge;
+      }
+    const uint32_t off = xasl_blob_builder_node (&builder, parent_off, src.type, spec, desc);
     node_off.push_back (off);
     for (const plan_node &child : src.children)
       {

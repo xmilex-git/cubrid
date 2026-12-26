@@ -3946,7 +3946,7 @@ end:
   /* free 'stream' that is allocated inside of xts_map_xasl_to_stream() */
   if (pred_index_info.pred_stream)
     {
-      free_and_init (pred_index_info.pred_stream);
+      db_private_free_and_init (NULL, pred_index_info.pred_stream);
     }
 
   if (free_packing_buff)
@@ -4386,7 +4386,7 @@ do_alter_index_rebuild (PARSER_CONTEXT * parser, const PT_NODE * statement)
 	}
       free_pred_string = true;
 
-      pred_index_info.pred_stream = (char *) malloc (idx->filter_predicate->pred_stream_size * sizeof (char));
+      pred_index_info.pred_stream = (char *) db_private_alloc (NULL, idx->filter_predicate->pred_stream_size);
       if (pred_index_info.pred_stream == NULL)
 	{
 	  er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, ER_OUT_OF_VIRTUAL_MEMORY, 1,
@@ -4439,7 +4439,7 @@ do_alter_index_rebuild (PARSER_CONTEXT * parser, const PT_NODE * statement)
 		  (strlen (idx->func_index_info->expr_str) + 1) * sizeof (char));
 	  goto error_exit;
 	}
-      func_index_info->expr_stream = (char *) calloc (idx->func_index_info->expr_stream_size, sizeof (char));
+      func_index_info->expr_stream = (char *) db_private_alloc (NULL, idx->func_index_info->expr_stream_size);
       if (func_index_info->expr_stream == NULL)
 	{
 	  error = ER_OUT_OF_VIRTUAL_MEMORY;
@@ -4486,7 +4486,7 @@ end:
 
   if (pred_index_info.pred_stream != NULL)
     {
-      free_and_init (pred_index_info.pred_stream);
+      db_private_free_and_init (NULL, pred_index_info.pred_stream);
     }
 
   if (free_pred_string)
@@ -18535,7 +18535,7 @@ do_recreate_filter_index_constr (PARSER_CONTEXT * parser, SM_PREDICATE_INFO * fi
     }
   if (filter_index_info->pred_stream)
     {
-      free_and_init (filter_index_info->pred_stream);
+      db_private_free_and_init (NULL, filter_index_info->pred_stream);
     }
   if (filter_index_info->att_ids)
     {
@@ -18575,7 +18575,7 @@ error:
     }
   if (new_pred.pred_stream)
     {
-      free_and_init (new_pred.pred_stream);
+      db_private_free_and_init (NULL, new_pred.pred_stream);
     }
   if (new_pred.att_ids)
     {

@@ -121,14 +121,6 @@ TEST (PlanBlob, AcceptsOneTwoAndNaryTrees)
   EXPECT_EQ (nary.head ()->node_cnt, 7u);
 }
 
-TEST (PlanBlob, AcceptsTheBridgePlan)
-{
-  size_t byte_len;
-  const XASL_PLAN_BLOB *plan = qexec_legacy_bridge_plan (&byte_len);
-
-  EXPECT_TRUE (validates (plan, byte_len, nullptr));
-}
-
 TEST (PlanBlob, RejectsABadHeader)
 {
   plan_blob plan = nary_plan ();
@@ -576,9 +568,6 @@ TEST (PlanMeta, AcceptsNoClassesAndNoMeta)
   plan_blob bare = nary_plan ();
   EXPECT_TRUE (accepted (bare));
   EXPECT_EQ (xasl_plan_meta (bare.head ()), nullptr);
-
-  size_t byte_len;
-  EXPECT_EQ (xasl_plan_meta (qexec_legacy_bridge_plan (&byte_len)), nullptr);
 }
 
 // each case breaks one rule of meta_plan (), which nothing else refuses
@@ -738,6 +727,9 @@ TEST (PlanBlob, RejectsABridgeStreamOutOfRange)
   plan = stream_plan (std::vector<char> (100, 's'));
   bridge_spec_of (plan)->stream_off = XASL_PLAN_NULL_OFF;
   EXPECT_TRUE (rejected (plan, "the bridge's stream out of range"));
+  // neither: the bridge has nothing to run
+  bridge_spec_of (plan)->stream_size = 0;
+  EXPECT_TRUE (rejected (plan, "the bridge's stream out of range"));
 }
 
 TEST (PlanBuilder, PlacesEveryStateAndRowsetWithoutOverlap)
@@ -797,7 +789,10 @@ TEST (PlanBuilder, WritesADomainOnce)
   XASL_PLAN_BLOB *plan = nullptr;
 
   xasl_blob_builder_init (&builder);
-  xasl_blob_builder_node (&builder, XASL_PLAN_NULL_OFF, RS_LEGACY_XASL_BRIDGE, bridge_node ().spec.data (), nullptr);
+  RS_LEGACY_BRIDGE_SPEC spec;
+  spec.stream_off = xasl_blob_builder_put (&builder, "stream", 7);
+  spec.stream_size = 7;
+  xasl_blob_builder_node (&builder, XASL_PLAN_NULL_OFF, RS_LEGACY_XASL_BRIDGE, &spec, nullptr);
   // more domains than the table starts with, each named twice
   std::vector<TP_DOMAIN> domains (40, tp_Integer_domain);
   for (int pass = 0; pass < 2; pass++)

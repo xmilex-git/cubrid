@@ -84,7 +84,8 @@ xasl_blob_builder_reserve (XASL_BLOB_BUILDER * builder, size_t len)
   size = DB_ALIGN (off + len, (size_t) XASL_PLAN_ALIGN);
   if (size > builder->cap)
     {
-      cap = MAX (MAX (size, (size_t) builder->cap * 2), (size_t) XASL_BLOB_MIN_CAP);
+      /* twice what is needed: a large stream is copied into the plan once, and what follows it does not move it */
+      cap = MAX (size * 2, (size_t) XASL_BLOB_MIN_CAP);
       buf = (char *) db_private_realloc (NULL, builder->buf, cap);
       if (buf == NULL)
 	{

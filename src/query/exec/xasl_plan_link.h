@@ -43,5 +43,6 @@ typedef struct xasl_plan_linked
 
 extern int xasl_plan_link (const XASL_PLAN_BLOB * plan, XASL_PLAN_LINKED ** linked);
 extern void xasl_plan_unlink (XASL_PLAN_LINKED * linked);
+extern int xasl_plan_accept (const XASL_PLAN_BLOB * plan, size_t byte_len, XASL_PLAN_LINKED ** linked);
 
 #endif /* _XASL_PLAN_LINK_H_ */

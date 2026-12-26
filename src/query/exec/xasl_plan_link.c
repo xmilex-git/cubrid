@@ -124,3 +124,29 @@ xasl_plan_unlink (XASL_PLAN_LINKED * linked)
       rtmem_arena_destroy (linked->arena);
     }
 }
+
+/*
+ * xasl_plan_accept () - check and link a plan a client sent, before anything else reads it
+ *   return: NO_ERROR, or the error of the first thing that is wrong with it
+ *   plan(in): the bytes received
+ *   byte_len(in): how many there are
+ *   linked(out): as xasl_plan_link () gives it
+ */
+int
+xasl_plan_accept (const XASL_PLAN_BLOB * plan, size_t byte_len, XASL_PLAN_LINKED ** linked)
+{
+  int error;
+
+  *linked = NULL;
+  error = xasl_plan_validate (plan, byte_len);
+  if (error != NO_ERROR)
+    {
+      return error;
+    }
+  if (xasl_plan_meta (plan) == NULL)
+    {
+      er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, ER_QPROC_CORRUPT_PLAN_BLOB, 1, "a statement's plan has no meta");
+      return ER_QPROC_CORRUPT_PLAN_BLOB;
+    }
+  return xasl_plan_link (plan, linked);
+}

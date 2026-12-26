@@ -96,6 +96,7 @@ extern int net_client_request_recv_stream (int request, char *argbuf, int argsiz
 					   char *databuf, int datasize, FILE * outfp);
 extern int net_client_ping_server (int client_val, int *server_val, int timeout);
 extern int net_client_ping_server_with_handshake (int client_type, bool check_capabilities, int opt_cap);
+extern bool net_client_server_takes_plan (void);
 
 /* Startup/Shutdown */
 #if defined(ENABLE_UNUSED_FUNCTION)

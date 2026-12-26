@@ -198,7 +198,28 @@ xasl_plan_check_domains (const XASL_PLAN_BLOB * plan)
 static bool
 xasl_plan_bridge_spec_ok (const XASL_PLAN_BLOB * plan, const RS_LEGACY_BRIDGE_SPEC * spec)
 {
-  return xasl_plan_array_in_range (plan, spec->stream_off, spec->stream_size, 1);
+  return spec->stream_size > 0 && xasl_plan_array_in_range (plan, spec->stream_off, spec->stream_size, 1);
+}
+
+/*
+ * xasl_plan_legacy_stream () - the XASL stream of a plan the legacy executor runs
+ *   return: the stream, which lies in the plan and is only read; NULL when the plan's root is another row source
+ *   plan(in): a plan xasl_plan_validate () accepted
+ *   stream_size(out):
+ */
+char *
+xasl_plan_legacy_stream (const XASL_PLAN_BLOB * plan, int *stream_size)
+{
+  const ROW_SOURCE *root = xasl_plan_node (plan, plan->root_off);
+  const RS_LEGACY_BRIDGE_SPEC *spec;
+
+  if (root->type != RS_LEGACY_XASL_BRIDGE)
+    {
+      return NULL;
+    }
+  spec = (const RS_LEGACY_BRIDGE_SPEC *) ((const char *) plan + root->spec_off);
+  *stream_size = (int) spec->stream_size;
+  return CONST_CAST (char *, (const char *)plan + spec->stream_off);
 }
 
 /*

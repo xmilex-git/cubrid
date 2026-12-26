@@ -7783,22 +7783,21 @@ qmgr_prepare_query (COMPILE_CONTEXT * context, xasl_stream * stream)
 
   THREAD_ENTRY *thread_p = enter_server ();
 
-  /* We cannot use the stream created on client context. XASL cache will save the stream in cache entry and it will
-   * suppose the stream buffer was allocated using malloc.
+  /* We cannot use the stream created on client context. XASL cache will save the stream in cache entry and frees it as a
+   * block of its own (xcache_alloc_block ()).
    * Duplicate the stream for server context.
    */
   server_stream.xasl_id = stream->xasl_id;
   server_stream.xasl_header = stream->xasl_header;
   server_stream.stmt_info = stream->stmt_info;
+  server_stream.linked = NULL;
   server_stream.buffer_size = stream->buffer_size;
   if (stream->buffer_size > 0)
     {
-      server_stream.buffer = (char *) malloc (stream->buffer_size);
+      server_stream.buffer = xcache_alloc_block (stream->buffer_size);
       if (server_stream.buffer == NULL)
 	{
 	  exit_server (*thread_p);
-
-	  er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, ER_OUT_OF_VIRTUAL_MEMORY, 1, stream->buffer_size);
 	  return ER_OUT_OF_VIRTUAL_MEMORY;
 	}
       memcpy (server_stream.buffer, stream->buffer, stream->buffer_size);
@@ -7813,10 +7812,7 @@ qmgr_prepare_query (COMPILE_CONTEXT * context, xasl_stream * stream)
 
   /* call the server routine of query prepare */
   error_code = xqmgr_prepare_query (thread_p, context, &server_stream);
-  if (server_stream.buffer != NULL)
-    {
-      free_and_init (server_stream.buffer);
-    }
+  xcache_free_stream (&server_stream);
   if (error_code != NO_ERROR)
     {
       ASSERT_ERROR ();

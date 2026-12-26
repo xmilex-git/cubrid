@@ -16190,7 +16190,7 @@ sm_save_function_index_info (SM_FUNCTION_INFO ** save_info, SM_FUNCTION_INFO * f
 	}
 
       memcpy (new_func_index_info->expr_str, func_index_info->expr_str, len);
-      new_func_index_info->expr_stream = (char *) calloc (func_index_info->expr_stream_size, sizeof (char));
+      new_func_index_info->expr_stream = (char *) db_private_alloc (NULL, func_index_info->expr_stream_size);
       if (new_func_index_info->expr_stream == NULL)
 	{
 	  error_code = ER_OUT_OF_VIRTUAL_MEMORY;
@@ -16247,7 +16247,7 @@ sm_save_filter_index_info (SM_PREDICATE_INFO ** save_info, SM_PREDICATE_INFO * f
     }
   memcpy (new_filter_index_info->pred_string, filter_index_info->pred_string, len);
 
-  new_filter_index_info->pred_stream = (char *) calloc (filter_index_info->pred_stream_size, sizeof (char));
+  new_filter_index_info->pred_stream = (char *) db_private_alloc (NULL, filter_index_info->pred_stream_size);
   if (new_filter_index_info->pred_stream == NULL)
     {
       error_code = ER_OUT_OF_VIRTUAL_MEMORY;
@@ -16651,7 +16651,7 @@ sm_free_function_index_info (SM_FUNCTION_INFO * func_index_info)
 
   if (func_index_info->expr_stream != NULL)
     {
-      free_and_init (func_index_info->expr_stream);
+      db_private_free_and_init (NULL, func_index_info->expr_stream);
     }
 
   if (func_index_info->fi_domain != NULL)
@@ -16675,7 +16675,7 @@ sm_free_filter_index_info (SM_PREDICATE_INFO * filter_index_info)
     }
   if (filter_index_info->pred_stream)
     {
-      free_and_init (filter_index_info->pred_stream);
+      db_private_free_and_init (NULL, filter_index_info->pred_stream);
     }
   if (filter_index_info->att_ids)
     {

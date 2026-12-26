@@ -40,6 +40,7 @@
 #include "query_executor.h"
 #include "stream_to_xasl.h"
 #include "session.h"
+#include "xasl_plan_link.h"
 #include "filter_pred_cache.h"
 #include "crypt_opfunc.h"
 #if defined(ENABLE_SYSTEMTAP)
@@ -1119,6 +1120,32 @@ qmgr_finalize (THREAD_ENTRY * thread_p)
 }
 
 /*
+ * qmgr_tell_plan () - whether a client sent a plan or an XASL stream
+ *   return: NO_ERROR, or ER_QPROC_INVALID_XASLNODE for bytes that cannot be either
+ *   bytes(in): what the client sent; NULL for nothing
+ *   size(in): how much
+ *   plan(out): the plan, which nothing has checked yet; NULL for an XASL stream
+ *
+ * Note: a plan with a damaged magic looks like a stream. The size of the stream's header, its first word, tells: the
+ *	 readers of the header trust it.
+ */
+static int
+qmgr_tell_plan (const char *bytes, int size, const XASL_PLAN_BLOB ** plan)
+{
+  *plan = NULL;
+  if (bytes != NULL && size >= 2 * OR_INT_SIZE)
+    {
+      *plan = xasl_plan_of (bytes);
+      if (*plan != NULL || (OR_GET_INT (bytes) > 0 && OR_GET_INT (bytes) <= size - 2 * OR_INT_SIZE))
+	{
+	  return NO_ERROR;
+	}
+    }
+  er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, ER_QPROC_INVALID_XASLNODE, 0);
+  return ER_QPROC_INVALID_XASLNODE;
+}
+
+/*
  * xqmgr_prepare_query () - Prepares a query for later (and repetitive) execution
  *   return	     : Error code.
  *   thread_p (in)   : thread entry.
@@ -1141,6 +1168,7 @@ xqmgr_prepare_query (THREAD_ENTRY * thread_p, COMPILE_CONTEXT * context, xasl_st
   int n_oid_list, *tcard_list_p = NULL;
   int *class_locks = NULL;
   int dbval_cnt;
+  const XASL_PLAN_BLOB *plan;
   int error_code = NO_ERROR;
   xasl_cache_rt_check_result recompile_due_to_threshold = XASL_CACHE_RECOMPILE_NOT_NEEDED;
 
@@ -1210,6 +1238,31 @@ xqmgr_prepare_query (THREAD_ENTRY * thread_p, COMPILE_CONTEXT * context, xasl_st
   assert (cache_entry_p == NULL);
   assert (stream->buffer != NULL);
 
+  error_code = qmgr_tell_plan (stream->buffer, stream->buffer_size, &plan);
+  if (error_code != NO_ERROR)
+    {
+      goto exit_on_error;
+    }
+  if (plan != NULL)
+    {
+      const XASL_PLAN_META *meta;
+      const OID *oids;
+      const int *locks, *tcards;
+
+      error_code = xasl_plan_accept (plan, stream->buffer_size, &stream->linked);
+      if (error_code != NO_ERROR)
+	{
+	  goto exit_on_error;
+	}
+      meta = xasl_plan_meta (plan);
+      oids = xasl_plan_meta_oids (plan, meta->class_oid_off);
+      locks = xasl_plan_meta_ints (plan, meta->class_lock_off);
+      tcards = xasl_plan_meta_ints (plan, meta->tcard_off);
+      error_code =
+	xcache_insert (thread_p, context, stream, (int) meta->class_cnt, oids, locks, tcards, &cache_entry_p);
+      goto inserted;
+    }
+
   /* get some information from the XASL stream */
   p = or_unpack_int ((char *) stream->buffer, &header_size);
   p = or_unpack_int (p, &dbval_cnt);
@@ -1249,6 +1302,8 @@ xqmgr_prepare_query (THREAD_ENTRY * thread_p, COMPILE_CONTEXT * context, xasl_st
 
   error_code =
     xcache_insert (thread_p, context, stream, n_oid_list, class_oid_list_p, class_locks, tcard_list_p, &cache_entry_p);
+
+inserted:
   if (error_code != NO_ERROR)
     {
       ASSERT_ERROR ();
@@ -1316,6 +1371,8 @@ qmgr_process_query (THREAD_ENTRY * thread_p, XASL_NODE * xasl_tree, char *xasl_s
   XASL_NODE *xasl_p;
   XASL_UNPACK_INFO *xasl_buf_info;
   QFILE_LIST_ID *list_id;
+  const XASL_PLAN_BLOB *plan = NULL;
+  XASL_PLAN_LINKED *linked = NULL;
 
   assert (query_p != NULL);
   assert (tran_entry_p != NULL);
@@ -1343,9 +1400,18 @@ qmgr_process_query (THREAD_ENTRY * thread_p, XASL_NODE * xasl_tree, char *xasl_s
 	  XASL_SET_FLAG (xasl_tree, XASL_TO_BE_CACHED);
 	}
       xasl_p = xasl_tree;
+      plan = xasl_plan_of (query_p->xasl_ent->stream.buffer);
     }
   else
     {
+      if (qmgr_tell_plan (xasl_stream, xasl_stream_size, &plan) != NO_ERROR)
+	{
+	  goto exit_on_error;
+	}
+      if (plan != NULL && xasl_plan_accept (plan, xasl_stream_size, &linked) != NO_ERROR)
+	{
+	  goto exit_on_error;
+	}
       if (stx_map_stream_to_xasl (thread_p, &xasl_p, false, xasl_stream, xasl_stream_size, &xasl_buf_info) != NO_ERROR)
 	{
 	  goto exit_on_error;
@@ -1373,8 +1439,8 @@ qmgr_process_query (THREAD_ENTRY * thread_p, XASL_NODE * xasl_tree, char *xasl_s
       query_p->query_flag &= ~INTERNAL_LOB_STREAM_TO_CLIENT;
     }
 
-  /* execute the query with the value list, if any */
-  query_p->list_id = qexec_execute_query (thread_p, xasl_p, dbval_count, dbvals_p, query_p->query_id);
+  /* execute the query with the value list, if any: a plan on the row source executor, an XASL stream on the legacy one */
+  query_p->list_id = qexec_execute_query (thread_p, xasl_p, plan, dbval_count, dbvals_p, query_p->query_id);
   thread_p->no_logging = false;
   thread_p->no_supplemental_log = false;
 
@@ -1405,6 +1471,7 @@ qmgr_process_query (THREAD_ENTRY * thread_p, XASL_NODE * xasl_tree, char *xasl_s
 
 end:
 
+  xasl_plan_unlink (linked);
   if (xasl_buf_info)
     {
       /* a one-shot XASL (not a cached clone): release what qexec_execute_query () keeps for a

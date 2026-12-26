@@ -10420,7 +10420,7 @@ update_at_server (PARSER_CONTEXT * parser, PT_NODE * from, PT_NODE * statement, 
   /* free 'stream' that is allocated inside of xasl_plan_compile() */
   if (stream.buffer)
     {
-      free_and_init (stream.buffer);
+      db_private_free_and_init (NULL, stream.buffer);
     }
 
   if (list_id)
@@ -11306,7 +11306,7 @@ do_prepare_update (PARSER_CONTEXT * parser, PT_NODE * statement)
 	      /* free 'stream' that is allocated inside of xasl_plan_compile() */
 	      if (stream.buffer)
 		{
-		  free_and_init (stream.buffer);
+		  db_private_free_and_init (NULL, stream.buffer);
 		}
 	      statement->flag.use_plan_cache = 0;
 	    }
@@ -12641,7 +12641,7 @@ build_xasl_for_server_delete (PARSER_CONTEXT * parser, PT_NODE * statement)
   /* free 'stream' that is allocated inside of xasl_plan_compile() */
   if (stream.buffer)
     {
-      free_and_init (stream.buffer);
+      db_private_free_and_init (NULL, stream.buffer);
     }
 
   if (list_id)
@@ -13192,7 +13192,7 @@ do_prepare_delete (PARSER_CONTEXT * parser, PT_NODE * statement, PT_NODE * paren
 	      /* free 'stream' that is allocated inside of xasl_plan_compile() */
 	      if (stream.buffer)
 		{
-		  free_and_init (stream.buffer);
+		  db_private_free_and_init (NULL, stream.buffer);
 		}
 	      statement->flag.use_plan_cache = 0;
 	    }
@@ -13967,7 +13967,7 @@ do_prepare_insert_internal (PARSER_CONTEXT * parser, PT_NODE * statement)
       /* free 'stream' that is allocated inside of xasl_plan_compile() */
       if (stream.buffer)
 	{
-	  free_and_init (stream.buffer);
+	  db_private_free_and_init (NULL, stream.buffer);
 	}
 
       statement->flag.use_plan_cache = 0;
@@ -14081,7 +14081,7 @@ do_insert_at_server (PARSER_CONTEXT * parser, PT_NODE * statement)
   /* free 'stream' that is allocated inside of xasl_plan_compile() */
   if (stream.buffer)
     {
-      free_and_init (stream.buffer);
+      db_private_free_and_init (NULL, stream.buffer);
     }
 
   if (list_id)
@@ -17249,7 +17249,7 @@ do_select_internal (PARSER_CONTEXT * parser, PT_NODE * statement, bool for_ins_u
 	  /* free 'stream' that is allocated inside of xasl_plan_compile() */
 	  if (stream.buffer)
 	    {
-	      free_and_init (stream.buffer);
+	      db_private_free_and_init (NULL, stream.buffer);
 	    }
 
 	  if (error >= NO_ERROR)
@@ -17767,7 +17767,7 @@ do_prepare_select (PARSER_CONTEXT * parser, PT_NODE * statement)
       /* free 'stream' that is allocated inside of xasl_plan_compile() */
       if (stream.buffer)
 	{
-	  free_and_init (stream.buffer);
+	  db_private_free_and_init (NULL, stream.buffer);
 	}
       statement->flag.use_plan_cache = 0;
     }
@@ -20040,7 +20040,7 @@ end:
   /* free 'stream' that is allocated inside of xasl_plan_compile() */
   if (stream.buffer)
     {
-      free_and_init (stream.buffer);
+      db_private_free_and_init (NULL, stream.buffer);
     }
 
   /* mark the end of another level of xasl packing */
@@ -20506,7 +20506,7 @@ merge_at_server (PARSER_CONTEXT * parser, PT_NODE * statement, bool * parser_err
   /* free 'stream' that is allocated inside of xasl_plan_compile() */
   if (stream.buffer)
     {
-      free_and_init (stream.buffer);
+      db_private_free_and_init (NULL, stream.buffer);
     }
 
   if (list_id)
@@ -21358,7 +21358,7 @@ do_prepare_merge (PARSER_CONTEXT * parser, PT_NODE * statement)
 	  /* free 'stream' that is allocated inside of xasl_plan_compile() */
 	  if (stream.buffer)
 	    {
-	      free_and_init (stream.buffer);
+	      db_private_free_and_init (NULL, stream.buffer);
 	    }
 	  statement->flag.use_plan_cache = 0;
 	  statement->xasl_id = stream.xasl_id;

@@ -29,6 +29,9 @@
 
 #include "domain_rules.h"
 #include "error_manager.h"
+#if defined (CS_MODE)
+#include "network_cl.h"
+#endif /* CS_MODE */
 #include "system_parameter.h"
 #include "xasl.h"
 #include "xasl_blob_builder.h"
@@ -160,16 +163,15 @@ xasl_plan_wrap_stream (const XASL_NODE * xasl, const XASL_STREAM * stream, XASL_
  * xasl_plan_compile () - make what the client sends to the server for a statement
  *   return: NO_ERROR or the error
  *   xasl(in): the statement's XASL tree
- *   stream(out): the bytes to send, to be freed by the caller even after an error
+ *   stream(out): the bytes to send, to be freed by db_private_free (), a plan or not, even after an error
  *
- * With row_source_executor the statement's plan is made and checked. The server takes no plan yet (CBRD-28963), so
- * what is sent until then is the XASL stream taken back out of the plan.
+ * With row_source_executor the statement's plan is sent, to a server that takes one; the server checks it
+ * (xasl_plan_accept ()). Otherwise its XASL stream is.
  */
 int
 xasl_plan_compile (const XASL_NODE * xasl, XASL_STREAM * stream)
 {
   XASL_PLAN_BLOB *plan;
-  const RS_LEGACY_BRIDGE_SPEC *spec;
   int error;
 
   error = xts_map_xasl_to_stream (xasl, stream);
@@ -177,24 +179,26 @@ xasl_plan_compile (const XASL_NODE * xasl, XASL_STREAM * stream)
     {
       return error;
     }
+#if defined (CS_MODE)
+  if (!net_client_server_takes_plan ())
+    {
+      return NO_ERROR;
+    }
+#endif /* CS_MODE */
 
   error = xasl_plan_wrap_stream (xasl, stream, &plan);
   if (error != NO_ERROR)
     {
       return error;
     }
-  error = xasl_plan_validate (plan, plan->total_bytes);
-  if (error == NO_ERROR)
-    {
 #if defined (CUBRID_UNIT_TEST_ENABLED)
-      if (exec_test_Plan_compiled != NULL)
-	{
-	  exec_test_Plan_compiled (plan);
-	}
-#endif
-      spec = (const RS_LEGACY_BRIDGE_SPEC *) ((const char *) plan + xasl_plan_node (plan, plan->root_off)->spec_off);
-      memcpy (stream->buffer, (const char *) plan + spec->stream_off, spec->stream_size);
+  if (exec_test_Plan_compiled != NULL)
+    {
+      exec_test_Plan_compiled (plan);
     }
-  db_private_free_and_init (NULL, plan);
-  return error;
+#endif
+  db_private_free_and_init (NULL, stream->buffer);
+  stream->buffer = (char *) plan;
+  stream->buffer_size = (int) plan->total_bytes;
+  return NO_ERROR;
 }

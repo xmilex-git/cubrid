@@ -40,6 +40,7 @@
 #include "thread_entry.hpp"
 #include "thread_lockfree_hash_map.hpp"
 #include "thread_manager.hpp"
+#include "xasl_plan_link.h"
 #include "xasl_unpack_info.hpp"
 #include "list_file.h"
 #include "lock_table.h"		// lock_conv
@@ -742,6 +743,7 @@ xcache_entry_init (void *entry)
   XASL_ID_SET_NULL (&xcache_entry->xasl_id);
   xcache_entry->stream.xasl_id = NULL;
   xcache_entry->stream.buffer = NULL;
+  xcache_entry->stream.linked = NULL;
 
   xcache_entry->free_data_on_uninit = false;
   xcache_entry->mem_size = 0;
@@ -841,19 +843,32 @@ xcache_get_block_memory (const char *block, size_t size)
 }
 
 /*
+ * xcache_free_stream () - give back a stream, or a plan and its link table; nothing for one that was given away
+ */
+void
+xcache_free_stream (XASL_STREAM * stream)
+{
+  char *buffer = stream->buffer;
+
+  /* a plan is only read from the time it is checked */
+  assert (stream->linked == NULL || xasl_plan_checksum (xasl_plan_of (buffer)) == xasl_plan_of (buffer)->checksum);
+  xasl_plan_unlink (stream->linked);
+  stream->linked = NULL;
+  stream->buffer = NULL;
+  xcache_free_block (buffer);
+}
+
+/*
  * xcache_free_deleted_stream () - give back the stream of an entry only this thread can delete, before the entry leaves
  *				   the hash: the hash frees what a thread deleted last at the thread's next delete
  *
  * Note: who has not fixed the entry may read its key, its texts and its related objects until the hash frees it, but
- *	 never the stream.
+ *	 never the stream or the link table of a plan.
  */
 static void
 xcache_free_deleted_stream (XASL_CACHE_ENTRY * xcache_entry)
 {
-  char *buffer = xcache_entry->stream.buffer;
-
-  xcache_entry->stream.buffer = NULL;
-  xcache_free_block (buffer);
+  xcache_free_stream (&xcache_entry->stream);
 }
 
 /*
@@ -963,11 +978,7 @@ xcache_entry_uninit (void *entry)
 	  xcache_entry->one_clone.xasl_buf = NULL;
 	  xcache_entry->cache_clones_capacity = 1;
 	}
-      if (xcache_entry->stream.buffer != NULL)
-	{
-	  xcache_free_block (xcache_entry->stream.buffer);
-	  xcache_entry->stream.buffer = NULL;
-	}
+      xcache_free_stream (&xcache_entry->stream);
     }
   else
     {
@@ -2033,7 +2044,7 @@ xcache_need_cleanup (void)
  * return	      : Error code.
  * thread_p (in)      : Thread entry.
  * context (in)	      : Compile context (sql_info & recompile_xasl).
- * stream (in)	      : XASL stream.
+ * stream (in)	      : XASL stream, or a plan and its link table. The cache takes or frees them, except on an error.
  * n_oid (in)	      : Related objects count.
  * class_oids (in)    : Related objects OID's.
  * class_locks (in)   : Related objects locks.
@@ -2349,8 +2360,7 @@ xcache_insert (THREAD_ENTRY * thread_p, const compile_context * context, XASL_ST
     {
       /* Free allocated resources. */
       xcache_free_block (sql_hash_text);
-      xcache_free_block (stream->buffer);
-      stream->buffer = NULL;
+      xcache_free_stream (stream);
     }
   else
     {
@@ -2362,6 +2372,7 @@ xcache_insert (THREAD_ENTRY * thread_p, const compile_context * context, XASL_ST
 
       /* XASL stream was used. Remove from argument. */
       stream->buffer = NULL;
+      stream->linked = NULL;
     }
 
   return NO_ERROR;
@@ -2379,6 +2390,7 @@ error:
       /* its memory goes with it */
       sql_hash_text = NULL;
       stream->buffer = NULL;
+      stream->linked = NULL;
     }
   if (to_be_recompiled)
     {
@@ -2558,6 +2570,7 @@ xcache_entry_get_entrysize (XASL_CACHE_ENTRY * xcache_entry)
 
   return (INT32) (sizeof (XASL_CACHE_ENTRY) + sizeof (XASL_CLONE) * xcache_entry->cache_clones_capacity)
     + xcache_get_block_memory (xcache_entry->stream.buffer, xcache_entry->stream.buffer_size)
+    + (INT32) (xcache_entry->stream.linked != NULL ? xcache_entry->stream.linked->mem_bytes : 0)
     + xcache_get_block_memory (info->sql_hash_text,
 			       texts_size + sizeof (XCACHE_RELATED_OBJECT) * xcache_entry->n_related_objects);
 }

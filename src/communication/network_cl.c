@@ -121,6 +121,10 @@ static CUB_THREAD_LOCAL char net_Server_host[CUB_MAXHOSTNAMELEN + 1] = { 0x00, }
 /* Contains the name of the current server name. */
 static CUB_THREAD_LOCAL char net_Server_name[DB_MAX_IDENTIFIER_LENGTH + 1] = { 0x00, };
 
+/* The current server takes a plan where an XASL stream was sent (NET_CAP_XASL_PLAN); an older one would read the plan
+ * as a stream. */
+static CUB_THREAD_LOCAL bool net_Server_takes_plan = false;
+
 #if defined(MULTI_CONN_TO_A_SERVER)
 /*
  * The server host/name connected by the main client, which the sub-clients connect to.
@@ -3737,6 +3741,7 @@ net_client_ping_server_with_handshake (int client_type, bool check_capabilities,
   ptr = or_unpack_string_nocopy (reply, &server_release);
   ptr = or_unpack_string_nocopy (ptr, &server_handshake);	/* for backward compatibility */
   ptr = or_unpack_int (ptr, &server_capabilities);
+  net_Server_takes_plan = (server_capabilities & NET_CAP_XASL_PLAN) != 0;
   ptr = or_unpack_int (ptr, &server_bit_platform);
   ptr = or_unpack_string_nocopy (ptr, &server_host);
 
@@ -3785,6 +3790,16 @@ net_client_ping_server_with_handshake (int client_type, bool check_capabilities,
     }
 
   return error;
+}
+
+/*
+ * net_client_server_takes_plan () - does the connected server take a plan of the row source executor
+ *   return: false before the handshake
+ */
+bool
+net_client_server_takes_plan (void)
+{
+  return net_Server_takes_plan;
 }
 
 #if defined(ENABLE_UNUSED_FUNCTION)
