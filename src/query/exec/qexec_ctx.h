@@ -54,9 +54,8 @@
  *   the page fixes at the end of qexec_rs_next ().
  * - release gives back everything at the end of an execution, after the close of the root and all that is open below
  *   it. Only the nodes whose type has a release are visited, children before their parents; release accepts a state
- *   that was never opened, and gives back the node's work area
- *   (exec_mem_mgr.h). Then the output rowsets that can hold values (SLICE, DBVAL, deferred columns) are
- *   reset, on the thread that ran the execution.
+ *   that was never opened, and gives back the node's work area (exec_mem_mgr.h). Then the output rowsets that can hold
+ *   values (SLICE, DBVAL, deferred columns) are reset, on the thread that ran the execution.
  *
  * What every operator keeps to, so that a statement stops, encrypts and counts as on the legacy executor:
  * - Stop: an interrupt, killtran, query_timeout and runtime_memory_limit end a statement where qexec_check_stop () looks.
