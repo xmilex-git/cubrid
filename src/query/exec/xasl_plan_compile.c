@@ -25,7 +25,6 @@
 
 #include "xasl_plan_compile.h"
 
-#include <stdlib.h>
 #include <string.h>
 
 #include "domain_rules.h"
@@ -89,7 +88,7 @@ xasl_plan_result_domains (XASL_BLOB_BUILDER * builder, const XASL_NODE * xasl, u
     {
       return NO_ERROR;
     }
-  *domains = (uint32_t *) malloc (cnt * sizeof (uint32_t));
+  *domains = (uint32_t *) db_private_alloc (NULL, cnt * sizeof (uint32_t));
   if (*domains == NULL)
     {
       er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, ER_OUT_OF_VIRTUAL_MEMORY, 1, cnt * sizeof (uint32_t));
@@ -108,7 +107,7 @@ xasl_plan_result_domains (XASL_BLOB_BUILDER * builder, const XASL_NODE * xasl, u
  *   return: NO_ERROR or the error
  *   xasl(in): the statement's root
  *   stream(in): what xts_map_xasl_to_stream () made of it
- *   plan(out): to be freed by free ()
+ *   plan(out): to be freed by db_private_free ()
  */
 static int
 xasl_plan_wrap_stream (const XASL_NODE * xasl, const XASL_STREAM * stream, XASL_PLAN_BLOB ** plan)
@@ -152,7 +151,7 @@ xasl_plan_wrap_stream (const XASL_NODE * xasl, const XASL_STREAM * stream, XASL_
   error = xasl_blob_builder_finish (&builder, &meta, plan);
   if (out_domains != NULL)
     {
-      free_and_init (out_domains);
+      db_private_free_and_init (NULL, out_domains);
     }
   return error;
 }
@@ -196,6 +195,6 @@ xasl_plan_compile (const XASL_NODE * xasl, XASL_STREAM * stream)
       spec = (const RS_LEGACY_BRIDGE_SPEC *) ((const char *) plan + xasl_plan_node (plan, plan->root_off)->spec_off);
       memcpy (stream->buffer, (const char *) plan + spec->stream_off, spec->stream_size);
     }
-  free_and_init (plan);
+  db_private_free_and_init (NULL, plan);
   return error;
 }

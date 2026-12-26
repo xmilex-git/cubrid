@@ -39,6 +39,8 @@
 #include "language_support.h"
 #include "object_domain.h"
 #include "object_representation.h"
+#include "runtime_memory.h"
+#include "system_parameter.h"
 #include "xasl_plan_link.h"
 
 using namespace exec_test;
@@ -73,6 +75,23 @@ namespace
     return reinterpret_cast<XASL_PLAN_DOMAIN *> (plan.data () + plan.head ()->domain_off) + index;
   }
 
+  size_t pool_bytes_in_use ()
+  {
+    size_t free_bytes = 0;
+    const size_t held = rtmem_get_pool_bytes (&free_bytes);
+    return held - free_bytes;
+  }
+
+  // use_system_malloc (the _mc items of a debug build) takes what the pool gives from malloc
+  bool pool_is_counted ()
+  {
+#if defined (NDEBUG)
+    return true;
+#else
+    return !prm_get_bool_value (PRM_ID_USE_SYSTEM_MALLOC);
+#endif
+  }
+
   // the plan passes the validator, and the link step refuses it with error, whose message has text; nothing is left
   void expect_refused (plan_blob &plan, int error, const std::string &text)
   {
@@ -86,6 +105,7 @@ namespace
 
     linked = reinterpret_cast<XASL_PLAN_LINKED *> (&plan);
     const uint64_t allocs = heap_alloc_count, frees = heap_free_count;
+    const size_t pool_before = pool_bytes_in_use ();
     const int rc = xasl_plan_link (plan.head (), &linked);
     const uint64_t kept = (heap_alloc_count - allocs) - (heap_free_count - frees);
     EXPECT_EQ (rc, error);
@@ -93,6 +113,7 @@ namespace
     EXPECT_NE (std::string (er_msg ()).find (text), std::string::npos) << er_msg ();
     EXPECT_EQ (linked, nullptr);
     EXPECT_EQ (kept, 0u);
+    EXPECT_EQ (pool_bytes_in_use (), pool_before);
   }
 
 #if !defined (NDEBUG)
@@ -168,30 +189,35 @@ TEST_F (PlanLink, EveryDomainIsTheOneTheStreamLoads)
     {
       EXPECT_EQ (again->domains[i], linked->domains[i]) << i;
     }
-  free (again);
-  free (linked);
+  xasl_plan_unlink (again);
+  xasl_plan_unlink (linked);
 }
 
-TEST_F (PlanLink, TheTableIsOneAllocationOfItsMemBytes)
+TEST_F (PlanLink, TheTableIsInThePlanPoolUntilItIsUnlinked)
 {
+  const size_t pool_before = pool_bytes_in_use ();
   plan_blob plan = build_plan (bridge_node (), nullptr, { &tp_Integer_domain, &tp_Double_domain, &tp_Bigint_domain });
   ASSERT_EQ (plan.validate (), NO_ERROR) << er_msg ();
   XASL_PLAN_LINKED *linked = nullptr;
-  uint64_t allocs = heap_alloc_count;
   ASSERT_EQ (xasl_plan_link (plan.head (), &linked), NO_ERROR);
-  EXPECT_EQ (heap_alloc_count - allocs, 1u);
-  EXPECT_EQ (linked->mem_bytes, sizeof (XASL_PLAN_LINKED) + 3 * sizeof (TP_DOMAIN *));
+  EXPECT_GE (linked->mem_bytes, sizeof (XASL_PLAN_LINKED) + 3 * sizeof (TP_DOMAIN *));
+  if (pool_is_counted ())
+    {
+      EXPECT_EQ (pool_bytes_in_use () - pool_before, linked->mem_bytes);
+    }
   EXPECT_EQ (linked->domains[0], &tp_Integer_domain);
   EXPECT_EQ (linked->domains[1], &tp_Double_domain);
   EXPECT_EQ (linked->domains[2], &tp_Bigint_domain);
-  free (linked);
+  xasl_plan_unlink (linked);
 
   // a plan that names nothing
   plan = build_plan (bridge_node ());
   ASSERT_EQ (plan.validate (), NO_ERROR) << er_msg ();
   ASSERT_EQ (xasl_plan_link (plan.head (), &linked), NO_ERROR);
-  EXPECT_EQ (linked->mem_bytes, sizeof (XASL_PLAN_LINKED));
-  free (linked);
+  EXPECT_GE (linked->mem_bytes, sizeof (XASL_PLAN_LINKED));
+  xasl_plan_unlink (linked);
+  xasl_plan_unlink (nullptr);
+  EXPECT_EQ (pool_bytes_in_use (), pool_before);
 }
 
 TEST_F (PlanLink, ANumericWithoutAScaleFillsItsSize)
@@ -210,7 +236,7 @@ TEST_F (PlanLink, ANumericWithoutAScaleFillsItsSize)
   EXPECT_EQ (linked->domains[0]->precision, 10);
   EXPECT_EQ (linked->domains[0]->scale, 0);
   EXPECT_EQ (linked->domains[1], &tp_Integer_domain);
-  free (linked);
+  xasl_plan_unlink (linked);
 }
 
 TEST_F (PlanLink, RefusesBytesThatAreNotOneDomain)

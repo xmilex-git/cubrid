@@ -20,7 +20,7 @@
  *
  * A plan holds no pointer, so it names a domain by its bytes. xasl_plan_link () looks each one up once and keeps the
  * pointers beside the plan, which stays as it came. The caller links a plan before any other thread can find it; from
- * then on the table is only read, as the plan is, and lives as long. So it holds only what is the same for every
+ * then on the table is only read, as the plan is, and lives as long, in the pool of the cached plans. So it holds only what is the same for every
  * session; what a session or an execution decides (its time zone, its constants) is in QUERY_EXEC_CTX (qexec_ctx.h).
  */
 
@@ -35,11 +35,13 @@ struct tp_domain;
 
 typedef struct xasl_plan_linked
 {
-  size_t mem_bytes;		/* the bytes of this table, for the memory accounting of the cache that keeps it */
+  size_t mem_bytes;		/* what the table takes from the pool, for the accounting of the cache that keeps it */
+  struct rtmem_arena *arena;	/* the table is in it */
   struct tp_domain **domains;	/* domains[i]: domain i of the plan's domain table, in the process's domain cache, which
 				 * keeps it until the process ends */
 } XASL_PLAN_LINKED;
 
 extern int xasl_plan_link (const XASL_PLAN_BLOB * plan, XASL_PLAN_LINKED ** linked);
+extern void xasl_plan_unlink (XASL_PLAN_LINKED * linked);
 
 #endif /* _XASL_PLAN_LINK_H_ */

@@ -33,8 +33,11 @@
  * temp_spill_tell () gives the place after the last row read and temp_spill_seek () goes back to such a place, so a
  * partition can be read again from any row read before.
  *
- * No call returns with a page of a partition fixed. The buffers count in the budget the caller passes, together with
- * the in-memory pages of each partition. temp_spill_destroy () gives back every partition, its pages and its temp file
+ * No call returns with a page of a partition fixed. The buffers are from the heap the caller names, that of the
+ * execution, and the in-memory pages of each partition from the context of the query. Both count in the work area the
+ * caller passes, which is backed by the heap for that reason: the heap counts the same bytes for the limit of the
+ * server. An operator that spills because it has no room left still needs them, so they belong in the floor of its
+ * area. The thread pays its growth debt before each write. temp_spill_destroy () gives back every partition, its pages and its temp file
  * on every path: the end of the operator, an early end (LIMIT), an error or an interrupt. Only the thread that runs the
  * execution uses a spill.
  */
@@ -49,8 +52,8 @@
 #include "query_list.h"
 #include "storage_common.h"
 #include "thread_compat.hpp"
+#include "work_memory.h"
 
-struct op_mem_budget;
 struct rowset;
 
 typedef struct temp_spill_part TEMP_SPILL_PART;
@@ -72,16 +75,17 @@ typedef struct temp_spill
   uint32_t part_cnt;
   QUERY_ID query_id;
   QFILE_TUPLE_VALUE_TYPE_LIST *type_list;	/* the layout of every partition, owned by the caller */
-  struct op_mem_budget *budget;	/* charged with the buffers and the partitions' memory pages; NULL for none */
+  workmem_area_t *area;		/* reports the buffers and the partitions' memory pages; NULL for none */
+  HL_HEAPID heap_id;		/* the buffers are from it */
   DB_VALUE *row_vals;		/* type_cnt values: a row being written */
   const char **batch_tuples;	/* ROWSET_MAX_CAP tuples of the batch being read, in read_buf */
   char *read_buf;
   size_t read_buf_cap;
-  uint64_t charged_bytes;	/* what the spill has charged to budget */
+  size_t held_bytes;		/* what the spill has reported to area */
 } TEMP_SPILL;
 
-extern int temp_spill_open (THREAD_ENTRY * thread_p, TEMP_SPILL * spill, QUERY_ID query_id,
-			    QFILE_TUPLE_VALUE_TYPE_LIST * type_list, uint32_t part_cnt, struct op_mem_budget *budget);
+extern int temp_spill_open (THREAD_ENTRY * thread_p, TEMP_SPILL * spill, QUERY_ID query_id, HL_HEAPID heap_id,
+			    QFILE_TUPLE_VALUE_TYPE_LIST * type_list, uint32_t part_cnt, workmem_area_t * area);
 extern int temp_spill_write_rowset (THREAD_ENTRY * thread_p, TEMP_SPILL * spill, uint32_t part_id,
 				    const struct rowset *rs);
 extern int temp_spill_write_raw_tuples (THREAD_ENTRY * thread_p, TEMP_SPILL * spill, uint32_t part_id,

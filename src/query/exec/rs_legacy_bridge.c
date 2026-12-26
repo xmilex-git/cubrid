@@ -132,7 +132,7 @@ qexec_execute_legacy_bridge (THREAD_ENTRY * thread_p, XASL_NODE * xasl, XASL_STA
   QUERY_EXEC_CTX *ctx;
   int error;
 
-  error = qexec_ctx_init (thread_p, &qexec_Bridge_plan.head, &ctx);
+  error = qexec_ctx_init (thread_p, rtmem_qctx_to_heap_id (xasl_state->qctx), &qexec_Bridge_plan.head, &ctx);
   if (error != NO_ERROR)
     {
       return error;

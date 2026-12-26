@@ -93,7 +93,7 @@ namespace
       {
 	domains.push_back (linked->domains[columns[i]]);
       }
-    free (linked);
+    xasl_plan_unlink (linked);
     return domains;
   }
 

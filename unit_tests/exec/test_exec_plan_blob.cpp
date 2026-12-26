@@ -676,7 +676,7 @@ namespace
     plan.bytes = built->total_bytes;
     plan.words.resize (plan.bytes / sizeof (uint64_t));
     memcpy (plan.data (), built, plan.bytes);
-    free (built);
+    db_private_free (nullptr, built);
     return plan;
   }
 
@@ -810,7 +810,7 @@ TEST (PlanBuilder, WritesADomainOnce)
   ASSERT_EQ (xasl_blob_builder_finish (&builder, nullptr, &plan), NO_ERROR);
   EXPECT_EQ (plan->domain_cnt, domains.size ());
   EXPECT_TRUE (validates (plan, plan->total_bytes, nullptr));
-  free (plan);
+  db_private_free (nullptr, plan);
 }
 
 TEST (PlanBuilder, AFailureGivesNoPlan)

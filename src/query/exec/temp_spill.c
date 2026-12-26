@@ -23,11 +23,9 @@
 #include "temp_spill.h"
 
 #include <assert.h>
-#include <stdlib.h>
 #include <string.h>
 
 #include "error_manager.h"
-#include "exec_mem_mgr.h"
 #include "exec_test_hooks.h"
 #include "list_file.h"
 #include "qfile_tuple_layout.h"
@@ -47,7 +45,7 @@ struct temp_spill_part
   uint64_t rows_read;		/* the rows before the scan's place */
 };
 
-static void temp_spill_charge (TEMP_SPILL * spill, uint64_t bytes);
+static void temp_spill_add_held (TEMP_SPILL * spill, size_t bytes);
 static int temp_spill_error (void);
 static int temp_spill_begin_write (THREAD_ENTRY * thread_p, TEMP_SPILL * spill, uint32_t part_id,
 				   QFILE_LIST_ID ** list);
@@ -55,13 +53,10 @@ static int temp_spill_begin_read (THREAD_ENTRY * thread_p, TEMP_SPILL_PART * par
 static int temp_spill_reserve_read_buf (TEMP_SPILL * spill, size_t bytes);
 
 static void
-temp_spill_charge (TEMP_SPILL * spill, uint64_t bytes)
+temp_spill_add_held (TEMP_SPILL * spill, size_t bytes)
 {
-  spill->charged_bytes += bytes;
-  if (spill->budget != NULL)
-    {
-      exec_mem_budget_charge (spill->budget, bytes);
-    }
+  spill->held_bytes += bytes;
+  (void) workmem_area_add_used (spill->area, (int64_t) bytes);	/* the operator looks at its share, not the spill */
 }
 
 /* the error a list file call that failed set; some of their failures set none */
@@ -83,36 +78,39 @@ temp_spill_error (void)
  *   return: NO_ERROR or ER_OUT_OF_VIRTUAL_MEMORY
  *   spill(out):
  *   query_id(in): the query whose temp files the partitions are
+ *   heap_id(in): the heap of the execution
  *   type_list(in): the columns of every partition; the caller keeps it until temp_spill_destroy ()
  *   part_cnt(in): 1 or more
- *   budget(in): the operator's budget, charged with what the spill holds in memory; NULL for none
+ *   area(in): the operator's work area, which reports what the spill holds in memory; NULL for none. The operator
+ *	       releases it after temp_spill_destroy ()
  */
 int
-temp_spill_open (THREAD_ENTRY * thread_p, TEMP_SPILL * spill, QUERY_ID query_id,
-		 QFILE_TUPLE_VALUE_TYPE_LIST * type_list, uint32_t part_cnt, OP_MEM_BUDGET * budget)
+temp_spill_open (THREAD_ENTRY * thread_p, TEMP_SPILL * spill, QUERY_ID query_id, HL_HEAPID heap_id,
+		 QFILE_TUPLE_VALUE_TYPE_LIST * type_list, uint32_t part_cnt, workmem_area_t * area)
 {
   const size_t bytes = part_cnt * sizeof (TEMP_SPILL_PART) + type_list->type_cnt * sizeof (DB_VALUE)
     + ROWSET_MAX_CAP * sizeof (const char *);
   char *block;
 
   assert (part_cnt > 0 && type_list->type_cnt > 0);
+  assert (area == NULL || area->backed_by_heap);	/* the heap has counted these bytes */
   memset (spill, 0, sizeof (*spill));
 
-  /* malloc, not db_private_alloc: the spill lives in a context that another thread may free (qexec_ctx.h) */
-  block = (char *) calloc (1, bytes);
+  block = (char *) rtmem_alloc (heap_id, bytes);
   if (block == NULL)
     {
-      er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, ER_OUT_OF_VIRTUAL_MEMORY, 1, bytes);
-      return ER_OUT_OF_VIRTUAL_MEMORY;
+      return ER_OUT_OF_VIRTUAL_MEMORY;	/* set by the heap */
     }
+  memset (block, 0, bytes);
   spill->parts = (TEMP_SPILL_PART *) block;
   spill->row_vals = (DB_VALUE *) (block + part_cnt * sizeof (TEMP_SPILL_PART));
   spill->batch_tuples = (const char **) (spill->row_vals + type_list->type_cnt);
   spill->part_cnt = part_cnt;
   spill->query_id = query_id;
   spill->type_list = type_list;
-  spill->budget = budget;
-  temp_spill_charge (spill, bytes);
+  spill->area = area;
+  spill->heap_id = heap_id;
+  temp_spill_add_held (spill, bytes);
   return NO_ERROR;
 }
 
@@ -123,6 +121,7 @@ temp_spill_begin_write (THREAD_ENTRY * thread_p, TEMP_SPILL * spill, uint32_t pa
   TEMP_SPILL_PART *part = &spill->parts[part_id];
 
   assert (part_id < spill->part_cnt && !part->reading);
+  WORKMEM_PAY_GROWTH_DEBT (thread_p);
   if (part->list == NULL)
     {
       part->list = qfile_open_list (thread_p, spill->type_list, NULL, spill->query_id, QFILE_FLAG_ALL, NULL);
@@ -130,7 +129,7 @@ temp_spill_begin_write (THREAD_ENTRY * thread_p, TEMP_SPILL * spill, uint32_t pa
 	{
 	  return temp_spill_error ();
 	}
-      temp_spill_charge (spill, (uint64_t) part->list->tfile_vfid->membuf_npages * DB_PAGESIZE);
+      temp_spill_add_held (spill, (size_t) part->list->tfile_vfid->membuf_npages * DB_PAGESIZE);
     }
   else if (qfile_reopen_list_as_append_mode (thread_p, part->list) != NO_ERROR)
     {
@@ -273,13 +272,12 @@ temp_spill_reserve_read_buf (TEMP_SPILL * spill, size_t bytes)
       return NO_ERROR;
     }
   cap = MAX (bytes, MAX ((size_t) DB_PAGESIZE, 2 * spill->read_buf_cap));
-  buf = (char *) realloc (spill->read_buf, cap);
+  buf = (char *) rtmem_realloc (spill->heap_id, spill->read_buf, cap);
   if (buf == NULL)
     {
-      er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, ER_OUT_OF_VIRTUAL_MEMORY, 1, cap);
       return ER_OUT_OF_VIRTUAL_MEMORY;
     }
-  temp_spill_charge (spill, cap - spill->read_buf_cap);
+  temp_spill_add_held (spill, cap - spill->read_buf_cap);
   spill->read_buf = buf;
   spill->read_buf_cap = cap;
   return NO_ERROR;
@@ -479,12 +477,9 @@ temp_spill_destroy (THREAD_ENTRY * thread_p, TEMP_SPILL * spill)
 	  QFILE_FREE_AND_INIT_LIST_ID (part->list);
 	}
     }
-  free (spill->read_buf);
-  free (spill->parts);
-  if (spill->budget != NULL)
-    {
-      exec_mem_budget_uncharge (spill->budget, spill->charged_bytes);
-    }
+  (void) rtmem_free (spill->heap_id, spill->read_buf);
+  (void) rtmem_free (spill->heap_id, spill->parts);
+  (void) workmem_area_add_used (spill->area, -(int64_t) spill->held_bytes);
   memset (spill, 0, sizeof (*spill));
 }
 

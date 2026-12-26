@@ -44,6 +44,7 @@
 #include <stdint.h>
 
 #include "dbtype_def.h"
+#include "system.h"
 
 struct tp_domain;
 struct qfile_tuple_value_type_list;
@@ -102,7 +103,6 @@ typedef struct rowset_delay_ctx
 } ROWSET_DELAY_CTX;
 
 typedef struct rowset_arena_chunk ROWSET_ARENA_CHUNK;
-struct exec_mem_mgr;
 
 /* a bump allocator for the values of one batch; reset in O(1) when the next batch starts */
 typedef struct rowset_arena
@@ -110,8 +110,8 @@ typedef struct rowset_arena
   char *base;			/* the slab in the rowset's segment, ROWSET_ARRAY_ALIGN aligned */
   size_t cap;
   size_t pos;
-  ROWSET_ARENA_CHUNK *overflow;	/* malloc'ed chunks for what the slab cannot hold, freed by the reset */
-  struct exec_mem_mgr *mgr;	/* the execution that counts the chunks in its untunable_bytes, NULL for none */
+  ROWSET_ARENA_CHUNK *overflow;	/* chunks for what the slab cannot hold, freed by the reset */
+  const HL_HEAPID *heap_id;	/* the heap the chunks are from: that of the running execution */
 } ROWSET_ARENA;
 
 typedef struct rowset

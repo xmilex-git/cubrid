@@ -21,13 +21,12 @@
 
 #include "xasl_plan_link.h"
 
-#include <stdlib.h>
-
 #include "domain_rules.h"
 #include "error_manager.h"
 #include "object_domain.h"
 #include "object_primitive.h"
 #include "object_representation.h"
+#include "runtime_memory.h"
 
 // XXX: SHOULD BE THE LAST INCLUDE HEADER
 #include "memory_wrapper.hpp"
@@ -73,34 +72,55 @@ xasl_plan_link_domain (const XASL_PLAN_BLOB * plan, uint32_t index, TP_DOMAIN **
  * xasl_plan_link () - make the table of what the plan names in this process
  *   return: NO_ERROR, or the error of the first thing that cannot be linked
  *   plan(in): a plan xasl_plan_validate () accepted; it is only read
- *   linked(out): the table, to be freed by free () on any thread; NULL on a failure
+ *   linked(out): the table, to be freed by xasl_plan_unlink () on any thread; NULL on a failure
  */
 int
 xasl_plan_link (const XASL_PLAN_BLOB * plan, XASL_PLAN_LINKED ** linked)
 {
-  const size_t mem_bytes = sizeof (XASL_PLAN_LINKED) + plan->domain_cnt * sizeof (TP_DOMAIN *);
+  const size_t table_bytes = sizeof (XASL_PLAN_LINKED) + plan->domain_cnt * sizeof (TP_DOMAIN *);
+  rtmem_arena_t *arena;
   XASL_PLAN_LINKED *table;
   uint32_t i;
   int error;
 
   *linked = NULL;
-  table = (XASL_PLAN_LINKED *) malloc (mem_bytes);
+  arena = rtmem_arena_create (RTMEM_ARENA_HEAD_BYTES + table_bytes);
+  if (arena == NULL)
+    {
+      return ER_OUT_OF_VIRTUAL_MEMORY;	/* set by the pool */
+    }
+  table = (XASL_PLAN_LINKED *) rtmem_arena_alloc (arena, table_bytes, 16);
   if (table == NULL)
     {
-      er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, ER_OUT_OF_VIRTUAL_MEMORY, 1, mem_bytes);
+      rtmem_arena_destroy (arena);
       return ER_OUT_OF_VIRTUAL_MEMORY;
     }
-  table->mem_bytes = mem_bytes;
+  rtmem_arena_close (arena);
+  table->mem_bytes = rtmem_arena_get_held_bytes (arena);
+  table->arena = arena;
   table->domains = (TP_DOMAIN **) (table + 1);
   for (i = 0; i < plan->domain_cnt; i++)
     {
       error = xasl_plan_link_domain (plan, i, &table->domains[i]);
       if (error != NO_ERROR)
 	{
-	  free_and_init (table);
+	  xasl_plan_unlink (table);
 	  return error;
 	}
     }
   *linked = table;
   return NO_ERROR;
+}
+
+/*
+ * xasl_plan_unlink () - give a table back; the plan it belongs to is not used any more
+ *   linked(in): NULL for none
+ */
+void
+xasl_plan_unlink (XASL_PLAN_LINKED * linked)
+{
+  if (linked != NULL)
+    {
+      rtmem_arena_destroy (linked->arena);
+    }
 }

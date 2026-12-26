@@ -22,13 +22,13 @@
 #include "qexec_ctx.h"
 
 #include <assert.h>
-#include <stdlib.h>
 #include <string.h>
 #include <time.h>
 
 #include "error_manager.h"
 #include "memory_alloc.h"
 #include "query_manager.h"
+#include "runtime_memory.h"
 #include "tz_support.h"
 #include "util_func.h"
 
@@ -194,14 +194,16 @@ qexec_stmt_const_take (THREAD_ENTRY * thread_p, uint32_t const_flags, STMT_CONST
  * qexec_ctx_init () - set up the context of an execution of a plan
  *   return: NO_ERROR or ER_OUT_OF_VIRTUAL_MEMORY
  *   thread_p(in):
+ *   heap_id(in): the heap of the context's block, which is also that of the execution until qexec_ctx_reuse_reset ()
+ *		  names another. Only a test runs without a query: it gives 0
  *   plan(in): a plan xasl_plan_validate () accepted; it is only read
- *   ctx_out(out): the context, to be freed by qexec_ctx_destroy () on any thread
+ *   ctx_out(out): the context, to be freed by qexec_ctx_destroy () on any thread of the query
  *
  * One allocation holds the context, the segment table, the release lists and the zeroed segments, in which every
  * output rowset is laid out.
  */
 int
-qexec_ctx_init (THREAD_ENTRY * thread_p, const XASL_PLAN_BLOB * plan, QUERY_EXEC_CTX ** ctx_out)
+qexec_ctx_init (THREAD_ENTRY * thread_p, HL_HEAPID heap_id, const XASL_PLAN_BLOB * plan, QUERY_EXEC_CTX ** ctx_out)
 {
   const EXEC_SEG_DESC *segs = xasl_plan_segs (plan);
   const ROW_SOURCE *node;
@@ -211,6 +213,9 @@ qexec_ctx_init (THREAD_ENTRY * thread_p, const XASL_PLAN_BLOB * plan, QUERY_EXEC
   uintptr_t seg_area;
   uint32_t close_cnt = 0, clear_rowset_cnt = 0, i, j;
 
+#if !defined (CUBRID_UNIT_TEST_ENABLED)
+  assert (heap_id != 0);	/* else nothing would count the context */
+#endif
   for (node = xasl_plan_node (plan, plan->root_off); node != NULL; node = xasl_plan_next_node (plan, node))
     {
       if (qexec_rs_vtable (node->type)->release != NULL)
@@ -233,12 +238,10 @@ qexec_ctx_init (THREAD_ENTRY * thread_p, const XASL_PLAN_BLOB * plan, QUERY_EXEC
       seg_area_size = DB_ALIGN (seg_area_size, (size_t) segs[i].align) + segs[i].byte_size;
     }
 
-  ctx = (QUERY_EXEC_CTX *) malloc (head_size + QEXEC_CTX_SEG_AREA_ALIGN + seg_area_size);
+  ctx = (QUERY_EXEC_CTX *) rtmem_alloc (heap_id, head_size + QEXEC_CTX_SEG_AREA_ALIGN + seg_area_size);
   if (ctx == NULL)
     {
-      er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, ER_OUT_OF_VIRTUAL_MEMORY, 1,
-	      head_size + QEXEC_CTX_SEG_AREA_ALIGN + seg_area_size);
-      return ER_OUT_OF_VIRTUAL_MEMORY;
+      return ER_OUT_OF_VIRTUAL_MEMORY;	/* set by the heap */
     }
 
   ctx->segs = (char **) (ctx + 1);
@@ -250,7 +253,9 @@ qexec_ctx_init (THREAD_ENTRY * thread_p, const XASL_PLAN_BLOB * plan, QUERY_EXEC
   ctx->released = false;
   ctx->legacy_xasl = NULL;
   ctx->legacy_xasl_state = NULL;
-  exec_mem_mgr_init (&ctx->mem_mgr);
+  ctx->live_area_cnt = 0;
+  ctx->heap_id = heap_id;
+  ctx->block_heap_id = heap_id;
   ctx->query_id = NULL_QUERY_ID;
   memset (&ctx->stmt_const, 0, sizeof (ctx->stmt_const));
 
@@ -276,8 +281,7 @@ qexec_ctx_init (THREAD_ENTRY * thread_p, const XASL_PLAN_BLOB * plan, QUERY_EXEC
       if (desc != NULL)
 	{
 	  (void) rowset_layout (desc, (char *) qexec_ctx_rowset (ctx, desc));
-	  qexec_ctx_rowset (ctx, desc)->arena.mgr = &ctx->mem_mgr;
-	  ctx->mem_mgr.untunable_bytes += desc->arena_bytes;
+	  qexec_ctx_rowset (ctx, desc)->arena.heap_id = &ctx->heap_id;
 	  if (rowset_desc_has_values (desc))
 	    {
 	      ctx->clear_rowsets[j++] = qexec_ctx_rowset (ctx, desc);
@@ -320,8 +324,8 @@ qexec_ctx_release (THREAD_ENTRY * thread_p, QUERY_EXEC_CTX * ctx)
 	}
       state->vtbl->release (thread_p, ctx, state);
     }
-  /* every node with a budget has a release, which gave it back */
-  assert (ctx->mem_mgr.live_cnt == 0);
+  /* every node with a work area has a release, which gave it back */
+  assert (ctx->live_area_cnt == 0);
   for (i = 0; i < ctx->clear_rowset_cnt; i++)
     {
       rowset_reset (ctx->clear_rowsets[i]);
@@ -332,13 +336,14 @@ qexec_ctx_release (THREAD_ENTRY * thread_p, QUERY_EXEC_CTX * ctx)
 /*
  * qexec_ctx_reuse_reset () - make a context ready for the next execution of its plan without allocating
  *   thread_p(in):
+ *   heap_id(in): the heap of the next execution
  *   ctx(in): a context of the plan; it may come from an execution on another thread
  *
- * Releases the last execution if its caller did not, clears the state segments and binds the states again; the
+ * Releases the last execution if its caller did not (its query must not have ended then), clears the state segments and binds the states again; the
  * rowset segments keep their layout, emptied by the release.
  */
 void
-qexec_ctx_reuse_reset (THREAD_ENTRY * thread_p, QUERY_EXEC_CTX * ctx)
+qexec_ctx_reuse_reset (THREAD_ENTRY * thread_p, HL_HEAPID heap_id, QUERY_EXEC_CTX * ctx)
 {
   const EXEC_SEG_DESC *segs = xasl_plan_segs (ctx->plan);
   uint32_t i;
@@ -353,7 +358,7 @@ qexec_ctx_reuse_reset (THREAD_ENTRY * thread_p, QUERY_EXEC_CTX * ctx)
 	}
     }
   qexec_ctx_bind_states (ctx);
-  exec_mem_mgr_set_owner (&ctx->mem_mgr);
+  ctx->heap_id = heap_id;
   ctx->legacy_xasl = NULL;
   ctx->legacy_xasl_state = NULL;
   ctx->released = false;
@@ -368,7 +373,7 @@ void
 qexec_ctx_destroy (THREAD_ENTRY * thread_p, QUERY_EXEC_CTX * ctx)
 {
   (void) qexec_ctx_release (thread_p, ctx);
-  free (ctx);
+  (void) rtmem_free (ctx->block_heap_id, ctx);
 }
 
 /*

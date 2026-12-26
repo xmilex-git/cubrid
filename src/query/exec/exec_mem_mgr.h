@@ -16,34 +16,38 @@
  */
 
 /*
- * exec_mem_mgr.h - the work memory budget of the row source executor (CBRD-28929)
+ * exec_mem_mgr.h - the work memory of the row source executor's operators (CBRD-28929)
  *
- * An operator that holds rows in memory (a sort, a hash table, a window frame, a materialized input) acquires an
- * OP_MEM_BUDGET when it opens, charges what it holds to used_bytes, and spills or flushes when used_bytes reaches
- * target_bytes (exec_mem_budget_should_spill, checked at every rowset boundary). A budget is accounting only: the
- * operator allocates its memory itself.
+ * An operator that holds rows in memory (a sort, a hash table, a window frame, a materialized input) takes a work area
+ * (work_memory.h) when it opens and gives it back in its release:
+ * - exec_mem_area_acquire () reserves its share of the server's work memory. It is counted in the account of the
+ *   execution's query, which every parallel worker of the statement shares: a worker runs on a context of its own and
+ *   takes areas of its own.
+ * - Before the operator takes more memory it asks exec_mem_area_has_room (). false: it writes rows out (temp_spill.h)
+ *   instead. The answer follows the memory of the server, so an operator that takes no more asks at every rowset too, and
+ *   writes rows out when its share has dropped below what it holds.
+ * - What it holds it reports with workmem_area_add_used (). An area says where the memory comes from: from the
+ *   execution's heap (ctx->heap_id), which counts every block itself, or from workmem_buf_alloc (). The area of a spill is
+ *   always of the first kind.
+ * - An operator is always let to hold its floor. What it cannot run without belongs in it: also the buffers of the
+ *   partitions it writes, which it takes when it has no room left.
+ * A statement over the limit of the server ends with ER_OUT_OF_VIRTUAL_MEMORY where it asks for a large block, or at its
+ * next interrupt check.
  *
- * exec_mem_budget_acquire () is the one place where a budget's target is decided: from min_bytes to opt_bytes, and
- * opt_bytes is usually the operator's existing parameter (exec_mem_budget_default_bytes). The server-wide work memory
- * budget (pre-reservation, a global bound that lowers the targets under pressure) belongs to the work memory manager
- * of CBRD-28848 and enters there; until it does, the target is opt_bytes, which is what the operators of the legacy
- * executor are allowed.
- *
- * An EXEC_MEM_MGR is the budget handle of one execution, owned by its QUERY_EXEC_CTX: it counts the budgets acquired
- * and their targets, and the execution's own memory that is no work area and cannot spill (untunable_bytes: the
- * rowset arenas). Only the thread that runs the execution touches it and its budgets; a parallel worker runs on a
- * context of its own with its own EXEC_MEM_MGR, so what a worker holds and what the leader holds are never one budget.
+ * All other memory of an execution, the rowsets, their arenas and the spills' buffers, is from the execution's heap too.
  */
 
 #ifndef _EXEC_MEM_MGR_H_
 #define _EXEC_MEM_MGR_H_
 
+#include <stddef.h>
 #include <stdint.h>
 
-#if !defined (NDEBUG)
-#include <pthread.h>
-#endif
+#include "work_memory.h"
 
+struct query_exec_ctx;
+
+/* what an operator holds rows for: its existing parameter is the most it takes */
 typedef enum op_budget_kind
 {
   OP_BUDGET_HASH_JOIN = 0,	/* max_hash_list_scan_size */
@@ -60,53 +64,19 @@ typedef enum op_budget_kind
   OP_BUDGET_KIND_MAX
 } OP_BUDGET_KIND;
 
-typedef struct exec_mem_mgr EXEC_MEM_MGR;
-typedef struct op_mem_budget OP_MEM_BUDGET;
+extern size_t exec_mem_budget_default_bytes (OP_BUDGET_KIND kind);
+extern void exec_mem_area_acquire (struct query_exec_ctx *ctx, workmem_area_t * area, bool backed_by_heap,
+				   size_t floor_bytes, size_t max_bytes);
+extern void exec_mem_area_release (struct query_exec_ctx *ctx, workmem_area_t * area);
 
-struct exec_mem_mgr
-{
-  uint64_t granted_bytes;	/* the sum of the targets of the budgets acquired and not released */
-  uint64_t untunable_bytes;	/* the execution's memory that is no work area: rowset arena slabs and chunks */
-  uint32_t live_cnt;		/* budgets acquired and not released */
-#if !defined (NDEBUG)
-  pthread_t owner;		/* the thread that runs the execution */
-#endif
-};
-
-struct op_mem_budget
-{
-  uint64_t target_bytes;	/* the operator keeps used_bytes below it */
-  uint64_t used_bytes;
-  uint64_t min_bytes;		/* the operator cannot run with less; the target is never below it */
-  EXEC_MEM_MGR *mgr;		/* NULL while the budget is not acquired */
-  uint32_t kind;		/* OP_BUDGET_KIND */
-};
-
-extern void exec_mem_mgr_init (EXEC_MEM_MGR * mgr);
-extern void exec_mem_mgr_set_owner (EXEC_MEM_MGR * mgr);
-
-extern uint64_t exec_mem_budget_default_bytes (OP_BUDGET_KIND kind);
-extern void exec_mem_budget_acquire (EXEC_MEM_MGR * mgr, OP_MEM_BUDGET * budget, OP_BUDGET_KIND kind,
-				     uint64_t min_bytes, uint64_t opt_bytes);
-extern void exec_mem_budget_release (OP_MEM_BUDGET * budget);
-
-/* the operator holds as much as its budget allows: spill or flush before taking more */
+/* whether the operator may hold more_bytes beside what it has reported; 0: whether it may keep that. For the area of one
+ * thread: lanes that share one (workmem_area_add_used_concurrent ()) ask workmem_area_check_grant () with their own sum */
 static inline bool
-exec_mem_budget_should_spill (const OP_MEM_BUDGET * budget)
+exec_mem_area_has_room (workmem_area_t * area, size_t more_bytes)
 {
-  return budget->used_bytes >= budget->target_bytes;
-}
+  const size_t want = area->used_bytes + more_bytes;
 
-static inline void
-exec_mem_budget_charge (OP_MEM_BUDGET * budget, uint64_t bytes)
-{
-  budget->used_bytes += bytes;
-}
-
-static inline void
-exec_mem_budget_uncharge (OP_MEM_BUDGET * budget, uint64_t bytes)
-{
-  budget->used_bytes -= bytes;
+  return want <= workmem_area_check_grant (area, want);
 }
 
 #endif /* _EXEC_MEM_MGR_H_ */

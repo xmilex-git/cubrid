@@ -65,6 +65,10 @@ extern "C"
   void *realloc (void *ptr, size_t size) noexcept
   {
     exec_test::heap_alloc_count++;
+    if (ptr != nullptr)
+      {
+	exec_test::heap_free_count++;	// the old block's: allocations less frees is what is left
+      }
     return __libc_realloc (ptr, size);
   }
 

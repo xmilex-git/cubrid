@@ -28,6 +28,9 @@
  * laid out twice. A reference inside the plan is the offset a call returned; what a spec points at (an array, a
  * constant) is written before the node, with xasl_blob_builder_put ().
  *
+ * The plan and the builder's tables are in the private memory of the caller (db_private_alloc ()): of the client's
+ * workspace heap where a client compiles.
+ *
  * The first failure is kept: the calls after it do nothing, and xasl_blob_builder_finish () returns it.
  */
 

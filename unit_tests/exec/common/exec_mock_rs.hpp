@@ -52,7 +52,7 @@ namespace exec_test
     uint32_t fail_at_row;	// the row whose next fails, counted from 1; 0 for none
     uint32_t swap_after;	// next_fn becomes the fast one after this many rows; 0 for never
     uint32_t use_buffer;	// open allocates a work buffer if it has none; release frees it
-    uint32_t budget_bytes;	// open acquires a sort budget of this many bytes if it has none; release gives it back
+    uint32_t area_bytes;	// open acquires a work area of this many bytes if it has none; release gives it back
   };
 
   struct mock_values_state
@@ -60,7 +60,7 @@ namespace exec_test
     ROW_SOURCE_STATE base;
     uint32_t emitted;
     char *buffer;
-    OP_MEM_BUDGET budget;
+    workmem_area_t area;
   };
 
   struct mock_capture_state
@@ -144,12 +144,12 @@ namespace exec_test
       }
     if (spec->use_buffer && s->buffer == nullptr)
       {
-	s->buffer = static_cast<char *> (std::malloc (4096));
+	s->buffer = static_cast<char *> (malloc (4096));
 	mock_buffer_allocs++;
       }
-    if (spec->budget_bytes != 0 && s->budget.mgr == nullptr)
+    if (spec->area_bytes != 0 && !s->area.registered)
       {
-	exec_mem_budget_acquire (&ctx->mem_mgr, &s->budget, OP_BUDGET_SORT, spec->budget_bytes / 2, spec->budget_bytes);
+	exec_mem_area_acquire (ctx, &s->area, true, spec->area_bytes / 2, spec->area_bytes);
       }
     s->emitted = 0;
     return NO_ERROR;
@@ -218,18 +218,18 @@ namespace exec_test
     return NO_ERROR;
   }
 
-  inline void mock_values_release (THREAD_ENTRY *, QUERY_EXEC_CTX *, ROW_SOURCE_STATE *state)
+  inline void mock_values_release (THREAD_ENTRY *, QUERY_EXEC_CTX *ctx, ROW_SOURCE_STATE *state)
   {
     mock_values_state *s = reinterpret_cast<mock_values_state *> (state);
 
     mock_log_event ('x', state);
     if (s->buffer != nullptr)
       {
-	std::free (s->buffer);
+	free (s->buffer);
 	s->buffer = nullptr;
 	mock_buffer_frees++;
       }
-    exec_mem_budget_release (&s->budget);
+    exec_mem_area_release (ctx, &s->area);
   }
 
   inline int mock_capture_open (THREAD_ENTRY *thread_p, QUERY_EXEC_CTX *ctx, ROW_SOURCE_STATE *state)

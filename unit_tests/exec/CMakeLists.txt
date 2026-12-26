@@ -60,6 +60,14 @@ function(exec_binary name)
   target_include_directories(${name} PRIVATE ${TEST_INCLUDES} ${CMAKE_CURRENT_SOURCE_DIR}/common)
 endfunction()
 
+# exec_server_binary(<name>): a test binary that boots its database in-process in SERVER_MODE (ExecServerModeEnv)
+function(exec_server_binary name)
+  add_executable(${name} ${name}.cpp)
+  target_link_libraries(${name} PRIVATE ${EP_LIBS} cubrid GTest::gtest stdc++fs)
+  target_compile_definitions(${name} PRIVATE ${COMMON_DEFS} SERVER_MODE EXEC_TEST_RUN_DIR="${EXEC_TEST_RUN_DIR}")
+  target_include_directories(${name} PRIVATE ${TEST_INCLUDES} ${CMAKE_CURRENT_SOURCE_DIR}/common)
+endfunction()
+
 # exec_item(<item> <binary> <timeout> <gtest filter>): one ctest item and <item>_mc, the same tests under glibc's
 # MALLOC_CHECK_=3 MALLOC_PERTURB_=165 with use_system_malloc=yes (read from CUBRID_USE_SYSTEM_MALLOC)
 function(exec_item item binary timeout filter)
@@ -100,9 +108,17 @@ exec_item(test_exec_rowset_deferred test_exec_rowset_unpack 60 "RowsetDeferred.*
 exec_binary(test_exec_legacy_bridge)
 exec_item(test_exec_legacy_bridge test_exec_legacy_bridge 60 "LegacyBridge.*")
 
-# the work memory budget of an execution and its operators (CBRD-28932); boots a database for the parameters
+# the work areas and the memory of an execution (CBRD-28932); boots a database for the parameters
 exec_binary(test_exec_mem_budget)
-exec_item(test_exec_mem_budget test_exec_mem_budget 60 "MemBudget*")
+exec_item(test_exec_mem_budget test_exec_mem_budget 60 "MemArea*:MemBudget*")
+
+# the work memory of a statement against the server's: a share that drops, parallel workers, a refused block
+# (CBRD-28932); a SERVER_MODE server of its own
+exec_server_binary(test_exec_mem_server)
+exec_item(test_exec_mem_server_spill test_exec_mem_server 60 "MemServer.*Spill*")
+exec_item(test_exec_mem_server_end test_exec_mem_server 60 "MemServer.*Zero*")
+exec_item(test_exec_mem_server_workers test_exec_mem_server 60 "MemServer.*Workers*")
+exec_item(test_exec_mem_server_refused test_exec_mem_server 60 "MemServer.*Refused*")
 
 # the partitions a blocking operator spills to (CBRD-28932); boots a database for the list files and their temp files
 exec_binary(test_exec_temp_spill)

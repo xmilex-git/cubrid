@@ -21,12 +21,10 @@
 
 #include "rowset.h"
 
-#include <stdlib.h>
-
 #include "dbtype.h"
 #include "error_manager.h"
-#include "exec_mem_mgr.h"
 #include "object_primitive.h"
+#include "runtime_memory.h"
 
 // XXX: SHOULD BE THE LAST INCLUDE HEADER
 #include "memory_wrapper.hpp"
@@ -216,7 +214,7 @@ rowset_layout (const ROWSET_DESC * desc, char *base)
       rs->arena.cap = desc->arena_bytes;
       rs->arena.pos = 0;
       rs->arena.overflow = NULL;
-      rs->arena.mgr = NULL;
+      rs->arena.heap_id = NULL;
       rs->has_values = rowset_desc_has_values (desc);
       rs->cnt = 0;
     }
@@ -269,7 +267,7 @@ rowset_reset (ROWSET * rs)
  * rowset_arena_alloc_overflow () - the slow path of rowset_arena_alloc (): a value the slab cannot hold
  *   return: len bytes, or NULL with ER_OUT_OF_VIRTUAL_MEMORY set
  *
- * malloc, not db_private_alloc: the context, and so the arena, may be reset on another thread at its next execution.
+ * A chunk is from the heap of the execution, which any thread of the query may free (qexec_ctx.h).
  */
 void *
 rowset_arena_alloc_overflow (ROWSET_ARENA * arena, size_t len)
@@ -286,20 +284,15 @@ rowset_arena_alloc_overflow (ROWSET_ARENA * arena, size_t len)
     }
 
   chunk_cap = MAX (len, MAX (arena->cap, ROWSET_ARENA_MIN_CHUNK));
-  chunk = (ROWSET_ARENA_CHUNK *) malloc (sizeof (ROWSET_ARENA_CHUNK) + chunk_cap);
+  chunk = (ROWSET_ARENA_CHUNK *) rtmem_alloc (*arena->heap_id, sizeof (ROWSET_ARENA_CHUNK) + chunk_cap);
   if (chunk == NULL)
     {
-      er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, ER_OUT_OF_VIRTUAL_MEMORY, 1, sizeof (ROWSET_ARENA_CHUNK) + chunk_cap);
-      return NULL;
+      return NULL;		/* the error is set, also when the limit of the server refused it */
     }
   chunk->next = arena->overflow;
   chunk->cap = chunk_cap;
   chunk->pos = ROWSET_ALIGN_UP (len, ROWSET_VALUE_ALIGN);
   arena->overflow = chunk;
-  if (arena->mgr != NULL)
-    {
-      arena->mgr->untunable_bytes += sizeof (ROWSET_ARENA_CHUNK) + chunk_cap;
-    }
   return chunk + 1;
 }
 
@@ -314,11 +307,7 @@ rowset_arena_reset (ROWSET_ARENA * arena)
   for (chunk = arena->overflow; chunk != NULL; chunk = next)
     {
       next = chunk->next;
-      if (arena->mgr != NULL)
-	{
-	  arena->mgr->untunable_bytes -= sizeof (ROWSET_ARENA_CHUNK) + chunk->cap;
-	}
-      free (chunk);
+      (void) rtmem_free (*arena->heap_id, chunk);
     }
   arena->overflow = NULL;
   arena->pos = 0;

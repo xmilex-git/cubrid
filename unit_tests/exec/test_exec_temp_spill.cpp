@@ -21,7 +21,7 @@
  * The rows have eight columns of fixed, variable, compressed and NULL values, made by the list file's own assembler.
  * TempSpill: 100,000 rows go to 16 partitions, as active rows of rowsets and as raw tuples, and come back in batches
  * of every size with the same values in the same order; 100 seeks to places told during the reads read on from the
- * right row; no call returns with a page fixed; the partitions reach their temp files and the budget counts the
+ * right row; no call returns with a page fixed; the partitions reach their temp files and the work area counts the
  * spill's memory; rows longer than a page come back whole; a rowset with deferred columns points into the spill's
  * read buffer. TempSpillTde: the partitions' temp files are encrypted exactly when the query reads a TDE class.
  * TempSpillCleanup: after a write error, a read error, or an end before the last row, destroying the spill leaves the
@@ -286,6 +286,11 @@ namespace
       {
 	return m_id;
       }
+      // the heap of an execution of the query
+      HL_HEAPID heap_id () const
+      {
+	return rtmem_qctx_to_heap_id (qmgr_get_query_ctx (thread_get_thread_entry_info (), m_id));
+      }
       int temp_files () const
       {
 	return bridge_qmgr_query_temp_file_count (thread_get_thread_entry_info (), m_id);
@@ -334,9 +339,9 @@ namespace
   }
 
   void open_spill (THREAD_ENTRY *thread_p, TEMP_SPILL *spill, const test_query &q, row_set &set, uint32_t parts,
-		   OP_MEM_BUDGET *budget)
+		   workmem_area_t *area)
   {
-    ASSERT_EQ (temp_spill_open (thread_p, spill, q.id (), &set.tl, parts, budget), NO_ERROR);
+    ASSERT_EQ (temp_spill_open (thread_p, spill, q.id (), q.heap_id (), &set.tl, parts, area), NO_ERROR);
   }
 }
 
@@ -348,14 +353,12 @@ TEST (TempSpill, PartitionsComeBackInOrderAndSeekRereads)
   const int files_base = file_get_tran_num_temp_files (thread_p);
   row_set set (rows);
   test_query q (false);
-  EXEC_MEM_MGR mgr;
-  OP_MEM_BUDGET budget = {};
+  workmem_area_t area = {};
   TEMP_SPILL spill;
   std::vector<std::vector<int>> ids;
 
-  exec_mem_mgr_init (&mgr);
-  exec_mem_budget_acquire (&mgr, &budget, OP_BUDGET_HASH_JOIN, 0, exec_mem_budget_default_bytes (OP_BUDGET_HASH_JOIN));
-  open_spill (thread_p, &spill, q, set, part_cnt, &budget);
+  workmem_area_acquire (&area, true, false, 0, exec_mem_budget_default_bytes (OP_BUDGET_HASH_JOIN), nullptr);
+  open_spill (thread_p, &spill, q, set, part_cnt, &area);
   write_rows (thread_p, &spill, set, rows, ids, part_cnt, hold_base);
   if (HasFatalFailure ())
     {
@@ -435,18 +438,18 @@ TEST (TempSpill, PartitionsComeBackInOrderAndSeekRereads)
 	}
     }
 
-  // the spill's buffers and the partitions' memory pages are in the budget
-  EXPECT_EQ (budget.used_bytes, spill.charged_bytes);
+  // the spill's buffers and the partitions' memory pages are reported to the area
+  EXPECT_EQ (area.used_bytes, spill.held_bytes);
   const uint64_t memory_pages = (uint64_t) part_cnt * prm_get_integer_value (PRM_ID_TEMP_MEM_BUFFER_PAGES);
-  EXPECT_GE (budget.used_bytes, memory_pages * DB_PAGESIZE);
+  EXPECT_GE (area.used_bytes, memory_pages * DB_PAGESIZE);
 
   temp_spill_destroy (thread_p, &spill);
-  EXPECT_EQ (budget.used_bytes, 0U);
+  EXPECT_EQ (area.used_bytes, 0U);
   EXPECT_EQ (file_get_tran_num_temp_files (thread_p), files_base);
   EXPECT_EQ (q.temp_files (), 0);
   EXPECT_EQ (pgbuf_get_hold_count (thread_p), hold_base);
   temp_spill_destroy (thread_p, &spill);
-  exec_mem_budget_release (&budget);
+  workmem_area_release (&area);
 }
 
 // a rowset with deferred columns keeps pointing into the spill's read buffer: the batch's tuples are not copied again
@@ -535,7 +538,7 @@ TEST (TempSpill, RowsLongerThanAPage)
       raw.push_back (t.data ());
     }
 
-  ASSERT_EQ (temp_spill_open (thread_p, &spill, q.id (), &tl, 1, nullptr), NO_ERROR);
+  ASSERT_EQ (temp_spill_open (thread_p, &spill, q.id (), q.heap_id (), &tl, 1, nullptr), NO_ERROR);
   ASSERT_EQ (temp_spill_write_raw_tuples (thread_p, &spill, 0, raw.data (), 9), NO_ERROR);
   int id = 0;
   for (;;)
@@ -674,14 +677,12 @@ TEST (TempSpillCleanup, WriteError)
   row_set set (20000);
   test_query q (false);
   TEMP_SPILL spill;
-  EXEC_MEM_MGR mgr;
-  OP_MEM_BUDGET budget = {};
+  workmem_area_t area = {};
   rowset_buffer batch (row_shape (256));
   int error = NO_ERROR;
 
-  exec_mem_mgr_init (&mgr);
-  exec_mem_budget_acquire (&mgr, &budget, OP_BUDGET_SORT, 0, 1);
-  open_spill (run.thread_p, &spill, q, set, 4, &budget);
+  workmem_area_acquire (&area, true, false, 0, 1, nullptr);
+  open_spill (run.thread_p, &spill, q, set, 4, &area);
   // the 15,001st row fails, past the memory pages of every partition
   exec_test_fail_after (EXEC_TEST_FAIL_SPILL_WRITE, 15000);
   for (int first = 0; first < 20000 && error == NO_ERROR; first += 256)
@@ -694,13 +695,13 @@ TEST (TempSpillCleanup, WriteError)
   EXPECT_EQ (error, ER_GENERIC_ERROR);
   EXPECT_EQ (pgbuf_get_hold_count (run.thread_p), run.hold_base);
   EXPECT_EQ (run.files_reached, 4);
-  EXPECT_GT (budget.used_bytes, 0U);
+  EXPECT_GT (area.used_bytes, 0U);
 
   temp_spill_destroy (run.thread_p, &spill);
   EXPECT_EQ (file_get_tran_num_temp_files (run.thread_p), run.files_base);
   EXPECT_EQ (q.temp_files (), 0);
-  EXPECT_EQ (budget.used_bytes, 0U);
-  exec_mem_budget_release (&budget);
+  EXPECT_EQ (area.used_bytes, 0U);
+  workmem_area_release (&area);
 }
 
 TEST (TempSpillCleanup, RawWriteError)

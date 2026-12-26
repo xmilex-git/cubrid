@@ -38,6 +38,7 @@
 #include <vector>
 
 #include "error_manager.h"
+#include "memory_alloc.h"
 #include "object_domain.h"
 #include "qexec_ctx.h"
 #include "rowset.h"
@@ -92,6 +93,7 @@ namespace exec_test
     std::vector<uint64_t> desc_words;
     std::vector<uint64_t> words;
     uint64_t bytes = 0;
+    HL_HEAPID heap_id = 0;	// its overflow chunks are from malloc
 
     explicit rowset_buffer (const out_shape &shape)
     {
@@ -99,6 +101,7 @@ namespace exec_test
       bytes = rowset_layout (desc (), nullptr);
       words.assign (bytes / 8 + 8, 0);
       rowset_layout (desc (), base ());
+      rs ()->arena.heap_id = &heap_id;
     }
 
     // gives back what the last batch holds; the buffer itself is a vector
@@ -231,7 +234,7 @@ namespace exec_test
     plan.bytes = built->total_bytes;
     plan.words.resize (plan.bytes / sizeof (uint64_t));
     std::memcpy (plan.data (), built, plan.bytes);
-    std::free (built);
+    db_private_free (nullptr, built);
     return plan;
   }
 }

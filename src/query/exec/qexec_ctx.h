@@ -36,12 +36,16 @@
  *   already saved is not saved again, so a later save of the whole tree (the suspension of the outer cursor) and
  *   the restore after it handle each state once.
  * - release gives back everything at the end of an execution. Only the nodes whose type has a release are visited,
- *   children before their parents; release accepts a state that was never opened, and gives back the node's work
- *   memory budget (exec_mem_mgr.h). Then the output rowsets that can hold values (SLICE, DBVAL, deferred columns) are
+ *   children before their parents; release accepts a state that was never opened, and gives back the node's work area
+ *   (exec_mem_mgr.h). Then the output rowsets that can hold values (SLICE, DBVAL, deferred columns) are
  *   reset, on the thread that ran the execution.
  *
- * The block comes from malloc, not db_private_alloc: a context kept for the next execution of a prepared statement
- * may be reused and freed by another worker thread, and a private heap is freed only by the thread that owns it.
+ * Memory: what an execution allocates is from ctx->heap_id, the context of its query (rtmem_qctx_to_heap_id ()). Any
+ * thread of the query may free it there, as the FETCH of a cursor needs, and it is counted once, in the account of the
+ * query, with that of the parallel workers, whose contexts take the same heap. So an execution is released before its
+ * query ends. The block of the context itself is from the heap its creator names: the query's too, or the arena of a
+ * cached plan for a context that stays for the next execution of the plan. That one is counted with the plan cache.
+ * Memory of the thread's private heap never lies in a context past a call, except the values of a DBVAL cell.
  *
  * Every execution starts with its query_id and its statement constants (STMT_CONST_SNAPSHOT) set in the context
  * before the root opens; both are only read from then on, so every thread that runs a part of the execution reads
@@ -138,7 +142,9 @@ struct query_exec_ctx
   uint32_t close_cnt;
   uint32_t clear_rowset_cnt;
   bool released;		/* the last execution has been released */
-  EXEC_MEM_MGR mem_mgr;		/* the operators' budgets; the rowset arenas count in its untunable_bytes */
+  uint32_t live_area_cnt;	/* work areas the operators have acquired and not released (exec_mem_mgr.h) */
+  HL_HEAPID heap_id;		/* what the running execution allocates from: the context of its query */
+  HL_HEAPID block_heap_id;	/* what this block is from */
   QUERY_ID query_id;		/* the execution's query, which owns the temp files of its operators (temp_spill.h) */
   STMT_CONST_SNAPSHOT stmt_const;	/* the execution's constants */
 
@@ -162,9 +168,10 @@ qexec_rs_spec (const QUERY_EXEC_CTX * ctx, const ROW_SOURCE_STATE * state)
 extern const ROW_SOURCE_VTABLE *qexec_rs_vtable (uint32_t type);
 
 extern int qexec_stmt_const_take (THREAD_ENTRY * thread_p, uint32_t const_flags, STMT_CONST_SNAPSHOT * stmt_const);
-extern int qexec_ctx_init (THREAD_ENTRY * thread_p, const XASL_PLAN_BLOB * plan, QUERY_EXEC_CTX ** ctx_out);
+extern int qexec_ctx_init (THREAD_ENTRY * thread_p, HL_HEAPID heap_id, const XASL_PLAN_BLOB * plan,
+			   QUERY_EXEC_CTX ** ctx_out);
 extern int qexec_ctx_release (THREAD_ENTRY * thread_p, QUERY_EXEC_CTX * ctx);
-extern void qexec_ctx_reuse_reset (THREAD_ENTRY * thread_p, QUERY_EXEC_CTX * ctx);
+extern void qexec_ctx_reuse_reset (THREAD_ENTRY * thread_p, HL_HEAPID heap_id, QUERY_EXEC_CTX * ctx);
 extern void qexec_ctx_destroy (THREAD_ENTRY * thread_p, QUERY_EXEC_CTX * ctx);
 
 extern int qexec_rs_open (THREAD_ENTRY * thread_p, QUERY_EXEC_CTX * ctx, ROW_SOURCE_STATE * state);

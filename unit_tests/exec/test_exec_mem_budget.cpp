@@ -16,15 +16,14 @@
  */
 
 /*
- * test_exec_mem_budget.cpp - the work memory budget of the row source executor (CBRD-28932)
+ * test_exec_mem_budget.cpp - the work areas and the memory of an execution (CBRD-28932)
  *
  * MemBudgetDefaults: every budget kind takes its ceiling from its existing parameter, with the value set now.
- * MemBudget: a budget's target is opt_bytes and never below min_bytes; should_spill turns on when used_bytes reaches
- * the target and off below it; the execution's handle counts the budgets and their targets and is back to 0 when each
- * is released; a second release, or the release of a budget never acquired, changes nothing.
- * MemBudgetContext: the operators of an execution give their budgets back by qexec_ctx_release, after an error too;
- * the rowset arenas count their slabs and overflow chunks in the context's untunable_bytes, and a chunk leaves it when
- * its batch is reset.
+ * MemArea: an operator is granted its maximum and never less than its floor; it has room up to that; a second release, or
+ * the release of an area never acquired, changes nothing.
+ * MemAreaContext: the operators of an execution give their areas back by qexec_ctx_release, after an error too. The
+ * context and the overflow chunks of its arenas are from the heap of the query and counted in the query's account, a
+ * chunk until its batch is reset; a context that stays for another execution takes its chunks from the next query.
  */
 
 #include "gtest/gtest.h"
@@ -35,7 +34,9 @@
 
 #include "exec_mem_mgr.h"
 #include "qexec_ctx.h"
+#include "query_manager.h"
 #include "rowset.h"
+#include "runtime_memory.h"
 #include "storage_common.h"
 #include "system_parameter.h"
 
@@ -129,141 +130,155 @@ TEST (MemBudgetDefaults, EachKindReadsItsParameter)
   EXPECT_EQ (exec_mem_budget_default_bytes (OP_BUDGET_RESULT_CACHE), 6U * 1024 * 1024);
 }
 
-TEST (MemBudget, TargetIsOptAndNeverBelowMin)
+TEST (MemArea, GrantIsTheMaximumAndNeverBelowTheFloor)
 {
-  EXEC_MEM_MGR mgr;
-  OP_MEM_BUDGET hash = {}, sort = {}, never = {};
+  QUERY_EXEC_CTX ctx = {};
+  workmem_area_t hash = {}, sort = {}, never = {};
 
-  exec_mem_mgr_init (&mgr);
-  exec_mem_budget_acquire (&mgr, &hash, OP_BUDGET_HASH_JOIN, 64 * 1024, 1024 * 1024);
-  EXPECT_EQ (hash.target_bytes, 1024U * 1024);
-  EXPECT_EQ (hash.min_bytes, 64U * 1024);
+  exec_mem_area_acquire (&ctx, &hash, true, 64 * 1024, 1024 * 1024);
+  EXPECT_EQ (hash.grant_bytes, 1024U * 1024);
+  EXPECT_EQ (hash.floor_bytes, 64U * 1024);
+  EXPECT_TRUE (exec_mem_area_has_room (&hash, 1024 * 1024));
+  EXPECT_FALSE (exec_mem_area_has_room (&hash, 1024 * 1024 + 1));
+  (void) workmem_area_add_used (&hash, 1000 * 1024);
+  EXPECT_TRUE (exec_mem_area_has_room (&hash, 0));
+  EXPECT_TRUE (exec_mem_area_has_room (&hash, 24 * 1024));
+  EXPECT_FALSE (exec_mem_area_has_room (&hash, 24 * 1024 + 1));
+  (void) workmem_area_add_used (&hash, -1000 * 1024);
   EXPECT_EQ (hash.used_bytes, 0U);
-  EXPECT_EQ (hash.kind, (uint32_t) OP_BUDGET_HASH_JOIN);
 
   // an operator that cannot run with its parameter's value gets what it cannot run without
-  exec_mem_budget_acquire (&mgr, &sort, OP_BUDGET_SORT, 2 * 1024 * 1024, 1024 * 1024);
-  EXPECT_EQ (sort.target_bytes, 2U * 1024 * 1024);
-  EXPECT_EQ (mgr.live_cnt, 2U);
-  EXPECT_EQ (mgr.granted_bytes, 3U * 1024 * 1024);
+  exec_mem_area_acquire (&ctx, &sort, true, 2 * 1024 * 1024, 1024 * 1024);
+  EXPECT_EQ (sort.grant_bytes, 2U * 1024 * 1024);
+  EXPECT_EQ (ctx.live_area_cnt, 2U);
 
-  exec_mem_budget_release (&hash);
-  EXPECT_EQ (mgr.live_cnt, 1U);
-  EXPECT_EQ (mgr.granted_bytes, 2U * 1024 * 1024);
-  exec_mem_budget_release (&hash);
-  exec_mem_budget_release (&never);
-  EXPECT_EQ (mgr.live_cnt, 1U);
-  EXPECT_EQ (mgr.granted_bytes, 2U * 1024 * 1024);
+  exec_mem_area_release (&ctx, &hash);
+  exec_mem_area_release (&ctx, &hash);
+  exec_mem_area_release (&ctx, &never);
+  EXPECT_EQ (ctx.live_area_cnt, 1U);
+  EXPECT_FALSE (hash.registered);
 
-  exec_mem_budget_release (&sort);
-  EXPECT_EQ (mgr.live_cnt, 0U);
-  EXPECT_EQ (mgr.granted_bytes, 0U);
-
-  // a released budget can be acquired again
-  exec_mem_budget_acquire (&mgr, &hash, OP_BUDGET_HASH_AGG, 0, 4096);
-  EXPECT_EQ (mgr.granted_bytes, 4096U);
-  exec_mem_budget_release (&hash);
-  EXPECT_EQ (mgr.granted_bytes, 0U);
+  // a released area can be acquired again
+  exec_mem_area_acquire (&ctx, &hash, true, 0, 4096);
+  EXPECT_EQ (hash.grant_bytes, 4096U);
+  exec_mem_area_release (&ctx, &hash);
+  exec_mem_area_release (&ctx, &sort);
+  EXPECT_EQ (ctx.live_area_cnt, 0U);
 }
 
-TEST (MemBudget, ShouldSpillAtTarget)
-{
-  EXEC_MEM_MGR mgr;
-  OP_MEM_BUDGET budget = {};
-
-  exec_mem_mgr_init (&mgr);
-  exec_mem_budget_acquire (&mgr, &budget, OP_BUDGET_SORT, 100, 1000);
-  EXPECT_FALSE (exec_mem_budget_should_spill (&budget));
-  exec_mem_budget_charge (&budget, 999);
-  EXPECT_FALSE (exec_mem_budget_should_spill (&budget));
-  exec_mem_budget_charge (&budget, 1);
-  EXPECT_TRUE (exec_mem_budget_should_spill (&budget));
-  exec_mem_budget_charge (&budget, 500);
-  EXPECT_TRUE (exec_mem_budget_should_spill (&budget));
-  exec_mem_budget_uncharge (&budget, 501);
-  EXPECT_FALSE (exec_mem_budget_should_spill (&budget));
-  EXPECT_EQ (budget.used_bytes, 999U);
-  exec_mem_budget_release (&budget);
-}
-
-TEST (MemBudgetContext, OperatorsGiveBudgetsBackAtRelease)
+TEST (MemAreaContext, OperatorsGiveAreasBackAtRelease)
 {
   mock_values_spec spec = {};
   QUERY_EXEC_CTX *ctx = nullptr;
 
   register_mocks ();
-  spec.budget_bytes = 4096;
+  spec.area_bytes = 4096;
   // node ids: 0 capture (1 values 3 rows, 2 values 2 rows, 3 values 1 row)
   plan_blob plan = build_plan (capture ({ values (3, spec), values (2, spec), values (1, spec) }));
   ASSERT_EQ (plan.validate (), NO_ERROR);
-  ASSERT_EQ (qexec_ctx_init (nullptr, plan.head (), &ctx), NO_ERROR);
+  ASSERT_EQ (qexec_ctx_init (nullptr, 0, plan.head (), &ctx), NO_ERROR);
 
-  // the children open one after another and each keeps its budget until the end of the execution
+  // the children open one after another and each keeps its area until the end of the execution
   EXPECT_EQ (pull_all (ctx), RS_EOF);
-  EXPECT_EQ (ctx->mem_mgr.live_cnt, 3U);
-  EXPECT_EQ (ctx->mem_mgr.granted_bytes, 3U * 4096);
+  EXPECT_EQ (ctx->live_area_cnt, 3U);
   EXPECT_EQ (qexec_ctx_release (nullptr, ctx), NO_ERROR);
-  EXPECT_EQ (ctx->mem_mgr.live_cnt, 0U);
-  EXPECT_EQ (ctx->mem_mgr.granted_bytes, 0U);
+  EXPECT_EQ (ctx->live_area_cnt, 0U);
 
   // the next execution of the prepared plan acquires them again
-  qexec_ctx_reuse_reset (nullptr, ctx);
+  qexec_ctx_reuse_reset (nullptr, 0, ctx);
   EXPECT_EQ (pull_all (ctx), RS_EOF);
-  EXPECT_EQ (ctx->mem_mgr.granted_bytes, 3U * 4096);
+  EXPECT_EQ (ctx->live_area_cnt, 3U);
   EXPECT_EQ (qexec_ctx_release (nullptr, ctx), NO_ERROR);
-  EXPECT_EQ (ctx->mem_mgr.granted_bytes, 0U);
+  EXPECT_EQ (ctx->live_area_cnt, 0U);
   qexec_ctx_destroy (nullptr, ctx);
 
-  // an execution that fails in its second child: the first child's budget and the failing one's come back, the third
+  // an execution that fails in its second child: the first child's area and the failing one's come back, the third
   // child never opened
   mock_values_spec fails = spec;
   fails.fail_at_row = 2;
   plan = build_plan (capture ({ values (3, spec), values (2, fails), values (1, spec) }));
-  ASSERT_EQ (qexec_ctx_init (nullptr, plan.head (), &ctx), NO_ERROR);
+  ASSERT_EQ (qexec_ctx_init (nullptr, 0, plan.head (), &ctx), NO_ERROR);
   EXPECT_EQ (pull_all (ctx), RS_ERROR);
-  EXPECT_EQ (ctx->mem_mgr.live_cnt, 2U);
+  EXPECT_EQ (ctx->live_area_cnt, 2U);
   EXPECT_EQ (qexec_ctx_release (nullptr, ctx), NO_ERROR);
-  EXPECT_EQ (ctx->mem_mgr.live_cnt, 0U);
-  EXPECT_EQ (ctx->mem_mgr.granted_bytes, 0U);
+  EXPECT_EQ (ctx->live_area_cnt, 0U);
   qexec_ctx_destroy (nullptr, ctx);
 }
 
-TEST (MemBudgetContext, ArenaCountsSlabsAndChunks)
+TEST (MemAreaContext, TheQueryCountsTheContextAndItsChunks)
 {
+  const size_t MB = 1024 * 1024;
+  // use_system_malloc (the _mc items of a debug build) counts nothing: the memory check looks for leaks there
+#if defined (NDEBUG)
+  const bool is_counted = true;
+#else
+  const bool is_counted = !prm_get_bool_value (PRM_ID_USE_SYSTEM_MALLOC);
+#endif
   QUERY_EXEC_CTX *ctx = nullptr;
 
   register_mocks ();
-  // two rowsets that can hold strings: slabs of 512 and 256 bytes
+  // the root's rowset has a slab of 3 MB, which lies in the context's block
   plan_blob plan = build_plan (capture ({ node (RS_MOCK_VALUES, {}, spec_bytes (mock_values_spec {}),
 					  out_of ({ DB_TYPE_VARCHAR }, 4, 256)) },
-					out_of ({ DB_TYPE_VARCHAR }, 4, 512)));
+					out_of ({ DB_TYPE_VARCHAR }, 4, 3 * MB)));
   ASSERT_EQ (plan.validate (), NO_ERROR);
-  ASSERT_EQ (qexec_ctx_init (nullptr, plan.head (), &ctx), NO_ERROR);
-  EXPECT_EQ (ctx->mem_mgr.untunable_bytes, 768U);
 
+  rtmem_query_ctx_t *first = rtmem_qctx_create_with_account (0), *second = rtmem_qctx_create_with_account (0);
+  ASSERT_TRUE (first != nullptr && second != nullptr);
+  rtmem_query_account_t *first_acc = rtmem_qctx_get_account (first), *second_acc = rtmem_qctx_get_account (second);
+  auto used = [] (rtmem_query_account_t *acc)
+  {
+    return rtmem_account_get_used_bytes (acc);
+  };
+
+  ASSERT_EQ (qexec_ctx_init (nullptr, rtmem_qctx_to_heap_id (first), plan.head (), &ctx), NO_ERROR);
+  const size_t with_block = used (first_acc);
+  if (is_counted)
+    {
+      EXPECT_GE (with_block, 3 * MB);
+    }
+
+  // past the slab: a chunk for the value, until the batch is reset
   ROWSET *rs = ctx->root->out;
-  ASSERT_EQ (rs->arena.mgr, &ctx->mem_mgr);
-  ASSERT_NE (rowset_arena_alloc (&rs->arena, 400), nullptr);
-  EXPECT_EQ (ctx->mem_mgr.untunable_bytes, 768U);
-
-  // past the slab: a chunk of at least 16 KB
-  ASSERT_NE (rowset_arena_alloc (&rs->arena, 400), nullptr);
-  const uint64_t with_chunk = ctx->mem_mgr.untunable_bytes;
-  EXPECT_GE (with_chunk, 768U + 16384);
-  EXPECT_LE (with_chunk, 768U + 16384 + 64);
-  // a value larger than a chunk gets a chunk of its own size
-  ASSERT_NE (rowset_arena_alloc (&rs->arena, 1024 * 1024), nullptr);
-  EXPECT_GE (ctx->mem_mgr.untunable_bytes, with_chunk + 1024 * 1024);
-
+  ASSERT_NE (rowset_arena_alloc (&rs->arena, 2 * MB), nullptr);
+  ASSERT_NE (rowset_arena_alloc (&rs->arena, 2 * MB), nullptr);
+  ASSERT_NE (rs->arena.overflow, nullptr);
+  if (is_counted)
+    {
+      EXPECT_GE (used (first_acc), with_block + 2 * MB);
+    }
   rowset_reset (rs);
-  EXPECT_EQ (ctx->mem_mgr.untunable_bytes, 768U);
+  if (is_counted)
+    {
+      EXPECT_EQ (used (first_acc), with_block);
+    }
 
-  // chunks of a batch left at the end of the execution leave with the release's reset
-  ASSERT_NE (rowset_arena_alloc (&rs->arena, 100 * 1024), nullptr);
-  EXPECT_GT (ctx->mem_mgr.untunable_bytes, 768U);
+  // a chunk left at the end of the execution leaves with the release
+  ASSERT_NE (rowset_arena_alloc (&rs->arena, 3 * MB + 1), nullptr);
   EXPECT_EQ (qexec_ctx_release (nullptr, ctx), NO_ERROR);
-  EXPECT_EQ (ctx->mem_mgr.untunable_bytes, 768U);
+  if (is_counted)
+    {
+      EXPECT_EQ (used (first_acc), with_block);
+    }
+
+  // the next execution belongs to another query: its chunks count there, the block where it was
+  qexec_ctx_reuse_reset (nullptr, rtmem_qctx_to_heap_id (second), ctx);
+  ASSERT_NE (rowset_arena_alloc (&rs->arena, 3 * MB + 1), nullptr);
+  if (is_counted)
+    {
+      EXPECT_GE (used (second_acc), 3 * MB);
+      EXPECT_EQ (used (first_acc), with_block);
+    }
+  EXPECT_EQ (qexec_ctx_release (nullptr, ctx), NO_ERROR);
+  rtmem_qctx_destroy (second, false);
+
   qexec_ctx_destroy (nullptr, ctx);
+  if (is_counted)
+    {
+      EXPECT_LT (used (first_acc), MB);
+    }
+  // a debug build stops here if anything was not given back
+  rtmem_qctx_destroy (first, false);
 }
 
 int

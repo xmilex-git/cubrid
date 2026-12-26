@@ -85,7 +85,7 @@ xasl_blob_builder_reserve (XASL_BLOB_BUILDER * builder, size_t len)
   if (size > builder->cap)
     {
       cap = MAX (MAX (size, (size_t) builder->cap * 2), (size_t) XASL_BLOB_MIN_CAP);
-      buf = (char *) realloc (builder->buf, cap);
+      buf = (char *) db_private_realloc (NULL, builder->buf, cap);
       if (buf == NULL)
 	{
 	  xasl_blob_builder_fail (builder, cap);
@@ -262,7 +262,7 @@ xasl_blob_builder_domain (XASL_BLOB_BUILDER * builder, struct tp_domain * domain
   if (builder->domain_cnt == builder->domain_cap)
     {
       cap = MAX (builder->domain_cap * 2, XASL_BLOB_MIN_DOMAINS);
-      entry = (XASL_BLOB_DOMAIN *) realloc (builder->domains, cap * sizeof (XASL_BLOB_DOMAIN));
+      entry = (XASL_BLOB_DOMAIN *) db_private_realloc (NULL, builder->domains, cap * sizeof (XASL_BLOB_DOMAIN));
       if (entry == NULL)
 	{
 	  xasl_blob_builder_fail (builder, cap * sizeof (XASL_BLOB_DOMAIN));
@@ -296,7 +296,7 @@ xasl_blob_builder_domain (XASL_BLOB_BUILDER * builder, struct tp_domain * domain
  *   return: NO_ERROR, or the first failure since xasl_blob_builder_init ()
  *   builder(in/out): cleared
  *   meta(in): NULL for a plan without one
- *   plan(out): the plan, to be freed by free (); NULL on a failure
+ *   plan(out): the plan, to be freed by db_private_free () on the calling thread; NULL on a failure
  */
 int
 xasl_blob_builder_finish (XASL_BLOB_BUILDER * builder, const XASL_PLAN_META_SRC * meta, XASL_PLAN_BLOB ** plan)
@@ -366,10 +366,10 @@ xasl_blob_builder_clear (XASL_BLOB_BUILDER * builder)
 {
   if (builder->buf != NULL)
     {
-      free_and_init (builder->buf);
+      db_private_free_and_init (NULL, builder->buf);
     }
   if (builder->domains != NULL)
     {
-      free_and_init (builder->domains);
+      db_private_free_and_init (NULL, builder->domains);
     }
 }
