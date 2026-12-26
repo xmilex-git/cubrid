@@ -120,9 +120,13 @@ exec_item(test_exec_mem_server_comes_back test_exec_mem_server 60 "MemServer.*Co
 exec_item(test_exec_mem_server_end test_exec_mem_server 60 "MemServer.*Zero*")
 exec_item(test_exec_mem_server_workers test_exec_mem_server 60 "MemServer.*Workers*")
 exec_item(test_exec_mem_server_refused test_exec_mem_server 60 "MemServer.*Refused*")
+exec_binary(test_exec_hash_gby)
+exec_item(test_exec_hash_gby_results test_exec_hash_gby 60 "HashGby.Results*")
+exec_item(test_exec_hash_gby_error test_exec_hash_gby 60 "HashGby.AnError*")
 exec_server_binary(test_exec_work_memory)
 exec_item(test_exec_work_memory_grant test_exec_work_memory 60 "WorkMemory.*Grant*")
-exec_item(test_exec_work_memory_workers test_exec_work_memory 60 "WorkMemory.*Workers*")
+exec_item(test_exec_work_memory_workers test_exec_work_memory 60 "WorkMemory.*Share*")
+exec_item(test_exec_work_memory_table test_exec_work_memory 60 "WorkMemory.*Table*")
 exec_item(test_exec_work_memory_lanes test_exec_work_memory 60 "WorkMemory.*Lanes*")
 
 # the partitions a blocking operator spills to (CBRD-28932); boots a database for the list files and their temp files

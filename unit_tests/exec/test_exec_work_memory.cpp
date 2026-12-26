@@ -21,6 +21,11 @@
  *
  * WorkMemory.AGrantComesBack: a grant that other areas or a full target have made smaller is raised again when the
  * operator wants more and there is room.
+ * WorkMemory.AnAreaThatEndsItsGrowthLeavesTheShares: an area that will not grow again has no part in what the others get.
+ * WorkMemory.ATableCountsAndGivesBackItsBuffers: the bytes a hash GROUP BY's groups are said to take are those of its work
+ * buffers; a shrink takes the newest buffers and the groups in them, and leaves the others as they are.
+ * WorkMemory.ATableShrinksAgainAndAgain: two shrinks in a row, one that an eviction ends with an error, and one to
+ * nothing with new groups after it, for groups whose key and first tuple are outside of the buffers.
  * WorkMemory.AGrantWithoutRoomCostsNoWrite: an ask within the reservation, and one that cannot be given, write no shared
  * word.
  * WorkMemory.AManualGrantStays: with work_memory_policy=manual neither happens.
@@ -36,11 +41,16 @@
 
 #include <atomic>
 #include <random>
+#include <string>
 #include <vector>
 
 #include <pthread.h>
 
+#include "dbtype.h"
 #include "exec_test_hooks.h"
+#include "language_support.h"
+#include "memory_hash.h"
+#include "query_aggregate.hpp"
 #include "runtime_memory.h"
 #include "work_memory.h"
 
@@ -120,10 +130,17 @@ namespace
     return exec_test_get_count (EXEC_TEST_COUNTER_WORK_MEMORY_WRITE) - before;
   }
 
-  // nothing of an earlier area is left in the counts: one area may have the whole target but for what another may take
+  // nothing of an earlier area is left in the counts: two areas have half of the target each, and one may have the whole
+  // target but for what a small one may take
   void expect_all_given_back (size_t target)
   {
-    test_area small, large;
+    test_area small, large, other;
+    (void) large.acquire (target);
+    (void) other.acquire (target);
+    EXPECT_LE (large.ask (target), target / 2);
+    EXPECT_GE (large.ask (target), target / 2 - 4 * MB);
+    other.release ();
+    large.release ();
     (void) small.acquire (1 * MB);
     (void) large.acquire (target);
     EXPECT_GE (large.ask (target), target - 8 * MB);
@@ -215,6 +232,275 @@ TEST (WorkMemory, AGrantComesBack)
     EXPECT_EQ (area.area.reserved_bytes, kept);
     area.release ();
     expect_all_given_back (64 * MB);
+  });
+}
+
+TEST (WorkMemory, AnAreaThatEndsItsGrowthLeavesTheShares)
+{
+  memory_params params (64 * MB, 0, WORKMEM_POLICY_AUTO);
+  run_together (1, [] (THREAD_ENTRY *, int)
+  {
+    std::vector<test_area> built (8);
+    for (test_area &area : built)
+      {
+	(void) area.acquire (1 * MB);
+      }
+    for (test_area &area : built)
+      {
+	workmem_area_finish_growth (&area.area);
+      }
+    expect_all_given_back (64 * MB);
+    for (test_area &area : built)
+      {
+	area.release ();
+      }
+    expect_all_given_back (64 * MB);
+  });
+}
+
+namespace
+{
+  struct group
+  {
+    cubquery::aggregate_hash_key *key;
+    cubquery::aggregate_hash_value *value;
+    int number;
+  };
+
+  int evict_group (cubquery::aggregate_hash_key *key, cubquery::aggregate_hash_value *value, void *arg)
+  {
+    std::vector<group> &groups = *static_cast<std::vector<group> *> (arg);
+    group &g = groups[db_get_int (key->values[0])];
+    EXPECT_EQ (g.key, key);
+    EXPECT_EQ (g.value, value);
+    g.key = nullptr;
+    return qdata_free_agg_hentry (key, value, thread_get_thread_entry_info ());
+  }
+}
+
+TEST (WorkMemory, ATableCountsAndGivesBackItsBuffers)
+{
+  run_together (1, [] (THREAD_ENTRY *thread_p, int)
+  {
+    const int GROUPS = 20000;
+    DB_VALUE number, *values[1] = { &number };
+    cubquery::aggregate_hash_key key = {};
+    std::vector<group> groups (GROUPS);
+    struct agg_group_slab *slab = qdata_slab_create (thread_p, 1, 0, 32);
+    ASSERT_NE (slab, nullptr);
+    key.val_count = 1;
+    key.values = values;
+    size_t estimated = 0;
+    auto add = [&] (int i)
+    {
+      db_make_int (&number, i);
+      groups[i].number = i;
+      ASSERT_EQ (qdata_slab_new_group (thread_p, slab, &key, nullptr, 24, &groups[i].key, &groups[i].value), NO_ERROR);
+      memset (groups[i].value->first_tuple.tpl, i & 0x7f, 24);
+    };
+    for (int i = 0; i < GROUPS; i++)
+      {
+	add (i);
+	estimated += qdata_get_agg_hkey_size (groups[i].key) + qdata_get_agg_hvalue_size (groups[i].value, false);
+      }
+
+    // what is told is what the buffers have, but for the unused end of each, the table's entries and the keys' 4 bytes
+    const size_t chunk = qdata_slab_chunk_bytes (slab);
+    const size_t all_bytes = qdata_get_agg_table_bytes (slab, GROUPS, estimated);
+    const size_t in_buffers = all_bytes - GROUPS * (sizeof (HENTRY) + 4);
+    EXPECT_LE (in_buffers, qdata_slab_bytes (slab));
+    EXPECT_GE (in_buffers + chunk + qdata_slab_bytes (slab) / 100, qdata_slab_bytes (slab));
+    EXPECT_GT (qdata_slab_bytes (slab), estimated);
+
+    // every third group goes, then buffers until three are left
+    for (int i = 0; i < GROUPS; i += 3)
+      {
+	ASSERT_EQ (evict_group (groups[i].key, groups[i].value, &groups), NO_ERROR);
+      }
+    ASSERT_GT (qdata_slab_bytes (slab), 8 * chunk);
+    ASSERT_EQ (qdata_slab_shrink (slab, 3 * chunk + 1, evict_group, &groups), NO_ERROR);
+    EXPECT_EQ (qdata_slab_bytes (slab), 3 * chunk);
+
+    // the groups that came first are there as they were
+    int kept = 0;
+    size_t kept_estimated = 0;
+    bool gone = false;
+    for (const group &g : groups)
+      {
+	if (g.number % 3 != 0)
+	  {
+	    EXPECT_FALSE (gone && g.key != nullptr);
+	    gone = gone || g.key == nullptr;
+	  }
+	if (g.key != nullptr)
+	  {
+	    kept++;
+	    kept_estimated += qdata_get_agg_hkey_size (g.key) + g.value->curr_size;
+	    EXPECT_EQ (db_get_int (g.key->values[0]), g.number);
+	    EXPECT_EQ (g.value->first_tuple.tpl[23], (char) (g.number & 0x7f));
+	  }
+      }
+    EXPECT_GT (kept, 0);
+    EXPECT_LE (qdata_get_agg_table_bytes (slab, kept, 0), 3 * chunk + kept * sizeof (HENTRY));
+    // as many bytes a group as before
+    EXPECT_EQ (qdata_get_agg_table_bytes (slab, kept, kept_estimated) * GROUPS, all_bytes * kept);
+
+    // the places of the groups that went are taken first
+    for (int i = 0, n = kept / 3; i < GROUPS && n > 0; i += 3, n--)
+      {
+	add (i);
+      }
+    EXPECT_EQ (qdata_slab_bytes (slab), 3 * chunk);
+
+    ASSERT_EQ (qdata_slab_shrink (slab, 0, evict_group, &groups), NO_ERROR);
+    EXPECT_EQ (qdata_slab_bytes (slab), 0U);
+    for (const group &g : groups)
+      {
+	EXPECT_EQ (g.key, nullptr);
+      }
+    qdata_slab_destroy (thread_p, slab);
+  });
+}
+
+namespace
+{
+  // a table of groups with a long string as key and a first tuple, both outside of the blocks
+  struct string_table
+  {
+    THREAD_ENTRY *thread_p;
+    struct agg_group_slab *slab;
+    std::vector<group> groups;
+    int evicted = 0;
+    int fail_at = -1;		// the eviction of this number gives an error, before it touches the group
+
+    string_table (THREAD_ENTRY *a_thread_p, int n_groups)
+      : thread_p (a_thread_p)
+      , slab (qdata_slab_create (a_thread_p, 1, 0, 32))
+      , groups (n_groups)
+    {
+    }
+    ~string_table ()
+    {
+      qdata_slab_destroy (thread_p, slab);
+    }
+
+    static std::string text (int i)
+    {
+      std::string s = std::to_string (i) + " ";
+      return s + std::string (300, 'a' + i % 26);
+    }
+
+    void add (int i)
+    {
+      DB_VALUE value, *values[1] = { &value };
+      cubquery::aggregate_hash_key key = {};
+      const std::string s = text (i);
+      key.val_count = 1;
+      key.values = values;
+      db_make_varchar (&value, 400, s.c_str (), (int) s.size (), LANG_SYS_CODESET, LANG_SYS_COLLATION);
+      groups[i].number = i;
+      ASSERT_EQ (qdata_slab_new_group (thread_p, slab, &key, nullptr, 200, &groups[i].key, &groups[i].value), NO_ERROR);
+      memset (groups[i].value->first_tuple.tpl, i & 0x7f, 200);
+    }
+
+    static int evict (cubquery::aggregate_hash_key *key, cubquery::aggregate_hash_value *value, void *arg)
+    {
+      string_table &table = *static_cast<string_table *> (arg);
+      if (table.evicted == table.fail_at)
+	{
+	  return ER_FAILED;
+	}
+      table.evicted++;
+      group &g = table.groups[atoi (db_get_string (key->values[0]))];
+      EXPECT_EQ (g.key, key);
+      g.key = nullptr;
+      return qdata_free_agg_hentry (key, value, table.thread_p);
+    }
+
+    int shrink (size_t bytes)
+    {
+      return qdata_slab_shrink (slab, bytes, evict, this);
+    }
+
+    // the groups that are left, each with its own key and first tuple
+    int check ()
+    {
+      int n = 0;
+      for (const group &g : groups)
+	{
+	  if (g.key != nullptr)
+	    {
+	      n++;
+	      EXPECT_EQ (text (g.number), db_get_string (g.key->values[0]));
+	      EXPECT_EQ (g.value->first_tuple.tpl[0], (char) (g.number & 0x7f));
+	      EXPECT_EQ (g.value->first_tuple.tpl[199], (char) (g.number & 0x7f));
+	    }
+	}
+      return n;
+    }
+  };
+}
+
+TEST (WorkMemory, ATableShrinksAgainAndAgain)
+{
+  run_together (1, [] (THREAD_ENTRY *thread_p, int)
+  {
+    const int GROUPS = 12000;
+    string_table table (thread_p, GROUPS);
+    const size_t chunk = qdata_slab_chunk_bytes (table.slab);
+    for (int i = 0; i < GROUPS; i++)
+      {
+	table.add (i);
+      }
+    const size_t n_chunks = qdata_slab_bytes (table.slab) / chunk;
+    ASSERT_GE (n_chunks, 6U);
+
+    // the values outside are counted: a key of 300 bytes and a first tuple of 200 a group
+    size_t estimated = 0;
+    for (const group &g : table.groups)
+      {
+	estimated += qdata_get_agg_hkey_size (g.key) + qdata_get_agg_hvalue_size (g.value, false);
+      }
+    EXPECT_GE (qdata_get_agg_table_bytes (table.slab, GROUPS, estimated), (n_chunks - 1) * chunk + GROUPS * 500U);
+
+    // two in a row
+    ASSERT_EQ (table.shrink ((n_chunks - 2) * chunk), NO_ERROR);
+    const int after_one = table.check ();
+    EXPECT_EQ (table.evicted, GROUPS - after_one);
+    ASSERT_EQ (table.shrink ((n_chunks - 4) * chunk), NO_ERROR);
+    const int after_two = table.check ();
+    EXPECT_LT (after_two, after_one);
+    EXPECT_EQ (qdata_slab_bytes (table.slab), (n_chunks - 4) * chunk);
+    ASSERT_EQ (table.shrink ((n_chunks - 4) * chunk), NO_ERROR);
+    EXPECT_EQ (table.check (), after_two);
+
+    // an error in the middle leaves every group that was not evicted, and every buffer
+    table.fail_at = table.evicted + 100;
+    EXPECT_EQ (table.shrink (chunk), ER_FAILED);
+    EXPECT_EQ (table.check (), after_two - 100);
+    EXPECT_EQ (qdata_slab_bytes (table.slab), (n_chunks - 4) * chunk);
+    table.fail_at = -1;
+
+    // groups come and go as before it, first in the places of those 100
+    for (int i = GROUPS - 1; i >= GROUPS - 100; i--)
+      {
+	table.add (i);
+      }
+    EXPECT_EQ (qdata_slab_bytes (table.slab), (n_chunks - 4) * chunk);
+    EXPECT_EQ (table.check (), after_two);
+
+    // to nothing, and new groups after it
+    ASSERT_EQ (table.shrink (0), NO_ERROR);
+    EXPECT_EQ (table.check (), 0);
+    EXPECT_EQ (qdata_slab_bytes (table.slab), 0U);
+    for (int i = 0; i < GROUPS; i++)
+      {
+	table.add (i);
+      }
+    EXPECT_EQ (table.check (), GROUPS);
+    EXPECT_EQ (qdata_slab_bytes (table.slab), n_chunks * chunk);
+    ASSERT_EQ (table.shrink (0), NO_ERROR);
+    EXPECT_EQ (table.check (), 0);
   });
 }
 

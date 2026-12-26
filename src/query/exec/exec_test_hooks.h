@@ -28,6 +28,7 @@
 #define _EXEC_TEST_HOOKS_H_
 
 #if defined (CUBRID_UNIT_TEST_ENABLED)
+#include <stddef.h>
 #include <stdint.h>
 
 typedef enum
@@ -37,6 +38,7 @@ typedef enum
   EXEC_TEST_COUNTER_LEGACY_BRIDGE,	/* legacy XASL trees RS_LEGACY_XASL_BRIDGE ran */
   EXEC_TEST_COUNTER_ROWSET_DECODE,	/* values decoded into a rowset cell, NULLs included */
   EXEC_TEST_COUNTER_WORK_MEMORY_WRITE,	/* atomic writes of a work area's ask, a CAS that fails too */
+  EXEC_TEST_COUNTER_HASH_GBY_SHRINK,	/* a hash GROUP BY's table gave work buffers back while it still took rows */
   EXEC_TEST_COUNTER_COUNT
 } EXEC_TEST_COUNTER;
 
@@ -46,8 +48,18 @@ typedef enum
 {
   EXEC_TEST_FAIL_SPILL_WRITE,	/* a row a spill partition is about to take */
   EXEC_TEST_FAIL_SPILL_READ,	/* a row a spill partition is about to give */
+  EXEC_TEST_FAIL_HASH_GBY_EVICT,	/* a group a hash GROUP BY's table is about to let go */
   EXEC_TEST_FAIL_COUNT
 } EXEC_TEST_FAIL_POINT;
+
+/* places where a test runs a function of its own, on the thread that set it */
+typedef enum
+{
+  EXEC_TEST_CALL_HASH_GBY_ASK,	/* a hash GROUP BY's table is about to ask its work area; what its
+				 * work buffers have */
+  EXEC_TEST_CALL_HASH_GBY_GROUPS,	/* it asks because of the group that it just took, before that group's row is done */
+  EXEC_TEST_CALL_COUNT
+} EXEC_TEST_CALL_POINT;
 
 extern void exec_test_count (EXEC_TEST_COUNTER counter);
 extern uint64_t exec_test_get_count (EXEC_TEST_COUNTER counter);
@@ -55,12 +67,16 @@ extern void exec_test_reset_counts (void);
 extern void exec_test_fail_after (EXEC_TEST_FAIL_POINT point, uint64_t passes);
 extern void exec_test_disarm (EXEC_TEST_FAIL_POINT point);
 extern bool exec_test_fail (EXEC_TEST_FAIL_POINT point);
+extern void exec_test_set_call (EXEC_TEST_CALL_POINT point, void (*function) (size_t));
+extern void exec_test_call (EXEC_TEST_CALL_POINT point, size_t value);
 
 #define EXEC_TEST_COUNT(counter) exec_test_count (counter)
 #define EXEC_TEST_FAIL(point) exec_test_fail (point)
+#define EXEC_TEST_CALL(point, value) exec_test_call (point, value)
 #else /* CUBRID_UNIT_TEST_ENABLED */
 #define EXEC_TEST_COUNT(counter)
 #define EXEC_TEST_FAIL(point) false
+#define EXEC_TEST_CALL(point, value)
 #endif /* CUBRID_UNIT_TEST_ENABLED */
 
 #endif /* _EXEC_TEST_HOOKS_H_ */

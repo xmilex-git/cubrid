@@ -76,4 +76,22 @@ exec_test_fail (EXEC_TEST_FAIL_POINT point)
   er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, ER_GENERIC_ERROR, 0);
   return true;
 }
+
+static thread_local void (*exec_Test_calls[EXEC_TEST_CALL_COUNT]) (size_t);
+
+/* NULL: none any more */
+void
+exec_test_set_call (EXEC_TEST_CALL_POINT point, void (*function) (size_t))
+{
+  exec_Test_calls[point] = function;
+}
+
+void
+exec_test_call (EXEC_TEST_CALL_POINT point, size_t value)
+{
+  if (exec_Test_calls[point] != NULL)
+    {
+      exec_Test_calls[point] (value);
+    }
+}
 #endif /* CUBRID_UNIT_TEST_ENABLED */

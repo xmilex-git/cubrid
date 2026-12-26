@@ -57,6 +57,7 @@
 #include "query_reevaluation.hpp"
 #include "runtime_memory.h"
 #include "work_memory.h"
+#include "exec_test_hooks.h"
 #include "scope_exit.hpp"
 #include "extendible_hash.h"
 #include "replication.h"
@@ -5661,11 +5662,12 @@ qexec_gby_spill_row (THREAD_ENTRY * thread_p, XASL_NODE * xasl, XASL_STATE * xas
  * per partition for little in each. */
 #define QEXEC_GBY_SPILL_KEYS_GROWING (0.05)
 
+static UINT64 qexec_hash_gby_ask_budget (AGGREGATE_HASH_CONTEXT * context);
+
 static int
 qexec_gby_spill_n_parts (AGGREGATE_HASH_CONTEXT * ctx, double keys, double grown)
 {
-  UINT64 budget = ctx->wm_area.registered ? (UINT64) MAX (workmem_area_check_grant (&ctx->wm_area, 0), (size_t) 1)
-    : (UINT64) MAX (prm_get_bigint_value (PRM_ID_MAX_AGG_HASH_SIZE), (INT64) 1);
+  UINT64 budget = MAX (qexec_hash_gby_ask_budget (ctx), (UINT64) 1);
   double target = (double) MAX (budget - budget / 4, (UINT64) 1);
   double group_bytes = (double) ctx->hash_size / MAX (mht_count (ctx->hash_table), 1);
   double need = keys * group_bytes * ((grown < QEXEC_GBY_SPILL_KEYS_GROWING) ? 2 : 4) / target;
@@ -5786,32 +5788,49 @@ qexec_hash_gby_mem_limit (void)
 }
 
 /*
- * qexec_hash_gby_budget () - the bytes the table may take: what its work area was granted, or max_agg_hash_size
- *   context(in): the table
+ * qexec_hash_gby_ask_budget () - tell the work area what the table holds, and ask what it may hold
+ *   return: what context->hash_size may grow to
+ *   context(in/out): the table
+ *
+ * The work area is given bytes as they are, while hash_size, which max_agg_hash_size limits, is an estimate: less than
+ * half of them for groups of a few numbers. So the grant is measured in the bytes that the groups take now.
+ * shortcut: a value with memory of its own is in the reservation and in the untunable bytes too; count it once when groups
+ * of long strings are to have all of a small target.
  */
-static inline UINT64
-qexec_hash_gby_budget (const AGGREGATE_HASH_CONTEXT * context)
+static UINT64
+qexec_hash_gby_ask_budget (AGGREGATE_HASH_CONTEXT * context)
 {
-  return context->wm_area.registered ? (UINT64) context->wm_area.grant_bytes : qexec_hash_gby_mem_limit ();
+  const UINT64 limit = qexec_hash_gby_mem_limit ();
+  const unsigned int n_groups = mht_count (context->hash_table);
+  size_t bytes, grant;
+
+  if (!context->wm_area.registered)
+    {
+      return context->budget = limit;
+    }
+  EXEC_TEST_CALL (EXEC_TEST_CALL_HASH_GBY_ASK, qdata_slab_bytes (context->slab));
+  (void) workmem_area_set_used (&context->wm_area, qdata_slab_bytes (context->slab));
+  if (n_groups == 0 || context->hash_size <= 0)
+    {
+      return context->budget;
+    }
+  bytes = qdata_get_agg_table_bytes (context->slab, n_groups, (size_t) context->hash_size);
+  grant = workmem_area_check_grant (&context->wm_area, bytes);
+  if (workmem_get_policy () == WORKMEM_POLICY_MANUAL || grant >= context->wm_area.op_max_bytes)
+    {
+      return context->budget = limit;
+    }
+  return context->budget = MIN (limit, (UINT64) ((double) grant * context->hash_size / bytes));
 }
 
-/*
- * qexec_hash_gby_report_used () - tell the work area what the table holds, after it took a new group
- *   context(in): the table
- *
- * The slab, which grows with the groups only and is not on the private heap. The hash table and what the values hold
- * beside their group (a long key, a MAX of strings) are on that heap and are counted there; hash_size, the estimate the
- * table is kept within its budget by, has the groups and what their values hold.
- */
+/* after the table took a new group: the first one, which takes the first work buffer, and then one of 256 */
 static inline void
 qexec_hash_gby_report_used (AGGREGATE_HASH_CONTEXT * context)
 {
-  const MHT_TABLE *ht = context->hash_table;
-
-  /* the first group, which takes the first work buffer, and then one group of 256 */
-  if ((ht->nentries & 255) == 1)
+  if ((mht_count (context->hash_table) & 255) == 1)
     {
-      (void) workmem_area_set_used (&context->wm_area, qdata_slab_bytes (context->slab));
+      EXEC_TEST_CALL (EXEC_TEST_CALL_HASH_GBY_GROUPS, qdata_slab_bytes (context->slab));
+      (void) qexec_hash_gby_ask_budget (context);
     }
 }
 
@@ -6163,8 +6182,101 @@ qexec_hash_gby_agg_tuple (THREAD_ENTRY * thread_p, XASL_NODE * xasl, XASL_STATE 
   return NO_ERROR;
 }
 
+/* what qexec_hash_gby_evict () needs beside the group */
+typedef struct qexec_hash_gby_evict_info QEXEC_HASH_GBY_EVICT_INFO;
+struct qexec_hash_gby_evict_info
+{
+  THREAD_ENTRY *thread_p;
+  AGGREGATE_HASH_CONTEXT *context;
+  QFILE_LIST_ID *groupby_list;	/* the list an evicted group's first tuple goes to */
+  bool keep_first;		/* the groups keep their first tuple (XASL_G_FIRST_TUPLE_KEEP) */
+};
+
 /*
- * qexec_hash_gby_keep_budget () - bring a hash table over max_agg_hash_size back within it, as after each tuple
+ * qexec_hash_gby_evict () - write a group of the table to the lists and free it
+ *   return: error code or NO_ERROR
+ */
+static int
+qexec_hash_gby_evict (AGGREGATE_HASH_KEY * key, AGGREGATE_HASH_VALUE * value, void *arg)
+{
+  const QEXEC_HASH_GBY_EVICT_INFO *info = (const QEXEC_HASH_GBY_EVICT_INFO *) arg;
+  THREAD_ENTRY *thread_p = info->thread_p;
+  AGGREGATE_HASH_CONTEXT *context = info->context;
+  /* what the table counted for the group (its value's last size), taken before the save below flattens a word
+   * sum into the value (qdata_save_agg_hentry_to_list ()) */
+  const int freed = (context->spill != NULL) ? qdata_get_agg_hkey_size (key) + value->curr_size : 0;
+  /* where this group goes: its first tuple goes where its accumulators went, though the check after them may
+   * turn the partitions on for the next groups */
+  const bool to_parts = (context->spill != NULL && context->spill->active);
+  int rc;
+
+  if (EXEC_TEST_FAIL (EXEC_TEST_FAIL_HASH_GBY_EVICT))
+    {
+      return ER_GENERIC_ERROR;
+    }
+  if (to_parts)
+    {
+      /* into the lists of its key's partition (qexec_gby_spill_check ()) */
+      rc = qexec_gby_spill_group (thread_p, context, info->groupby_list, key, value);
+    }
+  else
+    {
+      /* add key/accumulators to partial list */
+      rc = qdata_save_agg_hentry_to_list (thread_p, key, value, context->temp_dbval_array, context->part_list_id);
+      if (rc == NO_ERROR && context->spill != NULL)
+	{
+	  qexec_gby_spill_check (context, info->keep_first);
+	}
+    }
+  if (rc != NO_ERROR)
+    {
+      return rc;
+    }
+
+  /* add first tuple of group to groupby list */
+  if (!to_parts && value->first_tuple.tpl != NULL)
+    {
+      rc = qfile_add_tuple_to_list (thread_p, info->groupby_list, value->first_tuple.tpl);
+      if (rc != NO_ERROR)
+	{
+	  return rc;
+	}
+    }
+
+#if !defined(NDEBUG)
+  er_log_debug (ARG_FILE_LINE, "hash aggregation overflow: dumped %.2fKB entry",
+		(qdata_get_agg_hkey_size (key) + qdata_get_agg_hvalue_size (value, false)) / 1024.0f);
+#endif
+
+  /* remove entry: a table that may spill gives back what it counted, so it stays within the budget its
+   * partitions are checked against (qexec_gby_spill_check ()); one that may not (a parallel scan's worker, a
+   * block qexec_gby_spill_init () refuses) takes off the size measured after the save as before: the table
+   * grows over the budget eviction by eviction, but counting it exactly would have it evict more and its sort
+   * grow (2 to 4 workers: +1.3% on 14,000 groups) */
+  if (freed > 0)
+    {
+      context->hash_size -= freed;
+    }
+  else
+    {
+      context->hash_size -= qdata_get_agg_hkey_size (key);
+      context->hash_size -= qdata_get_agg_hvalue_size (value, false);
+    }
+  mht_rem (context->hash_table, key, qdata_free_agg_hentry, NULL);
+  context->evictions++;		/* the page batch's key index may hold this group (qexec_batch_gby_consume ()) */
+  return NO_ERROR;
+}
+
+/* the table was dumped and takes no more groups: its work buffers go back now, not with the context */
+static void
+qexec_hash_gby_give_back (AGGREGATE_HASH_CONTEXT * context)
+{
+  (void) qdata_slab_shrink (context->slab, 0, qexec_hash_gby_evict, NULL);	/* no group is left to evict */
+  (void) workmem_area_set_used (&context->wm_area, qdata_slab_bytes (context->slab));
+}
+
+/*
+ * qexec_hash_gby_keep_budget () - bring a hash table over its budget back within it, as after each tuple
  *   return: error code or NO_ERROR
  *   context(in): the table
  *   groupby_list(in): the list a dump or an evicted group's first tuple goes to
@@ -6174,111 +6286,60 @@ static int
 qexec_hash_gby_keep_budget (THREAD_ENTRY * thread_p, AGGREGATE_HASH_CONTEXT * context, QFILE_LIST_ID * groupby_list,
 			    bool keep_first)
 {
-  const UINT64 mem_limit = qexec_hash_gby_budget (context);
-  AGGREGATE_HASH_KEY *key;
-  AGGREGATE_HASH_VALUE *value;
-  HENTRY_PTR hentry;
-  bool to_parts;
-  int freed, rc;
+  QEXEC_HASH_GBY_EVICT_INFO info = { thread_p, context, groupby_list, keep_first };
+  size_t grant;
+  int rc;
+
+  /* the work area may have more by now, so it is asked before a group goes */
+  if (context->hash_size <= (INT64) context->budget
+      || context->hash_size <= (INT64) qexec_hash_gby_ask_budget (context))
+    {
+      return NO_ERROR;
+    }
 
   /* The hash table exceeded its memory budget.  If the key still looks high-cardinality at
    * this point, abandon hashing instead of thrashing the LRU: a working set larger than the
    * budget gets no re-hits, so evicting entry by entry only adds overhead on every tuple.
    * A low ratio means repeats dominate (skewed key, or a group count near the budget), and
    * LRU eviction keeps the hot groups resident, so spilling entry by entry stays profitable. */
-  if (context->hash_size > (int) mem_limit
-      && (float) context->group_count / context->tuple_count > qexec_hash_gby_abandon_cutoff (context->tuple_count))
+  if ((float) context->group_count / context->tuple_count > qexec_hash_gby_abandon_cutoff (context->tuple_count))
     {
-      context->state = HS_REJECT_ALL;
-      context->evictions++;	/* a dump, as in qexec_hash_gby_abandon () */
+#if !defined(NDEBUG)
+      er_log_debug (ARG_FILE_LINE, "hash aggregation abandoned: budget exceeded while still high-cardinality");
+#endif
+      return qexec_hash_gby_abandon (thread_p, context, groupby_list);
+    }
 
-      /* the partitions are given up: what they took joins the lists the table stops into */
-      rc = qexec_gby_spill_unload (thread_p, context, groupby_list, false);
-      qexec_gby_spill_free (thread_p, context);
-      if (rc == NO_ERROR)
-	{
-	  rc = qdata_save_agg_htable_to_list (thread_p, context->hash_table, groupby_list, context->part_list_id,
-					      context->temp_dbval_array);
-	}
+  /* The work area has less than the work buffers take, by more than the one that the groups grow into and a twentieth: whole
+   * buffers go, as a group that is evicted leaves its buffer where it is. */
+  grant = context->wm_area.grant_bytes;
+  if (context->budget < qexec_hash_gby_mem_limit ()
+      && qdata_slab_bytes (context->slab) > grant + grant / 20 + qdata_slab_chunk_bytes (context->slab))
+    {
+      EXEC_TEST_COUNT (EXEC_TEST_COUNTER_HASH_GBY_SHRINK);
+      rc = qdata_slab_shrink (context->slab, grant, qexec_hash_gby_evict, &info);
+      (void) workmem_area_set_used (&context->wm_area, qdata_slab_bytes (context->slab));
       if (rc != NO_ERROR)
 	{
 	  return rc;
 	}
-
-#if !defined(NDEBUG)
-      er_log_debug (ARG_FILE_LINE, "hash aggregation abandoned: budget exceeded while still high-cardinality");
-#endif
     }
 
   /* keep hash table within memory limit */
-  while (context->state != HS_REJECT_ALL && context->hash_size > (int) mem_limit)
+  while (context->hash_size > (INT64) context->budget)
     {
       /* get least recently used entry */
-      hentry = context->hash_table->lru_head;
+      HENTRY_PTR hentry = context->hash_table->lru_head;
       if (hentry == NULL)
 	{
 	  /* should not get here */
 	  return ER_FAILED;
 	}
-      key = (AGGREGATE_HASH_KEY *) hentry->key;
-      value = (AGGREGATE_HASH_VALUE *) hentry->data;
-      /* what the table counted for the group (its value's last size), taken before the save below flattens a word
-       * sum into the value (qdata_save_agg_hentry_to_list ()) */
-      freed = (context->spill != NULL) ? qdata_get_agg_hkey_size (key) + value->curr_size : 0;
-      /* where this group goes: its first tuple goes where its accumulators went, though the check after them may
-       * turn the partitions on for the next groups */
-      to_parts = (context->spill != NULL && context->spill->active);
-
-      if (to_parts)
-	{
-	  /* into the lists of its key's partition (qexec_gby_spill_check ()) */
-	  rc = qexec_gby_spill_group (thread_p, context, groupby_list, key, value);
-	}
-      else
-	{
-	  /* add key/accumulators to partial list */
-	  rc = qdata_save_agg_hentry_to_list (thread_p, key, value, context->temp_dbval_array, context->part_list_id);
-	  if (rc == NO_ERROR && context->spill != NULL)
-	    {
-	      qexec_gby_spill_check (context, keep_first);
-	    }
-	}
+      rc = qexec_hash_gby_evict ((AGGREGATE_HASH_KEY *) hentry->key, (AGGREGATE_HASH_VALUE *) hentry->data, &info);
       if (rc != NO_ERROR)
 	{
 	  return rc;
 	}
-
-      /* add first tuple of group to groupby list */
-      if (!to_parts && value->first_tuple.tpl != NULL)
-	{
-	  rc = qfile_add_tuple_to_list (thread_p, groupby_list, value->first_tuple.tpl);
-	  if (rc != NO_ERROR)
-	    {
-	      return rc;
-	    }
-	}
-
-#if !defined(NDEBUG)
-      er_log_debug (ARG_FILE_LINE, "hash aggregation overflow: dumped %.2fKB entry",
-		    (qdata_get_agg_hkey_size (key) + qdata_get_agg_hvalue_size (value, false)) / 1024.0f);
-#endif
-
-      /* remove entry: a table that may spill gives back what it counted, so it stays within the budget its
-       * partitions are checked against (qexec_gby_spill_check ()); one that may not (a parallel scan's worker, a
-       * block qexec_gby_spill_init () refuses) takes off the size measured after the save as before: the table
-       * grows over the budget eviction by eviction, but counting it exactly would have it evict more and its sort
-       * grow (2 to 4 workers: +1.3% on 14,000 groups) */
-      if (freed > 0)
-	{
-	  context->hash_size -= freed;
-	}
-      else
-	{
-	  context->hash_size -= qdata_get_agg_hkey_size (key);
-	  context->hash_size -= qdata_get_agg_hvalue_size (value, false);
-	}
-      mht_rem (context->hash_table, key, qdata_free_agg_hentry, NULL);
-      context->evictions++;	/* the page batch's key index may hold this group (qexec_batch_gby_consume ()) */
     }
 
   return NO_ERROR;
@@ -6325,8 +6386,13 @@ qexec_hash_gby_abandon (THREAD_ENTRY * thread_p, AGGREGATE_HASH_CONTEXT * contex
       return rc;
     }
   /* dump hash table to list file, no need to keep it in memory */
-  return qdata_save_agg_htable_to_list (thread_p, context->hash_table, groupby_list, context->part_list_id,
-					context->temp_dbval_array);
+  rc = qdata_save_agg_htable_to_list (thread_p, context->hash_table, groupby_list, context->part_list_id,
+				      context->temp_dbval_array);
+  if (rc == NO_ERROR)
+    {
+      qexec_hash_gby_give_back (context);
+    }
+  return rc;
 }
 
 /*
@@ -9542,7 +9608,8 @@ fold:
    * QEXEC_GBY_MERGE_SORT_FACTOR budgets before it goes to the sort, so one table may reach that many, and with
    * workers merging each may at once: QEXEC_GBY_MERGE_SORT_FACTOR x workers x the budget at the worst */
   budget = (ctx != NULL && ctx->wm_area.registered)
-    ? (UINT64) MAX (workmem_area_check_grant (&ctx->wm_area, SIZE_MAX), (size_t) 1)
+    ? (UINT64) MAX (MIN (workmem_area_check_grant (&ctx->wm_area, (size_t) qexec_hash_gby_mem_limit ()),
+			 (size_t) qexec_hash_gby_mem_limit ()), (size_t) 1)
     : (UINT64) MAX (prm_get_bigint_value (PRM_ID_MAX_AGG_HASH_SIZE), (INT64) 1);
   /* a group's memory: its first tuple, its key, its accumulators, the table's slots */
   bytes = (UINT64) (groups * (row_bytes + (double) qexec_gby_mtable_group_bytes (xasl->proc.buildlist.g_hkey_size,
@@ -18756,8 +18823,8 @@ qexec_gby_index_grow (THREAD_ENTRY * thread_p, QEXEC_BATCH_GBY * st)
  *   len(in): their length
  *   h(in): their hash
  *
- * The group is the LRU tail, which the call's lookup or insert left it at (an eviction takes the head, and the
- * tail only when it frees the whole table).
+ * The group is the LRU tail, which the call's lookup or insert left it at (an eviction takes the head; the caller has
+ * looked whether the tail is still that group).
  */
 static bool
 qexec_gby_index_add (THREAD_ENTRY * thread_p, QEXEC_BATCH_GBY * st, AGGREGATE_HASH_CONTEXT * ctx,
@@ -18766,7 +18833,7 @@ qexec_gby_index_add (THREAD_ENTRY * thread_p, QEXEC_BATCH_GBY * st, AGGREGATE_HA
   HENTRY_PTR hentry = ctx->hash_table->lru_tail;
   AGGREGATE_HASH_VALUE *value;
   QEXEC_GBY_ENTRY *e;
-  const UINT64 budget = qexec_hash_gby_budget (ctx);
+  const UINT64 budget = ctx->budget;
   unsigned int i;
 
   assert (st->n_pend == 0 && len <= QEXEC_GBY_KEY_MAX);
@@ -19226,8 +19293,7 @@ qexec_batch_gby_flush (THREAD_ENTRY * thread_p, QEXEC_BATCH_GBY * st, EXPR_BATCH
   st->n_pend = 0;
   *done = stop;
 
-  (void) workmem_area_check_grant (&ctx->wm_area, (size_t) MAX (ctx->hash_size, 0));
-  if ((UINT64) MAX (ctx->hash_size, 0) > qexec_hash_gby_budget (ctx))
+  if (ctx->hash_size > (INT64) qexec_hash_gby_ask_budget (ctx))
     {
       n_note = qexec_gby_index_note (st, ctx, note_he, note_slot);
       before = mht_count (ctx->hash_table);
@@ -19379,6 +19445,11 @@ qexec_batch_gby_consume_chunk (THREAD_ENTRY * thread_p, QEXEC_BATCH_GBY * st, EX
 	{
 	  qexec_gby_index_evicted (thread_p, st, ctx, note_he, note_slot, n_note, evicted);
 	  st->seen_evictions = ctx->evictions;
+	  if (ctx->hash_table->lru_tail == NULL || !qdata_agg_hkey_eq (ctx->temp_key, ctx->hash_table->lru_tail->key))
+	    {
+	      /* the row's own group went with its work buffer (qdata_slab_shrink ()) */
+	      continue;
+	    }
 	}
       if (len >= 0 && ctx->tuple_count == tuples_before + 1 && !qexec_gby_index_add (thread_p, st, ctx, key, len, h))
 	{
@@ -43606,6 +43677,7 @@ qexec_alloc_agg_hash_context (THREAD_ENTRY * thread_p, BUILDLIST_PROC_NODE * pro
    * initialize remaining fields
    */
   proc->agg_hash_context->hash_size = 0;
+  proc->agg_hash_context->budget = qexec_hash_gby_mem_limit ();
   proc->agg_hash_context->group_count = 0;
   proc->agg_hash_context->tuple_count = 0;
   proc->agg_hash_context->evictions = 0;
@@ -43620,6 +43692,11 @@ qexec_alloc_agg_hash_context (THREAD_ENTRY * thread_p, BUILDLIST_PROC_NODE * pro
       {
 	size_t floor_b = MIN (op_max, (size_t) (256 * 1024));
 	workmem_query_account_t *acc = (thread_p != NULL) ? rtmem_heap_get_account (thread_p->private_heap_id) : NULL;
+	if (workmem_get_policy () != WORKMEM_POLICY_MANUAL)
+	  {
+	    /* max_agg_hash_size limits an estimate, a work area has bytes as they are (qexec_hash_gby_ask_budget ()) */
+	    op_max = (size_t) (op_max * qdata_get_agg_group_ratio (proc->g_hkey_size, proc->g_func_count));
+	  }
 	/* Groups live in the slab's work buffers (tunable); the table is on the private heap and counted there. */
 	(void) workmem_area_acquire (&proc->agg_hash_context->wm_area, false, false, floor_b, op_max, acc);
       }

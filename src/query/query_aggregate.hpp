@@ -99,7 +99,8 @@ namespace cubquery
     cubxasl::aggregate_accumulator_domain **accumulator_domains;	/* accumulator domains */
 
     /* runtime statistics stuff */
-    int hash_size;		/* hash table size */
+    int hash_size;		/* hash table size, an estimate that max_agg_hash_size limits */
+    UINT64 budget;		/* what hash_size may grow to: max_agg_hash_size, or less while the work area has less */
     INT64 group_count;		/* groups processed in hash table */
     INT64 tuple_count;		/* tuples processed in hash table (one table can take more than 2^31 rows) */
     unsigned int evictions;	/* groups the table freed so far (an LRU eviction at its budget, or the dump of an
@@ -219,11 +220,17 @@ int qdata_load_agg_hvalue_in_agg_list (cubquery::aggregate_hash_value *value, cu
  * come from a slab).  The generic free functions see the block and give it back
  * (qdata_free_agg_hentry ()).  The chunks are work buffers, not on the thread's private heap: they are
  * 256 KB each and live as long as the context that made them -- a group the LRU dump lets go returns its block to the
- * free list, so the slab holds the table's peak group count until qexec_free_agg_hash_context (). */
+ * free list, so the slab holds the table's peak group count until its work area has less (qdata_slab_shrink ()). */
 struct agg_group_slab;
 struct agg_group_slab *qdata_slab_create (cubthread::entry *thread_p, int n_keys, int n_funcs, int inline_cap);
 void qdata_slab_destroy (cubthread::entry *thread_p, struct agg_group_slab *slab);
 size_t qdata_slab_bytes (const struct agg_group_slab *slab);
+size_t qdata_slab_chunk_bytes (const struct agg_group_slab *slab);
+double qdata_get_agg_group_ratio (int n_keys, int n_funcs);
+size_t qdata_get_agg_table_bytes (const struct agg_group_slab *slab, size_t n_groups, size_t estimated);
+int qdata_slab_shrink (struct agg_group_slab *slab, size_t keep_bytes,
+		       int (*evict) (cubquery::aggregate_hash_key *key, cubquery::aggregate_hash_value *value, void *arg),
+		       void *arg);
 int qdata_slab_new_group (cubthread::entry *thread_p, struct agg_group_slab *slab, cubquery::aggregate_hash_key *key,
 			  cubxasl::aggregate_list_node *g_agg_list, int tuple_size, cubquery::aggregate_hash_key **out_key,
 			  cubquery::aggregate_hash_value **out_value);
