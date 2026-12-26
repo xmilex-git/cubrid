@@ -117,7 +117,7 @@ wset_history_unlock_after_probe (void)
   pthread_rwlock_unlock (&wset_History.history_lock);
 }
 
-/* Read only the ordering boundaries; safe inside prior_lsa_mutex without waiting for history readers. */
+/* Read only the ordering boundaries; safe inside commit_order_mutex without waiting for history readers. */
 void
 wset_history_get_boundaries (LOG_LSA *history_start, LOG_LSA *prev_commit_lsa)
 {

@@ -5220,8 +5220,12 @@ log_append_repl_info_and_commit_log (THREAD_ENTRY * thread_p, LOG_TDES * tdes, L
       num_repl += log_is_repl_record_due (&tdes->repl_records[i], true) ? 1 : 0;
     }
   const bool is_gate_closed = num_repl > MAX_GROUP;
+  // *INDENT-OFF*
+  std::unique_lock<std::mutex> order_lock (log_Gl.prior_info.commit_order_mutex, std::defer_lock);
+  // *INDENT-ON*
   if (is_gate_closed)
     {
+      order_lock.lock ();
       log_append_close_gate (thread_p);
     }
   for (int i = 0; i < tdes->cur_repl_record && num_repl > 0; i++)

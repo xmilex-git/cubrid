@@ -38,7 +38,7 @@
 
 static void wset_order_find_dependency_in_range (LOG_TDES *tdes, size_t begin, LOG_LSA *dependency_lsa);
 
-/* Probe only while keys are stable and before acquiring prior_lsa_mutex. The history read lock prevents a
+/* Probe only while keys are stable and before acquiring commit_order_mutex. The history read lock prevents a
  * map swap, while TBB accessors protect individual slots from concurrent publishers. */
 void
 wset_order_probe_keys (LOG_TDES *tdes, size_t begin, wset_dependency_candidate *result)
@@ -205,7 +205,7 @@ wset_order_find_dependency (LOG_TDES *tdes, LOG_LSA *dependency_lsa)
   wset_order_find_dependency_in_range (tdes, 0, dependency_lsa);
 }
 
-/* Record the commit-order baseline while prior_lsa_mutex still fixes log order. */
+/* Record the commit-order baseline while commit_order_mutex still fixes the order of the commits. */
 void
 wset_order_record_commit (LOG_TDES *tdes, const LOG_LSA *commit_lsa)
 {
@@ -268,7 +268,7 @@ wset_order_find_sysop_key_dependency (LOG_TDES *tdes, size_t begin, LOG_LSA *dep
   wset_order_find_dependency_in_range (tdes, begin, dependency_lsa);
 }
 
-/* Called in log order, inside prior_lsa_mutex, for a SYSOP_END ordered by its keys. The commit-order baseline moves
+/* Called in log order, inside commit_order_mutex, for a SYSOP_END ordered by its keys. The commit-order baseline moves
  * to it as for a commit: a later label lowered to the baseline, and a later commit-order label, then still waits for
  * it, although the history floor is not raised. */
 void
@@ -278,7 +278,7 @@ wset_order_record_sysop (const LOG_LSA *sysop_lsa)
   wset_history_record_commit (false, sysop_lsa);
 }
 
-/* Publish an independent unit's keys after its SYSOP_END is appended and prior_lsa_mutex is released, but before
+/* Publish an independent unit's keys after its SYSOP_END is appended and commit_order_mutex is released, but before
  * its row lock or serial page latch is released. */
 void
 wset_order_publish_sysop_keys (LOG_TDES *tdes, size_t begin, const LOG_LSA *sysop_lsa)

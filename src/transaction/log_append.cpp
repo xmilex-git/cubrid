@@ -115,6 +115,7 @@ log_append_info::advance_copied_lsa (const LOG_LSA &copied)
 log_prior_lsa_info::log_prior_lsa_info ()
   : prior_lsa (NULL_LSA)
   , prior_lsa_mutex ()
+  , commit_order_mutex ()
   , gate_owner (NULL)
   , long_lsa (NULL_LSA)
   , readable_lsa (NULL_LSA)
@@ -1534,6 +1535,16 @@ prior_lsa_next_record_group (THREAD_ENTRY *thread_p, LOG_PRIOR_NODE *const *node
   log_append_slot &slot = log_append_get_slot (thread_p);
   assert (slot.lsa.load ().is_null ());
 
+  std::unique_lock<std::mutex> order_lock (prior.commit_order_mutex, std::defer_lock);
+  if (before != NULL)
+    {
+      if (VOLATILE_ACCESS (prior.gate_owner, const THREAD_ENTRY *) != thread_p)
+	{
+	  order_lock.lock ();
+	}
+      (*before) ();
+    }
+
   prior.prior_lsa_mutex.lock ();
   for (;;)
     {
@@ -1555,10 +1566,6 @@ prior_lsa_next_record_group (THREAD_ENTRY *thread_p, LOG_PRIOR_NODE *const *node
 	  const bool has_gate = prior.gate_owner == thread_p;
 
 	  prior.gate_owner = thread_p;
-	  if (before != NULL)
-	    {
-	      (*before) ();
-	    }
 	  prior.prior_lsa_mutex.unlock ();
 	  if (count == 1)
 	    {
@@ -1573,7 +1580,6 @@ prior_lsa_next_record_group (THREAD_ENTRY *thread_p, LOG_PRIOR_NODE *const *node
 	    }
 	  if (after != NULL)
 	    {
-	      std::lock_guard<std::mutex> guard (prior.prior_lsa_mutex);
 	      (*after) ();
 	    }
 	  if (!has_gate)
@@ -1593,10 +1599,6 @@ prior_lsa_next_record_group (THREAD_ENTRY *thread_p, LOG_PRIOR_NODE *const *node
     }
 
   /* The place is sure. */
-  if (before != NULL)
-    {
-      (*before) ();
-    }
   end_lsa = start_lsa;
   for (int i = 0; i < count; i++)
     {
@@ -1606,13 +1608,17 @@ prior_lsa_next_record_group (THREAD_ENTRY *thread_p, LOG_PRIOR_NODE *const *node
 	  log_append_link (nodes[i], tdes);
 	}
     }
-  if (after != NULL)
-    {
-      (*after) ();
-    }
   slot.lsa.store (start_lsa, std::memory_order_relaxed);
   prior.prior_lsa.store (end_lsa);
   prior.prior_lsa_mutex.unlock ();
+  if (after != NULL)
+    {
+      (*after) ();
+      if (order_lock.owns_lock ())
+	{
+	  order_lock.unlock ();
+	}
+    }
 
   for (int i = 0; i < count; i++)
     {

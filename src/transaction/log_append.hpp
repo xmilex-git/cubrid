@@ -137,6 +137,10 @@ struct log_prior_lsa_info
 
   std::mutex prior_lsa_mutex;
 
+  /* The commits of an HA master and what else moves the commit order: the label, the place of the commit and the new base line
+   * are one step. Before the gate and before prior_lsa_mutex; the flush never takes it. */
+  std::mutex commit_order_mutex;
+
   /* under prior_lsa_mutex */
   const THREAD_ENTRY *gate_owner;	/* no other thread appends */
   LOG_LSA long_lsa;		/* start of a record that is appended piece by piece, until it is whole */
@@ -191,8 +195,9 @@ int prior_lsa_prepare_crumbs (THREAD_ENTRY *thread_p, LOG_PRIOR_NODE *node, LOG_
 			      const LOG_CRUMB *rcrumbs, MVCCID explicit_mvccid = MVCCID_NULL);
 LOG_LSA prior_lsa_next_record (THREAD_ENTRY *thread_p, LOG_PRIOR_NODE *node, log_tdes *tdes);
 
-/* Appends records of one transaction with nothing of others between them. before () runs under prior_lsa_mutex when the
- * place of the records is sure, after () when their addresses are set (node->start_lsa). */
+/* Appends records of one transaction with nothing of others between them. before () runs before they have a place, after () when
+ * their addresses are set (node->start_lsa); no other call with such functions comes between them. A caller that has closed the
+ * gate has commit_order_mutex already. */
 void prior_lsa_next_record_group (THREAD_ENTRY *thread_p, LOG_PRIOR_NODE *const *nodes, int count, log_tdes *tdes,
 				  const std::function<void ()> *before = NULL, const std::function<void ()> *after = NULL);
 
