@@ -27,7 +27,6 @@
 
 #include "memory_monitor_sr.hpp"
 #if defined (SERVER_MODE)
-#include "log_prior_inflight.hpp"
 #endif
 #include "runtime_memory.h"
 #include "scope_exit.hpp"
@@ -303,10 +302,6 @@ retry:
     // the runtime memory allocator maps its memory itself, so no allocation call counts it
     RTMEM_HELD_BYTES held;
     rtmem_get_held_bytes (&held);
-#if defined (SERVER_MODE)
-    size_t log_record_free;
-    const size_t log_record = log_prior_pool_get_bytes (log_record_free);
-#endif
     const std::pair<const char *, uint64_t> rtmem_stats[] =
     {
       {"base/runtime_memory.c:thread_heap", held.thread_heap},
@@ -314,11 +309,7 @@ retry:
       {"base/runtime_memory.c:work_buffer", held.work_buffer},
       {"base/runtime_memory.c:kept_free", held.kept_free},
       {"base/runtime_memory.c:plan_cache", held.plan_cache},
-      {"base/runtime_memory.c:plan_cache_free", held.plan_cache_free},
-#if defined (SERVER_MODE)
-      {"transaction/log_prior_inflight.cpp:log_record", log_record},
-      {"transaction/log_prior_inflight.cpp:log_record_free", log_record_free}
-#endif
+      {"base/runtime_memory.c:plan_cache_free", held.plan_cache_free}
     };
     for (const auto &[stat_name, bytes] : rtmem_stats)
       {

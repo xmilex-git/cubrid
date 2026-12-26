@@ -22,7 +22,6 @@
 #include "log_compress.h"
 #include "log_impl.h"
 #include "log_manager.h"
-#include "log_prior_inflight.hpp"
 #include "log_record.hpp"
 #include "page_buffer.h"
 #include "perf_monitor.h"
@@ -42,26 +41,7 @@ static int log_data_length = 0;
 bool log_Zip_support = false;
 int log_Zip_min_size_to_compress = 255;
 
-/* Append position that the holder of prior_lsa_mutex works on. log_Gl.prior_info.prior_lsa is its published copy:
- * loaded when a record starts and stored back when the record ends. */
-static LOG_LSA log_Prior_lsa;
-
-size_t
-LOG_PRIOR_LSA_LAST_APPEND_OFFSET ()
-{
-  return LOGAREA_SIZE;
-}
-
-static void log_prior_lsa_append_align ();
-static void log_prior_lsa_append_advance_when_doesnot_fit (size_t length);
-static void log_prior_lsa_append_add_align (size_t add);
 static int prior_lsa_get_data_header_length (LOG_RECTYPE rec_type);
-static void prior_lsa_start_append (THREAD_ENTRY *thread_p, LOG_PRIOR_NODE *node, LOG_TDES *tdes);
-static void prior_lsa_end_append (THREAD_ENTRY *thread_p, LOG_PRIOR_NODE *node);
-static void prior_lsa_append_data (int length);
-static LOG_LSA prior_lsa_next_record_internal (THREAD_ENTRY *thread_p, LOG_PRIOR_NODE *node, LOG_TDES *tdes,
-    int with_lock);
-static void prior_lsa_wait_if_list_full (THREAD_ENTRY *thread_p, const LOG_LSA *last_lsa);
 static void prior_update_header_mvcc_info (const LOG_LSA &record_lsa, MVCCID mvccid, bool is_explicit_mvccid);
 static char *log_append_get_data_ptr (THREAD_ENTRY *thread_p);
 static bool log_append_realloc_data_ptr (THREAD_ENTRY *thread_p, int length);
@@ -79,7 +59,6 @@ log_append_info::log_append_info ()
   , copied_lsa (NULL_LSA)
   , prev_lsa (NULL_LSA)
   , log_pgptr (NULL)
-  , appending_page_tde_encrypted (false)
 {
 
 }
@@ -90,7 +69,6 @@ log_append_info::log_append_info (const log_append_info &other)
   , copied_lsa {other.copied_lsa.load ()}
   , prev_lsa (other.prev_lsa)
   , log_pgptr (other.log_pgptr)
-  , appending_page_tde_encrypted (other.appending_page_tde_encrypted)
 {
 
 }
@@ -119,14 +97,26 @@ log_append_info::set_copied_lsa (const LOG_LSA &copied)
   copied_lsa.store (copied);
 }
 
+void
+log_append_info::advance_copied_lsa (const LOG_LSA &copied)
+{
+  LOG_LSA old_lsa = copied_lsa.load ();
+
+  while (old_lsa < copied && !copied_lsa.compare_exchange_weak (old_lsa, copied))
+    {
+      ;
+    }
+}
+
 log_prior_lsa_info::log_prior_lsa_info ()
   : prior_lsa (NULL_LSA)
   , prev_lsa (NULL_LSA)
-  , prior_list_header (NULL)
-  , prior_list_tail (NULL)
-  , list_size (0)
-  , prior_flush_list_header (NULL)
   , prior_lsa_mutex ()
+  , gate_owner (NULL)
+  , long_lsa (NULL_LSA)
+  , long_back_lsa (NULL_LSA)
+  , readable_lsa (NULL_LSA)
+  , end_free_pageid (0)
 {
 }
 
@@ -136,8 +126,6 @@ LOG_RESET_APPEND_LSA (const LOG_LSA *lsa)
   // todo - prior_info.prior_lsa is set without prior_lsa_mutex
   log_Gl.hdr.append_lsa.store (*lsa);
   log_Gl.prior_info.prior_lsa.store (*lsa);
-  /* The prior list is empty at *lsa now. Publishing here is what keeps copied_lsa <= append_lsa across
-   * every reset. */
   log_Gl.append.set_copied_lsa (*lsa);
 }
 
@@ -158,35 +146,29 @@ LOG_APPEND_PTR ()
 bool
 log_prior_has_worker_log_records (THREAD_ENTRY *thread_p)
 {
+  bool has_worker_record = false;
+
   LOG_CS_ENTER (thread_p);
 
-  std::unique_lock<std::mutex> ulock (log_Gl.prior_info.prior_lsa_mutex);
-  LOG_LSA nxio_lsa = log_Gl.append.get_nxio_lsa ();
-  const LOG_LSA prior_lsa = log_Gl.prior_info.prior_lsa.load ();
+  const LOG_LSA end_lsa = log_append_wait_copied (log_Gl.prior_info.prior_lsa.load ());
 
-  if (!LSA_EQ (&nxio_lsa, &prior_lsa))
+  for (LOG_LSA lsa = log_Gl.append.get_nxio_lsa (); lsa < end_lsa && !has_worker_record;)
     {
-      LOG_PRIOR_NODE *node;
+      LOG_RECORD_HEADER header;
+      LOG_LSA header_lsa = lsa;
 
-      assert (LSA_LT (&nxio_lsa, &prior_lsa));
-      node = log_Gl.prior_info.prior_list_header;
-      while (node != NULL)
+      if (!logpb_copy_from_log_if_buffered ((char *) &header, sizeof (header), &header_lsa))
 	{
-	  if (node->log_header.trid != LOG_SYSTEM_TRANID)
-	    {
-	      ulock.unlock ();
-	      LOG_CS_EXIT (thread_p);
-	      return true;
-	    }
-	  node = node->next;
+	  assert (false);
+	  break;
 	}
+      has_worker_record = header.trid != LOG_SYSTEM_TRANID;
+      lsa = header.forw_lsa;
     }
-
-  ulock.unlock ();
 
   LOG_CS_EXIT (thread_p);
 
-  return false;
+  return has_worker_record;
 }
 
 void
@@ -325,12 +307,49 @@ prior_lsa_get_data_header_length (LOG_RECTYPE rec_type)
     }
 }
 
+/* the parts of a node that every record type has */
+static void
+prior_lsa_prepare_node (LOG_PRIOR_NODE *node, LOG_RECTYPE rec_type)
+{
+  node->log_header.type = rec_type;
+  node->tde_encrypted = false;
+  node->data_header_length = prior_lsa_get_data_header_length (rec_type);
+  assert (node->data_header_length <= (int) sizeof (node->data_header));
+  /* its padding goes to the log */
+  memset (node->data_header, 0, node->data_header_length);
+  node->ulength = 0;
+  node->rlength = 0;
+  node->num_ucrumbs = 0;
+  node->num_rcrumbs = 0;
+  node->ucrumbs = NULL;
+  node->rcrumbs = NULL;
+}
+
+static void
+prior_lsa_set_undo (LOG_PRIOR_NODE *node, int length, const void *data)
+{
+  node->ucrumb.length = length;
+  node->ucrumb.data = data;
+  node->ulength = length;
+  node->num_ucrumbs = (length > 0) ? 1 : 0;
+  node->ucrumbs = &node->ucrumb;
+}
+
+static void
+prior_lsa_set_redo (LOG_PRIOR_NODE *node, int length, const void *data)
+{
+  node->rcrumb.length = length;
+  node->rcrumb.data = data;
+  node->rlength = length;
+  node->num_rcrumbs = (length > 0) ? 1 : 0;
+  node->rcrumbs = &node->rcrumb;
+}
+
 /*
- * prior_lsa_alloc_and_copy_data -
+ * prior_lsa_prepare_data - make a record of any type but those of prior_lsa_prepare_crumbs ()
  *
- * return: new node
- *
- *   rec_type(in): any type but those of prior_lsa_alloc_and_copy_crumbs ()
+ *   node(out): refers to udata and rdata, which stay as they are until the record is appended
+ *   rec_type(in):
  *   rcvindex(in): of a postpone or an external redo
  *   addr(in): of a postpone
  *   ulength(in):
@@ -338,37 +357,19 @@ prior_lsa_get_data_header_length (LOG_RECTYPE rec_type)
  *   rlength(in):
  *   rdata(in):
  */
-LOG_PRIOR_NODE *
-prior_lsa_alloc_and_copy_data (THREAD_ENTRY *thread_p, LOG_RECTYPE rec_type, LOG_RCVINDEX rcvindex,
-			       LOG_DATA_ADDR *addr, int ulength, const char *udata, int rlength, const char *rdata)
+void
+prior_lsa_prepare_data (THREAD_ENTRY *thread_p, LOG_PRIOR_NODE *node, LOG_RECTYPE rec_type, LOG_RCVINDEX rcvindex,
+			LOG_DATA_ADDR *addr, int ulength, const char *udata, int rlength, const char *rdata)
 {
-  LOG_PRIOR_NODE *node;
-
-  if (LOG_IS_UNDO_RECORD_TYPE (rec_type) || LOG_IS_REDO_RECORD_TYPE (rec_type) || LOG_IS_UNDOREDO_RECORD_TYPE (rec_type))
-    {
-      /* Use prior_lsa_alloc_and_copy_crumbs instead */
-      assert_release (false);
-      return NULL;
-    }
+  assert_release (!LOG_IS_UNDO_RECORD_TYPE (rec_type) && !LOG_IS_REDO_RECORD_TYPE (rec_type)
+		  && !LOG_IS_UNDOREDO_RECORD_TYPE (rec_type));
   assert (rec_type != LOG_POSTPONE || (ulength == 0 && udata == NULL));
   assert (rlength == 0 || rec_type == LOG_POSTPONE || rec_type == LOG_DBEXTERN_REDO_DATA || rec_type == LOG_2PC_PREPARE
 	  || rec_type == LOG_END_CHKPT);
 
-  node = log_prior_node_alloc (thread_p, rec_type, prior_lsa_get_data_header_length (rec_type),
-			       udata != NULL ? ulength : 0, rdata != NULL ? rlength : 0);
-  if (node == NULL)
-    {
-      return NULL;
-    }
-
-  if (node->ulength > 0)
-    {
-      memcpy (node->udata, udata, node->ulength);
-    }
-  if (node->rlength > 0)
-    {
-      memcpy (node->rdata, rdata, node->rlength);
-    }
+  prior_lsa_prepare_node (node, rec_type);
+  prior_lsa_set_undo (node, udata != NULL ? ulength : 0, udata);
+  prior_lsa_set_redo (node, rdata != NULL ? rlength : 0, rdata);
 
   if (rec_type == LOG_POSTPONE)
     {
@@ -392,29 +393,15 @@ prior_lsa_alloc_and_copy_data (THREAD_ENTRY *thread_p, LOG_RECTYPE rec_type, LOG
       dbout_redo->rcvindex = rcvindex;
       dbout_redo->length = rlength;
     }
-
-  return node;
-}
-
-/* prior_lsa_copy_crumbs - copy the pieces of an undo or a redo one after another */
-static void
-prior_lsa_copy_crumbs (char *ptr, int num_crumbs, const LOG_CRUMB *crumbs)
-{
-  for (int i = 0; i < num_crumbs; i++)
-    {
-      if (crumbs[i].length > 0)
-	{
-	  memcpy (ptr, crumbs[i].data, crumbs[i].length);
-	  ptr += crumbs[i].length;
-	}
-    }
 }
 
 /*
- * prior_lsa_alloc_and_copy_crumbs () - Generate an undo, redo or undoredo log record, MVCC or not.
+ * prior_lsa_prepare_crumbs () - Make an undo, redo or undoredo log record, MVCC or not.
  *
- * return	    : new node
+ * return	    : error code
  * thread_p (in)    : Thread entry.
+ * node (out)	    : Refers to the crumbs, or to the compressed data in the buffers of the thread: the thread makes no other
+ *		      record before it has appended this one.
  * rec_type (in)    : Record type; a diff type is chosen here.
  * rcvindex (in)    : Index of recovery function.
  * addr (in)	    : Logged data address.
@@ -424,13 +411,11 @@ prior_lsa_copy_crumbs (char *ptr, int num_crumbs, const LOG_CRUMB *crumbs)
  * rcrumbs (in)	    : Redo data crumbs.
  * explicit_mvccid (in) : MVCCID of an MVCC record, or MVCCID_NULL to take the current transaction's.
  */
-LOG_PRIOR_NODE *
-prior_lsa_alloc_and_copy_crumbs (THREAD_ENTRY *thread_p, LOG_RECTYPE rec_type, LOG_RCVINDEX rcvindex,
-				 LOG_DATA_ADDR *addr, const int num_ucrumbs,
-				 const LOG_CRUMB *ucrumbs, const int num_rcrumbs, const LOG_CRUMB *rcrumbs,
-				 MVCCID explicit_mvccid)
+int
+prior_lsa_prepare_crumbs (THREAD_ENTRY *thread_p, LOG_PRIOR_NODE *node, LOG_RECTYPE rec_type, LOG_RCVINDEX rcvindex,
+			  LOG_DATA_ADDR *addr, const int num_ucrumbs, const LOG_CRUMB *ucrumbs, const int num_rcrumbs,
+			  const LOG_CRUMB *rcrumbs, MVCCID explicit_mvccid)
 {
-  LOG_PRIOR_NODE *node;
   LOG_REC_REDO *redo_p = NULL;
   LOG_REC_UNDO *undo_p = NULL;
   LOG_REC_UNDOREDO *undoredo_p = NULL;
@@ -590,13 +575,7 @@ prior_lsa_alloc_and_copy_crumbs (THREAD_ENTRY *thread_p, LOG_RECTYPE rec_type, L
 	}
     }
 
-  node = log_prior_node_alloc (thread_p, rec_type, prior_lsa_get_data_header_length (rec_type),
-			       is_undo_zip ? zip_undo->data_length : has_undo ? ulength : 0,
-			       is_redo_zip ? zip_redo->data_length : has_redo ? rlength : 0);
-  if (node == NULL)
-    {
-      return NULL;
-    }
+  prior_lsa_prepare_node (node, rec_type);
 
   /* Fill the data header fields */
   switch (rec_type)
@@ -697,7 +676,8 @@ prior_lsa_alloc_and_copy_crumbs (THREAD_ENTRY *thread_p, LOG_RECTYPE rec_type, L
       else if (tdes == NULL || !MVCCID_IS_VALID (tdes->mvccinfo.id))
 	{
 	  assert_release (false);
-	  goto error;
+	  er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, ER_GENERIC_ERROR, 0);
+	  return ER_GENERIC_ERROR;
 	}
       else
 	{
@@ -735,7 +715,8 @@ prior_lsa_alloc_and_copy_crumbs (THREAD_ENTRY *thread_p, LOG_RECTYPE rec_type, L
 	    {
 	      /* We require VFID for vacuum */
 	      assert_release (false);
-	      goto error;
+	      er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, ER_GENERIC_ERROR, 0);
+	      return ER_GENERIC_ERROR;
 	    }
 	}
 
@@ -746,30 +727,30 @@ prior_lsa_alloc_and_copy_crumbs (THREAD_ENTRY *thread_p, LOG_RECTYPE rec_type, L
   if (is_undo_zip)
     {
       *data_header_ulength_p = MAKE_ZIP_LEN (zip_undo->data_length);
-      memcpy (node->udata, zip_undo->log_data, zip_undo->data_length);
+      prior_lsa_set_undo (node, zip_undo->data_length, zip_undo->log_data);
     }
   else if (has_undo)
     {
       *data_header_ulength_p = ulength;
-      prior_lsa_copy_crumbs (node->udata, num_ucrumbs, ucrumbs);
+      node->ulength = ulength;
+      node->num_ucrumbs = num_ucrumbs;
+      node->ucrumbs = ucrumbs;
     }
 
   if (is_redo_zip)
     {
       *data_header_rlength_p = MAKE_ZIP_LEN (zip_redo->data_length);
-      memcpy (node->rdata, zip_redo->log_data, zip_redo->data_length);
+      prior_lsa_set_redo (node, zip_redo->data_length, zip_redo->log_data);
     }
   else if (has_redo)
     {
       *data_header_rlength_p = rlength;
-      prior_lsa_copy_crumbs (node->rdata, num_rcrumbs, rcrumbs);
+      node->rlength = rlength;
+      node->num_rcrumbs = num_rcrumbs;
+      node->rcrumbs = rcrumbs;
     }
 
-  return node;
-
-error:
-  logpb_free_prior_node (node);
-  return NULL;
+  return NO_ERROR;
 }
 
 /* is_explicit_mvccid: the record names an MVCCID given by its appender (RVOOS_NOTIFY_VACUUM, appended by a commit
@@ -816,33 +797,377 @@ prior_update_header_mvcc_info (const LOG_LSA &record_lsa, MVCCID mvccid, bool is
 }
 
 /*
- * prior_lsa_next_record_internal -
+ * The line of one thread: what it copies now. Written under prior_lsa_mutex before prior_lsa moves over the record, and
+ * cleared by the thread when every byte is written. So whoever loads prior_lsa and then the lines finds each record below
+ * that address that is not whole yet.
+ */
+struct alignas (64) log_append_slot
+{
+  std::atomic<LOG_LSA> lsa;	/* start of the bytes, NULL_LSA when there are none */
+  LOG_LSA back_lsa;		/* the record before; under prior_lsa_mutex */
+};
+static log_append_slot *log_Append_slots = NULL;
+static size_t log_Append_slot_count = 0;
+
+/* half of the pages that the append can fill before a flush: a longer record or group goes piece by piece */
+static LOG_PAGEID log_Append_half_pages = 0;
+
+void
+log_append_set_capacity (int npages)
+{
+  log_Append_half_pages = npages / 2;
+}
+
+static log_append_slot &
+log_append_get_slot (THREAD_ENTRY *thread_p)
+{
+  assert (thread_p != NULL && thread_p->index >= 0 && (size_t) thread_p->index < log_Append_slot_count);
+  return log_Append_slots[thread_p->index];
+}
+
+void
+log_append_initialize ()
+{
+  log_append_finalize ();
+
+  log_Append_slot_count = cubthread::get_max_thread_count () + 1;
+  log_Append_slots = new log_append_slot[log_Append_slot_count];
+  for (size_t i = 0; i < log_Append_slot_count; i++)
+    {
+      log_Append_slots[i].lsa.store (NULL_LSA, std::memory_order_relaxed);
+      log_Append_slots[i].back_lsa = NULL_LSA;
+    }
+}
+
+void
+log_append_finalize ()
+{
+  delete [] log_Append_slots;
+  log_Append_slots = NULL;
+  log_Append_slot_count = 0;
+}
+
+static inline void
+log_lsa_align (LOG_LSA_UNPACKED &lsa)
+{
+  int offset = DB_ALIGN ((int) lsa.offset, DOUBLE_ALIGNMENT);
+
+  if (offset >= (int) LOGAREA_SIZE)
+    {
+      lsa.pageid++;
+      offset = 0;
+    }
+  lsa.offset = (std::int16_t) offset;
+}
+
+static inline void
+log_lsa_skip_page_end (LOG_LSA_UNPACKED &lsa, int length)
+{
+  if ((int) lsa.offset + length >= (int) LOGAREA_SIZE)
+    {
+      lsa.pageid++;
+      lsa.offset = 0;
+    }
+}
+
+static inline void
+log_lsa_add_align (LOG_LSA_UNPACKED &lsa, int length)
+{
+  int end = (int) lsa.offset + length;
+
+  if (end >= (int) LOGAREA_SIZE)
+    {
+      lsa.pageid += end / (int) LOGAREA_SIZE;
+      end %= (int) LOGAREA_SIZE;
+    }
+  lsa.offset = (std::int16_t) end;
+  log_lsa_align (lsa);
+}
+
+/* where the record after this one starts when this one starts at start */
+static LOG_LSA
+log_append_get_end (const LOG_PRIOR_NODE *node, const LOG_LSA &start)
+{
+  LOG_LSA_UNPACKED lsa = start;
+
+  assert ((int) lsa.offset + (int) sizeof (LOG_RECORD_HEADER) < (int) LOGAREA_SIZE);
+  log_lsa_add_align (lsa, sizeof (LOG_RECORD_HEADER));
+  log_lsa_skip_page_end (lsa, node->data_header_length);
+  log_lsa_add_align (lsa, node->data_header_length);
+  log_lsa_add_align (lsa, node->ulength);
+  log_lsa_add_align (lsa, node->rlength);
+  log_lsa_skip_page_end (lsa, sizeof (LOG_RECORD_HEADER));
+  return (LOG_LSA) lsa;
+}
+
+/* the last page that has a byte below end */
+static inline LOG_PAGEID
+log_append_last_page (const LOG_LSA &end)
+{
+  return end.offset > 0 ? end.pageid : end.pageid - 1;
+}
+
+/*
+ * log_append_wait_flush - wait, without prior_lsa_mutex, until a flush may have made cond () true
  *
- * return: start lsa of log record
+ * NOTE: A thread that has LOG_CS, and every thread while there is no flush daemon, flushes by itself: the flush needs LOG_CS
+ *	 and nothing else that an appender can hold.
+ */
+template <typename Cond>
+static void
+log_append_wait_flush (THREAD_ENTRY *thread_p, Cond cond)
+{
+  perfmon_inc_stat (thread_p, PSTAT_PRIOR_LSA_LIST_MAXED);
+
+#if defined (SERVER_MODE)
+  if (!LOG_CS_OWN_WRITE_MODE (thread_p) && BO_IS_SERVER_RESTARTED () && log_is_log_flush_daemon_available ())
+    {
+      const LOG_LSA last_lsa = log_Gl.prior_info.prev_lsa.load ();
+
+      /* the checkpoint asks for the transaction table with LOG_CS held */
+      assert (csect_check_own (thread_p, CSECT_TRAN_TABLE) == 0);
+
+      std::unique_lock<std::mutex> ulock (log_Gl.prior_info.flushed_mutex);
+      if (!cond ())
+	{
+	  log_wakeup_log_flush_daemon_for_full_prior_list (thread_p, &last_lsa);
+	  log_Gl.prior_info.flushed_cond.wait_for (ulock, std::chrono::milliseconds (10));
+	}
+      return;
+    }
+#endif /* SERVER_MODE */
+
+  LOG_CS_ENTER (thread_p);
+  logpb_flush_pages_direct (thread_p);
+  LOG_CS_EXIT (thread_p);
+}
+
+void
+log_append_set_free_pages (LOG_PAGEID end_free_pageid)
+{
+  LOG_PRIOR_LSA_INFO &prior = log_Gl.prior_info;
+
+  prior.end_free_pageid.store (end_free_pageid, std::memory_order_release);
+  {
+    std::lock_guard<std::mutex> guard (prior.flushed_mutex);
+  }
+  prior.flushed_cond.notify_all ();
+}
+
+/* with prior_lsa_mutex, which it leaves while it waits */
+static void
+log_append_wait_gate (THREAD_ENTRY *thread_p)
+{
+  LOG_PRIOR_LSA_INFO &prior = log_Gl.prior_info;
+
+  while (prior.gate_owner != NULL && prior.gate_owner != thread_p)
+    {
+      const THREAD_ENTRY *owner = prior.gate_owner;
+
+      prior.prior_lsa_mutex.unlock ();
+      log_append_wait_flush (thread_p, [&prior, owner] { return VOLATILE_ACCESS (prior.gate_owner, const THREAD_ENTRY *) != owner; });
+      prior.prior_lsa_mutex.lock ();
+    }
+}
+
+void
+log_append_close_gate (THREAD_ENTRY *thread_p)
+{
+  LOG_PRIOR_LSA_INFO &prior = log_Gl.prior_info;
+
+  std::lock_guard<std::mutex> guard (prior.prior_lsa_mutex);
+  log_append_wait_gate (thread_p);
+  assert (prior.gate_owner == NULL);
+  prior.gate_owner = thread_p;
+}
+
+void
+log_append_open_gate ()
+{
+  LOG_PRIOR_LSA_INFO &prior = log_Gl.prior_info;
+
+  {
+    std::lock_guard<std::mutex> guard (prior.prior_lsa_mutex);
+    prior.gate_owner = NULL;
+    prior.readable_lsa.store (NULL_LSA);
+  }
+  {
+    std::lock_guard<std::mutex> guard (prior.flushed_mutex);
+  }
+  prior.flushed_cond.notify_all ();
+}
+
+/* the lowest address that is not copied yet, end when there is none below it */
+static LOG_LSA
+log_append_get_lowest (LOG_LSA end, LOG_LSA *back_lsa)
+{
+  for (size_t i = 0; i < log_Append_slot_count; i++)
+    {
+      const LOG_LSA lsa = log_Append_slots[i].lsa.load (std::memory_order_acquire);
+
+      if (!lsa.is_null () && lsa < end)
+	{
+	  end = lsa;
+	  if (back_lsa != NULL)
+	    {
+	      *back_lsa = log_Append_slots[i].back_lsa;
+	    }
+	}
+    }
+  return end;
+}
+
+static void
+log_append_pause (int &count)
+{
+  if (++count < 1000)
+    {
+#if defined (__x86_64__) || defined (__i386__)
+      __builtin_ia32_pause ();
+#endif
+    }
+  else
+    {
+      std::this_thread::yield ();
+    }
+}
+
+LOG_LSA
+log_append_wait_copied (const LOG_LSA &lsa)
+{
+  LOG_LSA copied_lsa = log_Gl.append.get_copied_lsa ();
+  int count = 0;
+
+  if (lsa < copied_lsa || log_Append_slots == NULL || log_Gl.append.log_pgptr == NULL)
+    {
+      return copied_lsa;
+    }
+
+  /* prior_lsa first: see log_append_slot */
+  const LOG_LSA end_lsa = log_Gl.prior_info.prior_lsa.load ();
+  const LOG_LSA readable_lsa = log_Gl.prior_info.readable_lsa.load ();
+  const LOG_LSA limit = (!readable_lsa.is_null () && readable_lsa < end_lsa) ? readable_lsa : end_lsa;
+
+  for (;;)
+    {
+      const LOG_LSA lowest = log_append_get_lowest (limit, NULL);
+
+      if (lowest == limit || lsa < lowest)
+	{
+	  log_Gl.append.advance_copied_lsa (lowest);
+	  return log_Gl.append.get_copied_lsa ();
+	}
+      log_append_pause (count);
+    }
+}
+
+void
+log_append_get_flush_target (LOG_LSA &end_lsa, LOG_LSA &back_lsa, LOG_LSA &long_lsa)
+{
+  LOG_PRIOR_LSA_INFO &prior = log_Gl.prior_info;
+  int count = 0;
+
+  for (bool is_last = false;; is_last = true)
+    {
+      {
+	std::lock_guard<std::mutex> guard (prior.prior_lsa_mutex);
+
+	/* no line is set while the mutex is held, only cleared */
+	long_lsa = prior.long_lsa;
+	back_lsa = prior.prev_lsa.load ();
+	end_lsa = prior.prior_lsa.load ();
+	if (is_last)
+	  {
+	    end_lsa = log_append_get_lowest (end_lsa, &back_lsa);
+	  }
+      }
+      if (is_last)
+	{
+	  break;
+	}
+      /* The copies below end_lsa end soon, and who waits for this flush waits for them. Not without an end: a copy can be
+       * long, its thread can have lost its CPU, or be this one after a fatal error. */
+      while (log_append_get_lowest (end_lsa, NULL) != end_lsa && count < 3000)
+	{
+	  log_append_pause (count);
+	}
+      if (count < 3000)
+	{
+	  break;
+	}
+    }
+
+  if (!long_lsa.is_null ())
+    {
+      if (end_lsa <= long_lsa)
+	{
+	  /* the long record itself is not in this flush */
+	  back_lsa = (end_lsa == long_lsa) ? prior.long_back_lsa : back_lsa;
+	  long_lsa = NULL_LSA;
+	}
+      else if (log_Gl.append.get_nxio_lsa () < long_lsa)
+	{
+	  /* first what is before it: the end of the log on disk stays at its start until it is whole */
+	  end_lsa = long_lsa;
+	  back_lsa = prior.long_back_lsa;
+	  long_lsa = NULL_LSA;
+	}
+    }
+}
+
+/*
+ * log_append_link - give a record its address and its links; everything of a record that needs the order of the log
+ *
+ * return: where the next record starts
  *
  *   node(in/out):
  *   tdes(in/out):
- *   with_lock(in):
+ *   start_lsa(in): where the record starts
+ *
+ * NOTE: With prior_lsa_mutex, after the place of the record is sure.
  */
 static LOG_LSA
-prior_lsa_next_record_internal (THREAD_ENTRY *thread_p, LOG_PRIOR_NODE *node, LOG_TDES *tdes, int with_lock)
+log_append_link (THREAD_ENTRY *thread_p, LOG_PRIOR_NODE *node, LOG_TDES *tdes, const LOG_LSA &start_lsa)
 {
-  LOG_LSA start_lsa;
   LOG_REC_MVCC_UNDO *mvcc_undo = NULL;
   LOG_REC_MVCC_UNDOREDO *mvcc_undoredo = NULL;
   LOG_VACUUM_INFO *vacuum_info = NULL;
   MVCCID mvccid = MVCCID_NULL;
 
-  if (with_lock == LOG_PRIOR_LSA_WITHOUT_LOCK)
+  node->start_lsa = start_lsa;
+  node->log_header.trid = tdes->trid;
+
+  /*
+   * Link the record with the previous transaction record for quick undos.
+   * Link the record backward for backward traversal of the log.
+   */
+  if (tdes->is_system_worker_transaction () && !tdes->is_under_sysop ())
     {
-      log_Gl.prior_info.prior_lsa_mutex.lock ();
+      // lose the link to previous record
+      LSA_SET_NULL (&node->log_header.prev_tranlsa);
+      LSA_SET_NULL (&tdes->head_lsa);
+      LSA_SET_NULL (&tdes->tail_lsa);
+    }
+  else
+    {
+      LSA_COPY (&node->log_header.prev_tranlsa, &tdes->tail_lsa);
+
+      LSA_COPY (&tdes->tail_lsa, &start_lsa);
+
+      /*
+       * Is this the first log record of transaction ?
+       */
+      if (LSA_ISNULL (&tdes->head_lsa))
+	{
+	  LSA_COPY (&tdes->head_lsa, &tdes->tail_lsa);
+	}
+
+      LSA_COPY (&tdes->undo_nxlsa, &start_lsa);
     }
 
-  log_Prior_lsa = log_Gl.prior_info.prior_lsa.load ();
-
-  prior_lsa_start_append (thread_p, node, tdes);
-
-  LSA_COPY (&start_lsa, &node->start_lsa);
+  node->log_header.back_lsa = log_Gl.prior_info.prev_lsa.load ();
+  log_Gl.prior_info.prev_lsa.store (start_lsa);
+  node->log_header.forw_lsa = log_append_get_end (node, start_lsa);
 
   if (LOG_ISRESTARTED () && log_Gl.hdr.does_block_need_vacuum)
     {
@@ -959,130 +1284,202 @@ prior_lsa_next_record_internal (THREAD_ENTRY *thread_p, LOG_PRIOR_NODE *node, LO
       LSA_COPY (&tdes->commit_abort_lsa, &start_lsa);
     }
 
-  log_prior_lsa_append_advance_when_doesnot_fit (node->data_header_length);
-  log_prior_lsa_append_add_align (node->data_header_length);
-
-  if (node->ulength > 0)
-    {
-      prior_lsa_append_data (node->ulength);
-    }
-
-  if (node->rlength > 0)
-    {
-      prior_lsa_append_data (node->rlength);
-    }
-
-  /* END append */
-  prior_lsa_end_append (thread_p, node);
-
-  log_Gl.prior_info.prior_lsa.store (log_Prior_lsa);
-
-  /* Nothing writes into the node again, so publish it now - in start_lsa order, the order the drain
-   * retires in. */
-  log_prior_inflight_register (start_lsa, node);
-
-  if (log_Gl.prior_info.prior_list_tail == NULL)
-    {
-      log_Gl.prior_info.prior_list_header = node;
-      log_Gl.prior_info.prior_list_tail = node;
-    }
-  else
-    {
-      log_Gl.prior_info.prior_list_tail->next = node;
-      log_Gl.prior_info.prior_list_tail = node;
-    }
-
-  /* list_size in bytes of the chunks the nodes are in */
-  log_Gl.prior_info.list_size += node->charge;
-
-  if (with_lock == LOG_PRIOR_LSA_WITHOUT_LOCK)
-    {
-      log_Gl.prior_info.prior_lsa_mutex.unlock ();
-      prior_lsa_wait_if_list_full (thread_p, &start_lsa);
-    }
-
-  tdes->num_log_records_written++;
-
-  return start_lsa;
+  return node->log_header.forw_lsa;
 }
 
 /*
- * prior_lsa_wait_if_list_full - Let the log flush catch up when the prior list outgrows the log buffer
+ * log_append_long_record - append a record that takes more than half of the log page buffer, page by page
  *
- *   last_lsa(in): LSA of the last record appended
- *
- * Note: Called without prior_lsa_mutex, after an append.
+ * NOTE: The caller has closed the gate, so the thread may wait between two pages. The end of the log on disk stays at the
+ *	 start of the record until it is whole, and the pages behind the first one go to disk before that, which frees their
+ *	 slots. The first page is kept aside by the flush.
  */
 static void
-prior_lsa_wait_if_list_full (THREAD_ENTRY *thread_p, const LOG_LSA *last_lsa)
+log_append_long_record (THREAD_ENTRY *thread_p, LOG_PRIOR_NODE *node, LOG_TDES *tdes)
 {
-  if (log_Gl.prior_info.list_size >= (INT64) logpb_get_memsize ())
+  LOG_PRIOR_LSA_INFO &prior = log_Gl.prior_info;
+  log_append_slot &slot = log_append_get_slot (thread_p);
+  LOG_LSA end_lsa;
+
+  assert (prior.gate_owner == thread_p);
+
+  {
+    std::lock_guard<std::mutex> guard (prior.prior_lsa_mutex);
+    const LOG_LSA start_lsa = prior.prior_lsa.load ();
+
+    prior.long_back_lsa = prior.prev_lsa.load ();
+    prior.long_lsa = start_lsa;
+    prior.readable_lsa.store (start_lsa);
+    end_lsa = log_append_link (thread_p, node, tdes, start_lsa);
+  }
+
+  const std::function<void (LOG_PAGEID)> begin_page = [&] (LOG_PAGEID pageid)
+  {
+    const auto is_free = [&prior, pageid] { return pageid < prior.end_free_pageid.load (std::memory_order_acquire); };
+
+    /* the page before is whole */
+    slot.lsa.store (NULL_LSA, std::memory_order_release);
+    while (!is_free ())
+      {
+	log_append_wait_flush (thread_p, is_free);
+      }
+
+    std::lock_guard<std::mutex> guard (prior.prior_lsa_mutex);
+    const LOG_LSA from = prior.prior_lsa.load ();
+    const LOG_LSA next_page (pageid + 1, 0);
+
+    logpb_open_append_pages (from, end_lsa < next_page ? end_lsa : next_page, node->tde_encrypted);
+    slot.back_lsa = prior.long_back_lsa;
+    slot.lsa.store (from, std::memory_order_relaxed);
+    prior.prior_lsa.store (end_lsa < next_page ? end_lsa : next_page);
+  };
+
+  begin_page (node->start_lsa.pageid);
+  logpb_write_record (node, &begin_page);
+  slot.lsa.store (NULL_LSA, std::memory_order_release);
+
+  {
+    std::lock_guard<std::mutex> guard (prior.prior_lsa_mutex);
+    prior.long_lsa = NULL_LSA;
+  }
+
+  /* its first page is not in the buffer any more: nobody reads the record before it is on disk */
+  const auto is_flushed = [&end_lsa] { return log_Gl.append.get_nxio_lsa () >= end_lsa; };
+  while (!is_flushed ())
     {
-      perfmon_inc_stat (thread_p, PSTAT_PRIOR_LSA_LIST_MAXED);
-
-#if defined(SERVER_MODE)
-      if (!log_is_in_crash_recovery ())
-	{
-	  log_wakeup_log_flush_daemon_for_full_prior_list (thread_p, last_lsa);
-
-	  thread_sleep (1);	/* 1msec */
-	}
-      else
-	{
-	  LOG_CS_ENTER (thread_p);
-	  logpb_prior_lsa_append_all_list (thread_p);
-	  LOG_CS_EXIT (thread_p);
-	}
-#else
-      LOG_CS_ENTER (thread_p);
-      logpb_prior_lsa_append_all_list (thread_p);
-      LOG_CS_EXIT (thread_p);
-#endif
+      log_append_wait_flush (thread_p, is_flushed);
     }
+  {
+    std::lock_guard<std::mutex> guard (prior.prior_lsa_mutex);
+    prior.readable_lsa.store (NULL_LSA);
+  }
+}
+
+/*
+ * prior_lsa_next_record_group - append records of one transaction with nothing of others between them
+ */
+void
+prior_lsa_next_record_group (THREAD_ENTRY *thread_p, LOG_PRIOR_NODE *const *nodes, int count, log_tdes *tdes,
+			     const std::function<void ()> *before, const std::function<void ()> *after)
+{
+  LOG_PRIOR_LSA_INFO &prior = log_Gl.prior_info;
+  LOG_LSA start_lsa, end_lsa;
+  LOG_PAGEID last_pageid;
+  bool is_tde = false;
+
+  assert (count > 0);
+  if (thread_p == NULL)
+    {
+      thread_p = thread_get_thread_entry_info ();
+    }
+
+  log_append_slot &slot = log_append_get_slot (thread_p);
+  assert (slot.lsa.load ().is_null ());
+
+  prior.prior_lsa_mutex.lock ();
+  for (;;)
+    {
+      log_append_wait_gate (thread_p);
+
+      start_lsa = end_lsa = prior.prior_lsa.load ();
+      for (int i = 0; i < count; i++)
+	{
+	  end_lsa = log_append_get_end (nodes[i], end_lsa);
+	}
+      last_pageid = log_append_last_page (end_lsa);
+      if (last_pageid < prior.end_free_pageid.load (std::memory_order_acquire))
+	{
+	  break;
+	}
+      if (last_pageid - start_lsa.pageid >= log_Append_half_pages)
+	{
+	  /* too much to have in the buffer at one time */
+	  const bool has_gate = prior.gate_owner == thread_p;
+
+	  prior.gate_owner = thread_p;
+	  if (before != NULL)
+	    {
+	      (*before) ();
+	    }
+	  prior.prior_lsa_mutex.unlock ();
+	  if (count == 1)
+	    {
+	      log_append_long_record (thread_p, nodes[0], tdes);
+	    }
+	  else
+	    {
+	      for (int i = 0; i < count; i++)
+		{
+		  prior_lsa_next_record_group (thread_p, &nodes[i], 1, tdes, NULL, NULL);
+		}
+	    }
+	  if (after != NULL)
+	    {
+	      std::lock_guard<std::mutex> guard (prior.prior_lsa_mutex);
+	      (*after) ();
+	    }
+	  if (!has_gate)
+	    {
+	      log_append_open_gate ();
+	    }
+	  tdes->num_log_records_written += (count == 1) ? 1 : 0;
+	  return;
+	}
+
+      prior.prior_lsa_mutex.unlock ();
+      log_append_wait_flush (thread_p, [&prior, last_pageid]
+      {
+	return last_pageid < prior.end_free_pageid.load (std::memory_order_acquire);
+      });
+      prior.prior_lsa_mutex.lock ();
+    }
+
+  /* The place is sure. From here to the end of the copy this thread waits for nothing. */
+  if (before != NULL)
+    {
+      (*before) ();
+    }
+  slot.back_lsa = prior.prev_lsa.load ();
+  end_lsa = start_lsa;
+  for (int i = 0; i < count; i++)
+    {
+      end_lsa = log_append_link (thread_p, nodes[i], tdes, end_lsa);
+      is_tde = is_tde || nodes[i]->tde_encrypted;
+    }
+  if (after != NULL)
+    {
+      (*after) ();
+    }
+  logpb_open_append_pages (start_lsa, end_lsa, is_tde);
+  slot.lsa.store (start_lsa, std::memory_order_relaxed);
+  prior.prior_lsa.store (end_lsa);
+  prior.prior_lsa_mutex.unlock ();
+
+  for (int i = 0; i < count; i++)
+    {
+      logpb_write_record (nodes[i], NULL);
+    }
+  slot.lsa.store (NULL_LSA, std::memory_order_release);
+
+  tdes->num_log_records_written += count;
+  perfmon_add_stat (thread_p, PSTAT_LOG_NUM_APPENDRECS, count);
+
+#if defined (SERVER_MODE)
+  if (last_pageid != start_lsa.pageid
+      && last_pageid + log_Append_half_pages >= prior.end_free_pageid.load (std::memory_order_relaxed)
+      && BO_IS_SERVER_RESTARTED ())
+    {
+      /* half of the buffer waits for the disk: begin before somebody has to wait */
+      log_wakeup_log_flush_daemon_for_full_prior_list (thread_p, &start_lsa);
+    }
+#endif /* SERVER_MODE */
 }
 
 LOG_LSA
 prior_lsa_next_record (THREAD_ENTRY *thread_p, LOG_PRIOR_NODE *node, log_tdes *tdes)
 {
-  return prior_lsa_next_record_internal (thread_p, node, tdes, LOG_PRIOR_LSA_WITHOUT_LOCK);
-}
-
-LOG_LSA
-prior_lsa_next_record_with_lock (THREAD_ENTRY *thread_p, LOG_PRIOR_NODE *node, log_tdes *tdes)
-{
-  return prior_lsa_next_record_internal (thread_p, node, tdes, LOG_PRIOR_LSA_WITH_LOCK);
-}
-
-/*
- * prior_lsa_next_record_list - Append records of one transaction under one hold of prior_lsa_mutex
- *
- *   list(in/out): the records, oldest first, linked through next; each goes into the prior list
- *   tdes(in/out):
- *
- * Note: The wait for a full prior list comes after the mutex, once for the list.
- */
-void
-prior_lsa_next_record_list (THREAD_ENTRY *thread_p, LOG_PRIOR_NODE *list, log_tdes *tdes)
-{
-  LOG_PRIOR_NODE *node, *next;
-  LOG_LSA last_lsa = NULL_LSA;
-
-  if (list == NULL)
-    {
-      return;
-    }
-
-  log_Gl.prior_info.prior_lsa_mutex.lock ();
-  for (node = list; node != NULL; node = next)
-    {
-      /* the prior list links the record through next: detach it from the caller's list first */
-      next = node->next;
-      node->next = NULL;
-      last_lsa = prior_lsa_next_record_internal (thread_p, node, tdes, LOG_PRIOR_LSA_WITH_LOCK);
-    }
-  log_Gl.prior_info.prior_lsa_mutex.unlock ();
-
-  prior_lsa_wait_if_list_full (thread_p, &last_lsa);
+  prior_lsa_next_record_group (thread_p, &node, 1, tdes, NULL, NULL);
+  return node->start_lsa;
 }
 
 int
@@ -1106,144 +1503,6 @@ bool
 prior_is_tde_encrypted (const log_prior_node *node)
 {
   return node->tde_encrypted;
-}
-
-/*
- * prior_lsa_start_append:
- *
- *   node(in/out):
- *   tdes(in):
- */
-static void
-prior_lsa_start_append (THREAD_ENTRY *thread_p, LOG_PRIOR_NODE *node, LOG_TDES *tdes)
-{
-  /* Does the new log record fit in this page ? */
-  log_prior_lsa_append_advance_when_doesnot_fit (sizeof (LOG_RECORD_HEADER));
-
-  node->log_header.trid = tdes->trid;
-
-  /*
-   * Link the record with the previous transaction record for quick undos.
-   * Link the record backward for backward traversal of the log.
-   */
-  LSA_COPY (&node->start_lsa, &log_Prior_lsa);
-
-  if (tdes->is_system_worker_transaction () && !tdes->is_under_sysop ())
-    {
-      // lose the link to previous record
-      LSA_SET_NULL (&node->log_header.prev_tranlsa);
-      LSA_SET_NULL (&tdes->head_lsa);
-      LSA_SET_NULL (&tdes->tail_lsa);
-    }
-  else
-    {
-      LSA_COPY (&node->log_header.prev_tranlsa, &tdes->tail_lsa);
-
-      LSA_COPY (&tdes->tail_lsa, &log_Prior_lsa);
-
-      /*
-       * Is this the first log record of transaction ?
-       */
-      if (LSA_ISNULL (&tdes->head_lsa))
-	{
-	  LSA_COPY (&tdes->head_lsa, &tdes->tail_lsa);
-	}
-
-      LSA_COPY (&tdes->undo_nxlsa, &log_Prior_lsa);
-    }
-
-  /*
-   * Remember the address of new append record
-   */
-  node->log_header.back_lsa = log_Gl.prior_info.prev_lsa;
-  LSA_SET_NULL (&node->log_header.forw_lsa);
-
-  log_Gl.prior_info.prev_lsa.store (log_Prior_lsa);
-
-  /*
-   * Set the page dirty, increase and align the append offset
-   */
-  log_prior_lsa_append_add_align (sizeof (LOG_RECORD_HEADER));
-}
-
-/*
- * prior_lsa_end_append -
- *
- * return:
- *
- *   node(in/out):
- */
-static void
-prior_lsa_end_append (THREAD_ENTRY *thread_p, LOG_PRIOR_NODE *node)
-{
-  log_prior_lsa_append_align ();
-  log_prior_lsa_append_advance_when_doesnot_fit (sizeof (LOG_RECORD_HEADER));
-
-  LSA_COPY (&node->log_header.forw_lsa, &log_Prior_lsa);
-}
-
-static void
-prior_lsa_append_data (int length)
-{
-  int copy_length;		/* Amount of contiguous data that can be copied */
-  int current_offset;
-  int last_offset;
-
-  if (length == 0)
-    {
-      return;
-    }
-
-  /*
-   * Align if needed,
-   * don't set it dirty since this function has not updated
-   */
-  log_prior_lsa_append_align ();
-
-  current_offset = (int) log_Prior_lsa.offset;
-  last_offset = (int) LOG_PRIOR_LSA_LAST_APPEND_OFFSET ();
-
-  /* Does data fit completely in current page ? */
-  if ((current_offset + length) >= last_offset)
-    {
-      while (length > 0)
-	{
-	  if (current_offset >= last_offset)
-	    {
-	      /*
-	       * Get next page and set the current one dirty
-	       */
-	      log_Prior_lsa.pageid++;
-	      log_Prior_lsa.offset = 0;
-
-	      current_offset = 0;
-	      last_offset = (int) LOG_PRIOR_LSA_LAST_APPEND_OFFSET ();
-	    }
-	  /* Find the amount of contiguous data that can be copied */
-	  if (current_offset + length >= last_offset)
-	    {
-	      copy_length = CAST_BUFLEN (last_offset - current_offset);
-	    }
-	  else
-	    {
-	      copy_length = length;
-	    }
-
-	  current_offset += copy_length;
-	  length -= copy_length;
-	  log_Prior_lsa.offset += copy_length;
-	}
-    }
-  else
-    {
-      log_Prior_lsa.offset += length;
-    }
-
-  /*
-   * Align the data for future appends.
-   * Indicate that modifications were done
-   */
-  log_prior_lsa_append_align ();
 }
 
 LOG_ZIP *
@@ -1441,38 +1700,4 @@ log_append_get_data_ptr (THREAD_ENTRY *thread_p)
 #else
   return log_data_ptr;
 #endif
-}
-
-static void
-log_prior_lsa_append_align ()
-{
-  assert (log_Prior_lsa.offset >= 0);
-
-  log_Prior_lsa.offset = DB_ALIGN (log_Prior_lsa.offset, DOUBLE_ALIGNMENT);
-  if ((size_t) log_Prior_lsa.offset >= (size_t) LOGAREA_SIZE)
-    {
-      log_Prior_lsa.pageid++;
-      log_Prior_lsa.offset = 0;
-    }
-}
-
-static void
-log_prior_lsa_append_advance_when_doesnot_fit (size_t length)
-{
-  assert (log_Prior_lsa.offset >= 0);
-
-  if ((size_t) log_Prior_lsa.offset + length >= (size_t) LOGAREA_SIZE)
-    {
-      log_Prior_lsa.pageid++;
-      log_Prior_lsa.offset = 0;
-    }
-}
-
-static void
-log_prior_lsa_append_add_align (size_t add)
-{
-  assert (log_Prior_lsa.offset >= 0);
-
-  log_Prior_lsa.offset += (int) (add);
-  log_prior_lsa_append_align ();
 }

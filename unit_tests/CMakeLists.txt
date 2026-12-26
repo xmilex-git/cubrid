@@ -94,11 +94,6 @@ if (UNIT_TESTS OR UNIT_TEST_LOCKFREE)
   add_subdirectory(lockfree)
 endif (UNIT_TESTS OR UNIT_TEST_LOCKFREE)
 
-if (UNIT_TESTS OR UNIT_TEST_LOG_PRIOR_INFLIGHT)
-  message("    log_prior_inflight")
-  add_subdirectory(log_prior_inflight)
-endif (UNIT_TESTS OR UNIT_TEST_LOG_PRIOR_INFLIGHT)
-
 if (UNIT_TESTS OR UNIT_TEST_LOG_COMMIT_BATCH)
   message("    log_commit_batch")
   add_subdirectory(log_commit_batch)

@@ -74,6 +74,8 @@ struct btree_page
   BTREE_NODE_HEADER hdr;
 };
 
+typedef struct bt_load_log_record BT_LOAD_LOG_RECORD;
+
 typedef int (*BT_LOAD_NEW_PAGE_FUNC) (THREAD_ENTRY *, LOAD_ARGS *, BTREE_NODE_HEADER *, int, VPID *, PAGE_PTR *);
 struct load_args
 {				/* This structure is never written to disk; thus logical ordering of fields is ok. */
@@ -138,10 +140,10 @@ struct load_args
   SORT_ARGS *sort_args;		/* Leader's sort arguments; read by the parallel join to build the non-leaf levels. */
   BT_LOAD_PROVIDER *provider;	/* Shared page provider of the parallel build; NULL on a serial put. */
   int worker_idx;		/* Shard index of this worker; -1 for the transaction thread (serial or px leader). */
-  /* Vacuum notifications a shard worker made and has not mailed yet: a chain through LOG_PRIOR_NODE.next, oldest
+  /* Vacuum notifications a shard worker made and has not mailed yet: a chain through BT_LOAD_LOG_RECORD.next, oldest
    * first, mailed as one when it reaches BT_LOAD_MAIL_CHAIN records and when the worker ends. */
-  LOG_PRIOR_NODE *mail_chain;
-  LOG_PRIOR_NODE *mail_chain_tail;
+  BT_LOAD_LOG_RECORD *mail_chain;
+  BT_LOAD_LOG_RECORD *mail_chain_tail;
   int mail_chain_count;
   BT_LOAD_NEW_PAGE_FUNC new_page_fn;	/* Page source: serial allocation, provider pool, or the leader's inline pool. */
   BT_LOAD_PX_OUTCOME px_outcome;	/* Why the parallel build was skipped, or that it ran. */
@@ -214,12 +216,21 @@ struct bt_load_vpid_pool
 // *INDENT-ON*
 
 /* A log record a shard worker made for the leader to append: the content redo of a finished page (vpid set, one
- * record), or a chain of vacuum notifications (vpid NULL, linked through LOG_PRIOR_NODE.next) */
+ * record), or a chain of vacuum notifications (vpid NULL, linked through BT_LOAD_LOG_RECORD.next) */
+/* A log record with a copy of its data, for a thread that cannot append: it has no place in the log page buffer until the
+ * leader appends it. In one block of malloc. */
+struct bt_load_log_record
+{
+  LOG_PRIOR_NODE node;
+  LOG_CRUMB crumb;
+  BT_LOAD_LOG_RECORD *next;
+};
+
 typedef struct bt_load_mail BT_LOAD_MAIL;
 struct bt_load_mail
 {
   VPID vpid;
-  LOG_PRIOR_NODE *node;
+  BT_LOAD_LOG_RECORD *record;
 };
 #define BT_LOAD_MAIL_PER_WORKER 4	/* mailbox capacity per shard worker */
 #define BT_LOAD_MAIL_BATCH 16	/* mails the leader takes out per visit */
@@ -352,13 +363,13 @@ static int btree_log_page (THREAD_ENTRY * thread_p, LOAD_ARGS * load_args, VFID 
 			   BT_LOAD_PAGE_LOG_MODE mode);
 static int bt_load_log_page (THREAD_ENTRY * thread_p, LOAD_ARGS * load_args, VFID * vfid, PAGE_PTR page_ptr,
 			     BT_LOAD_PAGE_LOG_MODE mode, LOG_RCVINDEX rcvindex, int offset, int length);
-static LOG_PRIOR_NODE *bt_load_make_log_record (THREAD_ENTRY * thread_p, LOG_RECTYPE rectype, LOG_RCVINDEX rcvindex,
+static BT_LOAD_LOG_RECORD *bt_load_make_log_record (THREAD_ENTRY * thread_p, LOG_RECTYPE rectype, LOG_RCVINDEX rcvindex,
 						VFID * vfid, PAGE_PTR page_ptr, int offset, int length,
 						const char *data);
-static int bt_load_provider_post_mail (BT_LOAD_PROVIDER * provider, const VPID * vpid, LOG_PRIOR_NODE * node);
+static int bt_load_provider_post_mail (BT_LOAD_PROVIDER * provider, const VPID * vpid, BT_LOAD_LOG_RECORD * record);
 static int bt_load_provider_drain_mail (THREAD_ENTRY * thread_p, BT_LOAD_PROVIDER * provider);
 static void bt_load_provider_fail_locked (BT_LOAD_PROVIDER * provider, int error);
-static void bt_load_free_prior_chain (LOG_PRIOR_NODE * node);
+static void bt_load_free_records (BT_LOAD_LOG_RECORD * record);
 static int bt_load_mail_chain_flush (LOAD_ARGS * load_args);
 static int btree_load_new_page (THREAD_ENTRY * thread_p, const BTID * btid, BTREE_NODE_HEADER * header, int node_level,
 				VPID * vpid_new, PAGE_PTR * page_new, bool ovf_dir);
@@ -2662,7 +2673,7 @@ static int
 bt_load_log_page (THREAD_ENTRY * thread_p, LOAD_ARGS * load_args, VFID * vfid, PAGE_PTR page_ptr,
 		  BT_LOAD_PAGE_LOG_MODE mode, LOG_RCVINDEX rcvindex, int offset, int length)
 {
-  LOG_PRIOR_NODE *node = NULL;
+  BT_LOAD_LOG_RECORD *record = NULL;
   VPID vpid;
 
   if (mode == BT_LOAD_LOG_INLINE)
@@ -2677,9 +2688,9 @@ bt_load_log_page (THREAD_ENTRY * thread_p, LOAD_ARGS * load_args, VFID * vfid, P
   else if (mode == BT_LOAD_LOG_BY_LEADER)
     {
       assert (load_args->provider != NULL && load_args->worker_idx >= 0);
-      node = bt_load_make_log_record (thread_p, LOG_REDO_DATA, rcvindex, vfid, page_ptr, offset, length,
+      record = bt_load_make_log_record (thread_p, LOG_REDO_DATA, rcvindex, vfid, page_ptr, offset, length,
 				      (const char *) page_ptr);
-      if (node == NULL)
+      if (record == NULL)
 	{
 	  pgbuf_unfix_and_init (thread_p, page_ptr);
 	  return er_errid ();
@@ -2688,9 +2699,9 @@ bt_load_log_page (THREAD_ENTRY * thread_p, LOAD_ARGS * load_args, VFID * vfid, P
     }
   pgbuf_set_dirty (thread_p, page_ptr, DONT_FREE);
   pgbuf_unfix_and_init (thread_p, page_ptr);
-  if (node != NULL)
+  if (record != NULL)
     {
-      return bt_load_provider_post_mail (load_args->provider, &vpid, node);
+      return bt_load_provider_post_mail (load_args->provider, &vpid, record);
     }
   return NO_ERROR;
 }
@@ -2705,24 +2716,25 @@ bt_load_log_page (THREAD_ENTRY * thread_p, LOAD_ARGS * load_args, VFID * vfid, P
  * Note: The making (copy, compression, TDE mark) uses only the calling thread's buffers; the appending
  *       (prior_lsa_next_record ()) is the transaction thread's.
  */
-static LOG_PRIOR_NODE *
+static BT_LOAD_LOG_RECORD *
 bt_load_make_log_record (THREAD_ENTRY * thread_p, LOG_RECTYPE rectype, LOG_RCVINDEX rcvindex, VFID * vfid,
 			 PAGE_PTR page_ptr, int offset, int length, const char *data)
 {
   LOG_DATA_ADDR addr;
   LOG_CRUMB crumb;
   int n_redo = rectype == LOG_REDO_DATA ? 1 : 0;
-  LOG_PRIOR_NODE *node;
+  LOG_PRIOR_NODE made;
+  BT_LOAD_LOG_RECORD *record = NULL;
+  const LOG_CRUMB *from;
 
   addr.vfid = vfid;
   addr.pgptr = page_ptr;
   addr.offset = offset;
   crumb.length = length;
   crumb.data = data;
-  /* prior_lsa_alloc_and_copy_data () takes no LOG_REDO_DATA; the one crumb is the redo of a redo record and the
+  /* prior_lsa_prepare_data () takes no LOG_REDO_DATA; the one crumb is the redo of a redo record and the
    * undo of an undo record */
-  node = prior_lsa_alloc_and_copy_crumbs (thread_p, rectype, rcvindex, &addr, 1 - n_redo, &crumb, n_redo, &crumb);
-  if (node == NULL)
+  if (prior_lsa_prepare_crumbs (thread_p, &made, rectype, rcvindex, &addr, 1 - n_redo, &crumb, n_redo, &crumb) != NO_ERROR)
     {
       goto error;
     }
@@ -2731,13 +2743,33 @@ bt_load_make_log_record (THREAD_ENTRY * thread_p, LOG_RECTYPE rectype, LOG_RCVIN
   if (page_ptr != NULL && LOG_MAY_CONTAIN_USER_DATA (rcvindex)
       && pgbuf_get_tde_algorithm (page_ptr) != TDE_ALGORITHM_NONE)
     {
-      if (prior_set_tde_encrypted (node, rcvindex) != NO_ERROR)
+      if (prior_set_tde_encrypted (&made, rcvindex) != NO_ERROR)
 	{
-	  logpb_free_prior_node (node);
 	  goto error;
 	}
     }
-  return node;
+
+  /* the record outlives the page and the buffers of this thread */
+  from = (n_redo == 1) ? made.rcrumbs : made.ucrumbs;
+  assert (made.num_ucrumbs + made.num_rcrumbs <= 1);
+  record = (BT_LOAD_LOG_RECORD *) malloc (sizeof (BT_LOAD_LOG_RECORD) + made.ulength + made.rlength);
+  if (record == NULL)
+    {
+      er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, ER_OUT_OF_VIRTUAL_MEMORY, 1,
+	      sizeof (BT_LOAD_LOG_RECORD) + made.ulength + made.rlength);
+      goto error;
+    }
+  memcpy ((void *) &record->node, &made, sizeof (made));
+  record->crumb.length = made.ulength + made.rlength;
+  record->crumb.data = record + 1;
+  if (record->crumb.length > 0)
+    {
+      memcpy ((void *) (record + 1), from->data, record->crumb.length);
+    }
+  record->node.ucrumbs = &record->crumb;
+  record->node.rcrumbs = &record->crumb;
+  record->next = NULL;
+  return record;
 
 error:
   /* a record that could not be made leaves an error for the caller */
@@ -2752,10 +2784,10 @@ error:
  * bt_load_provider_post_mail () - Hand a record to the leader; waits while the mailbox is full
  *   return: error code (the build failed elsewhere: the record is dropped and an error set)
  *   vpid(in): the page the record belongs to, NULL for a chain of records without a page
- *   node(in): the record, or the chain; the leader owns it from here on
+ *   record(in): the record, or the chain; the leader owns it from here on
  */
 static int
-bt_load_provider_post_mail (BT_LOAD_PROVIDER * provider, const VPID * vpid, LOG_PRIOR_NODE * node)
+bt_load_provider_post_mail (BT_LOAD_PROVIDER * provider, const VPID * vpid, BT_LOAD_LOG_RECORD * record)
 {
   BT_LOAD_MAIL *mail;
 
@@ -2767,7 +2799,7 @@ bt_load_provider_post_mail (BT_LOAD_PROVIDER * provider, const VPID * vpid, LOG_
   if (provider->first_error != NO_ERROR)
     {
       pthread_mutex_unlock (&provider->mtx);
-      bt_load_free_prior_chain (node);
+      bt_load_free_records (record);
       er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, ER_BTREE_LOAD_FAILED, 0);
       return ER_BTREE_LOAD_FAILED;
     }
@@ -2780,7 +2812,7 @@ bt_load_provider_post_mail (BT_LOAD_PROVIDER * provider, const VPID * vpid, LOG_
     {
       VPID_SET_NULL (&mail->vpid);
     }
-  mail->node = node;
+  mail->record = record;
   provider->mail_count++;
   pthread_cond_signal (&provider->cond_main);
   pthread_mutex_unlock (&provider->mtx);
@@ -2788,18 +2820,18 @@ bt_load_provider_post_mail (BT_LOAD_PROVIDER * provider, const VPID * vpid, LOG_
 }
 
 /*
- * bt_load_free_prior_chain () - Drop records that were made but will never be appended
- *   node(in): the first record of the chain, or NULL
+ * bt_load_free_records () - Drop records that were made but will never be appended
+ *   record(in): the first record of the chain, or NULL
  */
 static void
-bt_load_free_prior_chain (LOG_PRIOR_NODE * node)
+bt_load_free_records (BT_LOAD_LOG_RECORD * record)
 {
-  while (node != NULL)
+  while (record != NULL)
     {
-      LOG_PRIOR_NODE *next = node->next;
+      BT_LOAD_LOG_RECORD *next = record->next;
 
-      logpb_free_prior_node (node);
-      node = next;
+      free (record);
+      record = next;
     }
 }
 
@@ -2810,7 +2842,7 @@ bt_load_free_prior_chain (LOG_PRIOR_NODE * node)
 static int
 bt_load_mail_chain_flush (LOAD_ARGS * load_args)
 {
-  LOG_PRIOR_NODE *chain = load_args->mail_chain;
+  BT_LOAD_LOG_RECORD *chain = load_args->mail_chain;
 
   if (chain == NULL)
     {
@@ -2872,7 +2904,7 @@ bt_load_provider_drain_mail (THREAD_ENTRY * thread_p, BT_LOAD_PROVIDER * provide
 
       for (i = 0; i < n; i++)
 	{
-	  LOG_PRIOR_NODE *node = batch[i].node;
+	  BT_LOAD_LOG_RECORD *record = batch[i].record;
 	  PAGE_PTR page;
 	  LOG_LSA start_lsa;
 
@@ -2880,13 +2912,21 @@ bt_load_provider_drain_mail (THREAD_ENTRY * thread_p, BT_LOAD_PROVIDER * provide
 	    {
 	      /* the build failed: its file goes away with the rollback, nothing of it needs a log record; or the
 	       * server runs with no_logging, where log_append_* appends no record either */
-	      bt_load_free_prior_chain (node);
+	      bt_load_free_records (record);
 	      continue;
 	    }
 	  if (VPID_ISNULL (&batch[i].vpid))
 	    {
 	      /* a chain of vacuum notifications */
-	      prior_lsa_next_record_list (thread_p, node, tdes);
+	      LOG_PRIOR_NODE *nodes[BT_LOAD_MAIL_CHAIN];
+	      int count = 0;
+
+	      for (BT_LOAD_LOG_RECORD * r = record; r != NULL; r = r->next)
+		{
+		  nodes[count++] = &r->node;
+		}
+	      prior_lsa_next_record_group (thread_p, nodes, count, tdes);
+	      bt_load_free_records (record);
 	      continue;
 	    }
 	  page = pgbuf_fix (thread_p, &batch[i].vpid, OLD_PAGE, PGBUF_LATCH_WRITE, PGBUF_UNCONDITIONAL_LATCH);
@@ -2898,12 +2938,13 @@ bt_load_provider_drain_mail (THREAD_ENTRY * thread_p, BT_LOAD_PROVIDER * provide
 		  error = ER_BTREE_LOAD_FAILED;
 		  er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, error, 0);
 		}
-	      bt_load_free_prior_chain (node);
+	      bt_load_free_records (record);
 	      continue;
 	    }
 	  /* the content redo of the page, one record */
-	  assert (node->next == NULL);
-	  start_lsa = prior_lsa_next_record (thread_p, node, tdes);
+	  assert (record->next == NULL);
+	  start_lsa = prior_lsa_next_record (thread_p, &record->node, tdes);
+	  bt_load_free_records (record);
 	  pgbuf_set_lsa (thread_p, page, &start_lsa);
 	  pgbuf_set_dirty (thread_p, page, DONT_FREE);
 	  pgbuf_unfix_and_init (thread_p, page);
@@ -3681,7 +3722,7 @@ bt_load_provider_close (BT_LOAD_PROVIDER * provider)
   assert (provider->mail_count == 0 || provider->first_error != NO_ERROR);
   for (int i = 0; i < provider->mail_count; i++)
     {
-      bt_load_free_prior_chain (provider->mails[(provider->mail_head + i) % provider->mail_capacity].node);
+      bt_load_free_records (provider->mails[(provider->mail_head + i) % provider->mail_capacity].record);
     }
   free_and_init (provider->mails);
   free_and_init (provider->main_pool.vpids);
@@ -5070,26 +5111,26 @@ bt_load_notify_to_vacuum (THREAD_ENTRY * thread_p, LOAD_ARGS * load_args, S_PARA
 	{
 	  /* a shard worker shares the leader's transaction descriptor and cannot append to its log stream: it
 	   * makes the record and mails it to the leader, in chains of BT_LOAD_MAIL_CHAIN */
-	  LOG_PRIOR_NODE *node;
+	  BT_LOAD_LOG_RECORD *record;
 
-	  node = bt_load_make_log_record (thread_p, LOG_IS_MVCC_OPERATION (RVBT_MVCC_NOTIFY_VACUUM)
+	  record = bt_load_make_log_record (thread_p, LOG_IS_MVCC_OPERATION (RVBT_MVCC_NOTIFY_VACUUM)
 					  ? LOG_MVCC_UNDO_DATA : LOG_UNDO_DATA, RVBT_MVCC_NOTIFY_VACUUM,
 					  &load_args->btid->sys_btid->vfid, NULL, -1, notify_vacuum_rv_data_length,
 					  *notify_vacuum_rv_data);
-	  if (node == NULL)
+	  if (record == NULL)
 	    {
 	      /* e.g. no MVCCID, which only a release build lets pass with a notification */
 	      return er_errid ();
 	    }
 	  if (load_args->mail_chain == NULL)
 	    {
-	      load_args->mail_chain = node;
+	      load_args->mail_chain = record;
 	    }
 	  else
 	    {
-	      load_args->mail_chain_tail->next = node;
+	      load_args->mail_chain_tail->next = record;
 	    }
-	  load_args->mail_chain_tail = node;
+	  load_args->mail_chain_tail = record;
 	  if (++load_args->mail_chain_count >= BT_LOAD_MAIL_CHAIN)
 	    {
 	      ret = bt_load_mail_chain_flush (load_args);
@@ -5580,7 +5621,7 @@ bt_load_worker_epilogue (THREAD_ENTRY * thread_p, LOAD_ARGS * load_args, int err
     }
   else
     {
-      bt_load_free_prior_chain (load_args->mail_chain);
+      bt_load_free_records (load_args->mail_chain);
       load_args->mail_chain = NULL;
       load_args->mail_chain_tail = NULL;
       load_args->mail_chain_count = 0;

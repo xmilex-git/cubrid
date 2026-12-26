@@ -354,24 +354,6 @@ typedef enum log_wrote_eot_log LOG_WRITE_EOT_LOG;
  * Flush information shared by LFT and normal transaction.
  * Transaction in commit phase has to flush all toflush array's pages.
  */
-typedef struct log_flush_info LOG_FLUSH_INFO;
-struct log_flush_info
-{
-  /* Size of array to log append pages to flush */
-  int max_toflush;
-
-  /* Number of log append pages that can be flush Not all of the append pages may be full. */
-  int num_toflush;
-
-  /* A sorted order of log append free pages to flush */
-  LOG_PAGE **toflush;
-
-#if defined(SERVER_MODE)
-  /* for protecting LOG_FLUSH_INFO */
-  pthread_mutex_t flush_mutex;
-#endif				/* SERVER_MODE */
-};
-
 typedef struct log_group_commit_info LOG_GROUP_COMMIT_INFO;
 struct log_group_commit_info
 {
@@ -548,6 +530,7 @@ struct log_written_serial
   LOG_LSA last_lsa;		/* after the last one */
 };
 
+typedef struct log_repl_chunk LOG_REPL_CHUNK;
 typedef struct log_tdes LOG_TDES;
 struct log_tdes
 {
@@ -619,7 +602,7 @@ struct log_tdes
   int append_repl_recidx;	/* index of append replication records */
   int fl_mark_repl_recidx;	/* index of flush marked replication record at first */
   struct log_repl *repl_records;	/* replication records */
-  struct log_prior_chunk *repl_chunks;	/* the data of those after the first ones, until the transaction ends */
+  LOG_REPL_CHUNK *repl_chunks;	/* the data of those after the first ones, until the transaction ends */
   LOG_LSA repl_insert_lsa;	/* insert or mvcc update target lsa */
   LOG_LSA repl_update_lsa;	/* in-place update target lsa */
   LOG_LSA_QUEUE oos_insert_lsa_queue;	/* for oos replication log */
@@ -841,9 +824,6 @@ struct log_global
 
   /* Buffer for log hdr I/O, size : SIZEOF_LOG_PAGE_SIZE */
   LOG_PAGE *loghdr_pgptr;
-
-  /* Flush information for dirty log pages */
-  LOG_FLUSH_INFO flush_info;
 
   /* group commit information */
   LOG_GROUP_COMMIT_INFO group_commit_info;
@@ -1199,7 +1179,6 @@ extern PGLENGTH logpb_find_header_parameters (THREAD_ENTRY * thread_p, const boo
 					      PGLENGTH * log_page_size, INT64 * db_creation, float *db_compatibility,
 					      int *db_charset);
 extern int logpb_fetch_start_append_page (THREAD_ENTRY * thread_p);
-extern LOG_PAGE *logpb_fetch_start_append_page_new (THREAD_ENTRY * thread_p);
 extern void logpb_flush_pages_direct (THREAD_ENTRY * thread_p);
 extern void logpb_flush_pages (THREAD_ENTRY * thread_p, LOG_LSA * flush_lsa);
 extern void logpb_force_flush_pages (THREAD_ENTRY * thread_p);
@@ -1267,7 +1246,6 @@ extern void logpb_fatal_error (THREAD_ENTRY * thread_p, bool logexit, const char
 extern void logpb_fatal_error_exit_immediately_wo_flush (THREAD_ENTRY * thread_p, const char *file_name,
 							 const int lineno, const char *fmt, ...)
   __attribute__ ((format (printf, 4, 5)));
-extern void logpb_free_prior_node (LOG_PRIOR_NODE * node);
 extern int logpb_check_and_reset_temp_lsa (THREAD_ENTRY * thread_p, VOLID volid);
 extern void logpb_initialize_arv_page_info_table (void);
 extern void logpb_initialize_logging_statistics (void);
@@ -1457,7 +1435,10 @@ extern void logtb_rv_2pc_clear_unique_stats (THREAD_ENTRY * thread_p, LOG_TDES *
 extern void log_set_ha_promotion_time (THREAD_ENTRY * thread_p, INT64 ha_promotion_time);
 extern void log_set_db_restore_time (THREAD_ENTRY * thread_p, INT64 db_restore_time);
 
-extern int logpb_prior_lsa_append_all_list (THREAD_ENTRY * thread_p);
+// *INDENT-OFF*
+extern void logpb_open_append_pages (const LOG_LSA & start_lsa, const LOG_LSA & end_lsa, bool is_tde);
+extern void logpb_write_record (const LOG_PRIOR_NODE * node, const std::function<void (LOG_PAGEID)> * begin_page);
+// *INDENT-ON*
 
 extern bool logtb_check_class_for_rr_isolation_err (const OID * class_oid);
 

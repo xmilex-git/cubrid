@@ -178,7 +178,6 @@ extern void log_append_repl_sysop_end (THREAD_ENTRY * thread_p, LOG_TDES * tdes,
 				       int data_size, const char *data, bool by_keys, size_t key_begin,
 				       LOG_LSA * sysop_end_lsa_out);
 extern void log_append_repl_info (THREAD_ENTRY * thread_p, LOG_TDES * tdes);
-extern int log_reserve_commit_records (THREAD_ENTRY * thread_p);
 
 extern void log_append_supplemental_info (THREAD_ENTRY * thread_p, SUPPLEMENT_REC_TYPE rec_type, int length,
 					  const void *data);
@@ -211,8 +210,6 @@ extern int log_archive_log_header_end_scan (THREAD_ENTRY * thread_p, void **ptr)
 extern SCAN_CODE log_get_undo_record (THREAD_ENTRY * thread_p, LOG_PAGE * log_page_p, LOG_LSA process_lsa,
 				      RECDES * recdes);
 /* read an undo image out of the in-flight window instead of draining to a log page first */
-extern bool log_get_undo_record_from_inflight (THREAD_ENTRY * thread_p, const LOG_LSA * lsa, RECDES * recdes,
-					       SCAN_CODE * scan_out);
 /* read an undo image in place out of the log page buffer instead of copying its page first */
 extern bool log_get_undo_record_from_buffer (THREAD_ENTRY * thread_p, const LOG_LSA * lsa, const LOG_LSA * copied_lsa,
 					     RECDES * recdes, SCAN_CODE * scan_out);

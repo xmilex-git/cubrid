@@ -72,7 +72,6 @@
 #include "log_archives.hpp"
 #include "log_commit_batch.hpp"
 #include "log_compress.h"
-#include "log_prior_inflight.hpp"
 #include "log_record.hpp"
 #include "log_recovery.h"
 #include "writeset.hpp"
@@ -278,9 +277,9 @@ static void log_append_commit_postpone_obsolete (THREAD_ENTRY * thread_p, LOG_TD
 static void log_append_sysop_start_postpone (THREAD_ENTRY * thread_p, LOG_TDES * tdes,
 					     LOG_REC_SYSOP_START_POSTPONE * sysop_start_postpone, int data_size,
 					     const char *data);
-static LOG_PRIOR_NODE *log_prepare_sysop_end_node (THREAD_ENTRY * thread_p, LOG_REC_SYSOP_END * sysop_end,
+static int log_prepare_sysop_end_node (THREAD_ENTRY * thread_p, LOG_PRIOR_NODE * node, LOG_REC_SYSOP_END * sysop_end,
 						   int data_size, const char *data);
-static LOG_PRIOR_NODE *log_make_repl_node (THREAD_ENTRY * thread_p, const LOG_REPL_RECORD * repl_rec);
+static int log_make_repl_node (THREAD_ENTRY * thread_p, LOG_PRIOR_NODE * node, const LOG_REPL_RECORD * repl_rec);
 static void log_append_supplemental_info_internal (THREAD_ENTRY * thread_p, SUPPLEMENT_REC_TYPE rec_type, int length,
 						   const void *data, TDE_ALGORITHM tde_algo);
 static void log_append_repl_info_and_commit_log (THREAD_ENTRY * thread_p, LOG_TDES * tdes, LOG_LSA * commit_lsa);
@@ -2392,7 +2391,7 @@ log_append_undoredo_crumbs (THREAD_ENTRY * thread_p, LOG_RCVINDEX rcvindex, LOG_
   LOG_TDES *tdes;		/* Transaction descriptor */
   int tran_index;
   int error_code = NO_ERROR;
-  LOG_PRIOR_NODE *node;
+  LOG_PRIOR_NODE node;
   LOG_LSA start_lsa;
   LOG_RECTYPE rectype = LOG_IS_MVCC_OPERATION (rcvindex) ? LOG_MVCC_UNDOREDO_DATA : LOG_UNDOREDO_DATA;
 
@@ -2464,9 +2463,8 @@ log_append_undoredo_crumbs (THREAD_ENTRY * thread_p, LOG_RCVINDEX rcvindex, LOG_
    * Now do the UNDO & REDO portion
    */
 
-  node = prior_lsa_alloc_and_copy_crumbs (thread_p, rectype, rcvindex, addr, num_undo_crumbs, undo_crumbs,
-					  num_redo_crumbs, redo_crumbs);
-  if (node == NULL)
+  if (prior_lsa_prepare_crumbs (thread_p, &node, rectype, rcvindex, addr, num_undo_crumbs, undo_crumbs,
+					  num_redo_crumbs, redo_crumbs) != NO_ERROR)
     {
       return;
     }
@@ -2475,7 +2473,7 @@ log_append_undoredo_crumbs (THREAD_ENTRY * thread_p, LOG_RCVINDEX rcvindex, LOG_
     {
       if (pgbuf_get_tde_algorithm (addr->pgptr) != TDE_ALGORITHM_NONE)
 	{
-	  if (prior_set_tde_encrypted (node, rcvindex) != NO_ERROR)
+	  if (prior_set_tde_encrypted (&node, rcvindex) != NO_ERROR)
 	    {
 	      assert (false);
 	      return;
@@ -2483,7 +2481,7 @@ log_append_undoredo_crumbs (THREAD_ENTRY * thread_p, LOG_RCVINDEX rcvindex, LOG_
 	}
     }
 
-  start_lsa = prior_lsa_next_record (thread_p, node, tdes);
+  start_lsa = prior_lsa_next_record (thread_p, &node, tdes);
 
   if (LOG_NEED_TO_SET_PAGE_LSA (rcvindex, addr->pgptr))
     {
@@ -2580,7 +2578,7 @@ log_append_undo_crumbs_internal (THREAD_ENTRY * thread_p, LOG_RCVINDEX rcvindex,
   LOG_TDES *tdes;		/* Transaction descriptor */
   int tran_index;
   int error_code = NO_ERROR;
-  LOG_PRIOR_NODE *node;
+  LOG_PRIOR_NODE node;
   LOG_LSA start_lsa;
   LOG_RECTYPE rectype = LOG_IS_MVCC_OPERATION (rcvindex) ? LOG_MVCC_UNDO_DATA : LOG_UNDO_DATA;
 
@@ -2640,9 +2638,8 @@ log_append_undo_crumbs_internal (THREAD_ENTRY * thread_p, LOG_RCVINDEX rcvindex,
    * NOW do the UNDO ...
    */
 
-  node = prior_lsa_alloc_and_copy_crumbs (thread_p, rectype, rcvindex, addr, num_crumbs, crumbs, 0, NULL,
-					  explicit_mvccid);
-  if (node == NULL)
+  if (prior_lsa_prepare_crumbs (thread_p, &node, rectype, rcvindex, addr, num_crumbs, crumbs, 0, NULL,
+					  explicit_mvccid) != NO_ERROR)
     {
       assert (false);
       ASSERT_ERROR_AND_SET (error_code);
@@ -2669,7 +2666,7 @@ log_append_undo_crumbs_internal (THREAD_ENTRY * thread_p, LOG_RCVINDEX rcvindex,
 
       if (tde_algo != TDE_ALGORITHM_NONE)
 	{
-	  if (prior_set_tde_encrypted (node, rcvindex) != NO_ERROR)
+	  if (prior_set_tde_encrypted (&node, rcvindex) != NO_ERROR)
 	    {
 	      assert (false);
 	      ASSERT_ERROR_AND_SET (error_code);
@@ -2678,7 +2675,7 @@ log_append_undo_crumbs_internal (THREAD_ENTRY * thread_p, LOG_RCVINDEX rcvindex,
 	}
     }
 
-  start_lsa = prior_lsa_next_record (thread_p, node, tdes);
+  start_lsa = prior_lsa_next_record (thread_p, &node, tdes);
 
   if (addr->pgptr != NULL && LOG_NEED_TO_SET_PAGE_LSA (rcvindex, addr->pgptr))
     {
@@ -2735,7 +2732,7 @@ log_append_redo_crumbs (THREAD_ENTRY * thread_p, LOG_RCVINDEX rcvindex, LOG_DATA
   LOG_TDES *tdes;		/* Transaction descriptor */
   int tran_index;
   int error_code = NO_ERROR;
-  LOG_PRIOR_NODE *node;
+  LOG_PRIOR_NODE node;
   LOG_LSA start_lsa;
   LOG_RECTYPE rectype = LOG_IS_MVCC_OPERATION (rcvindex) ? LOG_MVCC_REDO_DATA : LOG_REDO_DATA;
 
@@ -2793,8 +2790,7 @@ log_append_redo_crumbs (THREAD_ENTRY * thread_p, LOG_RCVINDEX rcvindex, LOG_DATA
       return;
     }
 
-  node = prior_lsa_alloc_and_copy_crumbs (thread_p, rectype, rcvindex, addr, 0, NULL, num_crumbs, crumbs);
-  if (node == NULL)
+  if (prior_lsa_prepare_crumbs (thread_p, &node, rectype, rcvindex, addr, 0, NULL, num_crumbs, crumbs) != NO_ERROR)
     {
       return;
     }
@@ -2803,7 +2799,7 @@ log_append_redo_crumbs (THREAD_ENTRY * thread_p, LOG_RCVINDEX rcvindex, LOG_DATA
     {
       if (pgbuf_get_tde_algorithm (addr->pgptr) != TDE_ALGORITHM_NONE)
 	{
-	  if (prior_set_tde_encrypted (node, rcvindex) != NO_ERROR)
+	  if (prior_set_tde_encrypted (&node, rcvindex) != NO_ERROR)
 	    {
 	      assert (false);
 	      return;
@@ -2811,7 +2807,7 @@ log_append_redo_crumbs (THREAD_ENTRY * thread_p, LOG_RCVINDEX rcvindex, LOG_DATA
 	}
     }
 
-  start_lsa = prior_lsa_next_record (thread_p, node, tdes);
+  start_lsa = prior_lsa_next_record (thread_p, &node, tdes);
 
   /*
    * Set the LSA on the data page of the corresponding log record for page
@@ -3024,7 +3020,7 @@ log_append_dboutside_redo (THREAD_ENTRY * thread_p, LOG_RCVINDEX rcvindex, int l
   LOG_TDES *tdes;		/* Transaction descriptor */
   int tran_index;
   int error_code = NO_ERROR;
-  LOG_PRIOR_NODE *node;
+  LOG_PRIOR_NODE node;
 
 #if defined(CUBRID_DEBUG)
   if (RV_fun[rcvindex].redofun == NULL)
@@ -3064,14 +3060,9 @@ log_append_dboutside_redo (THREAD_ENTRY * thread_p, LOG_RCVINDEX rcvindex, int l
       return;
     }
 
-  node =
-    prior_lsa_alloc_and_copy_data (thread_p, LOG_DBEXTERN_REDO_DATA, rcvindex, NULL, 0, NULL, length, (char *) data);
-  if (node == NULL)
-    {
-      return;
-    }
+  prior_lsa_prepare_data (thread_p, &node, LOG_DBEXTERN_REDO_DATA, rcvindex, NULL, 0, NULL, length, (char *) data);
 
-  (void) prior_lsa_next_record (thread_p, node, tdes);
+  (void) prior_lsa_next_record (thread_p, &node, tdes);
 }
 
 /*
@@ -3098,7 +3089,7 @@ log_append_postpone (THREAD_ENTRY * thread_p, LOG_RCVINDEX rcvindex, LOG_DATA_AD
   LOG_LSA *crash_lsa;
   int tran_index;
   int error_code = NO_ERROR;
-  LOG_PRIOR_NODE *node;
+  LOG_PRIOR_NODE node;
 
 #if defined(CUBRID_DEBUG)
   if (addr->pgptr == NULL)
@@ -3181,18 +3172,13 @@ log_append_postpone (THREAD_ENTRY * thread_p, LOG_RCVINDEX rcvindex, LOG_DATA_AD
       log_append_empty_record (thread_p, LOG_DUMMY_HEAD_POSTPONE, addr);
     }
 
-  node = prior_lsa_alloc_and_copy_data (thread_p, LOG_POSTPONE, rcvindex, addr, 0, NULL, length, (char *) data);
-  if (node == NULL)
-    {
-      ASSERT_ERROR_AND_SET (error_code);
-      return error_code;
-    }
+  prior_lsa_prepare_data (thread_p, &node, LOG_POSTPONE, rcvindex, addr, 0, NULL, length, (char *) data);
 
   if (LOG_MAY_CONTAIN_USER_DATA (rcvindex))
     {
       if (pgbuf_get_tde_algorithm (addr->pgptr) != TDE_ALGORITHM_NONE)
 	{
-	  if (prior_set_tde_encrypted (node, rcvindex) != NO_ERROR)
+	  if (prior_set_tde_encrypted (&node, rcvindex) != NO_ERROR)
 	    {
 	      assert (false);
 	      ASSERT_ERROR_AND_SET (error_code);
@@ -3201,11 +3187,10 @@ log_append_postpone (THREAD_ENTRY * thread_p, LOG_RCVINDEX rcvindex, LOG_DATA_AD
 	}
     }
 
-  // redo data must be saved before calling prior_lsa_next_record, which may free this prior node
-  tdes->m_log_postpone_cache.add_redo_data (*node);
+  tdes->m_log_postpone_cache.add_redo_data (node);
 
   // an entry for this postpone log record was already created and we also need to save its LSA
-  LOG_LSA start_lsa = prior_lsa_next_record (thread_p, node, tdes);
+  LOG_LSA start_lsa = prior_lsa_next_record (thread_p, &node, tdes);
   tdes->m_log_postpone_cache.add_lsa (start_lsa);
 
   /* Set address early in case there is a crash, because of skip_head */
@@ -3263,7 +3248,7 @@ log_append_run_postpone (THREAD_ENTRY * thread_p, LOG_RCVINDEX rcvindex, LOG_DAT
   LOG_TDES *tdes;		/* Transaction descriptor */
   int tran_index;
   int error_code = NO_ERROR;
-  LOG_PRIOR_NODE *node;
+  LOG_PRIOR_NODE node;
   LOG_LSA start_lsa;
 
   /* Find transaction descriptor for current logging transaction */
@@ -3288,12 +3273,8 @@ log_append_run_postpone (THREAD_ENTRY * thread_p, LOG_RCVINDEX rcvindex, LOG_DAT
     }
   else
     {
-      node = prior_lsa_alloc_and_copy_data (thread_p, LOG_RUN_POSTPONE, RV_NOT_DEFINED, NULL, length, (char *) data,
+      prior_lsa_prepare_data (thread_p, &node, LOG_RUN_POSTPONE, RV_NOT_DEFINED, NULL, length, (char *) data,
 					    0, NULL);
-      if (node == NULL)
-	{
-	  return;
-	}
 
       /* 
        * By the comment above for this function, all the potpone log is page-oriented, 
@@ -3304,7 +3285,7 @@ log_append_run_postpone (THREAD_ENTRY * thread_p, LOG_RCVINDEX rcvindex, LOG_DAT
 	{
 	  if (pgbuf_get_tde_algorithm (addr->pgptr) != TDE_ALGORITHM_NONE)
 	    {
-	      if (prior_set_tde_encrypted (node, rcvindex) != NO_ERROR)
+	      if (prior_set_tde_encrypted (&node, rcvindex) != NO_ERROR)
 		{
 		  assert (false);
 		  return;
@@ -3312,7 +3293,7 @@ log_append_run_postpone (THREAD_ENTRY * thread_p, LOG_RCVINDEX rcvindex, LOG_DAT
 	    }
 	}
 
-      run_posp = (LOG_REC_RUN_POSTPONE *) node->data_header;
+      run_posp = (LOG_REC_RUN_POSTPONE *) node.data_header;
       run_posp->data.rcvindex = rcvindex;
       run_posp->data.pageid = rcv_vpid->pageid;
       run_posp->data.volid = rcv_vpid->volid;
@@ -3320,7 +3301,7 @@ log_append_run_postpone (THREAD_ENTRY * thread_p, LOG_RCVINDEX rcvindex, LOG_DAT
       LSA_COPY (&run_posp->ref_lsa, ref_lsa);
       run_posp->length = length;
 
-      start_lsa = prior_lsa_next_record (thread_p, node, tdes);
+      start_lsa = prior_lsa_next_record (thread_p, &node, tdes);
 
       /*
        * Set the LSA on the data page of the corresponding log record for page operation logging.
@@ -3428,7 +3409,7 @@ log_append_compensate_internal (THREAD_ENTRY * thread_p, LOG_RCVINDEX rcvindex, 
 {
   LOG_REC_COMPENSATE *compensate;	/* Compensate log record */
   LOG_LSA prev_lsa;		/* LSA of next record to undo */
-  LOG_PRIOR_NODE *node;
+  LOG_PRIOR_NODE node;
   LOG_LSA start_lsa;
 
 #if defined(CUBRID_DEBUG)
@@ -3446,16 +3427,11 @@ log_append_compensate_internal (THREAD_ENTRY * thread_p, LOG_RCVINDEX rcvindex, 
     }
 #endif /* CUBRID_DEBUG */
 
-  node =
-    prior_lsa_alloc_and_copy_data (thread_p, LOG_COMPENSATE, rcvindex, NULL, length, (char *) data, 0, (char *) NULL);
-  if (node == NULL)
-    {
-      return;
-    }
+  prior_lsa_prepare_data (thread_p, &node, LOG_COMPENSATE, rcvindex, NULL, length, (char *) data, 0, (char *) NULL);
 
   LSA_COPY (&prev_lsa, &tdes->undo_nxlsa);
 
-  compensate = (LOG_REC_COMPENSATE *) node->data_header;
+  compensate = (LOG_REC_COMPENSATE *) node.data_header;
 
   compensate->data.rcvindex = rcvindex;
   compensate->data.pageid = vpid->pageid;
@@ -3481,7 +3457,7 @@ log_append_compensate_internal (THREAD_ENTRY * thread_p, LOG_RCVINDEX rcvindex, 
     {
       if (pgbuf_get_tde_algorithm (pgptr) != TDE_ALGORITHM_NONE)
 	{
-	  if (prior_set_tde_encrypted (node, rcvindex) != NO_ERROR)
+	  if (prior_set_tde_encrypted (&node, rcvindex) != NO_ERROR)
 	    {
 	      assert (false);
 	      return;
@@ -3489,7 +3465,7 @@ log_append_compensate_internal (THREAD_ENTRY * thread_p, LOG_RCVINDEX rcvindex, 
 	}
     }
 
-  start_lsa = prior_lsa_next_record (thread_p, node, tdes);
+  start_lsa = prior_lsa_next_record (thread_p, &node, tdes);
 
   /*
    * Set the LSA on the data page of the corresponding log record for page
@@ -3519,7 +3495,7 @@ log_append_empty_record (THREAD_ENTRY * thread_p, LOG_RECTYPE logrec_type, LOG_D
   int tran_index;
   bool skip = false;
   LOG_TDES *tdes;
-  LOG_PRIOR_NODE *node;
+  LOG_PRIOR_NODE node;
 
   tran_index = LOG_FIND_THREAD_TRAN_INDEX (thread_p);
   tdes = LOG_FIND_TDES (tran_index);
@@ -3538,13 +3514,9 @@ log_append_empty_record (THREAD_ENTRY * thread_p, LOG_RECTYPE logrec_type, LOG_D
 	}
     }
 
-  node = prior_lsa_alloc_and_copy_data (thread_p, logrec_type, RV_NOT_DEFINED, NULL, 0, NULL, 0, NULL);
-  if (node == NULL)
-    {
-      return;
-    }
+  prior_lsa_prepare_data (thread_p, &node, logrec_type, RV_NOT_DEFINED, NULL, 0, NULL, 0, NULL);
 
-  (void) prior_lsa_next_record (thread_p, node, tdes);
+  (void) prior_lsa_next_record (thread_p, &node, tdes);
 }
 
 /*
@@ -3558,7 +3530,7 @@ log_append_ha_server_state (THREAD_ENTRY * thread_p, int state)
   int tran_index;
   LOG_TDES *tdes;
   LOG_REC_HA_SERVER_STATE *ha_server_state;
-  LOG_PRIOR_NODE *node;
+  LOG_PRIOR_NODE node;
   LOG_LSA start_lsa;
 
   tran_index = LOG_FIND_THREAD_TRAN_INDEX (thread_p);
@@ -3569,19 +3541,15 @@ log_append_ha_server_state (THREAD_ENTRY * thread_p, int state)
     }
   assert (tdes->is_active_worker_transaction () || tdes->is_system_main_transaction ());
 
-  node = prior_lsa_alloc_and_copy_data (thread_p, LOG_DUMMY_HA_SERVER_STATE, RV_NOT_DEFINED, NULL, 0, NULL, 0, NULL);
-  if (node == NULL)
-    {
-      return;
-    }
+  prior_lsa_prepare_data (thread_p, &node, LOG_DUMMY_HA_SERVER_STATE, RV_NOT_DEFINED, NULL, 0, NULL, 0, NULL);
 
-  ha_server_state = (LOG_REC_HA_SERVER_STATE *) node->data_header;
+  ha_server_state = (LOG_REC_HA_SERVER_STATE *) node.data_header;
   memset (ha_server_state, 0, sizeof (LOG_REC_HA_SERVER_STATE));
 
   ha_server_state->state = state;
   ha_server_state->at_time = time (NULL);
 
-  start_lsa = prior_lsa_next_record (thread_p, node, tdes);
+  start_lsa = prior_lsa_next_record (thread_p, &node, tdes);
 
 #if defined (SERVER_MODE)
   /* the callers hold CSECT_HA_SERVER_STATE over this flush: it cannot wait for the commit batching window */
@@ -3753,7 +3721,7 @@ log_append_savepoint (THREAD_ENTRY * thread_p, const char *savept_name)
   int length;			/* Length of the name of the save point */
   int tran_index;
   int error_code;
-  LOG_PRIOR_NODE *node;
+  LOG_PRIOR_NODE node;
 
   /* Find transaction descriptor for current logging transaction */
 
@@ -3787,19 +3755,14 @@ log_append_savepoint (THREAD_ENTRY * thread_p, const char *savept_name)
 
   length = (int) strlen (savept_name) + 1;
 
-  node =
-    prior_lsa_alloc_and_copy_data (thread_p, LOG_SAVEPOINT, RV_NOT_DEFINED, NULL, length, (char *) savept_name, 0,
+  prior_lsa_prepare_data (thread_p, &node, LOG_SAVEPOINT, RV_NOT_DEFINED, NULL, length, (char *) savept_name, 0,
 				   (char *) NULL);
-  if (node == NULL)
-    {
-      return NULL;
-    }
 
-  savept = (LOG_REC_SAVEPT *) node->data_header;
+  savept = (LOG_REC_SAVEPT *) node.data_header;
   savept->length = length;
   LSA_COPY (&savept->prv_savept, &tdes->savept_lsa);
 
-  (void) prior_lsa_next_record (thread_p, node, tdes);
+  (void) prior_lsa_next_record (thread_p, &node, tdes);
 
   LSA_COPY (&tdes->savept_lsa, &tdes->tail_lsa);
 
@@ -4067,14 +4030,11 @@ log_sysop_start_atomic (THREAD_ENTRY * thread_p)
     }
   if (LSA_ISNULL (&tdes->rcv.atomic_sysop_start_lsa))
     {
-      LOG_PRIOR_NODE *node =
-	prior_lsa_alloc_and_copy_data (thread_p, LOG_SYSOP_ATOMIC_START, RV_NOT_DEFINED, NULL, 0, NULL, 0, NULL);
-      if (node == NULL)
-	{
-	  return;
-	}
+      LOG_PRIOR_NODE node;
 
-      (void) prior_lsa_next_record (thread_p, node, tdes);
+      prior_lsa_prepare_data (thread_p, &node, LOG_SYSOP_ATOMIC_START, RV_NOT_DEFINED, NULL, 0, NULL, 0, NULL);
+
+      (void) prior_lsa_next_record (thread_p, &node, tdes);
     }
   else
     {
@@ -4865,19 +4825,15 @@ static void
 log_append_commit_postpone (THREAD_ENTRY * thread_p, LOG_TDES * tdes, LOG_LSA * start_postpone_lsa)
 {
   LOG_REC_START_POSTPONE *start_posp;	/* Start postpone actions */
-  LOG_PRIOR_NODE *node;
+  LOG_PRIOR_NODE node;
 
-  node = prior_lsa_alloc_and_copy_data (thread_p, LOG_COMMIT_WITH_POSTPONE, RV_NOT_DEFINED, NULL, 0, NULL, 0, NULL);
-  if (node == NULL)
-    {
-      return;
-    }
+  prior_lsa_prepare_data (thread_p, &node, LOG_COMMIT_WITH_POSTPONE, RV_NOT_DEFINED, NULL, 0, NULL, 0, NULL);
 
-  start_posp = (LOG_REC_START_POSTPONE *) node->data_header;
+  start_posp = (LOG_REC_START_POSTPONE *) node.data_header;
   LSA_COPY (&start_posp->posp_lsa, start_postpone_lsa);
   start_posp->at_time = time (NULL);
 
-  (void) prior_lsa_next_record (thread_p, node, tdes);
+  (void) prior_lsa_next_record (thread_p, &node, tdes);
 
   tdes->state = TRAN_UNACTIVE_COMMITTED_WITH_POSTPONE;
 }
@@ -4899,20 +4855,15 @@ static void
 log_append_commit_postpone_obsolete (THREAD_ENTRY * thread_p, LOG_TDES * tdes, LOG_LSA * start_postpone_lsa)
 {
   LOG_REC_START_POSTPONE_OBSOLETE *start_posp;	/* Start postpone actions */
-  LOG_PRIOR_NODE *node;
+  LOG_PRIOR_NODE node;
   LOG_LSA start_lsa;
 
-  node =
-    prior_lsa_alloc_and_copy_data (thread_p, LOG_COMMIT_WITH_POSTPONE_OBSOLETE, RV_NOT_DEFINED, NULL, 0, NULL, 0, NULL);
-  if (node == NULL)
-    {
-      return;
-    }
+  prior_lsa_prepare_data (thread_p, &node, LOG_COMMIT_WITH_POSTPONE_OBSOLETE, RV_NOT_DEFINED, NULL, 0, NULL, 0, NULL);
 
-  start_posp = (LOG_REC_START_POSTPONE_OBSOLETE *) node->data_header;
+  start_posp = (LOG_REC_START_POSTPONE_OBSOLETE *) node.data_header;
   LSA_COPY (&start_posp->posp_lsa, start_postpone_lsa);
 
-  start_lsa = prior_lsa_next_record (thread_p, node, tdes);
+  start_lsa = prior_lsa_next_record (thread_p, &node, tdes);
 
   tdes->state = TRAN_UNACTIVE_COMMITTED_WITH_POSTPONE;
 
@@ -4933,83 +4884,71 @@ static void
 log_append_sysop_start_postpone (THREAD_ENTRY * thread_p, LOG_TDES * tdes,
 				 LOG_REC_SYSOP_START_POSTPONE * sysop_start_postpone, int data_size, const char *data)
 {
-  LOG_PRIOR_NODE *node;
+  LOG_PRIOR_NODE node;
 
-  node =
-    prior_lsa_alloc_and_copy_data (thread_p, LOG_SYSOP_START_POSTPONE, RV_NOT_DEFINED, NULL, data_size, (char *) data,
+  prior_lsa_prepare_data (thread_p, &node, LOG_SYSOP_START_POSTPONE, RV_NOT_DEFINED, NULL, data_size, (char *) data,
 				   0, NULL);
-  if (node == NULL)
-    {
-      return;
-    }
 
-  *(LOG_REC_SYSOP_START_POSTPONE *) node->data_header = *sysop_start_postpone;
-  (void) prior_lsa_next_record (thread_p, node, tdes);
+  *(LOG_REC_SYSOP_START_POSTPONE *) node.data_header = *sysop_start_postpone;
+  (void) prior_lsa_next_record (thread_p, &node, tdes);
 }
 
 /*
- * log_prepare_sysop_end_node () - allocate, copy and set encryption before taking the log mutex
- *   return: the prepared node, or NULL on failure; the append takes ownership on success
+ * log_prepare_sysop_end_node () - make the record and set encryption before taking the log mutex
+ *   return: error code
  *   thread_p(in): thread entry
+ *   node(out): the record; refers to data
  *   sysop_end(in): system operation end record
  *   data_size(in): recovery data size
  *   data(in): recovery data
  */
-static LOG_PRIOR_NODE *
-log_prepare_sysop_end_node (THREAD_ENTRY * thread_p, LOG_REC_SYSOP_END * sysop_end, int data_size, const char *data)
+static int
+log_prepare_sysop_end_node (THREAD_ENTRY * thread_p, LOG_PRIOR_NODE * node, LOG_REC_SYSOP_END * sysop_end, int data_size,
+			    const char *data)
 {
-  LOG_PRIOR_NODE *node = NULL;
+  LOG_RCVINDEX rcvindex = RV_NOT_DEFINED;
 
   assert (sysop_end != NULL);
   assert (data_size == 0 || data != NULL);
 
-  node = prior_lsa_alloc_and_copy_data (thread_p, LOG_SYSOP_END, RV_NOT_DEFINED, NULL, data_size, data, 0, NULL);
-  if (node == NULL)
+  prior_lsa_prepare_data (thread_p, node, LOG_SYSOP_END, RV_NOT_DEFINED, NULL, data_size, data, 0, NULL);
+
+  /* Save data head. */
+  /* First save lastparent_lsa and prv_topresult_lsa. */
+
+  memcpy (node->data_header, sysop_end, node->data_header_length);
+
+  if (sysop_end->type == LOG_SYSOP_END_LOGICAL_UNDO)
     {
-      return NULL;
+      rcvindex = sysop_end->undo.data.rcvindex;
     }
-  else
+  else if (sysop_end->type == LOG_SYSOP_END_LOGICAL_MVCC_UNDO)
     {
-      LOG_RCVINDEX rcvindex = RV_NOT_DEFINED;
-      /* Save data head. */
-      /* First save lastparent_lsa and prv_topresult_lsa. */
-
-      memcpy (node->data_header, sysop_end, node->data_header_length);
-
-      if (sysop_end->type == LOG_SYSOP_END_LOGICAL_UNDO)
-	{
-	  rcvindex = sysop_end->undo.data.rcvindex;
-	}
-      else if (sysop_end->type == LOG_SYSOP_END_LOGICAL_MVCC_UNDO)
-	{
-	  rcvindex = sysop_end->mvcc_undo.undo.data.rcvindex;
-	}
-
-      if (LOG_MAY_CONTAIN_USER_DATA (rcvindex))
-	{
-	  /* Some cases of logical undo */
-	  TDE_ALGORITHM tde_algo = TDE_ALGORITHM_NONE;
-
-	  assert (sysop_end->vfid != NULL);
-	  if (file_get_tde_algorithm (thread_p, sysop_end->vfid, PGBUF_CONDITIONAL_LATCH, &tde_algo) != NO_ERROR)
-	    {
-	      tde_algo = TDE_ALGORITHM_NONE;
-	      /* skip to encrypt in release */
-	    }
-	  if (tde_algo != TDE_ALGORITHM_NONE)
-	    {
-	      if (prior_set_tde_encrypted (node, rcvindex) != NO_ERROR)
-		{
-		  assert (false);
-		  logpb_free_prior_node (node);
-		  return NULL;
-		}
-	    }
-	}
-
+      rcvindex = sysop_end->mvcc_undo.undo.data.rcvindex;
     }
 
-  return node;
+  if (LOG_MAY_CONTAIN_USER_DATA (rcvindex))
+    {
+      /* Some cases of logical undo */
+      TDE_ALGORITHM tde_algo = TDE_ALGORITHM_NONE;
+
+      assert (sysop_end->vfid != NULL);
+      if (file_get_tde_algorithm (thread_p, sysop_end->vfid, PGBUF_CONDITIONAL_LATCH, &tde_algo) != NO_ERROR)
+	{
+	  tde_algo = TDE_ALGORITHM_NONE;
+	  /* skip to encrypt in release */
+	}
+      if (tde_algo != TDE_ALGORITHM_NONE)
+	{
+	  if (prior_set_tde_encrypted (node, rcvindex) != NO_ERROR)
+	    {
+	      assert (false);
+	      return ER_TDE_CIPHER_IS_NOT_LOADED;
+	    }
+	}
+    }
+
+  return NO_ERROR;
 }
 
 /*
@@ -5026,14 +4965,14 @@ log_append_sysop_end (THREAD_ENTRY * thread_p, LOG_TDES * tdes, LOG_REC_SYSOP_EN
 {
   assert (tdes != NULL);
 
-  LOG_PRIOR_NODE *node = log_prepare_sysop_end_node (thread_p, sysop_end, data_size, data);
-  if (node == NULL)
+  LOG_PRIOR_NODE node;
+  if (log_prepare_sysop_end_node (thread_p, &node, sysop_end, data_size, data) != NO_ERROR)
     {
       assert (false);
       return;
     }
 
-  LOG_LSA start_lsa = prior_lsa_next_record (thread_p, node, tdes);
+  LOG_LSA start_lsa = prior_lsa_next_record (thread_p, &node, tdes);
   assert (!LSA_ISNULL (&start_lsa));
 
   if (sysop_end->type == LOG_SYSOP_END_ABORT && wset_trace_is_enabled (1))
@@ -5091,48 +5030,46 @@ log_append_repl_sysop_end (THREAD_ENTRY * thread_p, LOG_TDES * tdes, LOG_REC_SYS
       wset_order_probe_keys (tdes, key_begin, &candidate);
     }
 
-  /* Both records must be ready before either is appended. Preparation can allocate and fix a TDE header page. */
-  LOG_PRIOR_NODE *end_node = log_prepare_sysop_end_node (thread_p, sysop_end, data_size, data);
-  if (end_node == NULL)
+  /* Both records must be ready before either is appended. Preparation can fix a TDE header page. */
+  LOG_PRIOR_NODE end_node, label_node;
+  LOG_PRIOR_NODE *const nodes[] = { &label_node, &end_node };
+  if (log_prepare_sysop_end_node (thread_p, &end_node, sysop_end, data_size, data) != NO_ERROR)
     {
       logpb_fatal_error (thread_p, true, ARG_FILE_LINE, "cannot prepare replicated system operation end");
       return;
     }
-  LOG_PRIOR_NODE *label_node =
-    prior_lsa_alloc_and_copy_data (thread_p, LOG_DUMMY_WSET_LABEL, RV_NOT_DEFINED, NULL, 0, NULL, 0, NULL);
-  if (label_node == NULL)
-    {
-      logpb_free_prior_node (end_node);
-      /* This void SYSOP-end API cannot report a failed commit to its caller. Never complete it without a label. */
-      logpb_fatal_error (thread_p, true, ARG_FILE_LINE, "cannot prepare system operation replication label");
-      return;
-    }
+  prior_lsa_prepare_data (thread_p, &label_node, LOG_DUMMY_WSET_LABEL, RV_NOT_DEFINED, NULL, 0, NULL, 0, NULL);
 
-  log_Gl.prior_info.prior_lsa_mutex.lock ();
-  if (by_keys)
+  // *INDENT-OFF*
+  const std::function<void ()> before = [&] ()
     {
-      wset_order_resolve_dependency (tdes, &candidate, &tdes->wset_dependency_lsa);
-    }
-  else
+      if (by_keys)
+	{
+	  wset_order_resolve_dependency (tdes, &candidate, &tdes->wset_dependency_lsa);
+	}
+      else
+	{
+	  wset_order_find_sysop_dependency (tdes, &tdes->wset_dependency_lsa);
+	}
+      LOG_REC_WSET_LABEL *label = (LOG_REC_WSET_LABEL *) label_node.data_header;
+      LSA_COPY (&label->dependency_lsa, &tdes->wset_dependency_lsa);
+      LSA_COPY (&label->gap_lsa, &tdes->wset_gap_lsa);
+    };
+  const std::function<void ()> after = [&] ()
     {
-      wset_order_find_sysop_dependency (tdes, &tdes->wset_dependency_lsa);
-    }
-  LOG_REC_WSET_LABEL *label = (LOG_REC_WSET_LABEL *) label_node->data_header;
-  LSA_COPY (&label->dependency_lsa, &tdes->wset_dependency_lsa);
-  LSA_COPY (&label->gap_lsa, &tdes->wset_gap_lsa);
-  (void) prior_lsa_next_record_with_lock (thread_p, label_node, tdes);
-  *sysop_end_lsa_out = prior_lsa_next_record_with_lock (thread_p, end_node, tdes);
+      LSA_COPY (sysop_end_lsa_out, &end_node.start_lsa);
+      if (by_keys)
+	{
+	  wset_order_record_sysop (sysop_end_lsa_out);
+	}
+      else
+	{
+	  wset_order_advance_barrier (sysop_end_lsa_out, "SYSOP_COMMIT_ORDER");
+	}
+    };
+  // *INDENT-ON*
+  prior_lsa_next_record_group (thread_p, nodes, 2, tdes, &before, &after);
   assert (!LSA_ISNULL (sysop_end_lsa_out));
-  if (by_keys)
-    {
-      wset_order_record_sysop (sysop_end_lsa_out);
-    }
-  else
-    {
-      wset_order_advance_barrier (sysop_end_lsa_out, "SYSOP_COMMIT_ORDER");
-    }
-
-  log_Gl.prior_info.prior_lsa_mutex.unlock ();
 
   if (by_keys)
     {
@@ -5150,65 +5087,27 @@ log_is_repl_record_due (const LOG_REPL_RECORD * repl_rec, bool is_commit)
 }
 
 /*
- * log_reserve_commit_records - set memory aside for the records a commit writes last
- *
- * return: error code; the caller rolls the transaction back
- *
- * NOTE: Without its commit record a transaction told to be committed is lost at a crash, and without a replication
- *	 record the slave differs from then on. Once the transaction is committed neither can be answered with an error.
- *	 A prepared transaction can no longer choose, so nothing is refused to it.
- */
-int
-log_reserve_commit_records (THREAD_ENTRY * thread_p)
-{
-  LOG_TDES *tdes = LOG_FIND_CURRENT_TDES (thread_p);
-  log_prior_need need;
-
-  if (tdes == NULL || !LOG_ISTRAN_ACTIVE (tdes) || LSA_ISNULL (&tdes->tail_lsa))
-    {
-      return NO_ERROR;
-    }
-
-  for (int i = 0; i < tdes->cur_repl_record; i++)
-    {
-      if (log_is_repl_record_due (&tdes->repl_records[i], true))
-	{
-	  need.add (sizeof (LOG_REC_REPLICATION), tdes->repl_records[i].length, 0);
-	}
-    }
-  need.add (sizeof (LOG_REC_WSET_LABEL), 0, 0);
-  need.add (sizeof (LOG_REC_DONETIME), 0, 0);
-
-  return log_prior_reserve (thread_p, need) ? NO_ERROR : ER_OUT_OF_VIRTUAL_MEMORY;
-}
-
-/*
  * log_make_repl_node - make the log record of a replication record
  *
- * return: the node, or NULL after a fatal error: a slave that misses a record differs from then on
+ * return: error code after a fatal error: a slave that misses a record differs from then on
+ *
+ *   node(out): the record; refers to the data of repl_rec
  */
-static LOG_PRIOR_NODE *
-log_make_repl_node (THREAD_ENTRY * thread_p, const LOG_REPL_RECORD * repl_rec)
+static int
+log_make_repl_node (THREAD_ENTRY * thread_p, LOG_PRIOR_NODE * node, const LOG_REPL_RECORD * repl_rec)
 {
   LOG_REC_REPLICATION *log;
-  LOG_PRIOR_NODE *node;
 
   /* an update record gets its target LSA when the update succeeds, or is dropped (CBRD-28251) */
   assert ((repl_rec->rcvindex != RVREPL_DATA_UPDATE && repl_rec->rcvindex != RVREPL_DATA_UPDATE_START
 	   && repl_rec->rcvindex != RVREPL_DATA_UPDATE_END) || !LSA_ISNULL (&repl_rec->lsa));
 
-  node =
-    prior_lsa_alloc_and_copy_data (thread_p, repl_rec->repl_type, RV_NOT_DEFINED, NULL, repl_rec->length,
+  prior_lsa_prepare_data (thread_p, node, repl_rec->repl_type, RV_NOT_DEFINED, NULL, repl_rec->length,
 				   repl_rec->repl_data, 0, NULL);
-  if (node != NULL && repl_rec->tde_encrypted && prior_set_tde_encrypted (node, repl_rec->rcvindex) != NO_ERROR)
-    {
-      logpb_free_prior_node (node);
-      node = NULL;
-    }
-  if (node == NULL)
+  if (repl_rec->tde_encrypted && prior_set_tde_encrypted (node, repl_rec->rcvindex) != NO_ERROR)
     {
       logpb_fatal_error (thread_p, true, ARG_FILE_LINE, "cannot prepare a replication log record");
-      return NULL;
+      return ER_FAILED;
     }
 
   log = (LOG_REC_REPLICATION *) node->data_header;
@@ -5223,7 +5122,7 @@ log_make_repl_node (THREAD_ENTRY * thread_p, const LOG_REPL_RECORD * repl_rec)
   log->length = repl_rec->length;
   log->rcvindex = repl_rec->rcvindex;
 
-  return node;
+  return NO_ERROR;
 }
 
 /*
@@ -5252,12 +5151,12 @@ log_append_repl_info (THREAD_ENTRY * thread_p, LOG_TDES * tdes)
 	  continue;
 	}
 
-      LOG_PRIOR_NODE *node = log_make_repl_node (thread_p, repl_rec);
-      if (node == NULL)
+      LOG_PRIOR_NODE node;
+      if (log_make_repl_node (thread_p, &node, repl_rec) != NO_ERROR)
 	{
 	  return;
 	}
-      (void) prior_lsa_next_record (thread_p, node, tdes);
+      (void) prior_lsa_next_record (thread_p, &node, tdes);
       repl_rec->must_flush = LOG_REPL_DONT_NEED_FLUSH;
 
       /* Appended before the transaction commits, so it is applied on the slave at the SYSOP_END of the system
@@ -5300,64 +5199,82 @@ log_append_repl_info_and_commit_log (THREAD_ENTRY * thread_p, LOG_TDES * tdes, L
   wset_dependency_candidate candidate;
   wset_order_probe_keys (tdes, 0, &candidate);
 
-  /* All records are made before the log mutex, like those of log_append_repl_sysop_end (): no memory is asked for and
-   * nothing is copied while the others wait. */
-  LOG_PRIOR_NODE *repl_head = NULL;
-  LOG_PRIOR_NODE **repl_link = &repl_head;
+  /* Up to so many replication records go into the log together with the label and the commit record. More are appended one
+   * by one while no other thread appends: the memory of the records would grow with their number. */
+  constexpr int MAX_GROUP = 16;
+  LOG_PRIOR_NODE nodes[MAX_GROUP + 2];
+  LOG_PRIOR_NODE *group[MAX_GROUP + 2];
+  int count = 0;
+  int num_repl = 0;
 
 #if !defined (NDEBUG)
   repl_assert_oos_items_follow_row (tdes, 0, false);
 #endif
   for (int i = 0; i < tdes->cur_repl_record; i++)
     {
+      num_repl += log_is_repl_record_due (&tdes->repl_records[i], true) ? 1 : 0;
+    }
+  const bool is_gate_closed = num_repl > MAX_GROUP;
+  if (is_gate_closed)
+    {
+      log_append_close_gate (thread_p);
+    }
+  for (int i = 0; i < tdes->cur_repl_record && num_repl > 0; i++)
+    {
       if (log_is_repl_record_due (&tdes->repl_records[i], true))
 	{
-	  *repl_link = log_make_repl_node (thread_p, &tdes->repl_records[i]);
-	  if (*repl_link == NULL)
+	  LOG_PRIOR_NODE *node = &nodes[count];
+
+	  if (log_make_repl_node (thread_p, node, &tdes->repl_records[i]) != NO_ERROR)
 	    {
 	      return;
 	    }
-	  repl_link = &(*repl_link)->next;
+	  if (is_gate_closed)
+	    {
+	      (void) prior_lsa_next_record (thread_p, node, tdes);
+	    }
+	  else
+	    {
+	      group[count++] = node;
+	    }
 	  tdes->repl_records[i].must_flush = LOG_REPL_DONT_NEED_FLUSH;
 	}
     }
   tdes->append_repl_recidx = tdes->cur_repl_record;
 
-  LOG_PRIOR_NODE *label_node =
-    prior_lsa_alloc_and_copy_data (thread_p, LOG_DUMMY_WSET_LABEL, RV_NOT_DEFINED, NULL, 0, NULL, 0, NULL);
-  LOG_PRIOR_NODE *commit_node =
-    prior_lsa_alloc_and_copy_data (thread_p, LOG_COMMIT, RV_NOT_DEFINED, NULL, 0, NULL, 0, NULL);
-  if (label_node == NULL || commit_node == NULL)
+  LOG_PRIOR_NODE *const label_node = &nodes[count];
+  LOG_PRIOR_NODE *const commit_node = &nodes[count + 1];
+  prior_lsa_prepare_data (thread_p, label_node, LOG_DUMMY_WSET_LABEL, RV_NOT_DEFINED, NULL, 0, NULL, 0, NULL);
+  prior_lsa_prepare_data (thread_p, commit_node, LOG_COMMIT, RV_NOT_DEFINED, NULL, 0, NULL, 0, NULL);
+  group[count++] = label_node;
+  group[count++] = commit_node;
+
+  // *INDENT-OFF*
+  const std::function<void ()> before = [&] ()
     {
-      logpb_fatal_error (thread_p, true, ARG_FILE_LINE, "cannot prepare the commit log record");
-      return;
-    }
+      /* Re-read the boundaries in log order: clear or a barrier may have raised the history floor since probing.
+       * Only constant-time correction remains here; label, commit and baseline still change atomically. */
+      wset_order_resolve_dependency (tdes, &candidate, &tdes->wset_dependency_lsa);
 
-  log_Gl.prior_info.prior_lsa_mutex.lock ();
+      /* The replication applier reads the label, right before the commit record, to set the apply task's dependency_lsa. */
+      LOG_REC_WSET_LABEL *label = (LOG_REC_WSET_LABEL *) label_node->data_header;
+      LSA_COPY (&label->dependency_lsa, &tdes->wset_dependency_lsa);
+      LSA_COPY (&label->gap_lsa, &tdes->wset_gap_lsa);
 
-  for (LOG_PRIOR_NODE * node = repl_head, *next; node != NULL; node = next)
+      ((LOG_REC_DONETIME *) commit_node->data_header)->at_time = time (NULL);
+    };
+  const std::function<void ()> after = [&] ()
     {
-      /* the prior list links the record through next: detach it first */
-      next = node->next;
-      node->next = NULL;
-      (void) prior_lsa_next_record_with_lock (thread_p, node, tdes);
+      LSA_COPY (commit_lsa, &commit_node->start_lsa);
+      wset_order_record_commit (tdes, commit_lsa);
+    };
+  // *INDENT-ON*
+  prior_lsa_next_record_group (thread_p, group, count, tdes, &before, &after);
+
+  if (is_gate_closed)
+    {
+      log_append_open_gate ();
     }
-
-  /* Re-read the boundaries in log order: clear or a barrier may have raised the history floor since probing.
-   * Only constant-time correction remains here; label, commit and baseline still change atomically. */
-  wset_order_resolve_dependency (tdes, &candidate, &tdes->wset_dependency_lsa);
-
-  /* The replication applier reads the label, right before the commit record, to set the apply task's dependency_lsa. */
-  LOG_REC_WSET_LABEL *label = (LOG_REC_WSET_LABEL *) label_node->data_header;
-  LSA_COPY (&label->dependency_lsa, &tdes->wset_dependency_lsa);
-  LSA_COPY (&label->gap_lsa, &tdes->wset_gap_lsa);
-  (void) prior_lsa_next_record_with_lock (thread_p, label_node, tdes);
-
-  ((LOG_REC_DONETIME *) commit_node->data_header)->at_time = time (NULL);
-  *commit_lsa = prior_lsa_next_record_with_lock (thread_p, commit_node, tdes);
-  wset_order_record_commit (tdes, commit_lsa);
-
-  log_Gl.prior_info.prior_lsa_mutex.unlock ();
 }
 
 /*
@@ -5375,30 +5292,18 @@ static void
 log_append_donetime_internal (THREAD_ENTRY * thread_p, LOG_TDES * tdes, LOG_LSA * eot_lsa, LOG_RECTYPE iscommitted)
 {
   LOG_REC_DONETIME *donetime;
-  LOG_PRIOR_NODE *node;
+  LOG_PRIOR_NODE node;
   LOG_LSA lsa;
 
   eot_lsa->pageid = NULL_PAGEID;
   eot_lsa->offset = NULL_OFFSET;
 
-  node = prior_lsa_alloc_and_copy_data (thread_p, iscommitted, RV_NOT_DEFINED, NULL, 0, NULL, 0, NULL);
-  if (node == NULL)
-    {
-      if (iscommitted == LOG_ABORT)
-	{
-	  /* its changes are undone and the undo is logged: a restart that finds no end record has nothing left to undo */
-	  LSA_COPY (eot_lsa, &tdes->tail_lsa);
-	  return;
-	}
-      /* a commit has its chunk (log_reserve_commit_records ()) unless it was prepared; restart ends the transaction */
-      logpb_fatal_error (thread_p, true, ARG_FILE_LINE, "cannot prepare the end record of a transaction");
-      return;
-    }
+  prior_lsa_prepare_data (thread_p, &node, iscommitted, RV_NOT_DEFINED, NULL, 0, NULL, 0, NULL);
 
-  donetime = (LOG_REC_DONETIME *) node->data_header;
+  donetime = (LOG_REC_DONETIME *) node.data_header;
   donetime->at_time = time (NULL);
 
-  lsa = prior_lsa_next_record (thread_p, node, tdes);
+  lsa = prior_lsa_next_record (thread_p, &node, tdes);
 
   LSA_COPY (eot_lsa, &lsa);
 }
@@ -5551,7 +5456,7 @@ log_append_supplemental_info_internal (THREAD_ENTRY * thread_p, SUPPLEMENT_REC_T
 {
   assert (prm_get_integer_value (PRM_ID_SUPPLEMENTAL_LOG) > 0);
 
-  LOG_PRIOR_NODE *node;
+  LOG_PRIOR_NODE node;
   LOG_REC_SUPPLEMENT *supplement;
 
   LOG_TDES *tdes;
@@ -5579,24 +5484,19 @@ log_append_supplemental_info_internal (THREAD_ENTRY * thread_p, SUPPLEMENT_REC_T
   tdes = LOG_FIND_TDES (tran_index);
 
   /* supplement data will be stored at undo data */
-  node =
-    prior_lsa_alloc_and_copy_data (thread_p, LOG_SUPPLEMENTAL_INFO, RV_NOT_DEFINED, NULL, length, (char *) data, 0,
+  prior_lsa_prepare_data (thread_p, &node, LOG_SUPPLEMENTAL_INFO, RV_NOT_DEFINED, NULL, length, (char *) data, 0,
 				   NULL);
-  if (node == NULL)
-    {
-      return;
-    }
 
   if (tde_algo != TDE_ALGORITHM_NONE)
     {
-      if (prior_set_tde_encrypted (node, RV_NOT_DEFINED) != NO_ERROR)
+      if (prior_set_tde_encrypted (&node, RV_NOT_DEFINED) != NO_ERROR)
 	{
 	  assert (false);
 	  return;
 	}
     }
 
-  supplement = (LOG_REC_SUPPLEMENT *) node->data_header;
+  supplement = (LOG_REC_SUPPLEMENT *) node.data_header;
   supplement->rec_type = rec_type;
   if (is_zipped)
     {
@@ -5607,7 +5507,7 @@ log_append_supplemental_info_internal (THREAD_ENTRY * thread_p, SUPPLEMENT_REC_T
       supplement->length = length;
     }
 
-  prior_lsa_next_record (thread_p, node, tdes);
+  prior_lsa_next_record (thread_p, &node, tdes);
 }
 
 int
@@ -6595,7 +6495,7 @@ log_complete_for_2pc (THREAD_ENTRY * thread_p, LOG_TDES * tdes, LOG_RECTYPE isco
   int return_2pc_loose_tranindex;	/* Whether or not to return the current index */
   bool all_acks = true;
   int i;
-  LOG_PRIOR_NODE *node;
+  LOG_PRIOR_NODE node;
   LOG_LSA start_lsa;
   int wait_msecs;
 
@@ -6630,19 +6530,13 @@ log_complete_for_2pc (THREAD_ENTRY * thread_p, LOG_TDES * tdes, LOG_RECTYPE isco
 		  /* Committed */
 		  if (tdes->state != TRAN_UNACTIVE_COMMITTED_INFORMING_PARTICIPANTS)
 		    {
-		      node =
-			prior_lsa_alloc_and_copy_data (thread_p, LOG_2PC_COMMIT_INFORM_PARTICPS, RV_NOT_DEFINED, NULL,
+		      prior_lsa_prepare_data (thread_p, &node, LOG_2PC_COMMIT_INFORM_PARTICPS, RV_NOT_DEFINED, NULL,
 						       0, NULL, 0, NULL);
-		      if (node == NULL)
-			{
-			  assert (false);
-			  return state;
-			}
 
 		      tdes->state = TRAN_UNACTIVE_COMMITTED_INFORMING_PARTICIPANTS;
 		      state = tdes->state;
 
-		      start_lsa = prior_lsa_next_record (thread_p, node, tdes);
+		      start_lsa = prior_lsa_next_record (thread_p, &node, tdes);
 
 		      logpb_flush_pages (thread_p, &start_lsa);
 		    }
@@ -6652,19 +6546,13 @@ log_complete_for_2pc (THREAD_ENTRY * thread_p, LOG_TDES * tdes, LOG_RECTYPE isco
 		  /* aborted */
 		  if (tdes->state != TRAN_UNACTIVE_ABORTED_INFORMING_PARTICIPANTS)
 		    {
-		      node =
-			prior_lsa_alloc_and_copy_data (thread_p, LOG_2PC_ABORT_INFORM_PARTICPS, RV_NOT_DEFINED, NULL, 0,
+		      prior_lsa_prepare_data (thread_p, &node, LOG_2PC_ABORT_INFORM_PARTICPS, RV_NOT_DEFINED, NULL, 0,
 						       NULL, 0, NULL);
-		      if (node == NULL)
-			{
-			  assert (false);
-			  return state;
-			}
 
 		      tdes->state = TRAN_UNACTIVE_ABORTED_INFORMING_PARTICIPANTS;
 		      state = tdes->state;
 
-		      start_lsa = prior_lsa_next_record (thread_p, node, tdes);
+		      start_lsa = prior_lsa_next_record (thread_p, &node, tdes);
 
 		      logpb_flush_pages (thread_p, &start_lsa);
 		    }
@@ -10731,7 +10619,6 @@ log_set_db_restore_time (THREAD_ENTRY * thread_p, INT64 db_restore_time)
 /*
  * log_get_undo_record_from_data () - unzip a contiguous undo image, if zipped, and copy it into recdes.
  *   A recdes too small is reported as S_DOESNT_FIT with recdes->length set to minus the needed size.
- *   Shared by the log page reader and the staged prior node reader.
  *   return: S_SUCCESS / S_DOESNT_FIT / S_ERROR
  *
  * undo_data (in): contiguous undo bytes
@@ -10786,59 +10673,6 @@ log_get_undo_record_from_data (THREAD_ENTRY * thread_p, char *undo_data, int uda
   memcpy (recdes->data, (char *) (undo_data) + sizeof (recdes->type), recdes->length);
 
   return S_SUCCESS;
-}
-
-/*
- * log_get_undo_record_from_node () - read a staged prior node's undo image into recdes, without going
- *   through the log page buffer. node->udata holds the image the drain would copy onto a page, and its
- *   zip flag sits in the data header the page path reads it from too. Node must be pinned.
- *   return: S_SUCCESS / S_DOESNT_FIT / S_ERROR
- */
-static SCAN_CODE
-log_get_undo_record_from_node (THREAD_ENTRY * thread_p, LOG_PRIOR_NODE * node, RECDES * recdes)
-{
-  int header_ulength;
-
-  /* the window only ever stages types this switch knows */
-  assert (log_prior_inflight_is_registrable (node));
-
-  switch (node->log_header.type)
-    {
-    case LOG_MVCC_UNDO_DATA:
-      header_ulength = ((LOG_REC_MVCC_UNDO *) node->data_header)->undo.length;
-      break;
-    case LOG_MVCC_UNDOREDO_DATA:
-    case LOG_MVCC_DIFF_UNDOREDO_DATA:
-      header_ulength = ((LOG_REC_MVCC_UNDOREDO *) node->data_header)->undoredo.ulength;
-      break;
-    default:
-      assert (false);
-      return S_ERROR;
-    }
-
-  return log_get_undo_record_from_data (thread_p, node->udata, node->ulength, ZIP_CHECK (header_ulength), recdes);
-}
-
-/*
- * log_get_undo_record_from_inflight () - read an undo image out of the in-flight window, without
- *   draining. Pins the node while it is read.
- *   return: whether the window held the record; if it did, scan_out carries the read's result
- */
-bool
-log_get_undo_record_from_inflight (THREAD_ENTRY * thread_p, const LOG_LSA * lsa, RECDES * recdes, SCAN_CODE * scan_out)
-{
-  LOG_PRIOR_INFLIGHT_PIN pin = NULL;
-  LOG_PRIOR_NODE *node = log_prior_inflight_pin_lookup (thread_p, *lsa, pin);
-
-  if (node == NULL)
-    {
-      return false;
-    }
-
-  *scan_out = log_get_undo_record_from_node (thread_p, node, recdes);
-  log_prior_inflight_unpin (pin);
-
-  return true;
 }
 
 /*

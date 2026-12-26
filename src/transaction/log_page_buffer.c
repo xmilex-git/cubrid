@@ -60,7 +60,6 @@
 #include "log_impl.h"
 #include "log_lsa.hpp"
 #include "log_manager.h"
-#include "log_prior_inflight.hpp"
 #include "log_comm.h"
 #include "log_reader.hpp"
 #include "log_volids.hpp"
@@ -165,37 +164,6 @@ static int rv;
 
 #define ARV_PAGE_INFO_TABLE_SIZE    256
 
-#define LOG_LAST_APPEND_PTR() ((char *) log_Gl.append.log_pgptr->area + LOGAREA_SIZE)
-/* Write position within a record; LOG_APPEND_PTR () reads log_Gl.hdr.append_lsa, which lags log_Pb.append_lsa there. */
-#define LOGPB_APPEND_PTR() ((char *) log_Gl.append.log_pgptr->area + log_Pb.append_lsa.offset)
-
-#define LOG_APPEND_ALIGN(thread_p, current_setdirty) \
-  do { \
-    if ((current_setdirty) == LOG_SET_DIRTY) \
-      { \
-        logpb_set_dirty ((thread_p), log_Gl.append.log_pgptr); \
-      } \
-    log_Pb.append_lsa.offset = DB_ALIGN (log_Pb.append_lsa.offset, DOUBLE_ALIGNMENT); \
-    if (log_Pb.append_lsa.offset >= (int) LOGAREA_SIZE) \
-      { \
-        logpb_next_append_page((thread_p), LOG_DONT_SET_DIRTY); \
-      } \
-  } while (0)
-
-#define LOG_APPEND_ADVANCE_WHEN_DOESNOT_FIT(thread_p, length) \
-  do { \
-    if (log_Pb.append_lsa.offset + (int) (length) >= (int) LOGAREA_SIZE) \
-      { \
-        logpb_next_append_page ((thread_p), LOG_DONT_SET_DIRTY); \
-      } \
-  } while (0)
-
-#define LOG_APPEND_SETDIRTY_ADD_ALIGN(thread_p, add) \
-  do { \
-    log_Pb.append_lsa.offset += (int) (add); \
-    LOG_APPEND_ALIGN ((thread_p), LOG_SET_DIRTY); \
-  } while (0)
-
 /* LOG BUFFER STRUCTURE */
 
 typedef struct log_buffer LOG_BUFFER;
@@ -203,48 +171,9 @@ struct log_buffer
 {
   volatile LOG_PAGEID pageid;	/* Logical page of the log. (Page identifier of the infinite log) */
   volatile LOG_PHY_PAGEID phy_pageid;	/* Physical pageid for the active log portion */
-  bool dirty;			/* Is page dirty */
+  bool dirty;			/* Is page dirty: the header page, and pages that restart makes or changes */
+  bool has_tde_record;		/* a record of an encrypted table has bytes on the page; under prior_lsa_mutex */
   LOG_PAGE *logpage;		/* The actual buffered log page */
-};
-
-/* Status for append record status during logpb_flush_all_append_pages.
- * In normal conditions, only two statuses are used:
- * - LOGPB_APPENDREC_IN_PROGRESS (set when append record is started)
- * - LOGPB_APPENDREC_SUCCESS (set when append record is ended).
- *
- * If a log record append is not ended during flush, then we'll transition the states in the following order:
- * - LOGPB_APPENDREC_IN_PROGRESS => LOGPB_APPENDREC_PARTIAL_FLUSHED_END_OF_LOG
- *   prev_lsa record is overwritten with end of log record and flushed to disk.
- * - LOGPB_APPENDREC_PARTIAL_FLUSHED_END_OF_LOG => LOGPB_APPENDREC_PARTIAL_ENDED
- *   incomplete log record is now completely appended. logpb_flush_all_append_pages is called again.
- * - LOGPB_APPENDREC_PARTIAL_ENDED => LOGPB_APPENDREC_PARTIAL_FLUSHED_ORIGINAL
- *   at the end of last flush, the prev_lsa record is restored and its page is flushed again to disk.
- * - LOGPB_APPENDREC_PARTIAL_FLUSHED_ORIGINAL => LOGPB_APPENDREC_SUCCESS
- *   set the normal state of log record successful append.
- */
-typedef enum
-{
-  LOGPB_APPENDREC_IN_PROGRESS,	/* append record started */
-
-  /* only for partial appended record flush: */
-  LOGPB_APPENDREC_PARTIAL_FLUSHED_END_OF_LOG,	/* when flush is forced and record is not fully appended, it is
-						 * replaced with end of log and its header page is flushed. */
-  LOGPB_APPENDREC_PARTIAL_ENDED,	/* all record has been successfully appended */
-  LOGPB_APPENDREC_PARTIAL_FLUSHED_ORIGINAL,	/* original header page is flushed */
-
-  LOGPB_APPENDREC_SUCCESS	/* finished appending record (in a stable way) */
-} LOGPB_APPENDREC_STATUS;
-
-/* used to handle records partially written when logpb_flush_all_append_pages is forced */
-typedef struct logpb_partial_append LOGPB_PARTIAL_APPEND;
-struct logpb_partial_append
-{
-  LOGPB_APPENDREC_STATUS status;
-
-  char buffer_log_page[IO_MAX_PAGE_SIZE + MAX_ALIGNMENT];
-  LOG_PAGE *log_page_record_header;
-  LOG_RECORD_HEADER original_record_header;
-  LOG_RECORD_HEADER *record_header_p;
 };
 
 /* Global structure to trantable, log buffer pool, etc   */
@@ -257,12 +186,14 @@ struct log_pb_global_data
   LOG_PAGE *header_page;
   int num_buffers;		/* Number of log buffers */
 
-  LOGPB_PARTIAL_APPEND partial_append;
-
-  /* Append position that the LOG_CS writer works on. log_Gl.hdr.append_lsa is its published copy: loaded when an
-   * append starts, stored back at every page switch, before the flush in logpb_end_append () and when the record
-   * ends. */
-  LOG_LSA append_lsa;
+  /* of the flush, under LOG_CS */
+  LOG_PAGE *last_page;		/* the page where the log ends, as it is on disk; see logpb_make_last_page () */
+  LOG_LSA last_page_end_lsa;	/* the end of the log in it */
+  LOG_PAGE *long_first_page;	/* first page of a long record that is not whole yet */
+  bool has_long_first_page;
+  bool is_start_page_dirty;	/* the page where the append starts goes to disk without a new record */
+  LOG_PAGEID free_pageid;	/* the pages below are not needed in the buffer */
+  LOG_PAGEID last_prepared_pageid;	/* the active log has room up to this page */
 };
 
 typedef struct arv_page_info
@@ -310,10 +241,8 @@ static bool logpb_is_any_dirty (THREAD_ENTRY * thread_p);
 static bool logpb_is_any_fix (THREAD_ENTRY * thread_p);
 #endif /* CUBRID_DEBUG */
 static void logpb_dump_information (FILE * out_fp);
-static void logpb_dump_to_flush_page (FILE * out_fp);
 static void logpb_dump_pages (FILE * out_fp);
 static void logpb_initialize_backup_info (LOG_HEADER * loghdr);
-static LOG_PAGE **logpb_writev_append_pages (THREAD_ENTRY * thread_p, LOG_PAGE ** to_flush, DKNPAGES npages);
 static int logpb_get_guess_archive_num (THREAD_ENTRY * thread_p, LOG_PAGEID pageid);
 static void logpb_set_unavailable_archive (THREAD_ENTRY * thread_p, int arv_num);
 static void logpb_dismount_log_archive (THREAD_ENTRY * thread_p);
@@ -342,8 +271,6 @@ static void logpb_set_backup_info_in_header (LOG_HEADER * log_hdr, FILEIO_BACKUP
 static int logpb_backup_needed_archive_logs (THREAD_ENTRY * thread_p, FILEIO_BACKUP_SESSION * session,
 					     int first_arv_num, int last_arv_num);
 static bool logpb_remote_ask_user_before_delete_volumes (THREAD_ENTRY * thread_p, const char *volpath);
-static int logpb_initialize_flush_info (void);
-static void logpb_finalize_flush_info (void);
 static void logpb_finalize_writer_info (void);
 static void logpb_dump_log_header (FILE * outfp);
 static void logpb_dump_parameter (FILE * outfp);
@@ -351,7 +278,8 @@ static void logpb_dump_runtime (FILE * outfp);
 static void logpb_initialize_log_buffer (LOG_BUFFER * log_buffer_p, LOG_PAGE * log_pg);
 
 static int logpb_check_stop_at_time (FILEIO_BACKUP_SESSION * session, time_t stop_at, time_t backup_time);
-static void logpb_write_toflush_pages_to_archive (THREAD_ENTRY * thread_p);
+static void logpb_write_flushed_pages_to_archive (THREAD_ENTRY * thread_p);
+static int logpb_get_append_capacity (void);
 static int logpb_add_archive_page_info (THREAD_ENTRY * thread_p, int arv_num, LOG_PAGEID start_page,
 					LOG_PAGEID end_page);
 static int logpb_get_archive_num_from_info_table (THREAD_ENTRY * thread_p, LOG_PAGEID page_id);
@@ -359,18 +287,10 @@ static int logpb_get_cdc_arv_num_to_keep (THREAD_ENTRY * thread_p);
 static int logpb_get_cdc_arv_num_for_pageid (THREAD_ENTRY * thread_p, LOG_PAGEID pageid);
 
 static int logpb_flush_all_append_pages (THREAD_ENTRY * thread_p);
-static int logpb_append_next_record (THREAD_ENTRY * thread_p, LOG_PRIOR_NODE * ndoe);
 #if defined (SERVER_MODE)
 static LOG_TDES *logpb_note_commit_batch_wait (THREAD_ENTRY * thread_p, const LOG_LSA * flush_lsa);
 #endif /* SERVER_MODE */
 
-static void logpb_start_append (THREAD_ENTRY * thread_p, LOG_RECORD_HEADER * header);
-static void logpb_end_append (THREAD_ENTRY * thread_p, LOG_RECORD_HEADER * header);
-static void logpb_append_data (THREAD_ENTRY * thread_p, int length, const char *data);
-static void logpb_append_crumbs (THREAD_ENTRY * thread_p, int num_crumbs, const LOG_CRUMB * crumbs);
-static void logpb_next_append_page (THREAD_ENTRY * thread_p, LOG_SETDIRTY current_setdirty);
-static LOG_PRIOR_NODE *prior_lsa_remove_prior_list (THREAD_ENTRY * thread_p);
-static int logpb_append_prior_lsa_list (THREAD_ENTRY * thread_p, LOG_PRIOR_NODE * list);
 static int logpb_copy_page (THREAD_ENTRY * thread_p, LOG_PAGEID pageid, LOG_CS_ACCESS_MODE access_mode,
 			    LOG_PAGE * log_pgptr);
 static bool logpb_copy_area_if_buffered (LOG_PAGEID pageid, int offset, int length, char *dest);
@@ -449,6 +369,7 @@ logpb_initialize_log_buffer (LOG_BUFFER * log_buffer_p, LOG_PAGE * log_pg)
   log_buffer_p->pageid = NULL_PAGEID;
   log_buffer_p->phy_pageid = NULL_PAGEID;
   log_buffer_p->dirty = false;
+  log_buffer_p->has_tde_record = false;
   log_buffer_p->logpage = log_pg;
   log_buffer_p->logpage->hdr.logical_pageid = NULL_PAGEID;
   log_buffer_p->logpage->hdr.offset = NULL_OFFSET;
@@ -638,24 +559,24 @@ logpb_initialize_pool (THREAD_ENTRY * thread_p)
   memset (log_Pb.header_page, LOG_PAGE_INIT_VALUE, size);
   logpb_initialize_log_buffer (&log_Pb.header_buffer, log_Pb.header_page);
 
-  error_code = logpb_initialize_flush_info ();
-  if (error_code != NO_ERROR)
+  log_Pb.last_page = (LOG_PAGE *) malloc (size);
+  log_Pb.long_first_page = (LOG_PAGE *) malloc (size);
+  if (log_Pb.last_page == NULL || log_Pb.long_first_page == NULL)
     {
-      goto error;
+      free_and_init (log_Pb.buffers);
+      free_and_init (log_Pb.pages_area);
+      free_and_init (log_Pb.header_page);
+      free_and_init (log_Pb.last_page);
+      free_and_init (log_Pb.long_first_page);
+      er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, ER_OUT_OF_VIRTUAL_MEMORY, 1, size);
+      return ER_OUT_OF_VIRTUAL_MEMORY;
     }
-
-  /* Initialize partial append */
-  log_Pb.partial_append.status = LOGPB_APPENDREC_SUCCESS;
-  log_Pb.partial_append.log_page_record_header =
-    (LOG_PAGE *) PTR_ALIGN (log_Pb.partial_append.buffer_log_page, MAX_ALIGNMENT);
-
-#if !defined (NDEBUG)
-  // suppress valgrind complaint.
-  memset (log_Pb.partial_append.log_page_record_header, LOG_PAGE_INIT_VALUE, IO_MAX_PAGE_SIZE);
-#endif // DEBUG
+  LSA_SET_NULL (&log_Pb.last_page_end_lsa);
+  log_Pb.has_long_first_page = false;
+  log_Pb.is_start_page_dirty = false;
 
   logpb_Initialized = true;
-  log_prior_inflight_initialize ();
+  log_append_initialize ();
   pthread_mutex_init (&log_Gl.chkpt_lsa_lock, NULL);
 
   pthread_cond_init (&group_commit_info->gc_cond, NULL);
@@ -673,13 +594,6 @@ logpb_initialize_pool (THREAD_ENTRY * thread_p)
   pthread_mutex_init (&writer_info->flush_end_mutex, NULL);
 
   writer_info->is_init = true;
-
-  return error_code;
-
-error:
-
-  logpb_finalize_pool (thread_p);
-  logpb_fatal_error (thread_p, false, ARG_FILE_LINE, "log_pbpool_init");
 
   return error_code;
 }
@@ -701,8 +615,6 @@ logpb_finalize_pool (THREAD_ENTRY * thread_p)
       /* logpb already finalized */
       return;
     }
-
-  log_prior_inflight_finalize ();
 
   if (log_Gl.append.log_pgptr != NULL)
     {
@@ -727,9 +639,11 @@ logpb_finalize_pool (THREAD_ENTRY * thread_p)
   free_and_init (log_Pb.buffers);
   free_and_init (log_Pb.pages_area);
   free_and_init (log_Pb.header_page);
+  free_and_init (log_Pb.last_page);
+  free_and_init (log_Pb.long_first_page);
   log_Pb.num_buffers = 0;
   logpb_Initialized = false;
-  logpb_finalize_flush_info ();
+  log_append_finalize ();
 
   pthread_mutex_destroy (&log_Gl.chkpt_lsa_lock);
 
@@ -960,6 +874,11 @@ logpb_set_dirty (THREAD_ENTRY * thread_p, LOG_PAGE * log_pgptr)
 {
   LOG_BUFFER *bufptr;		/* Log buffer associated with given page */
 
+  if (log_pgptr == log_Gl.append.log_pgptr)
+    {
+      log_Pb.is_start_page_dirty = true;
+    }
+
   /* Get the address of the buffer from the page. */
   bufptr = logpb_get_log_buffer (log_pgptr);
   if (!bufptr->dirty)
@@ -1173,11 +1092,6 @@ logpb_dump (THREAD_ENTRY * thread_p, FILE * out_fp)
 
   logpb_dump_information (out_fp);
 
-  if (log_Gl.flush_info.num_toflush > 0)
-    {
-      logpb_dump_to_flush_page (out_fp);
-    }
-
   (void) fprintf (out_fp, "\n\n");
   (void) fprintf (out_fp, "Buf Log_Pageid Phy_pageid Drt Rct Bufaddr   Pagearea    HDR:Pageid offset\n");
 
@@ -1228,44 +1142,7 @@ logpb_dump_information (FILE * out_fp)
       append = logpb_get_page_id (log_Gl.append.log_pgptr);
     }
 
-  fprintf (out_fp, " Append to_flush array: max = %d, num_active = %d\n"
-	   " Current append page = %lld\n", log_Gl.flush_info.max_toflush, log_Gl.flush_info.num_toflush, append);
-}
-
-/*
- * logpb_dump_to_flush_page -
- *
- * return: nothing
- *
- * NOTE:
- */
-static void
-logpb_dump_to_flush_page (FILE * out_fp)
-{
-  int i;
-  LOG_BUFFER *log_bufptr;
-  LOG_FLUSH_INFO *flush_info = &log_Gl.flush_info;
-
-  (void) fprintf (out_fp, " Candidate append pages to flush are:\n");
-
-  for (i = 0; i < flush_info->num_toflush; i++)
-    {
-      log_bufptr = logpb_get_log_buffer (flush_info->toflush[i]);
-      if (i != 0)
-	{
-	  if ((i % 10) == 0)
-	    {
-	      fprintf (out_fp, ",\n");
-	    }
-	  else
-	    {
-	      fprintf (out_fp, ",");
-	    }
-	}
-      fprintf (out_fp, " %4lld", (long long int) log_bufptr->pageid);
-    }
-
-  fprintf (out_fp, "\n");
+  fprintf (out_fp, " Append started on page = %lld\n", append);
 }
 
 /*
@@ -1776,7 +1653,6 @@ int
 logpb_fetch_page (THREAD_ENTRY * thread_p, const LOG_LSA * req_lsa, LOG_CS_ACCESS_MODE access_mode,
 		  LOG_PAGE * log_pgptr)
 {
-  LOG_LSA append_lsa, append_prev_lsa;
   int rv;
 
   assert (log_pgptr != NULL);
@@ -1785,42 +1661,8 @@ logpb_fetch_page (THREAD_ENTRY * thread_p, const LOG_LSA * req_lsa, LOG_CS_ACCES
 
   logpb_log ("called logpb_fetch_page with pageid = %lld\n", (long long int) req_lsa->pageid);
 
-  /* Read copied_lsa, not log_Gl.hdr.append_lsa, which is not atomic and can be read torn. copied_lsa
-   * never runs ahead of it, so this only enters the LOG_CS block below - which re-checks append_lsa under
-   * the lock - more often than needed, never past a drain the requested page wants.
-   * Conservative in the widest sense before the first publication: copied_lsa is NULL_LSA from startup
-   * until logpb_fetch_start_append_page (), and again after logpb_finalize_pool (), so every fetch in
-   * those intervals - recovery included - takes the lock and finds nothing to drain. Single-threaded
-   * there, so the cost is the enter/exit. */
-  append_lsa = log_Gl.append.get_copied_lsa ();
-  append_prev_lsa = log_Gl.append.prev_lsa;
-
-  /*
-   * This If block ensure belows,
-   *  case 1. log page (of pageid) is in log page buffer (not prior_lsa list)
-   *  case 2. EOL record which is written temporarily by
-   *          logpb_flush_all_append_pages is cleared so there is no EOL
-   *          in log page
-   */
-
-  if (LSA_LE (&append_lsa, req_lsa)	/* for case 1 */
-      || LSA_LE (&append_prev_lsa, req_lsa))	/* for case 2 */
-    {
-      LOG_CS_ENTER (thread_p);
-
-      assert (log_Gl.append.prev_lsa.load () <= log_Gl.hdr.append_lsa.load ());
-
-      /*
-       * copy prior lsa list to log page buffer to ensure that required
-       * pageid is in log page buffer
-       */
-      if (log_Gl.hdr.append_lsa.load () <= *req_lsa)	/* retry with mutex */
-	{
-	  logpb_prior_lsa_append_all_list (thread_p);
-	}
-
-      LOG_CS_EXIT (thread_p);
-    }
+  /* the record may still be on its way into the log page buffer; behind the end of the log there is nothing to wait for */
+  (void) log_append_wait_copied (*req_lsa);
 
   /*
    * most of the cases, we don't need calling logpb_copy_page with LOG_CS exclusive access,
@@ -1853,6 +1695,20 @@ logpb_copy_page_from_log_buffer (THREAD_ENTRY * thread_p, LOG_PAGEID pageid, LOG
   assert (pageid <= log_Gl.hdr.append_lsa.load ().pageid);
 
   logpb_log ("called logpb_copy_page_from_log_buffer with pageid = %lld\n", (long long int) pageid);
+
+  if (pageid == log_Pb.last_page_end_lsa.pageid)
+    {
+      /* the log writers get the end of the log as the last flush, or the one that runs now, writes it */
+      assert (LOG_CS_OWN (thread_p) || log_Gl.writer_info->writer_list != NULL);
+      memcpy (log_pgptr, log_Pb.last_page, LOG_PAGESIZE);
+      return NO_ERROR;
+    }
+  if (log_Pb.has_long_first_page && pageid == log_Gl.append.get_nxio_lsa ().pageid)
+    {
+      /* neither the buffer nor the disk has it now */
+      memcpy (log_pgptr, log_Pb.long_first_page, LOG_PAGESIZE);
+      return NO_ERROR;
+    }
 
   rv = logpb_copy_page (thread_p, pageid, LOG_CS_FORCE_USE, log_pgptr);
   if (rv != NO_ERROR)
@@ -1895,6 +1751,37 @@ logpb_copy_page_from_file (THREAD_ENTRY * thread_p, LOG_PAGEID pageid, LOG_PAGE 
   LOG_CS_EXIT (thread_p);
 
   return NO_ERROR;
+}
+
+/*
+ * logpb_end_page_copy - end the log in the copy of a page that others still write into
+ *
+ *   log_pgptr(in/out): the copy
+ *   pageid(in):
+ *   copied_lsa(in): only what is below it is whole
+ *
+ * NOTE: Nobody writes an end of log record into the shared page, so a reader that looks for one gets it here.
+ */
+static void
+logpb_end_page_copy (LOG_PAGE * log_pgptr, LOG_PAGEID pageid, const LOG_LSA & copied_lsa)
+{
+  const int offset = (pageid == copied_lsa.pageid) ? (int) copied_lsa.offset : 0;
+  LOG_RECORD_HEADER eof;
+
+  if (offset == 0)
+    {
+      log_pgptr->hdr.logical_pageid = pageid;
+      log_pgptr->hdr.offset = 0;
+      log_pgptr->hdr.flags = 0;
+      log_pgptr->hdr.checksum = 0;
+    }
+  memset (log_pgptr->area + offset, LOG_PAGE_INIT_VALUE, LOGAREA_SIZE - offset);
+  eof.trid = LOG_READ_NEXT_TRANID;
+  LSA_SET_NULL (&eof.prev_tranlsa);
+  LSA_SET_NULL (&eof.back_lsa);
+  LSA_SET_NULL (&eof.forw_lsa);
+  eof.type = LOG_END_OF_LOG;
+  memcpy (log_pgptr->area + offset, &eof, sizeof (eof));
 }
 
 /*
@@ -1977,10 +1864,19 @@ logpb_copy_page (THREAD_ENTRY * thread_p, LOG_PAGEID pageid, LOG_CS_ACCESS_MODE 
 
   if (log_bufptr->pageid == pageid)
     {
+      /* loaded before the copy: what is below it is whole in the copy */
+      const LOG_LSA copied_lsa = log_Gl.append.get_copied_lsa ();
+
       /* Copy page from log_bufptr into log_pgptr */
+      std::atomic_thread_fence (std::memory_order_acquire);
       memcpy (log_pgptr, log_bufptr->logpage, LOG_PAGESIZE);
+      std::atomic_thread_fence (std::memory_order_acquire);
       if (log_bufptr->pageid == pageid)
 	{
+	  if (log_Gl.append.log_pgptr != NULL && pageid >= copied_lsa.pageid)
+	    {
+	      logpb_end_page_copy (log_pgptr, pageid, copied_lsa);
+	    }
 	  goto exit;
 	}
     }
@@ -2547,12 +2443,7 @@ error:
 int
 logpb_fetch_start_append_page (THREAD_ENTRY * thread_p)
 {
-  LOG_FLUSH_INFO *flush_info = &log_Gl.flush_info;
   PAGE_FETCH_MODE flag = OLD_PAGE;
-  bool need_flush;
-#if defined(SERVER_MODE)
-  int rv;
-#endif /* SERVER_MODE */
 
   assert (LOG_CS_OWN_WRITE_MODE (thread_p));
 
@@ -2591,321 +2482,20 @@ logpb_fetch_start_append_page (THREAD_ENTRY * thread_p)
 
   log_Gl.append.set_nxio_lsa (log_Gl.hdr.append_lsa);
   log_Gl.append.set_copied_lsa (log_Gl.hdr.append_lsa);	/* same value here, different axis */
-  /*
-   * Save this log append page as an active page to be flushed at a later
-   * time if the page is modified (dirty).
-   * We must save the log append pages in the order that they are defined
-   * and need to be flushed.
-   */
+  assert (log_Gl.prior_info.prior_lsa.load () == append_lsa);
 
-  need_flush = false;
-
-  rv = pthread_mutex_lock (&flush_info->flush_mutex);
-
-  flush_info->toflush[flush_info->num_toflush] = log_Gl.append.log_pgptr;
-  flush_info->num_toflush++;
-
-  if (flush_info->num_toflush >= flush_info->max_toflush)
-    {
-      /*
-       * Force the dirty pages including the current one at this moment
-       */
-      need_flush = true;
-    }
-
-  pthread_mutex_unlock (&flush_info->flush_mutex);
-
-  if (need_flush)
-    {
-      logpb_flush_pages_direct (thread_p);
-    }
+  log_Pb.has_long_first_page = false;
+  log_Pb.is_start_page_dirty = false;
+  log_Pb.free_pageid = append_lsa.pageid;
+  log_Pb.last_prepared_pageid = append_lsa.pageid;
+  log_append_set_capacity (logpb_get_append_capacity ());
+  log_append_set_free_pages (append_lsa.pageid + logpb_get_append_capacity ());
 
   return NO_ERROR;
 }
 
 /*
- * logpb_fetch_start_append_page_new - FETCH THE NEW START APPEND PAGE
- *
- * return: Pointer to the page or NULL
- */
-LOG_PAGE *
-logpb_fetch_start_append_page_new (THREAD_ENTRY * thread_p)
-{
-  assert (LOG_CS_OWN_WRITE_MODE (thread_p));
-
-  logpb_log ("started logpb_fetch_start_append_page_new\n");
-
-  log_Gl.append.log_pgptr = logpb_locate_page (thread_p, log_Gl.hdr.append_lsa.load ().pageid, NEW_PAGE);
-  if (log_Gl.append.log_pgptr == NULL)
-    {
-      return NULL;
-    }
-
-  log_Gl.append.set_nxio_lsa (log_Gl.hdr.append_lsa);
-  log_Gl.append.set_copied_lsa (log_Gl.hdr.append_lsa);	/* same value here, different axis */
-
-  return log_Gl.append.log_pgptr;
-}
-
-/*
- * logpb_next_append_page - Fetch next append page
- *
- * return: nothing
- *
- *   current_setdirty(in): Set the current append page dirty ?
- *
- * NOTE:Fetch the next append page.
- *              If the current append page contains the beginning of the log
- *              record being appended (i.e., log record did fit on current
- *              append page), the freeing of this page is delayed until the
- *              record is completely appended/logged. This is needed since
- *              every log record has a forward pointer to next log record
- *              (i.e., next append address). In addition, we must avoid
- *              flushing this page to disk (e.g., page replacement),
- *              otherwise, during crash recovery we could try to read a log
- *              record that has never been finished and the end of the log may
- *              not be detected. That is, the log would be corrupted.
- *
- *              If the current append page does not contain the beginning of
- *              the log record, the page can be freed and flushed at any time.
- *
- *              If the next page to archive is located at the physical
- *              location of the desired append page, a set of log pages is
- *              archived, so we can continue the append operations.
- */
-static void
-logpb_next_append_page (THREAD_ENTRY * thread_p, LOG_SETDIRTY current_setdirty)
-{
-  LOG_FLUSH_INFO *flush_info = &log_Gl.flush_info;
-  bool need_flush;
-#if defined(SERVER_MODE)
-  int rv;
-#endif /* SERVER_MODE */
-#if defined(CUBRID_DEBUG)
-  long commit_count = 0;
-  static struct timeval start_append_time = { 0, 0 };
-  struct timeval end_append_time = { 0, 0 };
-  static long prev_commit_count_in_append = 0;
-  double elapsed = 0;
-
-  gettimeofday (&end_append_time, NULL);
-#endif /* CUBRID_DEBUG */
-
-  assert (LOG_CS_OWN_WRITE_MODE (thread_p));
-
-  logpb_log ("started logpb_next_append_page\n");
-
-  if (current_setdirty == LOG_SET_DIRTY)
-    {
-      logpb_set_dirty (thread_p, log_Gl.append.log_pgptr);
-    }
-
-  log_Gl.append.log_pgptr = NULL;
-
-  log_Pb.append_lsa.pageid++;
-  log_Pb.append_lsa.offset = 0;
-  assert (log_Gl.hdr.append_lsa.load () <= log_Pb.append_lsa);
-  log_Gl.hdr.append_lsa.store (log_Pb.append_lsa);
-
-  /*
-   * Is the next logical page to archive, currently located at the physical
-   * location of the next logical append page ? (Remember the log is a RING).
-   * If so, we need to archive the log from the next logical page to archive
-   * up to the closest page that does not hold the current append log record.
-   */
-
-  if (LOGPB_AT_NEXT_ARCHIVE_PAGE_ID (log_Gl.hdr.append_lsa.load ().pageid))
-    {
-      /* The log must be archived */
-      logpb_archive_active_log (thread_p);
-    }
-
-  /*
-   * Has the log been cycled ?
-   */
-  if (LOGPB_IS_FIRST_PHYSICAL_PAGE (log_Gl.hdr.append_lsa.load ().pageid))
-    {
-      log_Gl.hdr.fpageid += LOGPB_ACTIVE_NPAGES;
-
-      /* Flush the header to save updates by archiving. */
-      logpb_flush_header (thread_p);
-    }
-
-  /*
-   * Fetch the next page as a newly defined append page. Append pages are
-   * always new pages
-   */
-
-  log_Gl.append.log_pgptr = logpb_create_page (thread_p, log_Gl.hdr.append_lsa.load ().pageid);
-  if (log_Gl.append.log_pgptr == NULL)
-    {
-      logpb_fatal_error (thread_p, true, ARG_FILE_LINE, "log_next_append_page");
-      /* This statement should not be reached */
-      return;
-    }
-
-  if (log_Gl.append.appending_page_tde_encrypted)
-    {
-      TDE_ALGORITHM tde_algo = (TDE_ALGORITHM) prm_get_integer_value (PRM_ID_TDE_DEFAULT_ALGORITHM);
-      logpb_set_tde_algorithm (thread_p, log_Gl.append.log_pgptr, tde_algo);
-      logpb_set_dirty (thread_p, log_Gl.append.log_pgptr);
-    }
-
-  logpb_log ("logpb_next_append_page: append the new page (%lld), tde_algorithm = %s\n",
-	     (long long int) log_Gl.append.log_pgptr->hdr.logical_pageid,
-	     tde_get_algorithm_name (logpb_get_tde_algorithm (log_Gl.append.log_pgptr)));
-
-#if defined(CUBRID_DEBUG)
-  {
-    log_Stat.last_append_pageid = log_Gl.hdr.append_lsa.load ().pageid;
-  }
-#endif /* CUBRID_DEBUG */
-
-  /*
-   * Save this log append page as an active page to be flushed at a later
-   * time if the page is modified (dirty).
-   * We must save the log append pages in the order that they are defined
-   * and need to be flushed.
-   */
-
-  rv = pthread_mutex_lock (&flush_info->flush_mutex);
-
-  flush_info->toflush[flush_info->num_toflush] = log_Gl.append.log_pgptr;
-  flush_info->num_toflush++;
-
-  need_flush = false;
-  if (flush_info->num_toflush >= flush_info->max_toflush)
-    {
-      need_flush = true;
-    }
-
-  pthread_mutex_unlock (&flush_info->flush_mutex);
-
-  if (need_flush)
-    {
-      logpb_flush_all_append_pages (thread_p);
-    }
-
-#if defined(CUBRID_DEBUG)
-  if (start_append_time.tv_sec != 0 && start_append_time.tv_usec != 0)
-    {
-      elapsed = LOG_GET_ELAPSED_TIME (end_append_time, start_append_time);
-    }
-
-  log_Stat.use_append_page_sec = elapsed;
-  gettimeofday (&start_append_time, NULL);
-
-  commit_count = log_Stat.commit_count - prev_commit_count_in_append;
-
-  prev_commit_count_in_append = log_Stat.commit_count;
-
-  log_Stat.last_commit_count_while_using_a_page = commit_count;
-  log_Stat.total_commit_count_while_using_a_page += log_Stat.last_commit_count_while_using_a_page;
-#endif /* CUBRID_DEBUG */
-
-  log_Stat.total_append_page_count++;
-
-#if defined(CUBRID_DEBUG)
-  er_log_debug (ARG_FILE_LINE,
-		"log_next_append_page: new page id(%lld) total_append_page_count(%lu)"
-		" num_toflush(%d) use_append_page_sec(%f) need_flush(%d) commit_count(%lu)"
-		" total_commit_count(%lu)\n", (long long) log_Stat.last_append_pageid, log_Stat.total_append_page_count,
-		flush_info->num_toflush, log_Stat.use_append_page_sec, need_flush,
-		log_Stat.last_commit_count_while_using_a_page, log_Stat.total_commit_count_while_using_a_page);
-#endif /* CUBRID_DEBUG */
-}
-
-/*
- * log_writev_append_pages - Write a set of sequential pages
- *
- * return: to_flush or NULL
- *
- *   to_flush(in): Array to address of content of pages to flush
- *   npages(in): Number of pages to flush
- *
- * NOTE:Flush to disk a set of log contiguous pages.
- */
-static LOG_PAGE **
-logpb_writev_append_pages (THREAD_ENTRY * thread_p, LOG_PAGE ** to_flush, DKNPAGES npages)
-{
-  LOG_BUFFER *bufptr;
-  LOG_PHY_PAGEID phy_pageid;
-  int i;
-  FILEIO_WRITE_MODE write_mode = FILEIO_WRITE_DEFAULT_WRITE;
-  char enc_pgbuf[IO_MAX_PAGE_SIZE + MAX_ALIGNMENT];
-  LOG_PAGE *log_pgptr = NULL;
-  LOG_PAGE *enc_pgptr = NULL;
-
-  enc_pgptr = (LOG_PAGE *) PTR_ALIGN (enc_pgbuf, MAX_ALIGNMENT);
-
-#if !defined (CS_MODE)
-  write_mode = dwb_is_created () == true ? FILEIO_WRITE_NO_COMPENSATE_WRITE : FILEIO_WRITE_DEFAULT_WRITE;
-#endif
-
-  /* In this point, flush buffer cannot be replaced by trans. So, bufptr's pageid and phy_pageid are not changed. */
-  if (npages > 0)
-    {
-      bufptr = logpb_get_log_buffer (to_flush[0]);
-      phy_pageid = bufptr->phy_pageid;
-
-      logpb_log ("logpb_writev_append_pages: started with pageid = %lld and phy_pageid = %lld\n",
-		 (long long int) bufptr->pageid, (long long int) phy_pageid);
-
-      for (i = 0; i < npages; i++)
-	{
-	  /* Set page CRC before writing to disk. */
-	  if (logpb_set_page_checksum (thread_p, to_flush[i]) != NO_ERROR)
-	    {
-	      return NULL;
-	    }
-	}
-      for (i = 0; i < npages; i++)
-	{
-	  log_pgptr = to_flush[i];
-
-	  logpb_log ("logpb_writev_append_pages: The page (%lld) is being tde-encrypted: %d\n",
-		     (long long int) log_pgptr->hdr.logical_pageid, LOG_IS_PAGE_TDE_ENCRYPTED (log_pgptr));
-	  if (LOG_IS_PAGE_TDE_ENCRYPTED (log_pgptr))
-	    {
-	      if (tde_encrypt_log_page (log_pgptr, logpb_get_tde_algorithm (log_pgptr), enc_pgptr) != NO_ERROR)
-		{
-		  /* 
-		   * if encrpytion fails, it just skip it and off the tde flag. The page will never be encrypted in this case.
-		   * It menas once it fails, the page always spill user data un-encrypted from then.
-		   */
-		  logpb_set_tde_algorithm (thread_p, log_pgptr, TDE_ALGORITHM_NONE);
-		  er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, ER_TDE_ENCRYPTION_LOGPAGE_ERORR_AND_OFF_TDE, 1,
-			  log_pgptr->hdr.logical_pageid);
-		}
-	      else
-		{
-		  log_pgptr = enc_pgptr;
-		}
-	    }
-
-	  if (fileio_write (thread_p, log_Gl.append.vdes, log_pgptr, phy_pageid + i, LOG_PAGESIZE, write_mode) == NULL)
-	    {
-	      if (er_errid () == ER_IO_WRITE_OUT_OF_SPACE)
-		{
-		  er_set (ER_FATAL_ERROR_SEVERITY, ARG_FILE_LINE, ER_LOG_WRITE_OUT_OF_SPACE, 4, bufptr->pageid,
-			  phy_pageid, log_Name_active, log_Gl.hdr.db_logpagesize);
-		}
-	      else
-		{
-		  er_set_with_oserror (ER_FATAL_ERROR_SEVERITY, ARG_FILE_LINE, ER_LOG_WRITE, 3, bufptr->pageid,
-				       phy_pageid, log_Name_active);
-		}
-	      to_flush = NULL;
-	      break;
-	    }
-	}
-    }
-
-  return to_flush;
-}
-
-/*
- * logpb_write_toflush_pages_to_archive - Background archiving
+ * logpb_write_flushed_pages_to_archive - Background archiving
  *
  * NOTE : write flushed pages to temporary archiving volume
  * (which will be renamed to real archiving volume) at this time.
@@ -2914,9 +2504,8 @@ logpb_writev_append_pages (THREAD_ENTRY * thread_p, LOG_PAGE ** to_flush, DKNPAG
  * archiving.
  */
 static void
-logpb_write_toflush_pages_to_archive (THREAD_ENTRY * thread_p)
+logpb_write_flushed_pages_to_archive (THREAD_ENTRY * thread_p)
 {
-  int i;
   LOG_PAGEID pageid, prev_lsa_pageid;
   LOG_PHY_PAGEID phy_pageid;
   char log_pgbuf[IO_MAX_PAGE_SIZE + MAX_ALIGNMENT];
@@ -2924,52 +2513,36 @@ logpb_write_toflush_pages_to_archive (THREAD_ENTRY * thread_p)
   LOG_PAGE *log_pgptr = NULL;
   LOG_PAGE *enc_pgptr = NULL;
   LOG_BUFFER *bufptr;
-  LOG_FLUSH_INFO *flush_info = &log_Gl.flush_info;
   BACKGROUND_ARCHIVING_INFO *bg_arv_info = &log_Gl.bg_archive_info;
   FILEIO_WRITE_MODE write_mode;
 
   assert (prm_get_bool_value (PRM_ID_LOG_BACKGROUND_ARCHIVING));
 
-  if (log_Gl.bg_archive_info.vdes == NULL_VOLDES || flush_info->num_toflush <= 1)
+  if (log_Gl.bg_archive_info.vdes == NULL_VOLDES)
     {
       return;
     }
 
-  pageid = bg_arv_info->current_page_id;
   prev_lsa_pageid = log_Gl.append.prev_lsa.load ().pageid;
-  i = 0;
   write_mode = dwb_is_created () == true ? FILEIO_WRITE_NO_COMPENSATE_WRITE : FILEIO_WRITE_DEFAULT_WRITE;
 
-  while (pageid < prev_lsa_pageid && i < flush_info->num_toflush)
+  for (pageid = bg_arv_info->current_page_id; pageid < prev_lsa_pageid; pageid++)
     {
-      bufptr = logpb_get_log_buffer (flush_info->toflush[i]);
-      if (pageid > bufptr->pageid)
+      bufptr = &log_Pb.buffers[logpb_get_log_buffer_index (pageid)];
+      if (bufptr->pageid == pageid)
 	{
-	  assert_release (pageid <= bufptr->pageid);
-	  fileio_dismount (thread_p, bg_arv_info->vdes);
-	  bg_arv_info->vdes = NULL_VOLDES;
-	  return;
+	  log_pgptr = bufptr->logpage;
 	}
-      else if (pageid < bufptr->pageid)
+      else
 	{
-	  LOG_LSA current_lsa;
-
-	  current_lsa.pageid = pageid;
-	  current_lsa.offset = LOG_PAGESIZE;
 	  /* to flush all omitted pages by the previous archiving */
 	  log_pgptr = (LOG_PAGE *) PTR_ALIGN (log_pgbuf, MAX_ALIGNMENT);
-
-	  if (logpb_fetch_page (thread_p, &current_lsa, LOG_CS_FORCE_USE, log_pgptr) != NO_ERROR)
+	  if (logpb_read_page_from_file (thread_p, pageid, LOG_CS_FORCE_USE, log_pgptr) != NO_ERROR)
 	    {
 	      fileio_dismount (thread_p, bg_arv_info->vdes);
 	      bg_arv_info->vdes = NULL_VOLDES;
 	      return;
 	    }
-	}
-      else
-	{
-	  log_pgptr = flush_info->toflush[i];
-	  i++;
 	}
 
 #if !defined(NDEBUG)
@@ -2978,7 +2551,7 @@ logpb_write_toflush_pages_to_archive (THREAD_ENTRY * thread_p)
       phy_pageid = (LOG_PHY_PAGEID) (pageid - bg_arv_info->start_page_id + 1);
       assert_release (phy_pageid > 0);
 
-      logpb_log ("logpb_write_toflush_pages_to_archive: The page (%lld) is being tde-encrypted: %d\n",
+      logpb_log ("logpb_write_flushed_pages_to_archive: The page (%lld) is being tde-encrypted: %d\n",
 		 (long long int) pageid, LOG_IS_PAGE_TDE_ENCRYPTED (log_pgptr));
 
       if (LOG_IS_PAGE_TDE_ENCRYPTED (log_pgptr))
@@ -3006,8 +2579,7 @@ logpb_write_toflush_pages_to_archive (THREAD_ENTRY * thread_p)
 	  return;
 	}
 
-      pageid++;
-      bg_arv_info->current_page_id = pageid;
+      bg_arv_info->current_page_id = pageid + 1;
     }
 
   assert_release (bg_arv_info->current_page_id >= bg_arv_info->last_sync_pageid);
@@ -3017,185 +2589,6 @@ logpb_write_toflush_pages_to_archive (THREAD_ENTRY * thread_p)
       fileio_synchronize (thread_p, bg_arv_info->vdes, log_Name_bg_archive, false);
       bg_arv_info->last_sync_pageid = bg_arv_info->current_page_id;
     }
-}
-
-/*
- * logpb_append_next_record -
- *
- * return: NO_ERROR
- *
- *   node(in):
- */
-static int
-logpb_append_next_record (THREAD_ENTRY * thread_p, LOG_PRIOR_NODE * node)
-{
-  if (node->start_lsa != log_Gl.hdr.append_lsa.load ())
-    {
-      logpb_fatal_error (thread_p, true, ARG_FILE_LINE, "logpb_append_next_record");
-    }
-
-  /* forcing flush in the middle of log record append is a complicated business. try to avoid it if possible. */
-  if (log_Gl.flush_info.num_toflush + 1 >= log_Gl.flush_info.max_toflush)	/* flush will be forced on next page */
-    {
-      /* flush early to avoid complicated case */
-      logpb_flush_all_append_pages (thread_p);
-    }
-
-  /* to tde-encrypt pages which is being created while appending */
-  log_Gl.append.appending_page_tde_encrypted = prior_is_tde_encrypted (node);
-
-  logpb_log ("logpb_append_next_record: append a record\n"
-	     "log_Gl.hdr.append_lsa.offset = %d, total record size = %llu, TDE-encryption = %d\n",
-	     (int) log_Gl.hdr.append_lsa.load ().offset,
-	     (unsigned long long) (sizeof (LOG_RECORD_HEADER) + node->data_header_length + node->ulength
-				   + node->rlength), log_Gl.append.appending_page_tde_encrypted);
-
-
-  log_Pb.append_lsa = log_Gl.hdr.append_lsa.load ();
-
-  logpb_start_append (thread_p, &node->log_header);
-
-  if (node->data_header != NULL)
-    {
-      LOG_APPEND_ADVANCE_WHEN_DOESNOT_FIT (thread_p, node->data_header_length);
-      logpb_append_data (thread_p, node->data_header_length, node->data_header);
-    }
-
-  if (node->udata != NULL)
-    {
-      logpb_append_data (thread_p, node->ulength, node->udata);
-    }
-
-  if (node->rdata != NULL)
-    {
-      logpb_append_data (thread_p, node->rlength, node->rdata);
-    }
-
-  logpb_end_append (thread_p, &node->log_header);
-
-  assert (log_Gl.hdr.append_lsa.load () <= log_Pb.append_lsa);
-  log_Gl.hdr.append_lsa.store (log_Pb.append_lsa);
-
-  log_Gl.append.appending_page_tde_encrypted = false;
-
-  logpb_log ("logpb_append_next_record: append a record end.\n");
-
-  return NO_ERROR;
-}
-
-/*
- * logpb_free_prior_node - give back a prior node and everything it owns
- *
- * return: nothing
- *
- *   node(in/out): node that is not in the prior list
- */
-void
-logpb_free_prior_node (LOG_PRIOR_NODE * node)
-{
-  log_prior_node_batch batch;
-
-  assert (!node->is_inflight);
-  batch.add (node);
-}
-
-/*
- * logpb_append_prior_lsa_list -
- *
- * return: NO_ERROR
- *
- *   list(in/out):
- */
-static int
-logpb_append_prior_lsa_list (THREAD_ENTRY * thread_p, LOG_PRIOR_NODE * list)
-{
-  LOG_PRIOR_NODE *node;
-  log_prior_node_batch batch;
-
-  assert (LOG_CS_OWN_WRITE_MODE (thread_p));
-
-  /* append prior_flush_list */
-  assert (log_Gl.prior_info.prior_flush_list_header == NULL);
-  log_Gl.prior_info.prior_flush_list_header = list;
-
-  /* append log buffer */
-  while (log_Gl.prior_info.prior_flush_list_header != NULL)
-    {
-      node = log_Gl.prior_info.prior_flush_list_header;
-      log_Gl.prior_info.prior_flush_list_header = node->next;
-
-      logpb_append_next_record (thread_p, node);
-
-      /* append_lsa now sits at the end of the record just copied. Publish it before the node leaves the
-       * window below, so a reader arriving too late for the window still finds the record copied. */
-      log_Gl.append.set_copied_lsa (log_Gl.hdr.append_lsa);
-
-      if (node->is_inflight)
-	{
-	  log_prior_inflight_unlink (thread_p, node);
-	}
-      batch.add (node);
-    }
-
-  return NO_ERROR;
-}
-
-/*
- * prior_lsa_remove_prior_list:
- *
- * return: prior list
- *
- */
-static LOG_PRIOR_NODE *
-prior_lsa_remove_prior_list (THREAD_ENTRY * thread_p)
-{
-  LOG_PRIOR_NODE *prior_list;
-
-  assert (LOG_CS_OWN_WRITE_MODE (thread_p));
-
-  prior_list = log_Gl.prior_info.prior_list_header;
-
-  log_Gl.prior_info.prior_list_header = NULL;
-  log_Gl.prior_info.prior_list_tail = NULL;
-  log_Gl.prior_info.list_size = 0;
-
-  return prior_list;
-}
-
-/*
- * logpb_prior_lsa_append_all_list:
- *
- * return: NO_ERROR
- *
- */
-int
-logpb_prior_lsa_append_all_list (THREAD_ENTRY * thread_p)
-{
-  LOG_PRIOR_NODE *prior_list;
-  INT64 current_size;
-
-  assert (LOG_CS_OWN_WRITE_MODE (thread_p));
-  /* LOG_CS is the only place append_lsa reads safely, so this is where the invariant is checkable. */
-  assert (log_Gl.append.get_copied_lsa () <= log_Gl.hdr.append_lsa);
-
-  log_Gl.prior_info.prior_lsa_mutex.lock ();
-  current_size = log_Gl.prior_info.list_size;
-  prior_list = prior_lsa_remove_prior_list (thread_p);
-  log_Gl.prior_info.prior_lsa_mutex.unlock ();
-
-  if (prior_list != NULL)
-    {
-      perfmon_add_stat (thread_p, PSTAT_PRIOR_LSA_LIST_SIZE, (unsigned int) current_size / ONE_K);	/* kbytes */
-      perfmon_inc_stat (thread_p, PSTAT_PRIOR_LSA_LIST_REMOVED);
-
-      logpb_append_prior_lsa_list (thread_p, prior_list);
-    }
-
-  /* Everything up to append_lsa is in the log page buffer now. Covers the case where the list was empty
-   * and the loop above published nothing. */
-  log_Gl.append.set_copied_lsa (log_Gl.hdr.append_lsa);
-
-  return NO_ERROR;
 }
 
 /*
@@ -3295,116 +2688,471 @@ logpb_page_get_first_null_block_lsa (THREAD_ENTRY * thread_p, LOG_PAGE * log_pgp
 }
 
 /*
- * logpb_flush_all_append_pages - Flush log append pages
+ * logpb_open_append_pages - give the slots of the log pages that begin in a run of log bytes to these pages
+ *
+ *   start_lsa(in), end_lsa(in): the run, not empty
+ *   is_tde(in): a record of an encrypted table has bytes in the run
+ *
+ * NOTE: With prior_lsa_mutex, after the slots were found free. The slot is taken from its old page before anybody writes
+ *	 into it, so that a reader that copies the old page without a lock sees the change (logpb_copy_area_if_buffered ()).
+ */
+void
+logpb_open_append_pages (const LOG_LSA & start_lsa, const LOG_LSA & end_lsa, bool is_tde)
+{
+  const LOG_PAGEID last_pageid = end_lsa.offset > 0 ? end_lsa.pageid : end_lsa.pageid - 1;
+
+  for (LOG_PAGEID pageid = start_lsa.pageid; pageid <= last_pageid; pageid++)
+    {
+      LOG_BUFFER *bufptr = &log_Pb.buffers[logpb_get_log_buffer_index (pageid)];
+
+      if (pageid > start_lsa.pageid || start_lsa.offset == 0)
+	{
+	  bufptr->pageid = pageid;
+	  bufptr->has_tde_record = false;
+	}
+      assert (bufptr->pageid == pageid);
+      if (is_tde)
+	{
+	  bufptr->has_tde_record = true;
+	}
+    }
+  std::atomic_thread_fence (std::memory_order_release);
+}
+
+// *INDENT-OFF*
+/* Writes the bytes of one record into the log page buffer, at the place that is reserved for it. */
+class logpb_record_writer
+{
+  public:
+    logpb_record_writer (const LOG_PRIOR_NODE *node, const std::function<void (LOG_PAGEID)> *begin_page)
+      : m_forw_lsa (node->log_header.forw_lsa)
+      , m_begin_page (begin_page)
+      , m_pageid (node->start_lsa.pageid)
+      , m_offset ((int) node->start_lsa.offset)
+      , m_page (log_Pb.buffers[logpb_get_log_buffer_index (m_pageid)].logpage)
+    {
+      if (m_offset == 0)
+	{
+	  init_page ();
+	}
+    }
+
+    void write (const void *data, int length)
+    {
+      const char *from = (const char *) data;
+
+      while (length > 0)
+	{
+	  if (m_offset >= (int) LOGAREA_SIZE)
+	    {
+	      next_page ();
+	    }
+
+	  const int copy_length = MIN (length, (int) LOGAREA_SIZE - m_offset);
+
+	  memcpy (m_page->area + m_offset, from, copy_length);
+	  m_offset += copy_length;
+	  from += copy_length;
+	  length -= copy_length;
+	}
+    }
+
+    void align ()
+    {
+      fill (DB_ALIGN (m_offset, DOUBLE_ALIGNMENT));
+    }
+
+    /* what does not fit starts on the next page, which nobody opens before it has a byte */
+    void skip_page_end (int length)
+    {
+      if (m_offset < (int) LOGAREA_SIZE && m_offset + length >= (int) LOGAREA_SIZE)
+	{
+	  fill (LOGAREA_SIZE);
+	}
+    }
+
+    bool is_at_end () const
+    {
+      return ((m_offset < (int) LOGAREA_SIZE) ? (m_forw_lsa == LOG_LSA (m_pageid, (std::int16_t) m_offset))
+	      : (m_forw_lsa == LOG_LSA (m_pageid + 1, 0)));
+    }
+
+  private:
+    void fill (int end)
+    {
+      if (end > m_offset)
+	{
+	  memset (m_page->area + m_offset, LOG_PAGE_INIT_VALUE, end - m_offset);
+	  m_offset = end;
+	}
+    }
+
+    void next_page ()
+    {
+      m_pageid++;
+      m_offset = 0;
+      if (m_begin_page != NULL)
+	{
+	  (*m_begin_page) (m_pageid);
+	}
+      m_page = log_Pb.buffers[logpb_get_log_buffer_index (m_pageid)].logpage;
+      init_page ();
+    }
+
+    /* the first record that starts on the page: this one, the next one, or none */
+    void init_page ()
+    {
+      m_page->hdr.logical_pageid = m_pageid;
+      if (m_is_started)
+	{
+	  m_page->hdr.offset = (m_forw_lsa.pageid == m_pageid) ? (PGLENGTH) m_forw_lsa.offset : NULL_OFFSET;
+	}
+      else
+	{
+	  m_page->hdr.offset = 0;
+	}
+      m_page->hdr.flags = 0;
+      m_page->hdr.checksum = 0;
+    }
+
+  public:
+    bool m_is_started = false;	/* its first byte is written */
+
+  private:
+    const LOG_LSA m_forw_lsa;
+    const std::function<void (LOG_PAGEID)> *m_begin_page;
+    LOG_PAGEID m_pageid;
+    int m_offset;
+    LOG_PAGE *m_page;
+};
+// *INDENT-ON*
+
+/*
+ * logpb_write_record - copy a record into the log page buffer, from its start to the start of the next one
+ *
+ *   node(in): record with its address and links
+ *   begin_page(in): for a record that is reserved page by page: called before the first byte of each page but the first
+ *
+ * NOTE: No lock. The caller has reserved these bytes, and nobody else writes them: not the headers of the pages that begin
+ *	 in them and not the gaps, which are filled as a new page was.
+ */
+void
+logpb_write_record (const LOG_PRIOR_NODE * node, const std::function < void (LOG_PAGEID) > *begin_page)
+{
+  logpb_record_writer writer (node, begin_page);
+
+  writer.m_is_started = true;
+  writer.write (&node->log_header, sizeof (LOG_RECORD_HEADER));
+  writer.align ();
+  if (node->data_header_length > 0)
+    {
+      writer.skip_page_end (node->data_header_length);
+      writer.write (node->data_header, node->data_header_length);
+      writer.align ();
+    }
+  for (int i = 0; i < node->num_ucrumbs; i++)
+    {
+      writer.write (node->ucrumbs[i].data, node->ucrumbs[i].length);
+    }
+  writer.align ();
+  for (int i = 0; i < node->num_rcrumbs; i++)
+    {
+      writer.write (node->rcrumbs[i].data, node->rcrumbs[i].length);
+    }
+  writer.align ();
+  writer.skip_page_end (sizeof (LOG_RECORD_HEADER));
+  assert (writer.is_at_end ());
+}
+
+/*
+ * logpb_make_last_page - the page where the log ends, as it goes to disk and to the slaves
+ *
+ *   end_lsa(in): end of the log
+ *   back_lsa(in): last record
+ *
+ * NOTE: Others write behind end_lsa in the shared page at this moment, so the end of log record is made in a page of the
+ *	 flush. The rest of it is as in a page that nobody wrote.
+ */
+static void
+logpb_make_last_page (const LOG_LSA & end_lsa, const LOG_LSA & back_lsa)
+{
+  LOG_PAGE *page = log_Pb.last_page;
+  LOG_RECORD_HEADER eof;
+
+  memset (page, LOG_PAGE_INIT_VALUE, LOG_PAGESIZE);
+  if (end_lsa.offset > 0)
+    {
+      const LOG_BUFFER *bufptr = &log_Pb.buffers[logpb_get_log_buffer_index (end_lsa.pageid)];
+
+      assert (bufptr->pageid == end_lsa.pageid);
+      memcpy (page, bufptr->logpage, offsetof (LOG_PAGE, area) + end_lsa.offset);
+    }
+  else
+    {
+      page->hdr.logical_pageid = end_lsa.pageid;
+      page->hdr.offset = NULL_OFFSET;
+      page->hdr.flags = 0;
+    }
+  if (page->hdr.offset == NULL_OFFSET)
+    {
+      page->hdr.offset = (PGLENGTH) end_lsa.offset;
+    }
+
+  eof.trid = LOG_READ_NEXT_TRANID;
+  LSA_SET_NULL (&eof.prev_tranlsa);
+  eof.back_lsa = back_lsa;
+  LSA_SET_NULL (&eof.forw_lsa);
+  eof.type = LOG_END_OF_LOG;
+  memcpy (page->area + end_lsa.offset, &eof, sizeof (eof));
+  log_Pb.last_page_end_lsa = end_lsa;
+}
+
+/* the flag that a page has a record of an encrypted table goes into its header when the page is written */
+static void
+logpb_mark_tde_page (THREAD_ENTRY * thread_p, LOG_BUFFER * bufptr)
+{
+  if (bufptr->has_tde_record && !LOG_IS_PAGE_TDE_ENCRYPTED (bufptr->logpage))
+    {
+      logpb_set_tde_algorithm (thread_p, bufptr->logpage,
+			       (TDE_ALGORITHM) prm_get_integer_value (PRM_ID_TDE_DEFAULT_ALGORITHM));
+    }
+}
+
+/* write whole log pages of the buffer, first_pageid to last_pageid */
+static int
+logpb_write_append_pages (THREAD_ENTRY * thread_p, LOG_PAGEID first_pageid, LOG_PAGEID last_pageid)
+{
+  for (LOG_PAGEID pageid = first_pageid; pageid <= last_pageid; pageid++)
+    {
+      LOG_BUFFER *bufptr = &log_Pb.buffers[logpb_get_log_buffer_index (pageid)];
+
+      if (bufptr->pageid != pageid)
+	{
+	  assert_release (false);
+	  er_set (ER_FATAL_ERROR_SEVERITY, ARG_FILE_LINE, ER_LOG_PAGE_CORRUPTED, 1, pageid);
+	  return ER_LOG_PAGE_CORRUPTED;
+	}
+      if (logpb_write_page_to_disk (thread_p, bufptr->logpage, pageid) != NO_ERROR)
+	{
+	  return ER_FAILED;
+	}
+    }
+  return NO_ERROR;
+}
+
+/*
+ * logpb_prepare_active_log - make room on the active log for the pages up to last_pageid
+ *
+ * NOTE: The active log is a ring. Before a page goes to a place, the page that was there is archived. All pages before
+ *	 nxio_lsa are on disk, which is enough: an unwritten part of the log is never longer than half of the active log.
+ */
+static void
+logpb_prepare_active_log (THREAD_ENTRY * thread_p, LOG_PAGEID last_pageid)
+{
+  if (last_pageid >= log_Gl.hdr.nxarv_pageid + LOGPB_ACTIVE_NPAGES)
+    {
+      logpb_archive_active_log (thread_p);
+    }
+
+  for (; log_Pb.last_prepared_pageid < last_pageid; log_Pb.last_prepared_pageid++)
+    {
+      /* Has the log been cycled ? */
+      if (LOGPB_IS_FIRST_PHYSICAL_PAGE (log_Pb.last_prepared_pageid + 1))
+	{
+	  log_Gl.hdr.fpageid += LOGPB_ACTIVE_NPAGES;
+
+	  /* Flush the header to save updates by archiving. */
+	  logpb_flush_header (thread_p);
+	}
+      log_Stat.total_append_page_count++;
+    }
+}
+
+/* pages that the append can fill before the flush gives back a slot */
+static int
+logpb_get_append_capacity (void)
+{
+  return MIN (log_Pb.num_buffers, LOGPB_ACTIVE_NPAGES / 2);
+}
+
+#if defined (SERVER_MODE)
+/* logpb_start_log_writers - wake the log writer threads that wait for a flush; they read the pages of it from the buffer */
+static void
+logpb_start_log_writers (THREAD_ENTRY * thread_p, INT64 * flush_start_time)
+{
+  LOGWR_INFO *writer_info = log_Gl.writer_info;
+  LOGWR_ENTRY *entry = NULL;
+  THREAD_ENTRY *wait_thread_p = NULL;
+  int rv;
+
+  rv = pthread_mutex_lock (&writer_info->flush_start_mutex);
+  rv = pthread_mutex_lock (&writer_info->wr_list_mutex);
+
+  if (thread_p != NULL && thread_p->event_stats.trace_log_flush_time > 0)
+    {
+      *flush_start_time = log_get_clock_msec ();
+
+      writer_info->trace_last_writer = true;
+      writer_info->last_writer_elapsed_time = 0;
+      writer_info->last_writer_client_info.client_type = DB_CLIENT_TYPE_UNKNOWN;
+      writer_info->last_writer_client_info.client_info.clear ();
+      writer_info->last_writer_client_info.db_user.clear ();
+      writer_info->last_writer_client_info.program_name.clear ();
+      writer_info->last_writer_client_info.login_name.clear ();
+      writer_info->last_writer_client_info.host_name.clear ();
+      writer_info->last_writer_client_info.client_ip_addr.clear ();
+      writer_info->last_writer_client_info.process_id = 0;
+    }
+
+  entry = writer_info->writer_list;
+  while (entry)
+    {
+      if (entry->status == LOGWR_STATUS_WAIT)
+        {
+          wait_thread_p = entry->thread_p;
+          assert (wait_thread_p != thread_p);
+
+          thread_lock_entry (wait_thread_p);
+
+          /* If THREAD_RESUME_DUE_TO_INTERRUPT, do not set the entry status to avoid deadlock
+           * between flush_end_cond and CSECT_LOG.
+           */
+          if (thread_p->resume_status != THREAD_RESUME_DUE_TO_INTERRUPT)
+            {
+              /* Still waiting for LOGWR. */
+              entry->status = LOGWR_STATUS_FETCH;
+              if (wait_thread_p->resume_status == THREAD_LOGWR_SUSPENDED)
+                {
+                  thread_wakeup_already_had_mutex (wait_thread_p, THREAD_LOGWR_RESUMED);
+                }
+            }
+
+          thread_unlock_entry (wait_thread_p);
+        }
+      entry = entry->next;
+    }
+
+  rv = pthread_mutex_lock (&writer_info->flush_wait_mutex);
+  writer_info->flush_completed = false;
+  rv = pthread_mutex_unlock (&writer_info->flush_wait_mutex);
+
+  pthread_mutex_unlock (&writer_info->wr_list_mutex);
+  pthread_mutex_unlock (&writer_info->flush_start_mutex);
+}
+
+/* logpb_wait_log_writers - tell the log writer threads that the flush is on disk, and wait until they have read it */
+static void
+logpb_wait_log_writers (THREAD_ENTRY * thread_p, int flush_page_count, INT64 flush_start_time)
+{
+  LOGWR_INFO *writer_info = log_Gl.writer_info;
+  LOGWR_ENTRY *entry = NULL;
+  INT64 flush_completed_time = 0;
+  INT64 all_writer_thr_end_time = 0;
+  int rv;
+
+  /* it sends signal to LWT to notify that flush is completed */
+  rv = pthread_mutex_lock (&writer_info->flush_wait_mutex);
+
+  if (thread_p != NULL && thread_p->event_stats.trace_log_flush_time > 0)
+    {
+      flush_completed_time = log_get_clock_msec ();
+    }
+
+  writer_info->flush_completed = true;
+  rv = pthread_cond_broadcast (&writer_info->flush_wait_cond);
+
+  rv = pthread_mutex_unlock (&writer_info->flush_wait_mutex);
+
+  /* It waits until all log writer threads are done */
+  rv = pthread_mutex_lock (&writer_info->flush_end_mutex);
+
+  rv = pthread_mutex_lock (&writer_info->wr_list_mutex);
+  entry = writer_info->writer_list;
+  while (entry != NULL)
+    {
+      if (entry->status == LOGWR_STATUS_FETCH)
+        {
+          break;
+        }
+      entry = entry->next;
+    }
+  pthread_mutex_unlock (&writer_info->wr_list_mutex);
+
+  if (entry != NULL)
+    {
+      rv = pthread_cond_wait (&writer_info->flush_end_cond, &writer_info->flush_end_mutex);
+    }
+
+  rv = pthread_mutex_lock (&writer_info->wr_list_mutex);
+  writer_info->trace_last_writer = false;
+
+  if (thread_p != NULL && thread_p->event_stats.trace_log_flush_time > 0)
+    {
+      all_writer_thr_end_time = log_get_clock_msec ();
+
+      if (all_writer_thr_end_time - flush_start_time > thread_p->event_stats.trace_log_flush_time)
+        {
+          event_log_log_flush_thr_wait (thread_p, flush_page_count, &writer_info->last_writer_client_info,
+                                        (int) (all_writer_thr_end_time - flush_start_time),
+                                        (int) (all_writer_thr_end_time - flush_completed_time),
+                                        (int) writer_info->last_writer_elapsed_time);
+        }
+    }
+
+  pthread_mutex_unlock (&writer_info->wr_list_mutex);
+
+  pthread_mutex_unlock (&writer_info->flush_end_mutex);
+}
+#endif /* SERVER_MODE */
+
+/*
+ * logpb_flush_all_append_pages - write what is whole of the log to disk
  *
  * return: 1 : log flushed, 0 : do not need log flush, < 0 : error code
  *
+ * NOTE: The log goes to disk up to the first record that a thread has reserved and not copied yet, never behind it. The
+ *	 pages before the one where the log ends then never change again and are written as they are.
+ *	 The page that has the end of the log on disk now goes last: until it is written, the log on disk ends where it did.
+ *	 Inside a long record (log_append_long_record ()) only the pages behind its first one are written, and the end of
+ *	 the log stays at its start. Its first page is kept aside, since its slot can be used again before it is written.
  */
 static int
 logpb_flush_all_append_pages (THREAD_ENTRY * thread_p)
 {
-  LOG_BUFFER *bufptr = NULL;	/* The current buffer log append page scanned */
-  LOG_BUFFER *prv_bufptr = NULL;	/* The previous buffer log append page scanned */
-  int idxflush;			/* An index into the first log page buffer to flush */
-  bool need_sync;		/* How we flush anything ? */
-
-  int i;
-  LOG_PAGEID first_append_pageid = NULL_PAGEID;
-  bool need_flush = true;
-  int error_code = NO_ERROR;
-  int flush_page_count = 0;
-#if defined(CUBRID_DEBUG)
-  struct timeval start_time = { 0, 0 };
-  struct timeval end_time = { 0, 0 };
-  int dirty_page_count = 0;
-  int curr_flush_count = 0;
-  long commit_count = 0;
-  static long prev_commit_count_in_flush = 0;
-#endif /* CUBRID_DEBUG */
-  bool hold_flush_mutex = false;
-  LOG_FLUSH_INFO *flush_info = &log_Gl.flush_info;
+  LOG_LSA end_lsa, back_lsa, long_lsa;
   LOG_LSA nxio_lsa;
-
-  int rv;
-#if defined(SERVER_MODE)
+  LOG_PAGEID first_pageid;
+  LOG_BUFFER *bufptr;
+  int flush_page_count = 0;
+  bool is_ha_flush = false;
+#if defined (SERVER_MODE)
   INT64 flush_start_time = 0;
-  INT64 flush_completed_time = 0;
-  INT64 all_writer_thr_end_time = 0;
-
-  LOGWR_INFO *writer_info = log_Gl.writer_info;
-  LOGWR_ENTRY *entry = NULL;
-  THREAD_ENTRY *wait_thread_p = NULL;
 #endif /* SERVER_MODE */
 
   assert (LOG_CS_OWN_WRITE_MODE (thread_p));
 
-  logpb_log ("called logpb_flush_all_append_pages\n");
-
-#if defined(CUBRID_DEBUG)
-  er_log_debug (ARG_FILE_LINE, "logpb_flush_all_append_pages: start\n");
-
-  gettimeofday (&start_time, NULL);
-#endif /* CUBRID_DEBUG */
-
-  rv = pthread_mutex_lock (&flush_info->flush_mutex);
-  hold_flush_mutex = true;
-
-  if (flush_info->num_toflush < 1)
-    {
-      need_flush = false;
-    }
-  else if (flush_info->num_toflush == 1)
-    {
-      /*
-       * Don't need to do anything if the page is not dirty.
-       *
-       * This block is used to avoid updating the last page with an end of file log when it is not needed at all.
-       */
-
-      bufptr = logpb_get_log_buffer (flush_info->toflush[0]);
-      if (!logpb_is_dirty (thread_p, flush_info->toflush[0]))
-	{
-	  need_flush = false;
-	}
-    }
-
-  pthread_mutex_unlock (&flush_info->flush_mutex);
-  hold_flush_mutex = false;
-
-  if (!need_flush)
+  if (log_Gl.append.log_pgptr == NULL)
     {
       return 0;
     }
 
-#if !defined(NDEBUG)
-  {
-    const char *env_value;
-    int verbose_dump = -1;
+  log_append_get_flush_target (end_lsa, back_lsa, long_lsa);
+  nxio_lsa = log_Gl.append.get_nxio_lsa ();
+  assert (nxio_lsa <= end_lsa);
 
-    if (verbose_dump == -1)
-      {
-	/*
-	 * Do we want to dump the buffer pool for future verification
-	 */
-	if ((env_value = envvar_get ("LOG_FLUSH_VERBOSE_DUMP")) != NULL)
-	  {
-	    verbose_dump = atoi (env_value) != 0 ? 1 : 0;
-	  }
-	else
-	  {
-	    verbose_dump = 0;
-	  }
-      }
+  if (!long_lsa.is_null ())
+    {
+      if (end_lsa.pageid <= MAX (log_Pb.free_pageid, long_lsa.pageid))
+	{
+	  return 0;		/* no whole page behind the first one */
+	}
+    }
+  else if (end_lsa == nxio_lsa && !log_Pb.is_start_page_dirty)
+    {
+      return 0;
+    }
 
-    if (verbose_dump != 0)
-      {
-	fprintf (stdout, "\n DUMP BEFORE FLUSHING APPEND PAGES\n");
-	logpb_dump (thread_p, stdout);
-      }
-  }
-#endif
-
-#if defined(SERVER_MODE)
+#if defined (SERVER_MODE)
   if (thread_p && thread_p->type != TT_DAEMON && thread_p->type != TT_VACUUM_MASTER
       && thread_p->type != TT_VACUUM_WORKER)
     {
@@ -3413,590 +3161,123 @@ logpb_flush_all_append_pages (THREAD_ENTRY * thread_p)
     }
 #endif /* SERVER_MODE */
 
-#if defined(CUBRID_DEBUG)
-  if (log_Gl.append.get_nxio_lsa ().pageid != logpb_get_page_id (flush_info->toflush[0]))
+  if (long_lsa.is_null ())
     {
-      er_log_debug (ARG_FILE_LINE,
-		    "logpb_flush_all_append_pages: SYSTEM ERROR\n  NXIO_PAGE %lld does not seem the same as next free"
-		    " append page %lld to flush\n", (long long) log_Gl.append.get_nxio_lsa ().pageid,
-		    (long long) logpb_get_page_id (flush_info->toflush[0]));
-      goto error;
-    }
-#endif /* CUBRID_DEBUG */
-
-  /* how this works:
-   * ok, so we might have to flush several pages here. if there is only one page, the implementation is straight
-   * forward, just flush the page.
-   *
-   * however, if there are two or more pages, we really need to make sure that the first page, where previous end of log
-   * record resides (where nxio_lsa points), is flushed last! we cannot validate the new end of log record until we are
-   * sure all log pages have been flushed!
-   * so, we'll do a two-step flushing: in the first step we skip nxio_lsa page and flush all other pages. in the second
-   * step we flush the nxio_lsa page.
-   *
-   * the story becomes a lot more complicated when a log entry is only partially appended before flush is called. this
-   * can happen for when log page buffer becomes full. the problem here is that we cannot yet validate the flushed pages
-   * before flushing this record entirely; not all pages. what we do here is replace the incomplete record with end of
-   * log record (very important! not in log page buffer, but in a copy of the log page; that way we allow others to read
-   * the correct version from buffer). the overwritten copy is flushed to disk.
-   * when the log record is fully appended (there can be several iterations of flush if we deal with a very large log
-   * record and log page buffer is very small), we call again flush again to make sure all remaining record pages are
-   * written to disk. at the end of this flush iteration, the original record is written back and page is flushed again,
-   * validating new record.
-   *
-   * to see full implementation, follow references of log_Pb.partial_append.
-   *
-   * todo: we might think of a better and simpler solution. the most difficult case to handle is very large log record,
-   *       larger than log page buffer. since log records can theoretically be any size, the solution will have to
-   *       consider this case.
-   *       for now I chose a solution similar to the implementation used before the log page buffer redesign.
-   */
-
-  /*
-   * Add an end of log marker to detect the end of the log.
-   * The marker should be added at the end of the log if there is only one page to be flushed.
-   * That is, if we are not in the middle of appending a new log record. Otherwise, we need to change the label of
-   * the last append record as log end record. Flush and then check it back.
-   */
-
-  if (log_Pb.partial_append.status == LOGPB_APPENDREC_IN_PROGRESS)
-    {
-      /* Flush all log append records on such page except the current log record which has not been finished.
-       * Save the log record type of this record, overwrite an eof record on such position, and flush the page.
-       * Then, restore the record back on the page and change the current append log sequence address.
-       */
-      const LOG_LSA prev_lsa = log_Gl.append.prev_lsa;
-
-      logpb_log ("logpb_flush_all_append_pages: incomplete record at log_Gl.append.prev_lsa=%lld|%d when flush is "
-		 "called. we'll overwrite the log record with eof.\n",
-		 (long long int) prev_lsa.pageid, (int) prev_lsa.offset);
-
-      /* first, let's see if this is page is still in log page buffer */
-      first_append_pageid = prev_lsa.pageid;
-      bufptr = &log_Pb.buffers[logpb_get_log_buffer_index (first_append_pageid)];
-
-      if (bufptr->pageid != first_append_pageid)
-	{
-	  assert_release (false);
-	  logpb_log ("logpb_flush_all_append_pages: fatal error, partial page not found in log page buffer.");
-	  error_code = ER_FAILED;
-	  goto error;
-	}
-
-      /* copy from log page buffer */
-      memcpy (log_Pb.partial_append.log_page_record_header, bufptr->logpage, LOG_PAGESIZE);
-
-      /* set entry in log page buffer not dirty. we don't want it to get flushed again */
-      bufptr->dirty = false;
-
-      /* Overwrite it with an end of log marker */
-      log_Pb.partial_append.record_header_p =
-	(LOG_RECORD_HEADER *) (log_Pb.partial_append.log_page_record_header->area +
-			       log_Gl.append.prev_lsa.load ().offset);
-      log_Pb.partial_append.original_record_header = *log_Pb.partial_append.record_header_p;
-      LSA_SET_NULL (&log_Pb.partial_append.record_header_p->forw_lsa);
-      log_Pb.partial_append.record_header_p->type = LOG_END_OF_LOG;
-
-      /* write page to disk as it is */
-      if (logpb_write_page_to_disk (thread_p, log_Pb.partial_append.log_page_record_header, first_append_pageid)
-	  != NO_ERROR)
-	{
-	  error_code = ER_FAILED;
-	  goto error;
-	}
-      log_Gl.hdr.eof_lsa.store (log_Gl.append.prev_lsa.load ());
-
-      log_Pb.partial_append.status = LOGPB_APPENDREC_PARTIAL_FLUSHED_END_OF_LOG;
-    }
-  else if (log_Pb.partial_append.status == LOGPB_APPENDREC_PARTIAL_FLUSHED_END_OF_LOG)
-    {
-      logpb_log ("logpb_flush_all_append_pages: continue flushing page of partially appended log record.\n");
-    }
-  else if (log_Pb.partial_append.status == LOGPB_APPENDREC_PARTIAL_ENDED
-	   || log_Pb.partial_append.status == LOGPB_APPENDREC_SUCCESS)
-    {
-      /* Add an end of log marker to detect the end of the log.
-       * Don't advance the log address, the log end of file is overwritten at a later point. */
-      LOG_RECORD_HEADER eof;
-      const LOG_LSA append_lsa = log_Gl.hdr.append_lsa;
-
-      logpb_log ("logpb_flush_all_append_pages: append end of log record at append_lsa = %lld|%d.\n",
-		 (long long int) append_lsa.pageid, (int) append_lsa.offset);
-      eof.trid = LOG_READ_NEXT_TRANID;
-      LSA_SET_NULL (&eof.prev_tranlsa);
-      eof.back_lsa = log_Gl.append.prev_lsa;
-      LSA_SET_NULL (&eof.forw_lsa);
-      eof.type = LOG_END_OF_LOG;
-
-      /* A flush in the middle of a record comes only after the cursor is published (logpb_next_append_page (),
-       * logpb_end_append ()), so this load never moves the cursor back. */
-      log_Pb.append_lsa = append_lsa;
-      logpb_start_append (thread_p, &eof);
+      log_Gl.append.advance_copied_lsa (end_lsa);
+      logpb_prepare_active_log (thread_p, end_lsa.pageid);
+      log_Gl.append.prev_lsa.store (back_lsa);
+      log_Gl.hdr.append_lsa.store (end_lsa);
     }
   else
     {
-      /* unexpected status here */
-      assert_release (false);
-      error_code = ER_FAILED;
-      goto error;
+      logpb_prepare_active_log (thread_p, end_lsa.pageid - 1);
     }
 
-  /*
-   * Now flush all contiguous log append dirty pages. The first log append dirty page is flushed at the end,
-   * so we can synchronize it with the rest.
-   */
-
-#if defined(SERVER_MODE)
-  /* It changes the status of waiting log writer threads and wakes them up */
-  if (!HA_DISABLED () && !writer_info->skip_flush)
+  for (LOG_PAGEID pageid = MAX (nxio_lsa.pageid, log_Pb.free_pageid);
+       pageid < end_lsa.pageid || (pageid == end_lsa.pageid && end_lsa.offset > 0); pageid++)
     {
-      assert (hold_flush_mutex == false);
-      LOG_CS_DEMOTE (thread_p);
-
-      rv = pthread_mutex_lock (&writer_info->flush_start_mutex);
-      rv = pthread_mutex_lock (&writer_info->wr_list_mutex);
-
-      if (thread_p != NULL && thread_p->event_stats.trace_log_flush_time > 0)
-	{
-	  flush_start_time = log_get_clock_msec ();
-
-	  writer_info->trace_last_writer = true;
-	  writer_info->last_writer_elapsed_time = 0;
-	  writer_info->last_writer_client_info.client_type = DB_CLIENT_TYPE_UNKNOWN;
-	  writer_info->last_writer_client_info.client_info.clear ();
-	  writer_info->last_writer_client_info.db_user.clear ();
-	  writer_info->last_writer_client_info.program_name.clear ();
-	  writer_info->last_writer_client_info.login_name.clear ();
-	  writer_info->last_writer_client_info.host_name.clear ();
-	  writer_info->last_writer_client_info.client_ip_addr.clear ();
-	  writer_info->last_writer_client_info.process_id = 0;
-	}
-
-      entry = writer_info->writer_list;
-      while (entry)
-	{
-	  if (entry->status == LOGWR_STATUS_WAIT)
-	    {
-	      wait_thread_p = entry->thread_p;
-	      assert (wait_thread_p != thread_p);
-
-	      thread_lock_entry (wait_thread_p);
-
-	      /* If THREAD_RESUME_DUE_TO_INTERRUPT, do not set the entry status to avoid deadlock
-	       * between flush_end_cond and CSECT_LOG.
-	       */
-	      if (thread_p->resume_status != THREAD_RESUME_DUE_TO_INTERRUPT)
-		{
-		  /* Still waiting for LOGWR. */
-		  entry->status = LOGWR_STATUS_FETCH;
-		  if (wait_thread_p->resume_status == THREAD_LOGWR_SUSPENDED)
-		    {
-		      thread_wakeup_already_had_mutex (wait_thread_p, THREAD_LOGWR_RESUMED);
-		    }
-		}
-
-	      thread_unlock_entry (wait_thread_p);
-	    }
-	  entry = entry->next;
-	}
-
-      rv = pthread_mutex_lock (&writer_info->flush_wait_mutex);
-      writer_info->flush_completed = false;
-      rv = pthread_mutex_unlock (&writer_info->flush_wait_mutex);
-
-      pthread_mutex_unlock (&writer_info->wr_list_mutex);
-      pthread_mutex_unlock (&writer_info->flush_start_mutex);
+      logpb_mark_tde_page (thread_p, &log_Pb.buffers[logpb_get_log_buffer_index (pageid)]);
     }
+
+  if (!long_lsa.is_null ())
+    {
+      if (!log_Pb.has_long_first_page)
+	{
+	  bufptr = &log_Pb.buffers[logpb_get_log_buffer_index (long_lsa.pageid)];
+	  assert (bufptr->pageid == long_lsa.pageid && nxio_lsa == long_lsa);
+	  memcpy (log_Pb.long_first_page, bufptr->logpage, LOG_PAGESIZE);
+	  log_Pb.has_long_first_page = true;
+	}
+      first_pageid = MAX (long_lsa.pageid + 1, log_Pb.free_pageid);
+      if (logpb_write_append_pages (thread_p, first_pageid, end_lsa.pageid - 1) != NO_ERROR)
+	{
+	  goto error;
+	}
+      flush_page_count = (int) (end_lsa.pageid - first_pageid);
+    }
+  else
+    {
+      logpb_make_last_page (end_lsa, back_lsa);
+      log_Gl.hdr.eof_lsa.store (end_lsa);
+
+#if defined (SERVER_MODE)
+      is_ha_flush = !HA_DISABLED () && !log_Gl.writer_info->skip_flush;
+      if (is_ha_flush)
+	{
+	  /* It changes the status of waiting log writer threads and wakes them up */
+	  LOG_CS_DEMOTE (thread_p);
+	  logpb_start_log_writers (thread_p, &flush_start_time);
+	}
 #endif /* SERVER_MODE */
 
-  idxflush = -1;
-  prv_bufptr = NULL;
-  need_sync = false;
-
-  rv = pthread_mutex_lock (&flush_info->flush_mutex);
-  hold_flush_mutex = true;
-
-#if defined(CUBRID_DEBUG)
-  log_scan_flush_info (log_dump_pageid);
-  er_log_debug (ARG_FILE_LINE, "\n");
-#endif /* CUBRID_DEBUG */
-
-  /* Record number of writes in statistics */
-  perfmon_add_stat (thread_p, PSTAT_LOG_NUM_IOWRITES, flush_info->num_toflush);
-
-  /* loop through all to flush list. do a two-step process:
-   * 1. skip all pages not dirty. also skip the page of nxio_lsa! it must be flushed last!
-   * 2. collect and flush all dirty and successive pages.
-   */
-  i = 0;
-  while (true)
-    {
-      /* skip all not dirty */
-      for (; i < flush_info->num_toflush; i++)
+      first_pageid = MAX (nxio_lsa.pageid + 1, log_Pb.free_pageid);
+      if (logpb_write_append_pages (thread_p, first_pageid, end_lsa.pageid - 1) != NO_ERROR
+	  || logpb_write_page_to_disk (thread_p, log_Pb.last_page, end_lsa.pageid) != NO_ERROR)
 	{
-	  bufptr = logpb_get_log_buffer (flush_info->toflush[i]);
-	  assert (bufptr->pageid == flush_info->toflush[i]->hdr.logical_pageid);
-	  if (bufptr->dirty && bufptr->pageid != log_Gl.append.get_nxio_lsa ().pageid)
-	    {
-	      /* found dirty */
-	      break;
-	    }
-	  logpb_log ("logpb_flush_all_append_pages: skip flushing not dirty page %lld.\n",
-		     (long long int) bufptr->pageid);
-	}
-      if (i == flush_info->num_toflush)
-	{
-	  /* nothing left to flush */
-	  break;
-	}
-
-      /* we have a dirty record */
-      assert (bufptr->dirty);
-      prv_bufptr = bufptr;
-      idxflush = i;
-
-      /* advance to next */
-      i++;
-
-      /* collect all consecutive pages that are dirty */
-      for (; i < flush_info->num_toflush; i++)
-	{
-	  bufptr = logpb_get_log_buffer (flush_info->toflush[i]);
-
-	  assert (bufptr->pageid == flush_info->toflush[i]->hdr.logical_pageid);
-
-	  if (!bufptr->dirty)
-	    {
-	      /* not dirty */
-	      break;
-	    }
-	  if (bufptr->pageid == log_Gl.append.get_nxio_lsa ().pageid)
-	    {
-	      /* this must be flushed last! */
-	      break;
-	    }
-	  if (prv_bufptr->pageid + 1 != bufptr->pageid)
-	    {
-	      /* not successive pages */
-	      break;
-	    }
-	  if (prv_bufptr->phy_pageid + 1 != bufptr->phy_pageid)
-	    {
-	      /* not successive pages on disk */
-	      break;
-	    }
-
-	  prv_bufptr = bufptr;
-	}
-
-      if (logpb_writev_append_pages (thread_p, &flush_info->toflush[idxflush], i - idxflush) == NULL)
-	{
-	  /* is this acceptable? */
-	  assert_release (false);
-	  error_code = ER_FAILED;
 	  goto error;
 	}
-      else
+      flush_page_count = (int) MAX (end_lsa.pageid - first_pageid, 0) + 1;
+
+      if (nxio_lsa.pageid < end_lsa.pageid)
 	{
-	  int buf_iter;
-	  need_sync = true;
-	  flush_page_count += i - idxflush;
-
-	  logpb_log ("logpb_flush_all_append_pages: flushed all pages in range [%lld, %lld].\n",
-		     (long long int) flush_info->toflush[idxflush]->hdr.logical_pageid,
-		     (long long int) flush_info->toflush[idxflush]->hdr.logical_pageid + i - idxflush - 1);
-
-	  /* set not dirty what we have flushed */
-	  for (buf_iter = idxflush; buf_iter < i; buf_iter++)
+	  if (log_Pb.has_long_first_page)
 	    {
-	      bufptr = logpb_get_log_buffer (flush_info->toflush[buf_iter]);
-	      bufptr->dirty = false;
+	      if (logpb_write_page_to_disk (thread_p, log_Pb.long_first_page, nxio_lsa.pageid) != NO_ERROR)
+		{
+		  goto error;
+		}
 	    }
-#if defined (CUBRID_DEBUG)
-	  dirty_page_count += i - idxflush;
-#endif /* CUBRID_DEBUG */
+	  else if (logpb_write_append_pages (thread_p, nxio_lsa.pageid, nxio_lsa.pageid) != NO_ERROR)
+	    {
+	      goto error;
+	    }
+	  flush_page_count++;
 	}
-
-      if (i == flush_info->num_toflush)
-	{
-	  /* nothing left to flush */
-	  break;
-	}
-    }
-
-  /* now flush the nxio_lsa page... unless it is the page of header for incomplete log record */
-  nxio_lsa = log_Gl.append.get_nxio_lsa ();
-  if (log_Pb.partial_append.status == LOGPB_APPENDREC_SUCCESS
-      || (nxio_lsa.pageid != log_Gl.append.prev_lsa.load ().pageid))
-    {
-      assert (log_Pb.partial_append.status == LOGPB_APPENDREC_SUCCESS
-	      || log_Pb.partial_append.status == LOGPB_APPENDREC_PARTIAL_FLUSHED_END_OF_LOG);
-
-      bufptr = &log_Pb.buffers[logpb_get_log_buffer_index (nxio_lsa.pageid)];
-
-      if (bufptr->pageid != nxio_lsa.pageid)
-	{
-	  /* not expected. */
-	  assert_release (false);
-
-	  logpb_log ("logpb_flush_all_append_pages: fatal error, nxio_lsa %lld|%d page not found in buffer. "
-		     "bufptr->pageid is %lld instead.\n",
-		     (long long int) nxio_lsa.pageid, (int) nxio_lsa.offset, (long long int) bufptr->pageid);
-
-	  error_code = ER_FAILED;
-	  goto error;
-	}
-
-      if (!bufptr->dirty)
-	{
-	  /* not expected */
-	  assert_release (false);
-
-	  logpb_log ("logpb_flush_all_append_pages: fatal error, nxio_lsa %lld|%d page is not dirty.\n",
-		     (long long int) nxio_lsa.pageid, (int) nxio_lsa.offset);
-
-	  error_code = ER_FAILED;
-	  goto error;
-	}
-
-      logpb_write_page_to_disk (thread_p, bufptr->logpage, bufptr->pageid);
-      need_sync = true;
-      bufptr->dirty = false;
-      flush_page_count += 1;
-
-      logpb_log ("logpb_flush_all_append_pages: flushed nxio_lsa = %lld|%d page to disk.\n",
-		 (long long int) log_Gl.append.get_nxio_lsa ().pageid, (int) log_Gl.append.get_nxio_lsa ().offset);
-
-      if (logpb_Logging)
-	{
-	  /* Dump latest portion of page, for debugging purpose. */
-	  logpb_dump_log_page_area (thread_p, bufptr->logpage, (int) (log_Gl.append.get_nxio_lsa ().offset),
-				    (int) sizeof (LOG_RECORD_HEADER));
-	  logpb_dump_log_page_area (thread_p, bufptr->logpage, (int) (log_Gl.hdr.eof_lsa.load ().offset),
-				    (int) sizeof (LOG_RECORD_HEADER));
-	}
-    }
-  else
-    {
-      const LOG_LSA prev_lsa = log_Gl.append.prev_lsa;
-
-      logpb_log ("logpb_flush_all_append_pages: skipped flushing nxio_lsa = %lld|%d page to disk because it matches "
-		 "the header page for incomplete record (prev_lsa = %lld|%d).\n",
-		 (long long int) log_Gl.append.get_nxio_lsa ().pageid, (int) log_Gl.append.get_nxio_lsa ().offset,
-		 (long long int) prev_lsa.pageid, (int) prev_lsa.offset);
+      log_Pb.has_long_first_page = false;
+      log_Pb.is_start_page_dirty = false;
     }
 
   /* Make sure that all of the above log writes are synchronized with any future log writes.
    * That is, the pages should be stored on physical disk.
    */
-  if (need_sync == true)
+  if (prm_get_integer_value (PRM_ID_SUPPRESS_FSYNC) == 0
+      || (log_Stat.total_sync_count % prm_get_integer_value (PRM_ID_SUPPRESS_FSYNC) == 0))
     {
-      if (prm_get_integer_value (PRM_ID_SUPPRESS_FSYNC) == 0
-	  || (log_Stat.total_sync_count % prm_get_integer_value (PRM_ID_SUPPRESS_FSYNC) == 0))
-	{
-	  /* System volume. No need to sync DWB. */
-	  if (fileio_synchronize (thread_p, log_Gl.append.vdes, log_Name_active, false) == NULL_VOLDES)
-	    {
-	      error_code = ER_FAILED;
-	      goto error;
-	    }
-	  log_Stat.total_sync_count++;
-	}
-    }
-
-  /* dual writing (Background archiving) */
-  if (prm_get_bool_value (PRM_ID_LOG_BACKGROUND_ARCHIVING))
-    {
-      logpb_write_toflush_pages_to_archive (thread_p);
-    }
-
-#if !defined(NDEBUG)
-  if (prm_get_bool_value (PRM_ID_LOG_TRACE_DEBUG) && logpb_is_any_dirty (thread_p) == true)
-    {
-      er_log_debug (ARG_FILE_LINE, "logpb_flush_all_append_pages: Log Buffer contains dirty pages\n");
-      logpb_dump (thread_p, stdout);
-      fflush (stdout);
-    }
-#endif
-
-  if (flush_info->num_toflush == flush_info->max_toflush)
-    {
-      log_Stat.log_buffer_full_count++;
-    }
-#if defined(CUBRID_DEBUG)
-  curr_flush_count = flush_info->num_toflush;
-#endif /* CUBRID_DEBUG */
-
-  /*
-   * Change the log sequence address to indicate the next append address to flush and synchronize
-   */
-  if (log_Pb.partial_append.status == LOGPB_APPENDREC_PARTIAL_ENDED)
-    {
-      /* partially flushed log record is now complete */
-
-      /* overwrite with original log record. */
-      *log_Pb.partial_append.record_header_p = log_Pb.partial_append.original_record_header;
-      error_code =
-	logpb_write_page_to_disk (thread_p, log_Pb.partial_append.log_page_record_header,
-				  log_Pb.partial_append.log_page_record_header->hdr.logical_pageid);
-      if (error_code != NO_ERROR)
-	{
-	  goto error;
-	}
-      ++flush_page_count;
-
-      /* Update checksum. */
-      first_append_pageid = log_Pb.partial_append.log_page_record_header->hdr.logical_pageid;
-      bufptr = &log_Pb.buffers[logpb_get_log_buffer_index (first_append_pageid)];
-      if (bufptr->pageid == first_append_pageid)
-	{
-	  bufptr->logpage->hdr.checksum = log_Pb.partial_append.log_page_record_header->hdr.checksum;
-	  assert (!memcmp (bufptr->logpage, log_Pb.partial_append.log_page_record_header, LOG_PAGESIZE));
-#if !defined(NDEBUG)
-	  logpb_debug_check_log_page (thread_p, bufptr->logpage);
-#endif
-	}
-
-      /* we need to also sync again */
+      /* System volume. No need to sync DWB. */
       if (fileio_synchronize (thread_p, log_Gl.append.vdes, log_Name_active, false) == NULL_VOLDES)
 	{
-	  error_code = ER_FAILED;
 	  goto error;
 	}
-
-      /* now we can set the nxio_lsa to append_lsa */
-      log_Gl.append.set_nxio_lsa (log_Gl.hdr.append_lsa);
-      log_Gl.append.set_copied_lsa (log_Gl.hdr.append_lsa);	/* same value here, different axis */
-
-      log_Pb.partial_append.status = LOGPB_APPENDREC_PARTIAL_FLUSHED_ORIGINAL;
-
-      logpb_log ("logpb_flush_all_append_pages: completed partial record and flush again its first page %lld. "
-		 "nxio_lsa = %lld|%d.\n",
-		 (long long int) log_Pb.partial_append.log_page_record_header->hdr.logical_pageid,
-		 (long long int) log_Gl.append.get_nxio_lsa ().pageid, (int) log_Gl.append.get_nxio_lsa ().offset);
+      log_Stat.total_sync_count++;
     }
-  else if (log_Pb.partial_append.status == LOGPB_APPENDREC_PARTIAL_FLUSHED_END_OF_LOG)
+
+  if (long_lsa.is_null ())
     {
-      /* we cannot set nxio_lsa to append_lsa yet. set it to append.prev_lsa */
-      log_Gl.append.set_nxio_lsa (log_Gl.append.prev_lsa);
+      /* dual writing (Background archiving) */
+      if (prm_get_bool_value (PRM_ID_LOG_BACKGROUND_ARCHIVING))
+	{
+	  logpb_write_flushed_pages_to_archive (thread_p);
+	}
 
-      logpb_log ("logpb_flush_all_append_pages: partial record flushed... set nxio_lsa = %lld|%d.\n",
-		 (long long int) log_Gl.append.get_nxio_lsa ().pageid, (int) log_Gl.append.get_nxio_lsa ().offset);
+      /* the next address to flush */
+      log_Gl.append.set_nxio_lsa (end_lsa);
     }
-  else if (log_Pb.partial_append.status == LOGPB_APPENDREC_SUCCESS)
-    {
-      log_Gl.append.set_nxio_lsa (log_Gl.hdr.append_lsa);
-      log_Gl.append.set_copied_lsa (log_Gl.hdr.append_lsa);	/* same value here, different axis */
 
-      logpb_log ("logpb_flush_all_append_pages: set nxio_lsa = %lld|%d.\n",
-		 (long long int) log_Gl.append.get_nxio_lsa ().pageid, (int) log_Gl.append.get_nxio_lsa ().offset);
-    }
-  else
-    {
-      /* unexpected */
-      assert_release (false);
-      error_code = ER_FAILED;
-      goto error;
-    }
-  flush_info->num_toflush = 0;
-
-  if (log_Gl.append.log_pgptr != NULL)
-    {
-      /* Add the append page */
-      flush_info->toflush[flush_info->num_toflush] = log_Gl.append.log_pgptr;
-      flush_info->num_toflush++;
-    }
+  /* the pages before the one of end_lsa are not needed in the buffer any more */
+  log_Pb.free_pageid = end_lsa.pageid;
+  log_append_set_free_pages (end_lsa.pageid + logpb_get_append_capacity ());
 
   log_Stat.flushall_append_pages_call_count++;
   log_Stat.last_flush_count_by_trans = flush_page_count;
   log_Stat.total_flush_count_by_trans += flush_page_count;
 
-#if defined(CUBRID_DEBUG)
-  gettimeofday (&end_time, NULL);
-
-  log_Stat.last_flush_sec_by_trans = LOG_GET_ELAPSED_TIME (end_time, start_time);
-
-  log_Stat.total_flush_sec_by_trans += log_Stat.last_flush_sec_by_trans;
-
-  commit_count = log_Stat.commit_count - prev_commit_count_in_flush;
-  prev_commit_count_in_flush = log_Stat.commit_count;
-
-  log_Stat.last_commit_count_in_flush_pages = commit_count;
-  log_Stat.total_commit_count_in_flush_pages += log_Stat.last_commit_count_in_flush_pages;
-
-  er_log_debug (ARG_FILE_LINE,
-		"logpb_flush_all_append_pages: flush page(%lu / %d / %d) avg flush count(%f), avg flush sec(%f)"
-		"commit count(%ld) avg commit count(%f)\n", log_Stat.last_flush_count_by_trans, dirty_page_count,
-		curr_flush_count,
-		(double) log_Stat.total_flush_count_by_trans / log_Stat.flushall_append_pages_call_count,
-		log_Stat.total_flush_sec_by_trans / log_Stat.flushall_append_pages_call_count, commit_count,
-		(double) log_Stat.total_commit_count_in_flush_pages / log_Stat.flushall_append_pages_call_count);
-#endif /* CUBRID_DEBUG */
-
-  pthread_mutex_unlock (&flush_info->flush_mutex);
-  hold_flush_mutex = false;
-
-#if defined(SERVER_MODE)
-  if (!HA_DISABLED () && !writer_info->skip_flush)
+#if defined (SERVER_MODE)
+  if (is_ha_flush)
     {
-      /* it sends signal to LWT to notify that flush is completed */
-      rv = pthread_mutex_lock (&writer_info->flush_wait_mutex);
-
-      if (thread_p != NULL && thread_p->event_stats.trace_log_flush_time > 0)
-	{
-	  flush_completed_time = log_get_clock_msec ();
-	}
-
-      writer_info->flush_completed = true;
-      rv = pthread_cond_broadcast (&writer_info->flush_wait_cond);
-
-      rv = pthread_mutex_unlock (&writer_info->flush_wait_mutex);
-
-      /* It waits until all log writer threads are done */
-      rv = pthread_mutex_lock (&writer_info->flush_end_mutex);
-
-      rv = pthread_mutex_lock (&writer_info->wr_list_mutex);
-      entry = writer_info->writer_list;
-      while (entry != NULL)
-	{
-	  if (entry->status == LOGWR_STATUS_FETCH)
-	    {
-	      break;
-	    }
-	  entry = entry->next;
-	}
-      pthread_mutex_unlock (&writer_info->wr_list_mutex);
-
-      if (entry != NULL)
-	{
-	  rv = pthread_cond_wait (&writer_info->flush_end_cond, &writer_info->flush_end_mutex);
-	}
-
-      rv = pthread_mutex_lock (&writer_info->wr_list_mutex);
-      writer_info->trace_last_writer = false;
-
-      if (thread_p != NULL && thread_p->event_stats.trace_log_flush_time > 0)
-	{
-	  all_writer_thr_end_time = log_get_clock_msec ();
-
-	  if (all_writer_thr_end_time - flush_start_time > thread_p->event_stats.trace_log_flush_time)
-	    {
-	      event_log_log_flush_thr_wait (thread_p, flush_page_count, &writer_info->last_writer_client_info,
-					    (int) (all_writer_thr_end_time - flush_start_time),
-					    (int) (all_writer_thr_end_time - flush_completed_time),
-					    (int) writer_info->last_writer_elapsed_time);
-	    }
-	}
-
-      pthread_mutex_unlock (&writer_info->wr_list_mutex);
-
-      pthread_mutex_unlock (&writer_info->flush_end_mutex);
-      assert (hold_flush_mutex == false);
+      logpb_wait_log_writers (thread_p, flush_page_count, flush_start_time);
       LOG_CS_PROMOTE (thread_p);
     }
-#endif /* SERVER_MODE */
 
-#if defined(SERVER_MODE)
   if (thread_p && thread_p->type != TT_DAEMON && thread_p->type != TT_VACUUM_MASTER
       && thread_p->type != TT_VACUUM_WORKER)
     {
@@ -4008,14 +3289,9 @@ logpb_flush_all_append_pages (THREAD_ENTRY * thread_p)
   return 1;
 
 error:
-  if (hold_flush_mutex)
-    {
-      pthread_mutex_unlock (&flush_info->flush_mutex);
-    }
-
   logpb_fatal_error (thread_p, true, ARG_FILE_LINE, "logpb_flush_all_append_pages");
 
-#if defined(SERVER_MODE)
+#if defined (SERVER_MODE)
   if (thread_p && thread_p->type != TT_DAEMON && thread_p->type != TT_VACUUM_MASTER
       && thread_p->type != TT_VACUUM_WORKER)
     {
@@ -4024,7 +3300,7 @@ error:
     }
 #endif /* SERVER_MODE */
 
-  return error_code;
+  return ER_FAILED;
 }
 
 /*
@@ -4036,17 +3312,11 @@ error:
 void
 logpb_flush_pages_direct (THREAD_ENTRY * thread_p)
 {
-  PERF_UTIME_TRACKER time_track = PERF_UTIME_TRACKER_INITIALIZER;
-
 #if defined(CUBRID_DEBUG)
   er_log_debug (ARG_FILE_LINE, "logpb_flush_pages_direct: [%d]flush direct\n", (int) THREAD_ID ());
 #endif /* CUBRID_DEBUG */
 
   assert (LOG_CS_OWN_WRITE_MODE (thread_p));
-
-  PERF_UTIME_TRACKER_START (thread_p, &time_track);
-  logpb_prior_lsa_append_all_list (thread_p);
-  PERF_UTIME_TRACKER_TIME (thread_p, &time_track, PSTAT_PRIOR_DRAIN_FLUSH);
 
   (void) logpb_flush_all_append_pages (thread_p);
   log_Stat.direct_flush_count++;
@@ -4273,11 +3543,6 @@ logpb_force_flush_header_and_pages (THREAD_ENTRY * thread_p)
 void
 logpb_invalid_all_append_pages (THREAD_ENTRY * thread_p)
 {
-  LOG_FLUSH_INFO *flush_info = &log_Gl.flush_info;
-#if defined(SERVER_MODE)
-  int rv;
-#endif /* SERVER_MODE */
-
   assert (LOG_CS_OWN_WRITE_MODE (thread_p));
 
   logpb_log ("called logpb_invalid_all_append_pages\n");
@@ -4291,13 +3556,6 @@ logpb_invalid_all_append_pages (THREAD_ENTRY * thread_p)
       logpb_flush_pages_direct (thread_p);
       log_Gl.append.log_pgptr = NULL;
     }
-
-  rv = pthread_mutex_lock (&flush_info->flush_mutex);
-
-  flush_info->num_toflush = 0;
-  flush_info->toflush[flush_info->num_toflush] = NULL;
-
-  pthread_mutex_unlock (&flush_info->flush_mutex);
 }
 
 /*
@@ -4321,7 +3579,12 @@ logpb_flush_log_for_wal (THREAD_ENTRY * thread_p, const LOG_LSA * lsa_ptr)
       LOG_CS_ENTER (thread_p);
       if (logpb_need_wal (lsa_ptr))
 	{
-	  logpb_flush_pages_direct (thread_p);
+	  /* one flush ends at a record that is still copied, if its copy takes long */
+	  do
+	    {
+	      logpb_flush_pages_direct (thread_p);
+	    }
+	  while (logpb_need_wal (lsa_ptr) && *lsa_ptr < log_Gl.prior_info.prior_lsa.load ());
 	}
       else
 	{
@@ -4339,313 +3602,6 @@ logpb_flush_log_for_wal (THREAD_ENTRY * thread_p, const LOG_LSA * lsa_ptr)
 	}
 #endif /* CUBRID_DEBUG */
     }
-}
-
-/*
- *
- *       	   FUNCTIONS RELATED TO DATA APPEND
- *
- */
-
-/*
- * logpb_start_append - Start appending a new log record
- *
- * return: nothing
- *
- *   header(in):
- *
- * NOTE:
- */
-static void
-logpb_start_append (THREAD_ENTRY * thread_p, LOG_RECORD_HEADER * header)
-{
-  LOG_RECORD_HEADER *log_rec;	/* Log record */
-
-  assert (LOG_CS_OWN_WRITE_MODE (thread_p));
-
-  /* Record number of append log record in statistics */
-  perfmon_inc_stat (thread_p, PSTAT_LOG_NUM_APPENDRECS);
-
-  /* Does the new log record fit in this page ? */
-  LOG_APPEND_ADVANCE_WHEN_DOESNOT_FIT (thread_p, sizeof (LOG_RECORD_HEADER));
-
-  if (header->back_lsa != log_Gl.append.prev_lsa.load ())
-    {
-      logpb_fatal_error (thread_p, true, ARG_FILE_LINE, "logpb_start_append");
-    }
-
-  assert (log_Gl.append.log_pgptr != NULL);
-
-  if (log_Gl.append.appending_page_tde_encrypted)
-    {
-      if (!LOG_IS_PAGE_TDE_ENCRYPTED (log_Gl.append.log_pgptr))
-	{
-	  TDE_ALGORITHM tde_algo = (TDE_ALGORITHM) prm_get_integer_value (PRM_ID_TDE_DEFAULT_ALGORITHM);
-	  logpb_set_tde_algorithm (thread_p, log_Gl.append.log_pgptr, tde_algo);
-	  logpb_set_dirty (thread_p, log_Gl.append.log_pgptr);
-	}
-    }
-
-  logpb_log ("logpb_start_append: start append on the page (%lld), tde_algorithm = %s\n",
-	     (long long int) log_Gl.append.log_pgptr->hdr.logical_pageid,
-	     tde_get_algorithm_name (logpb_get_tde_algorithm (log_Gl.append.log_pgptr)));
-
-  log_rec = (LOG_RECORD_HEADER *) LOGPB_APPEND_PTR ();
-  *log_rec = *header;
-
-  /*
-   * If the header of the append page does not have the offset set to the
-   * first log record, this is the first log record in the page, set to it.
-   */
-
-  if (log_Gl.append.log_pgptr->hdr.offset == NULL_OFFSET)
-    {
-      log_Gl.append.log_pgptr->hdr.offset = (PGLENGTH) log_Pb.append_lsa.offset;
-    }
-
-  if (log_rec->type == LOG_END_OF_LOG)
-    {
-      /* this comes from logpb_flush_all_append_pages */
-      assert (log_Pb.partial_append.status == LOGPB_APPENDREC_SUCCESS
-	      || log_Pb.partial_append.status == LOGPB_APPENDREC_PARTIAL_ENDED);
-
-      log_Gl.hdr.eof_lsa.store (log_Pb.append_lsa);
-
-      logpb_set_dirty (thread_p, log_Gl.append.log_pgptr);
-    }
-  else
-    {
-      /* no record should be in progress now */
-      assert (log_Pb.partial_append.status == LOGPB_APPENDREC_SUCCESS);
-
-      log_Gl.append.prev_lsa.store (log_Pb.append_lsa);
-
-      /*
-       * Set the page dirty, increase and align the append offset
-       */
-      LOG_APPEND_SETDIRTY_ADD_ALIGN (thread_p, sizeof (LOG_RECORD_HEADER));
-
-      log_Pb.partial_append.status = LOGPB_APPENDREC_IN_PROGRESS;
-    }
-}
-
-/*
- * logpb_append_data - Append data
- *
- * return: nothing
- *
- *   length(in): Length of data to append
- *   data(in):  Data to append
- *
- * NOTE:Append data as part of current log record.
- */
-static void
-logpb_append_data (THREAD_ENTRY * thread_p, int length, const char *data)
-{
-  int copy_length;		/* Amount of contiguos data that can be copied */
-  char *ptr;			/* Pointer for copy data into log append buffer */
-  char *last_ptr;		/* Pointer to last portion available to copy into log append buffer */
-
-  assert (LOG_CS_OWN_WRITE_MODE (thread_p));
-
-  if (length == 0 || data == NULL)
-    {
-      return;
-    }
-
-  /*
-   * Align if needed,
-   * don't set it dirty since this function has not updated
-   */
-  LOG_APPEND_ALIGN (thread_p, LOG_DONT_SET_DIRTY);
-
-  ptr = LOGPB_APPEND_PTR ();
-  last_ptr = LOG_LAST_APPEND_PTR ();
-
-  /* Does data fit completely in current page ? */
-  if ((ptr + length) >= last_ptr)
-    {
-      while (length > 0)
-	{
-	  if (ptr >= last_ptr)
-	    {
-	      /*
-	       * Get next page and set the current one dirty
-	       */
-	      logpb_next_append_page (thread_p, LOG_SET_DIRTY);
-	      ptr = LOGPB_APPEND_PTR ();
-	      last_ptr = LOG_LAST_APPEND_PTR ();
-	    }
-	  /* Find the amount of contiguous data that can be copied */
-	  if (ptr + length >= last_ptr)
-	    {
-	      copy_length = CAST_BUFLEN (last_ptr - ptr);
-	    }
-	  else
-	    {
-	      copy_length = length;
-	    }
-	  memcpy (ptr, data, copy_length);
-	  ptr += copy_length;
-	  data += copy_length;
-	  length -= copy_length;
-	  log_Pb.append_lsa.offset += copy_length;
-	}
-    }
-  else
-    {
-      memcpy (ptr, data, length);
-      log_Pb.append_lsa.offset += length;
-    }
-
-  /*
-   * Align the data for future appends.
-   * Indicate that modifications were done
-   */
-  LOG_APPEND_ALIGN (thread_p, LOG_SET_DIRTY);
-}
-
-/*
- * logpb_append_crumbs - Append crumbs of data
- *
- * return: nothing
- *
- *   num_crumbs(in): Number of crumbs
- *   crumbs(in): The crumbs (length + data)
- *
- * NOTE: Append crumbs of data by gluing them. After this the log manager will lose track of what was glued.
- */
-static void
-logpb_append_crumbs (THREAD_ENTRY * thread_p, int num_crumbs, const LOG_CRUMB * crumbs)
-{
-  const char *data;		/* Data to copy */
-  char *ptr;			/* Pointer for copy data into log append buffer */
-  char *last_ptr;		/* Pointer to last portion available to copy into log append buffer */
-  int copy_length;		/* Amount of contiguos data that can be copied */
-  int length;
-  int i;
-
-  assert (LOG_CS_OWN_WRITE_MODE (thread_p));
-
-  if (num_crumbs == 0)
-    {
-      return;
-    }
-
-  /*
-   * Align if needed,
-   * don't set it dirty since this function has not updated
-   */
-  LOG_APPEND_ALIGN (thread_p, LOG_DONT_SET_DIRTY);
-
-  ptr = LOGPB_APPEND_PTR ();
-  last_ptr = LOG_LAST_APPEND_PTR ();
-
-  for (i = 0; i < num_crumbs; i++)
-    {
-      length = crumbs[i].length;
-      data = (char *) crumbs[i].data;
-
-      /* Does data fit completely in current page ? */
-      if ((ptr + length) >= last_ptr)
-	while (length > 0)
-	  {
-	    if (ptr >= last_ptr)
-	      {
-		/*
-		 * Get next page and set the current one dirty
-		 */
-		logpb_next_append_page (thread_p, LOG_SET_DIRTY);
-		ptr = LOGPB_APPEND_PTR ();
-		last_ptr = LOG_LAST_APPEND_PTR ();
-	      }
-	    /* Find the amount of contiguous data that can be copied */
-	    if ((ptr + length) >= last_ptr)
-	      {
-		copy_length = CAST_BUFLEN (last_ptr - ptr);
-	      }
-	    else
-	      {
-		copy_length = length;
-	      }
-	    memcpy (ptr, data, copy_length);
-	    ptr += copy_length;
-	    data += copy_length;
-	    length -= copy_length;
-	    log_Pb.append_lsa.offset += copy_length;
-	  }
-      else
-	{
-	  memcpy (ptr, data, length);
-	  ptr += length;
-	  log_Pb.append_lsa.offset += length;
-	}
-    }
-
-  /*
-   * Align the data for future appends.
-   * Indicate that modifications were done
-   */
-  LOG_APPEND_ALIGN (thread_p, LOG_SET_DIRTY);
-}
-
-/*
- * logpb_end_append - Finish appending a log record
- *
- * return: nothing
- *
- *   flush(in): Is it a requirement to flush the log ?
- *   force_flush(in):
- *
- * NOTE:  Finish appending a log record. If the log record was appended
- *              in several log buffers, these buffers are flushed and freed.
- *              Only one append buffer will remain pin (fetched) in memory.
- *              If the log record was appended in only one buffer, the buffer
- *              is not flushed unless the caller requested flushing (e.g.,
- *              for a log_commit record).
- */
-static void
-logpb_end_append (THREAD_ENTRY * thread_p, LOG_RECORD_HEADER * header)
-{
-  assert (LOG_CS_OWN_WRITE_MODE (thread_p));
-
-  LOG_APPEND_ALIGN (thread_p, LOG_DONT_SET_DIRTY);
-  LOG_APPEND_ADVANCE_WHEN_DOESNOT_FIT (thread_p, sizeof (LOG_RECORD_HEADER));
-
-  /*
-   * Find the log_rec portion of the append record, it may not be in the
-   * current append buffer since it can be stored in several buffers. Then,
-   * make the log_rec point to next future append record, unless it is
-   * the special record type used for archives created during backups
-   * that cannot have a forward lsa and must waste the remaining space
-   * on the current page.
-   */
-  assert (header->forw_lsa == log_Pb.append_lsa);
-
-  if (log_Gl.append.prev_lsa.load () != log_Pb.append_lsa)
-    {
-      logpb_set_dirty (thread_p, log_Gl.append.log_pgptr);
-    }
-
-  if (log_Pb.partial_append.status == LOGPB_APPENDREC_IN_PROGRESS)
-    {
-      /* success, fall through */
-    }
-  else if (log_Pb.partial_append.status == LOGPB_APPENDREC_PARTIAL_FLUSHED_END_OF_LOG)
-    {
-      /* we need to flush the correct version now */
-      log_Pb.partial_append.status = LOGPB_APPENDREC_PARTIAL_ENDED;
-      assert (log_Gl.hdr.append_lsa.load () <= log_Pb.append_lsa);
-      log_Gl.hdr.append_lsa.store (log_Pb.append_lsa);
-      logpb_flush_all_append_pages (thread_p);
-      assert (log_Pb.partial_append.status == LOGPB_APPENDREC_PARTIAL_FLUSHED_ORIGINAL);
-    }
-  else
-    {
-      /* invalid state */
-      assert_release (false);
-    }
-  log_Pb.partial_append.status = LOGPB_APPENDREC_SUCCESS;
 }
 
 /*
@@ -6111,9 +5067,6 @@ logpb_archive_active_log (THREAD_ENTRY * thread_p)
     }
   memset (malloc_arv_hdr_pgptr, LOG_PAGE_INIT_VALUE, LOG_PAGESIZE);
 
-  /* Must force the log here to avoid nasty side effects */
-  logpb_flush_all_append_pages (thread_p);
-
   malloc_arv_hdr_pgptr->hdr.logical_pageid = LOGPB_HEADER_PAGE_ID;
   malloc_arv_hdr_pgptr->hdr.offset = NULL_OFFSET;
   malloc_arv_hdr_pgptr->hdr.flags = 0;	/* Now flags in header page has always 0 value */
@@ -6135,7 +5088,7 @@ logpb_archive_active_log (THREAD_ENTRY * thread_p)
    *
    */
   arvhdr->fpageid = log_Gl.hdr.nxarv_pageid;
-  last_pageid = log_Gl.append.prev_lsa.load ().pageid - 1;
+  last_pageid = MIN (log_Gl.append.prev_lsa.load ().pageid, log_Gl.append.get_nxio_lsa ().pageid) - 1;
 
   if (last_pageid < arvhdr->fpageid)
     {
@@ -7518,7 +6471,7 @@ logpb_checkpoint (THREAD_ENTRY * thread_p)
   LOG_PAGEID smallest_pageid;
   int first_arv_num_not_needed;
   int last_arv_num_not_needed;
-  LOG_PRIOR_NODE *node;
+  LOG_PRIOR_NODE node;
   void *ptr;
   int flushed_page_cnt = 0, vdes;
   bool detailed_logging = prm_get_bool_value (PRM_ID_LOG_CHKPT_DETAILED);
@@ -7577,13 +6530,8 @@ logpb_checkpoint (THREAD_ENTRY * thread_p)
   logpb_flush_pages_direct (thread_p);
 
   /* MARK THE CHECKPOINT PROCESS */
-  node = prior_lsa_alloc_and_copy_data (thread_p, LOG_START_CHKPT, RV_NOT_DEFINED, NULL, 0, NULL, 0, NULL);
-  if (node == NULL)
-    {
-      goto error_cannot_chkpt;
-    }
-
-  newchkpt_lsa = prior_lsa_next_record (thread_p, node, tdes);
+  prior_lsa_prepare_data (thread_p, &node, LOG_START_CHKPT, RV_NOT_DEFINED, NULL, 0, NULL, 0, NULL);
+  newchkpt_lsa = prior_lsa_next_record (thread_p, &node, tdes);
   assert (!LSA_ISNULL (&newchkpt_lsa));
 
   /*
@@ -7672,6 +6620,9 @@ logpb_checkpoint (THREAD_ENTRY * thread_p)
       goto error_cannot_chkpt;
     }
 
+  /* From the look at the transactions to the record of it no other record may come into the log. The record can be long, so it
+   * is not copied with the mutex held; the gate keeps the others out. */
+  log_append_close_gate (thread_p);
   log_Gl.prior_info.prior_lsa_mutex.lock ();
 
   /* CHECKPOINT THE TRANSACTION TABLE */
@@ -7732,6 +6683,7 @@ logpb_checkpoint (THREAD_ENTRY * thread_p)
 	{
 	  free_and_init (chkpt_trans);
 	  log_Gl.prior_info.prior_lsa_mutex.unlock ();
+	  log_append_open_gate ();
 	  TR_TABLE_CS_EXIT (thread_p);
 	  goto error_cannot_chkpt;
 	}
@@ -7752,6 +6704,9 @@ logpb_checkpoint (THREAD_ENTRY * thread_p)
 	    logpb_checkpoint_topops (thread_p, chkpt_topops, chkpt_trans, tmp_chkpt, act_tdes, ntops, length_all_tops);
 	  if (error_code != NO_ERROR)
 	    {
+	      log_Gl.prior_info.prior_lsa_mutex.unlock ();
+	      log_append_open_gate ();
+	      TR_TABLE_CS_EXIT (thread_p);
 	      goto error_cannot_chkpt;
 	    }
 	}
@@ -7765,6 +6720,7 @@ logpb_checkpoint (THREAD_ENTRY * thread_p)
 	{
 	  free_and_init (chkpt_trans);
 	  log_Gl.prior_info.prior_lsa_mutex.unlock ();
+	  log_append_open_gate ();
 	  TR_TABLE_CS_EXIT (thread_p);
 	  goto error_cannot_chkpt;
 	}
@@ -7782,6 +6738,9 @@ logpb_checkpoint (THREAD_ENTRY * thread_p)
   // *INDENT-ON*
   if (error_code != NO_ERROR)
     {
+      log_Gl.prior_info.prior_lsa_mutex.unlock ();
+      log_append_open_gate ();
+      TR_TABLE_CS_EXIT (thread_p);
       goto error_cannot_chkpt;
     }
 
@@ -7789,28 +6748,15 @@ logpb_checkpoint (THREAD_ENTRY * thread_p)
   tmp_chkpt.ntops = ntops;
   length_all_tops = sizeof (*chkpt_topops) * tmp_chkpt.ntops;
 
-  node =
-    prior_lsa_alloc_and_copy_data (thread_p, LOG_END_CHKPT, RV_NOT_DEFINED, NULL, length_all_chkpt_trans,
-				   (char *) chkpt_trans, (int) length_all_tops, (char *) chkpt_topops);
-  if (node == NULL)
-    {
-      free_and_init (chkpt_trans);
+  log_Gl.prior_info.prior_lsa_mutex.unlock ();
 
-      if (chkpt_topops != NULL)
-	{
-	  free_and_init (chkpt_topops);
-	}
-      log_Gl.prior_info.prior_lsa_mutex.unlock ();
-      TR_TABLE_CS_EXIT (thread_p);
-      goto error_cannot_chkpt;
-    }
-
-  chkpt = (LOG_REC_CHKPT *) node->data_header;
+  prior_lsa_prepare_data (thread_p, &node, LOG_END_CHKPT, RV_NOT_DEFINED, NULL, length_all_chkpt_trans,
+			  (char *) chkpt_trans, (int) length_all_tops, (char *) chkpt_topops);
+  chkpt = (LOG_REC_CHKPT *) node.data_header;
   *chkpt = tmp_chkpt;
 
-  prior_lsa_next_record_with_lock (thread_p, node, tdes);
-
-  log_Gl.prior_info.prior_lsa_mutex.unlock ();
+  (void) prior_lsa_next_record (thread_p, &node, tdes);
+  log_append_open_gate ();
 
   TR_TABLE_CS_EXIT (thread_p);
 
@@ -11869,70 +10815,6 @@ logpb_check_and_reset_temp_lsa (THREAD_ENTRY * thread_p, VOLID volid)
     }
 
   return NO_ERROR;
-}
-
-/*
- * logpb_initialize_flush_info - initialize flush information
- *
- * return: nothing
- *
- * NOTE:
- */
-static int
-logpb_initialize_flush_info (void)
-{
-  int error = NO_ERROR;
-  LOG_FLUSH_INFO *flush_info = &log_Gl.flush_info;
-
-  if (flush_info->toflush != NULL)
-    {
-      logpb_finalize_flush_info ();
-    }
-  assert (flush_info->toflush == NULL);
-
-  flush_info->max_toflush = log_Pb.num_buffers - 1;
-  flush_info->num_toflush = 0;
-  flush_info->toflush = (LOG_PAGE **) calloc (log_Pb.num_buffers, sizeof (flush_info->toflush));
-  if (flush_info->toflush == NULL)
-    {
-      er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, ER_OUT_OF_VIRTUAL_MEMORY, 1,
-	      log_Pb.num_buffers * sizeof (flush_info->toflush));
-      error = ER_OUT_OF_VIRTUAL_MEMORY;
-    }
-
-  pthread_mutex_init (&flush_info->flush_mutex, NULL);
-
-  return error;
-}
-
-/*
- * logpb_finalize_flush_info - Destroy flush information
- *
- * return: nothing
- *
- * NOTE:
- */
-static void
-logpb_finalize_flush_info (void)
-{
-#if defined(SERVER_MODE)
-  int rv;
-#endif /* SERVER_MODE */
-  LOG_FLUSH_INFO *flush_info = &log_Gl.flush_info;
-
-  if (flush_info->toflush != NULL)
-    {
-      rv = pthread_mutex_lock (&flush_info->flush_mutex);
-      free_and_init (flush_info->toflush);
-
-      flush_info->max_toflush = 0;
-      flush_info->num_toflush = 0;
-
-      pthread_mutex_unlock (&flush_info->flush_mutex);
-      pthread_mutex_destroy (&flush_info->flush_mutex);
-    }
-
-  return;
 }
 
 /*

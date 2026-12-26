@@ -36558,58 +36558,19 @@ heap_prev_version_walk_release_pages (THREAD_ENTRY * thread_p, HEAP_PREV_VERSION
  * NOTE: A version already copied into the log page buffer is read from the page the walk holds when that
  *       page still has it, else in place out of the log page buffer, and only when neither works is its
  *       page copied, from the buffer or disk.
- *       One not copied yet is read from its staged prior node in the in-flight window; only when the
- *       window lacks it too is a drain forced. Decided per hop, since any hop may still be uncopied.
- *       The heap pages of walk->release_context, if still fixed, are released before the drain or the page copy,
+ *       The heap pages of walk->release_context, if still fixed, are released before the page copy,
  *       so that writers of those pages do not wait for LOG_CS or a disk read.
  */
 static SCAN_CODE
 heap_get_undo_record_for_version (THREAD_ENTRY * thread_p, const LOG_LSA * version_lsa,
 				  HEAP_PREV_VERSION_WALK * walk, RECDES * recdes)
 {
-  LOG_LSA copied_lsa = log_Gl.append.get_copied_lsa ();
+  /* The record is whole, but one before it may still be on its way into the log page buffer. That takes no longer than a
+   * copy, so the heap pages stay. */
+  const LOG_LSA copied_lsa = log_append_wait_copied (*version_lsa);
   SCAN_CODE scan;
 
-  /* Inclusive, as in logpb_fetch_page (): copied_lsa is where the next record goes, so a version at
-   * exactly that address is the head of what is still staged - the case this window exists for. */
-  if (LSA_LE (&copied_lsa, version_lsa))
-    {
-      SCAN_CODE window_scan;
-      PERF_UTIME_TRACKER time_track = PERF_UTIME_TRACKER_INITIALIZER;
-
-      if (log_get_undo_record_from_inflight (thread_p, version_lsa, recdes, &window_scan))
-	{
-	  if (window_scan == S_SUCCESS)
-	    {
-	      /* Counted where the window delivered the record. On S_DOESNT_FIT the caller grows the area and
-	       * comes back with the same version_lsa, and that retry is the same read, not a second one. */
-	      perfmon_inc_stat (thread_p, PSTAT_PRIOR_INFLIGHT_WINDOW_HIT);
-	    }
-	  return window_scan;
-	}
-
-      /* Not in the window either: type not staged, ring full when it was appended, or copied and released
-       * just now. Re-read the watermark first - in that last case a page already has the record. */
-      perfmon_inc_stat (thread_p, PSTAT_PRIOR_INFLIGHT_WINDOW_MISS);
-      copied_lsa = log_Gl.append.get_copied_lsa ();
-
-      if (LSA_LE (&copied_lsa, version_lsa))
-	{
-	  /* the drain takes LOG_CS; do not keep the heap pages across it */
-	  heap_prev_version_walk_release_pages (thread_p, walk);
-
-	  PERF_UTIME_TRACKER_START (thread_p, &time_track);
-	  LOG_CS_ENTER (thread_p);
-	  logpb_prior_lsa_append_all_list (thread_p);
-	  LOG_CS_EXIT (thread_p);
-	  PERF_UTIME_TRACKER_TIME (thread_p, &time_track, PSTAT_PRIOR_DRAIN_READER_GUARD);
-
-	  copied_lsa = log_Gl.append.get_copied_lsa ();
-	}
-
-      /* The drain leaves the record below the watermark, never at it. */
-      assert (LSA_LT (version_lsa, &copied_lsa));
-    }
+  assert (LSA_LT (version_lsa, &copied_lsa));
 
   /* held_below first: the page is uninitialized stack bytes until a hop copies into it */
   if (LOG_LSA_UNPACKED (*version_lsa) < walk->held_below && walk->held_page->hdr.logical_pageid == version_lsa->pageid)

@@ -30,7 +30,6 @@
 #include "lock_free.h"
 #include "lockfree_transaction_system.hpp"
 #include "log_compress.h"
-#include "log_prior_inflight.hpp"
 #include "log_system_tran.hpp"
 #include "memory_alloc.h"
 #include "page_buffer.h"
@@ -153,8 +152,6 @@ namespace cubthread
     , log_unzip_undo (NULL)
     , log_data_ptr (NULL)
     , log_data_length (0)
-    , log_chunk_reserve (NULL)
-    , log_chunk (NULL)
     , no_logging (false)
     , net_request_index (-1)
     , exec_token (NULL)
@@ -341,8 +338,6 @@ namespace cubthread
       {
 	free (log_data_ptr);
       }
-    log_prior_chunk_close (log_chunk);
-    log_prior_release_reserve (this, false);
 
     no_logging = false;
 

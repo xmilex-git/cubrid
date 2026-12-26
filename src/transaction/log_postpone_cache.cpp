@@ -86,8 +86,8 @@ log_postpone_cache::reset_from (std::size_t cursor)
 void
 log_postpone_cache::add_redo_data (const log_prior_node &node)
 {
-  assert (node.data_header != NULL);
-  assert (node.rlength == 0 || node.rdata != NULL);
+  assert (node.data_header_length > 0);
+  assert (node.rlength == 0 || node.num_rcrumbs == 1);
   assert (m_cursor <= m_max_cache_entries);
 
   if (is_full ())
@@ -127,7 +127,7 @@ log_postpone_cache::add_redo_data (const log_prior_node &node)
   assert (((log_rec_redo *) node.data_header)->length == node.rlength);
   if (node.rlength > 0)
     {
-      memcpy (redo_data_ptr, node.rdata, node.rlength);
+      memcpy (redo_data_ptr, node.rcrumbs[0].data, node.rlength);
       redo_data_ptr += node.rlength;
       redo_data_ptr = PTR_ALIGN (redo_data_ptr, MAX_ALIGNMENT);
     }

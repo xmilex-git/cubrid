@@ -1758,7 +1758,7 @@ log_2pc_log_saved_spaces (THREAD_ENTRY * thread_p, LOG_TDES * tdes)
   int error_code;
   LOG_DATA_ADDR addr = LOG_DATA_ADDR_INITIALIZER;
   LOG_CRUMB redo_crumb;
-  LOG_PRIOR_NODE *node;
+  LOG_PRIOR_NODE node;
 
   error_code = spage_pack_saved_spaces_for_2pc (thread_p, tdes->first_save_entry, &data, &length);
   if (error_code != NO_ERROR || data == NULL)
@@ -1770,15 +1770,14 @@ log_2pc_log_saved_spaces (THREAD_ENTRY * thread_p, LOG_TDES * tdes)
    * record: a prepare record without this one loses the saved space. */
   redo_crumb.data = data;
   redo_crumb.length = length;
-  node = prior_lsa_alloc_and_copy_crumbs (thread_p, LOG_REDO_DATA, RVSP_2PC_SAVED_SPACES, &addr, 0, NULL, 1,
-					  &redo_crumb);
-  if (node == NULL)
+  if (prior_lsa_prepare_crumbs (thread_p, &node, LOG_REDO_DATA, RVSP_2PC_SAVED_SPACES, &addr, 0, NULL, 1,
+					  &redo_crumb) != NO_ERROR)
     {
       ASSERT_ERROR_AND_SET (error_code);
     }
   else
     {
-      (void) prior_lsa_next_record (thread_p, node, tdes);
+      (void) prior_lsa_next_record (thread_p, &node, tdes);
     }
 
   db_private_free_and_init (thread_p, data);
@@ -1818,7 +1817,7 @@ log_2pc_prepare_global_tran (THREAD_ENTRY * thread_p, int gtrid)
   TRAN_STATE state;		/* The state of the transaction */
   int size;
   int tran_index;
-  LOG_PRIOR_NODE *node;
+  LOG_PRIOR_NODE node;
   LOG_LSA start_lsa;
   int error_code;
 #if !defined (NDEBUG)
@@ -1964,21 +1963,10 @@ log_2pc_prepare_global_tran (THREAD_ENTRY * thread_p, int gtrid)
    * 2PC decision. Sub-transactions complete by prepare time, so no sub-id self-lock can still be held. */
   assert (tdes->mvccinfo.sub_ids.empty ());
 
-  node =
-    prior_lsa_alloc_and_copy_data (thread_p, LOG_2PC_PREPARE, RV_NOT_DEFINED, NULL, tdes->gtrinfo.info_length,
+  prior_lsa_prepare_data (thread_p, &node, LOG_2PC_PREPARE, RV_NOT_DEFINED, NULL, tdes->gtrinfo.info_length,
 				   (char *) tdes->gtrinfo.info_data, size, (char *) acq_locks.locks);
-  if (node == NULL)
-    {
-      if (acq_locks.locks != NULL)
-	{
-	  free_and_init (acq_locks.locks);
-	}
 
-      log_2pc_release_prepared_slot (thread_p, tdes);
-      return TRAN_UNACTIVE_UNKNOWN;
-    }
-
-  prepared = (LOG_REC_2PC_PREPCOMMIT *) node->data_header;
+  prepared = (LOG_REC_2PC_PREPCOMMIT *) node.data_header;
 
   memcpy (prepared->user_name, tdes->client.get_db_user (), DB_MAX_USER_LENGTH);
   /* The copy stops one byte short of the field; a max-length name would be left unterminated. */
@@ -1993,7 +1981,7 @@ log_2pc_prepare_global_tran (THREAD_ENTRY * thread_p, int gtrid)
   /* the prepare record must follow the statistics record in the transaction's chain */
   assert (LSA_EQ (&tdes->tail_lsa, &stats_lsa));
 #endif
-  start_lsa = prior_lsa_next_record (thread_p, node, tdes);
+  start_lsa = prior_lsa_next_record (thread_p, &node, tdes);
 
   if (acq_locks.locks != NULL)
     {
@@ -2296,26 +2284,21 @@ static void
 log_2pc_append_start (THREAD_ENTRY * thread_p, LOG_TDES * tdes)
 {
   LOG_REC_2PC_START *start_2pc;	/* Start 2PC log record */
-  LOG_PRIOR_NODE *node;
+  LOG_PRIOR_NODE node;
   LOG_LSA start_lsa;
 
-  node =
-    prior_lsa_alloc_and_copy_data (thread_p, LOG_2PC_START, RV_NOT_DEFINED, NULL,
+  prior_lsa_prepare_data (thread_p, &node, LOG_2PC_START, RV_NOT_DEFINED, NULL,
 				   (tdes->coord->particp_id_length * tdes->coord->num_particps),
 				   (char *) tdes->coord->block_particps_ids, 0, NULL);
-  if (node == NULL)
-    {
-      return;
-    }
 
-  start_2pc = (LOG_REC_2PC_START *) node->data_header;
+  start_2pc = (LOG_REC_2PC_START *) node.data_header;
 
   memcpy (start_2pc->user_name, tdes->client.get_db_user (), DB_MAX_USER_LENGTH);
   start_2pc->gtrid = tdes->gtrid;
   start_2pc->num_particps = tdes->coord->num_particps;
   start_2pc->particp_id_length = tdes->coord->particp_id_length;
 
-  start_lsa = prior_lsa_next_record (thread_p, node, tdes);
+  start_lsa = prior_lsa_next_record (thread_p, &node, tdes);
 
   /*
    * END append
@@ -2352,16 +2335,12 @@ log_2pc_append_start (THREAD_ENTRY * thread_p, LOG_TDES * tdes)
 static void
 log_2pc_append_decision (THREAD_ENTRY * thread_p, LOG_TDES * tdes, LOG_RECTYPE decision)
 {
-  LOG_PRIOR_NODE *node;
+  LOG_PRIOR_NODE node;
   LOG_LSA start_lsa;
 
-  node = prior_lsa_alloc_and_copy_data (thread_p, decision, RV_NOT_DEFINED, NULL, 0, NULL, 0, NULL);
-  if (node == NULL)
-    {
-      return;
-    }
+  prior_lsa_prepare_data (thread_p, &node, decision, RV_NOT_DEFINED, NULL, 0, NULL, 0, NULL);
 
-  start_lsa = prior_lsa_next_record (thread_p, node, tdes);
+  start_lsa = prior_lsa_next_record (thread_p, &node, tdes);
 
   if (decision == LOG_2PC_COMMIT_DECISION)
     {

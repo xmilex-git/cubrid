@@ -31,7 +31,6 @@
 #include "heap_file.h"
 #include "log_lsa.hpp"
 #include "log_manager.h"
-#include "log_prior_inflight.hpp"
 #include "object_primitive.h"
 #include "object_representation.h"
 #include "schema_system_catalog_constants.h"
@@ -202,6 +201,41 @@ repl_log_info_alloc (LOG_TDES * tdes)
   return NO_ERROR;
 }
 
+/* A row of blocks that only grows and goes away as a whole. */
+struct log_repl_chunk
+{
+  LOG_REPL_CHUNK *next;
+  size_t used;
+  size_t size;
+};
+/* over the size from which malloc maps a block, so that nothing of it stays with the server */
+static const size_t REPL_CHUNK_SIZE = 256 * 1024;
+
+static char *
+repl_alloc_from_chunk (LOG_REPL_CHUNK ** chunks, size_t length)
+{
+  LOG_REPL_CHUNK *chunk = *chunks;
+
+  length = DB_ALIGN (length, MAX_ALIGNMENT);
+  if (chunk == NULL || chunk->size - chunk->used < length)
+    {
+      const size_t head = DB_ALIGN (sizeof (LOG_REPL_CHUNK), MAX_ALIGNMENT);
+      const size_t size = MAX (REPL_CHUNK_SIZE, head + length);
+
+      chunk = (LOG_REPL_CHUNK *) malloc (size);
+      if (chunk == NULL)
+	{
+	  return NULL;
+	}
+      chunk->next = *chunks;
+      chunk->used = head;
+      chunk->size = size;
+      *chunks = chunk;
+    }
+  chunk->used += length;
+  return (char *) chunk + chunk->used - length;
+}
+
 /*
  * repl_alloc_data - memory for the content of the replication record that is logged now
  *
@@ -214,7 +248,7 @@ static char *
 repl_alloc_data (LOG_TDES * tdes, LOG_REPL_RECORD * repl_rec)
 {
   repl_rec->is_in_chunk = tdes->cur_repl_record >= REPL_LOG_INFO_ALLOC_SIZE;
-  repl_rec->repl_data = (repl_rec->is_in_chunk ? log_prior_chunk_list_alloc (tdes->repl_chunks, repl_rec->length)
+  repl_rec->repl_data = (repl_rec->is_in_chunk ? repl_alloc_from_chunk (&tdes->repl_chunks, repl_rec->length)
 			 : (char *) malloc (repl_rec->length));
   if (repl_rec->repl_data == NULL)
     {
@@ -244,7 +278,13 @@ repl_clear_records (LOG_TDES * tdes)
       repl_free_data (&tdes->repl_records[i]);
     }
   tdes->cur_repl_record = 0;
-  log_prior_chunk_list_free (tdes->repl_chunks);
+  while (tdes->repl_chunks != NULL)
+    {
+      LOG_REPL_CHUNK *next = tdes->repl_chunks->next;
+
+      free (tdes->repl_chunks);
+      tdes->repl_chunks = next;
+    }
 
   if (tdes->num_repl_records > 10 * REPL_LOG_INFO_ALLOC_SIZE)
     {

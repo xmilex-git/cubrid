@@ -4431,7 +4431,7 @@ logtb_tran_log_unique_stats_for_2pc (THREAD_ENTRY * thread_p, LOG_TDES * tdes)
   int error_code;
   LOG_DATA_ADDR addr = LOG_DATA_ADDR_INITIALIZER;
   LOG_CRUMB redo_crumb;
-  LOG_PRIOR_NODE *node;
+  LOG_PRIOR_NODE node;
 
   if (tdes->state != TRAN_ACTIVE)
     {
@@ -4478,15 +4478,14 @@ logtb_tran_log_unique_stats_for_2pc (THREAD_ENTRY * thread_p, LOG_TDES * tdes)
        * record. The caller must then fail the prepare: a prepare record without this one loses the statistics. */
       redo_crumb.data = data;
       redo_crumb.length = length;
-      node = prior_lsa_alloc_and_copy_crumbs (thread_p, LOG_REDO_DATA, RVBT_2PC_UNIQUE_STATS, &addr, 0, NULL, 1,
-					      &redo_crumb);
-      if (node == NULL)
+      if (prior_lsa_prepare_crumbs (thread_p, &node, LOG_REDO_DATA, RVBT_2PC_UNIQUE_STATS, &addr, 0, NULL, 1,
+					      &redo_crumb) != NO_ERROR)
 	{
 	  ASSERT_ERROR_AND_SET (error_code);
 	}
       else
 	{
-	  (void) prior_lsa_next_record (thread_p, node, tdes);
+	  (void) prior_lsa_next_record (thread_p, &node, tdes);
 	}
     }
 

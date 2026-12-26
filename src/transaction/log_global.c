@@ -68,11 +68,6 @@ log_global::log_global ()
   , final_restored_lsa (NULL_LSA)
 #endif // not SERVER_MODE = SA_MODE
   , loghdr_pgptr (NULL)
-  , flush_info { 0, 0, NULL
-#if defined(SERVER_MODE)
-                , PTHREAD_MUTEX_INITIALIZER
-#endif /* SERVER_MODE */
-     }
   , group_commit_info LOG_GROUP_COMMIT_INFO_INITIALIZER
   , writer_info (new logwr_info ())
   , bg_archive_info ()

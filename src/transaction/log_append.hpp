@@ -37,11 +37,12 @@
 #include "log_compress.h"
 
 #include <atomic>
+#include <condition_variable>
+#include <functional>
 #include <mutex>
 
 // forward declarations
 struct log_tdes;
-struct log_prior_chunk;
 
 typedef struct log_crumb LOG_CRUMB;
 struct log_crumb
@@ -64,33 +65,19 @@ struct log_data_addr
 };
 #define LOG_DATA_ADDR_INITIALIZER { NULL, NULL, 0 } // todo: remove me
 
-enum LOG_PRIOR_LSA_LOCK
-{
-  LOG_PRIOR_LSA_WITHOUT_LOCK = 0,
-  LOG_PRIOR_LSA_WITH_LOCK = 1
-};
-
 typedef struct log_append_info LOG_APPEND_INFO;
 struct log_append_info
 {
   int vdes;			/* Volume descriptor of active log */
   LOG_LSA_ATOMIC nxio_lsa;	/* Lowest log sequence number which has not been written to disk (for WAL). */
 
-  /* Record-aligned watermark: everything strictly below it has left the prior list, so logpb_fetch_page ()
-   * reaches it. Exclusive, because the drain publishes append_lsa after copying a record and that is where
-   * the next one goes - a record at exactly copied_lsa is still staged. Every comparison against it is
-   * therefore inclusive on this side, as logpb_fetch_page () has always been.
-   * Published (release) by the drain and by LOG_RESET_APPEND_LSA (), read (acquire) by readers running
-   * ahead of the flush. Invariant copied_lsa <= append_lsa - lagging only sends a caller through the
-   * LOG_CS re-check, while running ahead makes one skip a drain it needed, so this is a store, never a
-   * max (). Distinct axis from nxio_lsa (what reached disk); do not maintain either from the other. */
-  LOG_LSA_ATOMIC copied_lsa;
+  /* Every record below it is whole in the log page buffer or on disk; one at exactly this address may still be copied.
+   * Moves forward only, except in LOG_RESET_APPEND_LSA (). See log_append_wait_copied (). */
+  std::atomic<LOG_LSA> copied_lsa;
 
   /* todo - not really belonging here. should be part of page buffer. */
   LOG_LSA_ATOMIC prev_lsa;		/* Address of last append log record */
-  LOG_PAGE *log_pgptr;		/* The log page which is fixed */
-
-  bool appending_page_tde_encrypted;  /* true if a newly appended page has to be tde-encrypted */
+  LOG_PAGE *log_pgptr;		/* The page where the append started after the last start or reset; NULL when it did not */
 
   log_append_info ();
   log_append_info (const log_append_info &other);
@@ -99,35 +86,49 @@ struct log_append_info
   void set_nxio_lsa (const LOG_LSA &next_io_lsa);
   LOG_LSA get_copied_lsa () const;
   void set_copied_lsa (const LOG_LSA &copied);
+  void advance_copied_lsa (const LOG_LSA &copied);
 };
 
+/* room for the data header of every record type */
+constexpr size_t LOG_DATA_HEADER_MAX_SIZE = 256;
+
+/* A log record that is ready to be appended. It lives with its appender, mostly on the stack, and refers to the undo and
+ * redo data where they are: they are copied one time, into the log page buffer. */
 typedef struct log_prior_node LOG_PRIOR_NODE;
 struct log_prior_node
 {
   LOG_RECORD_HEADER log_header;
-  LOG_LSA start_lsa;		/* for assertion */
+  LOG_LSA start_lsa;
 
   bool tde_encrypted;   /* whether the log page which'll contain this node has to be encrypted */
 
-  /* data header info */
-  int data_header_length;
-  char *data_header;
-
   /* data info */
+  int data_header_length;
   int ulength;
-  char *udata;
   int rlength;
-  char *rdata;
+  int num_ucrumbs;
+  int num_rcrumbs;
+  const LOG_CRUMB *ucrumbs;
+  const LOG_CRUMB *rcrumbs;
+  LOG_CRUMB ucrumb;		/* undo and redo of one piece */
+  LOG_CRUMB rcrumb;
 
-  bool is_inflight;		/* registered in the in-flight window (log_prior_inflight.hpp): the drain unlinks it */
+  alignas (MAX_ALIGNMENT) char data_header[LOG_DATA_HEADER_MAX_SIZE];
 
-  /* The node, its data header and its data are one piece of a chunk (log_prior_inflight.hpp). */
-  log_prior_chunk *chunk;
-  size_t charge;		/* bytes the node takes from its chunk, for the size of the prior list */
-
-  LOG_PRIOR_NODE *next;
+  log_prior_node () {}
+  log_prior_node (const log_prior_node &) = delete;	/* ucrumbs may point into the node */
+  log_prior_node &operator= (const log_prior_node &) = delete;
 };
 
+/*
+ * Append of a log record. The thread that makes a record writes it into the log page buffer itself:
+ *   reserve	under prior_lsa_mutex: the address, the links, the slots of the pages that begin in the record. Before it, the
+ *		thread waits until these slots are free; nothing is changed until then.
+ *   copy	without a lock, beside other threads: every byte from the start of the record to the start of the next one.
+ *   complete	one store into the line of the thread in log_Append_slots.
+ * A thread between reserve and complete waits for nothing, so the flush always gets what is reserved
+ * (logpb_flush_all_append_pages ()).
+ */
 typedef struct log_prior_lsa_info LOG_PRIOR_LSA_INFO;
 struct log_prior_lsa_info
 {
@@ -135,16 +136,19 @@ struct log_prior_lsa_info
   LOG_LSA_ATOMIC prior_lsa;
   LOG_LSA_ATOMIC prev_lsa;
 
-  /* list */
-  LOG_PRIOR_NODE *prior_list_header;
-  LOG_PRIOR_NODE *prior_list_tail;
-
-  INT64 list_size;		/* bytes */
-
-  /* flush list */
-  LOG_PRIOR_NODE *prior_flush_list_header;
-
   std::mutex prior_lsa_mutex;
+
+  /* under prior_lsa_mutex */
+  const THREAD_ENTRY *gate_owner;	/* no other thread appends */
+  LOG_LSA long_lsa;		/* start of a record that is appended piece by piece, until it is whole */
+  LOG_LSA long_back_lsa;	/* the record before it */
+
+  LOG_LSA_ATOMIC readable_lsa;	/* not NULL: nothing from here on may be read yet, such a record is not on disk */
+
+  /* written by the flush only */
+  alignas (64) std::atomic<LOG_PAGEID> end_free_pageid;	/* the slots of the pages below it are free */
+  std::mutex flushed_mutex;
+  std::condition_variable flushed_cond;
 
   log_prior_lsa_info ();
 };
@@ -171,16 +175,34 @@ void LOG_RESET_PREV_LSA (const LOG_LSA *lsa);
 char *LOG_APPEND_PTR ();
 
 bool log_prior_has_worker_log_records (THREAD_ENTRY *thread_p);
-LOG_PRIOR_NODE *prior_lsa_alloc_and_copy_data (THREAD_ENTRY *thread_p, LOG_RECTYPE rec_type, LOG_RCVINDEX rcvindex,
-    LOG_DATA_ADDR *addr, int ulength, const char *udata, int rlength, const char *rdata);
+void prior_lsa_prepare_data (THREAD_ENTRY *thread_p, LOG_PRIOR_NODE *node, LOG_RECTYPE rec_type, LOG_RCVINDEX rcvindex,
+			     LOG_DATA_ADDR *addr, int ulength, const char *udata, int rlength, const char *rdata);
 /* explicit_mvccid: when valid, an MVCC record carries it instead of the current transaction's MVCCID.
  * Only a record appended after its transaction's MVCC info is complete needs it (RVOOS_NOTIFY_VACUUM). */
-LOG_PRIOR_NODE *prior_lsa_alloc_and_copy_crumbs (THREAD_ENTRY *thread_p, LOG_RECTYPE rec_type, LOG_RCVINDEX rcvindex,
-    LOG_DATA_ADDR *addr, const int num_ucrumbs, const LOG_CRUMB *ucrumbs, const int num_rcrumbs,
-    const LOG_CRUMB *rcrumbs, MVCCID explicit_mvccid = MVCCID_NULL);
+int prior_lsa_prepare_crumbs (THREAD_ENTRY *thread_p, LOG_PRIOR_NODE *node, LOG_RECTYPE rec_type, LOG_RCVINDEX rcvindex,
+			      LOG_DATA_ADDR *addr, const int num_ucrumbs, const LOG_CRUMB *ucrumbs, const int num_rcrumbs,
+			      const LOG_CRUMB *rcrumbs, MVCCID explicit_mvccid = MVCCID_NULL);
 LOG_LSA prior_lsa_next_record (THREAD_ENTRY *thread_p, LOG_PRIOR_NODE *node, log_tdes *tdes);
-LOG_LSA prior_lsa_next_record_with_lock (THREAD_ENTRY *thread_p, LOG_PRIOR_NODE *node, log_tdes *tdes);
-void prior_lsa_next_record_list (THREAD_ENTRY *thread_p, LOG_PRIOR_NODE *list, log_tdes *tdes);
+
+/* Appends records of one transaction with nothing of others between them. before () runs under prior_lsa_mutex when the
+ * place of the records is sure, after () when their addresses are set (node->start_lsa). */
+void prior_lsa_next_record_group (THREAD_ENTRY *thread_p, LOG_PRIOR_NODE *const *nodes, int count, log_tdes *tdes,
+				  const std::function<void ()> *before = NULL, const std::function<void ()> *after = NULL);
+
+/* From close to open no other thread appends. The owner may not wait for anything another appender can hold. */
+void log_append_close_gate (THREAD_ENTRY *thread_p);
+void log_append_open_gate ();
+
+/* Until every record below lsa, or below the end of the log now, is copied. Never waits for a flush. */
+LOG_LSA log_append_wait_copied (const LOG_LSA &lsa);
+/* What a flush can write now: the end of the last record that is whole and the record before that end, or, inside a long
+ * record, the end of its last whole piece and the start of that record. */
+void log_append_get_flush_target (LOG_LSA &end_lsa, LOG_LSA &back_lsa, LOG_LSA &long_lsa);
+void log_append_set_capacity (int npages);
+void log_append_set_free_pages (LOG_PAGEID end_free_pageid);
+void log_append_initialize ();
+void log_append_finalize ();
+
 int prior_set_tde_encrypted (log_prior_node *node, LOG_RCVINDEX recvindex);
 bool prior_is_tde_encrypted (const log_prior_node *node);
 void log_append_init_zip ();
