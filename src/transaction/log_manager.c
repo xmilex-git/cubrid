@@ -5041,7 +5041,7 @@ log_append_repl_sysop_end (THREAD_ENTRY * thread_p, LOG_TDES * tdes, LOG_REC_SYS
   prior_lsa_prepare_data (thread_p, &label_node, LOG_DUMMY_WSET_LABEL, RV_NOT_DEFINED, NULL, 0, NULL, 0, NULL);
 
   // *INDENT-OFF*
-  const std::function<void ()> before = [&] ()
+  const auto fill_label = [&] ()
     {
       if (by_keys)
 	{
@@ -5055,7 +5055,7 @@ log_append_repl_sysop_end (THREAD_ENTRY * thread_p, LOG_TDES * tdes, LOG_REC_SYS
       LSA_COPY (&label->dependency_lsa, &tdes->wset_dependency_lsa);
       LSA_COPY (&label->gap_lsa, &tdes->wset_gap_lsa);
     };
-  const std::function<void ()> after = [&] ()
+  const auto take_lsa = [&] ()
     {
       LSA_COPY (sysop_end_lsa_out, &end_node.start_lsa);
       if (by_keys)
@@ -5067,6 +5067,9 @@ log_append_repl_sysop_end (THREAD_ENTRY * thread_p, LOG_TDES * tdes, LOG_REC_SYS
 	  wset_order_advance_barrier (sysop_end_lsa_out, "SYSOP_COMMIT_ORDER");
 	}
     };
+  /* by reference: a copy of so many captures would ask for memory */
+  const std::function<void ()> before = std::cref (fill_label);
+  const std::function<void ()> after = std::cref (take_lsa);
   // *INDENT-ON*
   prior_lsa_next_record_group (thread_p, nodes, 2, tdes, &before, &after);
   assert (!LSA_ISNULL (sysop_end_lsa_out));
@@ -5254,7 +5257,7 @@ log_append_repl_info_and_commit_log (THREAD_ENTRY * thread_p, LOG_TDES * tdes, L
   group[count++] = commit_node;
 
   // *INDENT-OFF*
-  const std::function<void ()> before = [&] ()
+  const auto fill_label = [&] ()
     {
       /* Re-read the boundaries in log order: clear or a barrier may have raised the history floor since probing.
        * Only constant-time correction remains here; label, commit and baseline still change atomically. */
@@ -5267,11 +5270,14 @@ log_append_repl_info_and_commit_log (THREAD_ENTRY * thread_p, LOG_TDES * tdes, L
 
       ((LOG_REC_DONETIME *) commit_node->data_header)->at_time = time (NULL);
     };
-  const std::function<void ()> after = [&] ()
+  const auto take_lsa = [&] ()
     {
       LSA_COPY (commit_lsa, &commit_node->start_lsa);
       wset_order_record_commit (tdes, commit_lsa);
     };
+  /* by reference: a copy of so many captures would ask for memory */
+  const std::function<void ()> before = std::cref (fill_label);
+  const std::function<void ()> after = std::cref (take_lsa);
   // *INDENT-ON*
   prior_lsa_next_record_group (thread_p, group, count, tdes, &before, &after);
 

@@ -1338,7 +1338,7 @@ log_append_long_record (THREAD_ENTRY *thread_p, LOG_PRIOR_NODE *node, LOG_TDES *
     end_lsa = log_append_link (thread_p, node, tdes, start_lsa);
   }
 
-  const std::function<void (LOG_PAGEID)> begin_page = [&] (LOG_PAGEID pageid)
+  const auto open_page = [&] (LOG_PAGEID pageid)
   {
     const auto is_free = [&prior, pageid] { return pageid < prior.end_free_pageid.load (std::memory_order_acquire); };
 
@@ -1358,6 +1358,9 @@ log_append_long_record (THREAD_ENTRY *thread_p, LOG_PRIOR_NODE *node, LOG_TDES *
     slot.lsa.store (from, std::memory_order_relaxed);
     prior.prior_lsa.store (end_lsa < next_page ? end_lsa : next_page);
   };
+
+  /* by reference: a copy of so many captures would ask for memory */
+  const std::function<void (LOG_PAGEID)> begin_page = std::cref (open_page);
 
   begin_page (node->start_lsa.pageid);
   logpb_write_record (node, &begin_page);
