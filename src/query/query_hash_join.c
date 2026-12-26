@@ -1535,8 +1535,8 @@ hjoin_spill_store_is_over_grant (const HJOIN_SPILL_STORE * st)
     && __atomic_load_n (&st->wm_area->reported_used_bytes, __ATOMIC_RELAXED) > grant;
 }
 
-/* Whether the store may take one more buffer. max_slots is from the grant at the start of the join, which may be lower now;
- * while it is the whole operator memory, max_slots alone counts, as the filters of the join are beside that memory.
+/* Whether the store may take one more buffer. max_slots is from the whole operator memory; while that is granted, max_slots
+ * alone counts, as the filters of the join are beside that memory. With less the grant of the moment decides.
  * One buffer for each partition is never refused: with less, a page would be written for each row. */
 static bool
 hjoin_spill_store_may_grow (HJOIN_SPILL_STORE * st)
@@ -3563,7 +3563,7 @@ hjoin_build_lane_migrate_to_spill (THREAD_ENTRY * thread_p, HJOIN_BUILD_STATE * 
   return err;
 }
 
-/* Current workarea grant for a join about to hold want_bytes: global_bound may have dropped since hjoin_build_start(). */
+/* Current workarea grant for a join about to hold want_bytes: less or more than at hjoin_build_start (). */
 static UINT64
 hjoin_cur_limit (HJOIN_BUILD_STATE * bs, UINT64 want_bytes)
 {
@@ -3572,7 +3572,7 @@ hjoin_cur_limit (HJOIN_BUILD_STATE * bs, UINT64 want_bytes)
       return bs->mem_limit;
     }
   size_t g = workmem_area_check_grant (&bs->wm_area, (size_t) want_bytes);
-  return (g > 0 && (UINT64) g < bs->mem_limit) ? (UINT64) g : bs->mem_limit;
+  return (g > 0) ? (UINT64) g : bs->mem_limit;
 }
 
 /* a build lane tells the work area what it holds each time it grew by this much */
@@ -3591,15 +3591,24 @@ hjoin_lane_check_wm_grant (HJOIN_BUILD_STATE * bs, hjoin_build_lane * lane)
       size_t used = __atomic_load_n (&bs->wm_area.reported_used_bytes, __ATOMIC_RELAXED);
       size_t cur_grant =
 	workmem_area_check_grant (&bs->wm_area, used + lane->retain_rows * 16ULL * (size_t) MAX (bs->num_lanes, 1));
-      if (cur_grant > 0 && (UINT64) cur_grant < bs->mem_limit)
+      if (cur_grant > 0)
 	{
-	  UINT64 lane_lim = (UINT64) cur_grant / (UINT64) MAX (bs->num_lanes, 1);
-	  if (lane_lim < lane->lane_mem_limit)
-	    {
-	      lane->lane_mem_limit = lane_lim;
-	    }
+	  lane->lane_mem_limit = (UINT64) cur_grant / (UINT64) MAX (bs->num_lanes, 1);
 	}
     }
+}
+
+/* Whether a lane may hold need_bytes, asked before it goes to disk: the join may have more by now when each lane needs as
+ * much. */
+static bool
+hjoin_lane_may_hold (HJOIN_BUILD_STATE * bs, hjoin_build_lane * lane, UINT64 need_bytes)
+{
+  if (need_bytes > lane->lane_mem_limit && bs->wm_area.registered)
+    {
+      UINT64 lanes = (UINT64) MAX (bs->num_lanes, 1);
+      lane->lane_mem_limit = hjoin_cur_limit (bs, need_bytes * lanes) / lanes;
+    }
+  return need_bytes <= lane->lane_mem_limit;
 }
 
 static int
@@ -3624,7 +3633,7 @@ hjoin_build_lane_ingest_rec (THREAD_ENTRY * thread_p, HJOIN_BUILD_STATE * bs, hj
     {
       hjoin_lane_check_wm_grant (bs, lane);
       size_t ht_est = (lane->dedup_ht != NULL) ? lane->dedup_ht->resident_bytes : ((lane->retain_rows + 1ULL) * 16ULL);
-      if ((UINT64) lane->retain_bytes + (UINT64) rec_len + (UINT64) ht_est > lane->lane_mem_limit)
+      if (!hjoin_lane_may_hold (bs, lane, (UINT64) lane->retain_bytes + (UINT64) rec_len + (UINT64) ht_est))
 	{
 	  int merr = hjoin_build_lane_migrate_to_spill (thread_p, bs, lane, is_serial);
 	  if (merr != NO_ERROR)
@@ -3802,6 +3811,12 @@ hjoin_build_start (THREAD_ENTRY * thread_p, XASL_NODE * build_xasl, QUERY_ID que
   bs->est_build_keys = est_build_keys;
   UINT64 est_for_parts = (bs->est_build_bytes > 0) ? MAX (bs->est_build_bytes, bs->mem_limit * 2ULL) : 0ULL;
   hjoin_compute_fanout_and_bps (bs->mem_limit, est_for_parts, 1, &bs->num_parts, &bs->bps, &bs->max_slots);
+  if (bs->wm_area.registered && bs->max_slots > 0 && bs->mem_limit < (UINT64) bs->wm_area.op_max_bytes)
+    {
+      /* granted less now, but it may get the rest: the grant limits the slots until then (hjoin_spill_store_may_grow ()) */
+      bs->max_slots =
+	MAX (bs->max_slots, bs->wm_area.op_max_bytes / 8U * 7U / ((size_t) bs->bps * (size_t) DB_PAGESIZE));
+    }
 
   bs->spilled = false;
   bs->part0_evicted = false;
@@ -4370,7 +4385,7 @@ hjoin_build_finalize_ht0 (THREAD_ENTRY * thread_p, HJOIN_BUILD_STATE * bs, void 
 
   bool any_spilled = bs->any_spilled.load (std::memory_order_acquire);
   size_t nb = hjoin_next_pow2 (MAX (total_retain_rows, (size_t) HJOIN_MIN_BUCKETS));
-  size_t max_b = hjoin_max_buckets_for_limit (bs->mem_limit);
+  size_t max_b = hjoin_max_buckets_for_limit (MAX (bs->mem_limit, hjoin_cur_limit (bs, 0)));
   if (max_b > 0 && nb > max_b)
     {
       nb = max_b;
@@ -8946,7 +8961,7 @@ private:
 	  }
 
 	const hjoin_p2_part & part = parts[idx];
-	UINT64 cur_lim = hjoin_cur_limit (bs, bs->mem_limit);
+	UINT64 cur_lim = hjoin_cur_limit (bs, bs->wm_area.op_max_bytes);
 	UINT64 part_budget = (cur_lim > 0) ? (cur_lim / (UINT64) MAX (m_ctx->num_workers, 1)) : 0ULL;
 
 	if (part.build_part.total_tuples == 0)
@@ -10498,7 +10513,7 @@ hjoin_p2_exec_chunked (THREAD_ENTRY * thread_p, XASL_NODE * root_xasl, XASL_NODE
       HJOIN_HT *ht_p = NULL;
       bool track_matched = (part.reversed && ps->join_type != JOIN_INNER);
       err = hjoin_p2_load_ht_chunk (thread_p, bs->qctx, &inner_scan, &lookahead, &inner_eof, rem_tuples,
-				    hjoin_cur_limit (bs, bs->mem_limit), track_matched, &ht_p);
+				    hjoin_cur_limit (bs, bs->wm_area.op_max_bytes), track_matched, &ht_p);
       if (err != NO_ERROR)
 	{
 	  break;
@@ -10664,7 +10679,7 @@ hjoin_p2_repartition_and_drain (THREAD_ENTRY * thread_p, XASL_NODE * root_xasl, 
   int f2 = 0;
   int bps2 = 1;
   size_t max_slots2 = 0;
-  hjoin_compute_fanout_and_bps (hjoin_cur_limit (bs, bs->mem_limit), eff_build->total_bytes, 1, &f2, &bps2,
+  hjoin_compute_fanout_and_bps (hjoin_cur_limit (bs, bs->wm_area.op_max_bytes), eff_build->total_bytes, 1, &f2, &bps2,
 				&max_slots2);
 
   HJOIN_SPILL_STORE d2_build;
@@ -10760,8 +10775,8 @@ hjoin_p2_drain_part_list (THREAD_ENTRY * thread_p, XASL_NODE * root_xasl, XASL_N
   HJOIN_PROBE_STATE *ps = spec->probe_state;
   HJOIN_BUILD_STATE *bs = ps->build_state;
   int err = NO_ERROR;
-  /* what a chunk is loaded with (hjoin_p2_exec_chunked ()): the grant may have fallen since the build */
-  const UINT64 mem_limit = hjoin_cur_limit (bs, bs->mem_limit);
+  /* what a chunk is loaded with (hjoin_p2_exec_chunked ()): the grant may be another since the build */
+  const UINT64 mem_limit = hjoin_cur_limit (bs, bs->wm_area.op_max_bytes);
 
 #if defined (SERVER_MODE)
   if (p2_ctx != nullptr && parts.size () > 1)
