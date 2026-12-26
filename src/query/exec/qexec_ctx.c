@@ -26,6 +26,7 @@
 #include <time.h>
 
 #include "error_manager.h"
+#include "exec_test_hooks.h"
 #include "memory_alloc.h"
 #include "query_manager.h"
 #include "runtime_memory.h"
@@ -190,6 +191,58 @@ qexec_stmt_const_take (THREAD_ENTRY * thread_p, uint32_t const_flags, STMT_CONST
   return NO_ERROR;
 }
 
+/* the lengths of the two lists of a context: the nodes with a release and the output rowsets that can hold values */
+static void
+qexec_ctx_count_lists (const XASL_PLAN_BLOB * plan, uint32_t * close_cnt, uint32_t * clear_rowset_cnt)
+{
+  const ROW_SOURCE *node;
+  const ROWSET_DESC *desc;
+
+  *close_cnt = 0;
+  *clear_rowset_cnt = 0;
+  for (node = xasl_plan_node (plan, plan->root_off); node != NULL; node = xasl_plan_next_node (plan, node))
+    {
+      if (qexec_rs_vtable (node->type)->release != NULL)
+	{
+	  (*close_cnt)++;
+	}
+      desc = qexec_node_out_desc (plan, node);
+      if (desc != NULL && rowset_desc_has_values (desc))
+	{
+	  (*clear_rowset_cnt)++;
+	}
+    }
+}
+
+/* the bytes in front of the segments: the context, the segment table and its two lists */
+static size_t
+qexec_ctx_head_size (const XASL_PLAN_BLOB * plan, uint32_t close_cnt, uint32_t clear_rowset_cnt)
+{
+  return sizeof (QUERY_EXEC_CTX) + plan->seg_cnt * sizeof (char *) + close_cnt * sizeof (ROW_SOURCE_STATE *)
+    + clear_rowset_cnt * sizeof (ROWSET *);
+}
+
+/*
+ * qexec_ctx_block_size () - the size of the one allocation of a plan's context
+ *   return: bytes
+ *   plan(in): a plan xasl_plan_validate () accepted
+ */
+size_t
+qexec_ctx_block_size (const XASL_PLAN_BLOB * plan)
+{
+  const EXEC_SEG_DESC *segs = xasl_plan_segs (plan);
+  size_t seg_area_size = 0;
+  uint32_t close_cnt, clear_rowset_cnt, i;
+
+  qexec_ctx_count_lists (plan, &close_cnt, &clear_rowset_cnt);
+  for (i = 0; i < plan->seg_cnt; i++)
+    {
+      /* a size_t align: DB_ALIGN makes its mask in the type of align */
+      seg_area_size = DB_ALIGN (seg_area_size, (size_t) segs[i].align) + segs[i].byte_size;
+    }
+  return qexec_ctx_head_size (plan, close_cnt, clear_rowset_cnt) + QEXEC_CTX_SEG_AREA_ALIGN + seg_area_size;
+}
+
 /*
  * qexec_ctx_init () - set up the context of an execution of a plan
  *   return: NO_ERROR or ER_OUT_OF_VIRTUAL_MEMORY
@@ -209,36 +262,18 @@ qexec_ctx_init (THREAD_ENTRY * thread_p, HL_HEAPID heap_id, const XASL_PLAN_BLOB
   const ROW_SOURCE *node;
   const ROWSET_DESC *desc;
   QUERY_EXEC_CTX *ctx;
-  size_t head_size, seg_area_size, seg_off;
+  size_t head_size, seg_off;
   uintptr_t seg_area;
-  uint32_t close_cnt = 0, clear_rowset_cnt = 0, i, j;
+  uint32_t close_cnt, clear_rowset_cnt, i, j;
 
 #if !defined (CUBRID_UNIT_TEST_ENABLED)
   assert (heap_id != 0);	/* else nothing would count the context */
 #endif
-  for (node = xasl_plan_node (plan, plan->root_off); node != NULL; node = xasl_plan_next_node (plan, node))
-    {
-      if (qexec_rs_vtable (node->type)->release != NULL)
-	{
-	  close_cnt++;
-	}
-      desc = qexec_node_out_desc (plan, node);
-      if (desc != NULL && rowset_desc_has_values (desc))
-	{
-	  clear_rowset_cnt++;
-	}
-    }
-
-  head_size = sizeof (QUERY_EXEC_CTX) + plan->seg_cnt * sizeof (char *) + close_cnt * sizeof (ROW_SOURCE_STATE *)
-    + clear_rowset_cnt * sizeof (ROWSET *);
-  seg_area_size = 0;
-  for (i = 0; i < plan->seg_cnt; i++)
-    {
-      /* a size_t align: DB_ALIGN makes its mask in the type of align */
-      seg_area_size = DB_ALIGN (seg_area_size, (size_t) segs[i].align) + segs[i].byte_size;
-    }
-
-  ctx = (QUERY_EXEC_CTX *) rtmem_alloc (heap_id, head_size + QEXEC_CTX_SEG_AREA_ALIGN + seg_area_size);
+  EXEC_TEST_COUNT (EXEC_TEST_COUNTER_CTX_INIT);
+  qexec_ctx_count_lists (plan, &close_cnt, &clear_rowset_cnt);
+  head_size = qexec_ctx_head_size (plan, close_cnt, clear_rowset_cnt);
+  ctx = EXEC_TEST_FAIL (EXEC_TEST_FAIL_CTX_ALLOC) ? NULL
+    : (QUERY_EXEC_CTX *) rtmem_alloc (heap_id, qexec_ctx_block_size (plan));
   if (ctx == NULL)
     {
       return ER_OUT_OF_VIRTUAL_MEMORY;	/* set by the heap */

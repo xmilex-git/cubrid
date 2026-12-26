@@ -193,7 +193,7 @@ static QMGR_TEMP_FILE *qmgr_allocate_tempfile_with_buffer (int num_buffer_pages)
 
 #if defined (SERVER_MODE)
 static XASL_NODE *qmgr_find_leaf (XASL_NODE * xasl);
-static QFILE_LIST_ID *qmgr_process_query (THREAD_ENTRY * thread_p, XASL_NODE * xasl_tree, char *xasl_stream,
+static QFILE_LIST_ID *qmgr_process_query (THREAD_ENTRY * thread_p, const XASL_CLONE * xclone_p, char *xasl_stream,
 					  int xasl_stream_size, int dbval_count, const DB_VALUE * dbvals_p,
 					  QUERY_FLAG flag, QMGR_QUERY_ENTRY * query_p, QMGR_TRAN_ENTRY * tran_entry_p);
 static void qmgr_get_query_exec_info (int tran_index, QMGR_OUTER_QUERY_EXEC_INFO * outer_info);
@@ -1347,7 +1347,7 @@ exit_on_error:
  * qmgr_process_query () - Execute a prepared query as sync mode
  *   return		   : query result file id
  *   thread_p (in)         : Thread entry.
- *   xasl_tree (in)        : XASL tree already unpacked or NULL.
+ *   xclone_p (in)         : clone of the cached plan or NULL.
  *   xasl_stream (in)      : XASL stream.
  *   xasl_stream_size (in) : XASL stream size.
  *   dbval_count (in)	   : number of host variables
@@ -1364,10 +1364,11 @@ exit_on_error:
  * by calling QFILE_FREE_AND_INIT_LIST_ID().
  */
 static QFILE_LIST_ID *
-qmgr_process_query (THREAD_ENTRY * thread_p, XASL_NODE * xasl_tree, char *xasl_stream, int xasl_stream_size,
+qmgr_process_query (THREAD_ENTRY * thread_p, const XASL_CLONE * xclone_p, char *xasl_stream, int xasl_stream_size,
 		    int dbval_count, const DB_VALUE * dbvals_p, QUERY_FLAG flag, QMGR_QUERY_ENTRY * query_p,
 		    QMGR_TRAN_ENTRY * tran_entry_p)
 {
+  XASL_NODE *xasl_tree = xclone_p != NULL ? xclone_p->xasl : NULL;
   XASL_NODE *xasl_p;
   XASL_UNPACK_INFO *xasl_buf_info;
   QFILE_LIST_ID *list_id;
@@ -1440,7 +1441,8 @@ qmgr_process_query (THREAD_ENTRY * thread_p, XASL_NODE * xasl_tree, char *xasl_s
     }
 
   /* execute the query with the value list, if any: a plan on the row source executor, an XASL stream on the legacy one */
-  query_p->list_id = qexec_execute_query (thread_p, xasl_p, plan, dbval_count, dbvals_p, query_p->query_id);
+  query_p->list_id = qexec_execute_query (thread_p, xasl_p, plan, xclone_p != NULL ? xclone_p->ctx : NULL, dbval_count,
+					  dbvals_p, query_p->query_id);
   thread_p->no_logging = false;
   thread_p->no_supplemental_log = false;
 
@@ -1770,8 +1772,7 @@ qmgr_execute_query_internal (THREAD_ENTRY * thread_p, const XASL_ID * xasl_id_p,
       /* fixed, locked and checked by qmgr_fix_xasl_for_execute (); the clone is ours to retire from here on */
       xasl_cache_entry_p = fixed_entry_p;
       xclone = *fixed_clone_p;
-      fixed_clone_p->xasl = NULL;
-      fixed_clone_p->xasl_buf = NULL;
+      *fixed_clone_p = XASL_CLONE_INITIALIZER;
     }
   else if (qmgr_fix_xasl_for_execute (thread_p, xasl_id_p, &xasl_cache_entry_p, &xclone) != NO_ERROR)
     {
@@ -2032,8 +2033,7 @@ qmgr_execute_query_internal (THREAD_ENTRY * thread_p, const XASL_ID * xasl_id_p,
 
   assert (cached_result == false);
 
-  list_id_p =
-    qmgr_process_query (thread_p, xclone.xasl, NULL, 0, dbval_count, dbvals_p, *flag_p, query_p, tran_entry_p);
+  list_id_p = qmgr_process_query (thread_p, &xclone, NULL, 0, dbval_count, dbvals_p, *flag_p, query_p, tran_entry_p);
   if (list_id_p == NULL)
     {
       goto exit_on_error;

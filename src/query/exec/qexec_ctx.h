@@ -132,6 +132,10 @@ typedef struct stmt_const_snapshot
   int sys_tz_offset_mins;	/* XASL_PLAN_CONST_SYS_TZ_OFFSET */
 } STMT_CONST_SNAPSHOT;
 
+/* a larger context block does not stay with the plan between two executions, as no thread and no query keeps more free
+ * memory than this */
+#define QEXEC_CTX_MAX_KEPT_BYTES ((size_t) 1024 * 1024)
+
 struct query_exec_ctx
 {
   char **segs;			/* segs[i]: segment i of the plan */
@@ -168,6 +172,7 @@ qexec_rs_spec (const QUERY_EXEC_CTX * ctx, const ROW_SOURCE_STATE * state)
 extern const ROW_SOURCE_VTABLE *qexec_rs_vtable (uint32_t type);
 
 extern int qexec_stmt_const_take (THREAD_ENTRY * thread_p, uint32_t const_flags, STMT_CONST_SNAPSHOT * stmt_const);
+extern size_t qexec_ctx_block_size (const XASL_PLAN_BLOB * plan);
 extern int qexec_ctx_init (THREAD_ENTRY * thread_p, HL_HEAPID heap_id, const XASL_PLAN_BLOB * plan,
 			   QUERY_EXEC_CTX ** ctx_out);
 extern int qexec_ctx_release (THREAD_ENTRY * thread_p, QUERY_EXEC_CTX * ctx);
@@ -182,8 +187,9 @@ extern RS_STATUS qexec_rs_next_eof (THREAD_ENTRY * thread_p, QUERY_EXEC_CTX * ct
 				    ROWSET * out, uint32_t max_rows);
 
 extern const ROW_SOURCE_VTABLE rs_Legacy_bridge_vtable;
-extern int qexec_execute_legacy_bridge (THREAD_ENTRY * thread_p, const XASL_PLAN_BLOB * plan, struct xasl_node *xasl,
-					struct xasl_state *xasl_state, const STMT_CONST_SNAPSHOT * stmt_const);
+extern int qexec_execute_legacy_bridge (THREAD_ENTRY * thread_p, const XASL_PLAN_BLOB * plan, QUERY_EXEC_CTX * kept,
+					struct xasl_node *xasl, struct xasl_state *xasl_state,
+					const STMT_CONST_SNAPSHOT * stmt_const);
 
 #if defined (CUBRID_UNIT_TEST_ENABLED)
 /* unit_tests/exec: run a type with the test's own functions */

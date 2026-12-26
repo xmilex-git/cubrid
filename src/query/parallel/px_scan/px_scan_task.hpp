@@ -60,7 +60,7 @@ namespace parallel_scan
 			       : parent_thread_p->private_heap_id)),
 	  m_query_entry (query_entry),
 	  m_xasl_cache_entry (nullptr),
-	  m_xasl_clone ({nullptr, nullptr}),
+	  m_xasl_clone ({nullptr, nullptr, nullptr}),
       m_orig_xasl (orig_xasl),
       m_xasl_tree (nullptr),
       m_xasl_unpack_info (nullptr),

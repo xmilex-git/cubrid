@@ -61,21 +61,33 @@ rs_legacy_bridge_next (THREAD_ENTRY * thread_p, QUERY_EXEC_CTX * ctx, ROW_SOURCE
  *   return: what qexec_execute_mainblock () returned, or the error of setting up the context
  *   thread_p(in):
  *   plan(in): the statement's plan
+ *   kept(in/out): the context a clone of the plan keeps, which this execution uses and releases; NULL to make one in the
+ *		   memory of the query
  *   xasl(in): the tree unpacked from the plan's XASL stream; its list file receives the result
  *   xasl_state(in): its state, whose value descriptor has the same constants as stmt_const
  *   stmt_const(in): the constants qexec_execute_query () took for this execution
  */
 int
-qexec_execute_legacy_bridge (THREAD_ENTRY * thread_p, const XASL_PLAN_BLOB * plan, XASL_NODE * xasl,
-			     XASL_STATE * xasl_state, const STMT_CONST_SNAPSHOT * stmt_const)
+qexec_execute_legacy_bridge (THREAD_ENTRY * thread_p, const XASL_PLAN_BLOB * plan, QUERY_EXEC_CTX * kept,
+			     XASL_NODE * xasl, XASL_STATE * xasl_state, const STMT_CONST_SNAPSHOT * stmt_const)
 {
-  QUERY_EXEC_CTX *ctx;
+  const HL_HEAPID heap_id = rtmem_qctx_to_heap_id (xasl_state->qctx);
+  QUERY_EXEC_CTX *ctx = kept;
   int error;
 
-  error = qexec_ctx_init (thread_p, rtmem_qctx_to_heap_id (xasl_state->qctx), plan, &ctx);
-  if (error != NO_ERROR)
+  if (kept != NULL)
     {
-      return error;
+      /* its last execution may have been on another thread, and its query has ended */
+      assert (kept->plan == plan);
+      qexec_ctx_reuse_reset (thread_p, heap_id, kept);
+    }
+  else
+    {
+      error = qexec_ctx_init (thread_p, heap_id, plan, &ctx);
+      if (error != NO_ERROR)
+	{
+	  return error;
+	}
     }
   ctx->legacy_xasl = xasl;
   ctx->legacy_xasl_state = xasl_state;
@@ -91,6 +103,14 @@ qexec_execute_legacy_bridge (THREAD_ENTRY * thread_p, const XASL_PLAN_BLOB * pla
 	  error = ((RS_LEGACY_BRIDGE_STATE *) ctx->root)->error;
 	}
     }
-  qexec_ctx_destroy (thread_p, ctx);
+  if (kept != NULL)
+    {
+      /* what the operators took is of this query */
+      (void) qexec_ctx_release (thread_p, kept);
+    }
+  else
+    {
+      qexec_ctx_destroy (thread_p, ctx);
+    }
   return error;
 }

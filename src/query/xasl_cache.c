@@ -32,6 +32,7 @@
 #include "system_parameter.h"
 #include "list_file.h"
 #include "perf_monitor.h"
+#include "qexec_ctx.h"
 #include "query_executor.h"
 #include "runtime_memory.h"
 #include "query_manager.h"
@@ -664,8 +665,7 @@ void
 xasl_cache_ent::init_clone_cache ()
 {
   cache_clones = &one_clone;
-  one_clone.xasl = NULL;
-  one_clone.xasl_buf = NULL;
+  one_clone = XASL_CLONE_INITIALIZER;
   cache_clones_capacity = 1;
   n_cache_clones = 0;
   last_clone_size = 0;
@@ -974,8 +974,7 @@ xcache_entry_uninit (void *entry)
 	  assert (xcache_entry->cache_clones_capacity > 0);
 	  free (xcache_entry->cache_clones);
 	  xcache_entry->cache_clones = &xcache_entry->one_clone;
-	  xcache_entry->one_clone.xasl = NULL;
-	  xcache_entry->one_clone.xasl_buf = NULL;
+	  xcache_entry->one_clone = XASL_CLONE_INITIALIZER;
 	  xcache_entry->cache_clones_capacity = 1;
 	}
       xcache_free_stream (&xcache_entry->stream);
@@ -1594,6 +1593,19 @@ xcache_get_clone (THREAD_ENTRY * thread_p, XASL_CACHE_ENTRY * xcache_entry, XASL
 #if defined (SERVER_MODE)
   if (arena != NULL)
     {
+      const XASL_PLAN_BLOB *plan = xasl_plan_of (xcache_entry->stream.buffer);
+
+      if (plan != NULL && qexec_ctx_block_size (plan) <= QEXEC_CTX_MAX_KEPT_BYTES)
+	{
+	  error_code = qexec_ctx_init (thread_p, rtmem_arena_to_heap_id (arena), plan, &xclone->ctx);
+	  if (error_code != NO_ERROR)
+	    {
+	      /* nothing has run on the tree: all of it is in the arena */
+	      rtmem_arena_destroy (arena);
+	      *xclone = XASL_CLONE_INITIALIZER;
+	      return error_code;
+	    }
+	}
       xclone->xasl_buf->clone_arena = arena;
       rtmem_arena_close (arena);
       xcache_entry->last_clone_size = xcache_get_clone_size (xcache_entry, xclone);
@@ -3107,6 +3119,7 @@ xcache_clone_decache (THREAD_ENTRY * thread_p, XASL_CLONE * xclone, XASL_CACHE_E
   qexec_clear_xasl (thread_p, xclone->xasl, true, false);
   rtmem_arena_destroy (arena);
   xclone->xasl_buf = NULL;
+  xclone->ctx = NULL;
 #else /* !SERVER_MODE */
   HL_HEAPID save_heapid = db_change_private_heap (thread_p, 0);
   XASL_SET_FLAG (xclone->xasl, XASL_DECACHE_CLONE);
@@ -3161,8 +3174,7 @@ xcache_retire_clone (THREAD_ENTRY * thread_p, XASL_CACHE_ENTRY * xcache_entry, X
 		  new_clones = (XASL_CLONE *) malloc (new_capacity * sizeof (XASL_CLONE));
 		  if (new_clones != NULL)
 		    {
-		      new_clones[0].xasl = xcache_entry->cache_clones[0].xasl;
-		      new_clones[0].xasl_buf = xcache_entry->cache_clones[0].xasl_buf;
+		      new_clones[0] = xcache_entry->cache_clones[0];
 		    }
 		}
 	      else
@@ -3189,8 +3201,7 @@ xcache_retire_clone (THREAD_ENTRY * thread_p, XASL_CACHE_ENTRY * xcache_entry, X
 	  xcache_entry->cache_clones[xcache_entry->n_cache_clones++] = *xclone;
 	  pthread_mutex_unlock (&xcache_entry->cache_clones_mutex);
 
-	  xclone->xasl = NULL;
-	  xclone->xasl_buf = NULL;
+	  *xclone = XASL_CLONE_INITIALIZER;
 	  return;
 	}
       pthread_mutex_unlock (&xcache_entry->cache_clones_mutex);

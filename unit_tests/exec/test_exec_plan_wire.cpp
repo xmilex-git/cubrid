@@ -361,6 +361,25 @@ TEST_F (PlanWire, TheEntryPicksTheExecutor)
 
 // what makes a client compile a statement again is in the plan's meta as it was in the XASL stream: on both arms
 // the same executions insert the same number of plans
+// test_exec_plan_cache_server has no compiler: it runs this plan, which names no class of this database
+TEST_F (PlanWire, WritesAPlanForTheServerTests)
+{
+  const char *path = getenv ("EXEC_PLAN_FILE");
+  ASSERT_NE (path, nullptr);
+  const plan_capture capture;
+  prepared counts ("WITH RECURSIVE r (n) AS (SELECT CAST (? AS INTEGER) UNION ALL SELECT n + 1 + 0 * (1 / (n + 7)) FROM r"
+		   " WHERE n + 0 < 20000) SELECT COUNT (*) FROM r");
+  EXPECT_EQ (counts.run ({ int_value (19990) }), 1);
+  ASSERT_FALSE (capture.plans ().empty ());
+  // a constant compared with a column alone would become a second value to bind
+  const XASL_PLAN_BLOB *plan = capture.plans ().back ().head ();
+  EXPECT_EQ (xasl_plan_meta (plan)->dbval_cnt, 1);
+  FILE *file = fopen (path, "wb");
+  ASSERT_NE (file, nullptr) << path;
+  EXPECT_EQ (fwrite (plan, 1, plan->total_bytes, file), plan->total_bytes);
+  EXPECT_EQ (fclose (file), 0);
+}
+
 TEST_F (PlanWire, BothArmsCompileAsOften)
 {
   struct step

@@ -29811,6 +29811,7 @@ qexec_set_internal_lob_pending_insert (XASL_NODE * xasl)
  *   return: Query result list file identifier, or NULL
  *   xasl(in)   : XASL Tree pointer
  *   plan(in)   : the plan the tree is of, which the row source executor runs; NULL for the legacy executor
+ *   ctx(in/out): the context the plan's clone keeps; NULL for none
  *   dbval_cnt(in)      : Number of positional values (0 or more)
  *   dbval_ptr(in)      : List of positional values (optional)
  *   query_id(in)       : Query Associated with the XASL tree
@@ -29828,8 +29829,8 @@ qexec_set_internal_lob_pending_insert (XASL_NODE * xasl)
 #endif
 
 qfile_list_id *
-qexec_execute_query (THREAD_ENTRY * thread_p, xasl_node * xasl, const XASL_PLAN_BLOB * plan, int dbval_cnt,
-		     const DB_VALUE * dbval_ptr, QUERY_ID query_id)
+qexec_execute_query (THREAD_ENTRY * thread_p, xasl_node * xasl, const XASL_PLAN_BLOB * plan, QUERY_EXEC_CTX * ctx,
+		     int dbval_cnt, const DB_VALUE * dbval_ptr, QUERY_ID query_id)
 {
 #if !defined (NDEBUG)
   const unsigned int bind_checksum = qexec_bind_checksum (dbval_cnt, dbval_ptr);
@@ -30010,7 +30011,7 @@ qexec_execute_query (THREAD_ENTRY * thread_p, xasl_node * xasl, const XASL_PLAN_
   xasl->query_in_progress = true;
   if (plan != NULL)
     {
-      stat = qexec_execute_legacy_bridge (thread_p, plan, xasl, &xasl_state, &stmt_const);
+      stat = qexec_execute_legacy_bridge (thread_p, plan, ctx, xasl, &xasl_state, &stmt_const);
     }
   else
     {

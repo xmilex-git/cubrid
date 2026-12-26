@@ -25,6 +25,9 @@
  * left it and writes nothing out any more.
  * MemServer.EveryEndLeavesTheAccountAtZero: an execution that ends normally, with an error of its spill or by an
  * interrupt leaves no byte in the account of its query, and no temp file.
+ * MemServer.AKeptContextRunsAgainAfterAnErrorOrAnInterrupt: a context in the memory of a plan's clone serves one query
+ * after another; one that ends in the middle leaves it no work area, no block and no arena chunk, and the next returns
+ * every row.
  * MemServer.TwoWorkersCountInOneAccount: what two workers hold, in work buffers, contexts and rowset values, is the sum
  * in the account of their query while they run, and leaves it with them.
  * MemServer.ARefusedBlockEndsTheStatement: over runtime_memory_limit a value of the arena is refused with
@@ -316,24 +319,37 @@ namespace
     rtmem_account_unref (acc);
   }
 
-  // the hold operator over rows numbered rows, up to its end or to the error it is to fail with; its state is left in
-  // out before the release
-  void run_hold (THREAD_ENTRY *thread_p, uint32_t rows, uint32_t drop_at_block, hold_state *out, int error = NO_ERROR)
+  plan_blob hold_plan (uint32_t rows)
   {
     mock_values_spec spec = {};
     spec.rows = rows;
     spec.first_value = 1;
-    plan_blob plan = build_plan (node (RS_MOCK_CAPTURE, { node (RS_MOCK_VALUES, {}, spec_bytes (spec), mock_out (1024)) },
-				       {}, mock_out (1024)));
+    return build_plan (node (RS_MOCK_CAPTURE, { node (RS_MOCK_VALUES, {}, spec_bytes (spec), mock_out (1024)) }, {},
+			     mock_out (1024)));
+  }
+
+  // the hold operator over rows numbered rows, up to its end or to the error it is to fail with; its state is left in
+  // out before the release. A kept context (of hold_plan (rows)) is used again and stays
+  void run_hold (THREAD_ENTRY *thread_p, uint32_t rows, uint32_t drop_at_block, hold_state *out, int error = NO_ERROR,
+		 QUERY_EXEC_CTX *kept = nullptr)
+  {
+    plan_blob plan = hold_plan (rows);
     ASSERT_EQ (plan.validate (), NO_ERROR);
 
     with_query (thread_p, [&] (QUERY_ID query_id, rtmem_query_ctx_t *qctx)
     {
-      QUERY_EXEC_CTX *ctx = nullptr;
+      QUERY_EXEC_CTX *ctx = kept;
       uint64_t cnt = 0, sum = 0;
       RS_STATUS status;
 
-      ASSERT_EQ (qexec_ctx_init (thread_p, rtmem_qctx_to_heap_id (qctx), plan.head (), &ctx), NO_ERROR);
+      if (kept != nullptr)
+	{
+	  qexec_ctx_reuse_reset (thread_p, rtmem_qctx_to_heap_id (qctx), kept);
+	}
+      else
+	{
+	  ASSERT_EQ (qexec_ctx_init (thread_p, rtmem_qctx_to_heap_id (qctx), plan.head (), &ctx), NO_ERROR);
+	}
       ctx->query_id = query_id;
       others_at_block = drop_at_block;
       er_clear ();
@@ -356,7 +372,11 @@ namespace
       *out = *reinterpret_cast<hold_state *> (ctx->root);
       EXPECT_EQ (qexec_ctx_release (thread_p, ctx), NO_ERROR);
       EXPECT_EQ (bridge_qmgr_query_temp_file_count (thread_p, query_id), 0);
-      qexec_ctx_destroy (thread_p, ctx);
+      EXPECT_EQ (ctx->live_area_cnt, 0U);
+      if (kept == nullptr)
+	{
+	  qexec_ctx_destroy (thread_p, ctx);
+	}
       end_others ();
     });
   }
@@ -435,6 +455,84 @@ TEST (MemServer, EveryEndLeavesTheAccountAtZero)
     run_hold (thread_p, 1024 * 1024, 65, &end, ER_INTERRUPTED);
     EXPECT_GE (end.spills, 1U);
     interrupt_at_block = 0;
+  });
+}
+
+TEST (MemServer, AKeptContextRunsAgainAfterAnErrorOrAnInterrupt)
+{
+  const uint32_t ROWS = 1024 * 1024;
+  memory_param target (PRM_ID_RUNTIME_MEMORY_TARGET, 64 * MB);
+
+  register_hold ();
+  plan_blob rows = hold_plan (ROWS);
+  ASSERT_EQ (rows.validate (), NO_ERROR);
+  plan_blob values = build_plan (node (RS_MOCK_VALUES, {}, spec_bytes (mock_values_spec {}),
+				       out_of ({ DB_TYPE_VARCHAR }, 4, 256)));
+  ASSERT_EQ (values.validate (), NO_ERROR);
+
+  run_together (1, [&] (THREAD_ENTRY *thread_p, int)
+  {
+    // as xcache_get_clone () makes them
+    rtmem_arena_t *arena = rtmem_arena_create (qexec_ctx_block_size (rows.head ()) + qexec_ctx_block_size (values.head ()));
+    ASSERT_NE (arena, nullptr);
+    QUERY_EXEC_CTX *kept = nullptr, *kept_values = nullptr;
+    ASSERT_EQ (qexec_ctx_init (thread_p, rtmem_arena_to_heap_id (arena), rows.head (), &kept), NO_ERROR);
+    ASSERT_EQ (qexec_ctx_init (thread_p, rtmem_arena_to_heap_id (arena), values.head (), &kept_values), NO_ERROR);
+    rtmem_arena_close (arena);
+    const size_t held = rtmem_arena_get_held_bytes (arena);
+    hold_state end = {};
+    // after each end in the middle: every row, with and without a spill
+    const auto runs_well = [&]
+    {
+      run_hold (thread_p, ROWS, 0, &end, NO_ERROR, kept);
+      EXPECT_EQ (end.spills, 0U);
+      run_hold (thread_p, ROWS, 65, &end, NO_ERROR, kept);
+      EXPECT_GE (end.spills, 2U);
+    };
+
+    exec_test_reset_counts ();
+    runs_well ();
+    exec_test_fail_after (EXEC_TEST_FAIL_SPILL_WRITE, 3000);
+    run_hold (thread_p, ROWS, 65, &end, ER_GENERIC_ERROR, kept);
+    exec_test_disarm (EXEC_TEST_FAIL_SPILL_WRITE);
+    runs_well ();
+    exec_test_fail_after (EXEC_TEST_FAIL_SPILL_READ, 300000);
+    run_hold (thread_p, ROWS, 65, &end, ER_GENERIC_ERROR, kept);
+    exec_test_disarm (EXEC_TEST_FAIL_SPILL_READ);
+    runs_well ();
+    for (uint32_t block :
+	 {
+		 60, 90
+	 })
+      {
+	interrupt_at_block = block;
+	run_hold (thread_p, ROWS, 65, &end, ER_INTERRUPTED, kept);
+	interrupt_at_block = 0;
+	EXPECT_GE (end.area.used_bytes + end.spills * MB, MB);
+	runs_well ();
+      }
+    EXPECT_EQ (exec_test_get_count (EXEC_TEST_COUNTER_CTX_INIT), 0u);
+
+    // the chunk of a value is of the query that ended: the next query's value comes from its own memory
+    for (int query = 0; query < 3; query++)
+      {
+	with_query (thread_p, [&] (QUERY_ID, rtmem_query_ctx_t *qctx)
+	{
+	  rtmem_query_account_t *acc = rtmem_qctx_get_account (qctx);
+	  qexec_ctx_reuse_reset (thread_p, rtmem_qctx_to_heap_id (qctx), kept_values);
+	  void *value = rowset_arena_alloc (&kept_values->root->out->arena, 3 * MB);
+	  ASSERT_NE (value, nullptr);
+	  memset (value, query, 3 * MB);
+	  if (heaps_are_counted ())
+	    {
+	      EXPECT_GE (rtmem_account_get_used_bytes (acc), 3 * MB);
+	    }
+	  EXPECT_EQ (qexec_ctx_release (thread_p, kept_values), NO_ERROR);
+	  EXPECT_LT (rtmem_account_get_used_bytes (acc), MB);
+	});
+      }
+    EXPECT_EQ (rtmem_arena_get_held_bytes (arena), held);
+    rtmem_arena_destroy (arena);
   });
 }
 

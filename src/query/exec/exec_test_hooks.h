@@ -36,6 +36,7 @@ typedef enum
   EXEC_TEST_COUNTER_PRIVATE_ALLOC,	/* db_private_alloc and db_private_realloc calls */
   EXEC_TEST_COUNTER_PAGE_FIX,	/* page fix requests, through every pgbuf_fix entry point */
   EXEC_TEST_COUNTER_LEGACY_BRIDGE,	/* legacy XASL trees RS_LEGACY_XASL_BRIDGE ran */
+  EXEC_TEST_COUNTER_CTX_INIT,	/* contexts of a plan that were made */
   EXEC_TEST_COUNTER_ROWSET_DECODE,	/* values decoded into a rowset cell, NULLs included */
   EXEC_TEST_COUNTER_WORK_MEMORY_WRITE,	/* atomic writes of a work area's ask, a CAS that fails too */
   EXEC_TEST_COUNTER_HASH_GBY_SHRINK,	/* a hash GROUP BY's table gave work buffers back while it still took rows */
@@ -49,6 +50,7 @@ typedef enum
   EXEC_TEST_FAIL_SPILL_WRITE,	/* a row a spill partition is about to take */
   EXEC_TEST_FAIL_SPILL_READ,	/* a row a spill partition is about to give */
   EXEC_TEST_FAIL_HASH_GBY_EVICT,	/* a group a hash GROUP BY's table is about to let go */
+  EXEC_TEST_FAIL_CTX_ALLOC,	/* the block of a context: no memory */
   EXEC_TEST_FAIL_COUNT
 } EXEC_TEST_FAIL_POINT;
 

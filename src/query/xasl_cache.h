@@ -34,6 +34,7 @@
 
 // forward definitions
 struct compile_context;
+struct query_exec_ctx;
 struct xasl_unpack_info;
 
 /* Objects related to XASL cache entries. The information includes the object OID, the lock required to use the XASL
@@ -66,8 +67,11 @@ struct xasl_clone
 {
   xasl_unpack_info *xasl_buf;
   XASL_NODE *xasl;
+  query_exec_ctx *ctx;		/* the context of the entry's plan, in the memory of the clone, which each execution uses
+				 * again (qexec_ctx_reuse_reset ()); NULL for an XASL stream and for a context that is
+				 * too large to stay */
 };
-#define XASL_CLONE_INITIALIZER { NULL, NULL }
+#define XASL_CLONE_INITIALIZER { NULL, NULL, NULL }
 #define XASL_CLONE_AS_ARGS(clone) (clone)->xasl, (clone)->xasl_buf
 
 /*

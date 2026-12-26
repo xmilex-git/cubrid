@@ -46,6 +46,7 @@ struct DOMAIN_COMPARE;
 struct func_pred;
 struct function_node;
 struct pred_expr_with_context;
+struct query_exec_ctx;
 struct qfile_list_id;
 struct qfile_tuple_record;
 class regu_variable_node;
@@ -113,7 +114,8 @@ struct xasl_state
 
 extern bool qexec_set_internal_lob_stream_output (xasl_node * xasl, bool to_client);
 extern qfile_list_id *qexec_execute_query (THREAD_ENTRY * thread_p, xasl_node * xasl, const xasl_plan_blob * plan,
-					   int dbval_cnt, const DB_VALUE * dbval_ptr, QUERY_ID query_id);
+					   query_exec_ctx * ctx, int dbval_cnt, const DB_VALUE * dbval_ptr,
+					   QUERY_ID query_id);
 extern void qexec_set_expr_share_spec (xasl_node * xasl, access_spec_node * spec);
 extern int qexec_execute_mainblock (THREAD_ENTRY * thread_p, xasl_node * xasl, xasl_state * xstate,
 				    UPDDEL_CLASS_INSTANCE_LOCK_INFO * p_class_instance_lock_info);
