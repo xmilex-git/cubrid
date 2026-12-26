@@ -172,7 +172,7 @@ struct log_buffer
   volatile LOG_PAGEID pageid;	/* Logical page of the log. (Page identifier of the infinite log) */
   volatile LOG_PHY_PAGEID phy_pageid;	/* Physical pageid for the active log portion */
   bool dirty;			/* Is page dirty: the header page, and pages that restart makes or changes */
-  bool has_tde_record;		/* a record of an encrypted table has bytes on the page; under prior_lsa_mutex */
+  bool has_tde_record;		/* a record of an encrypted table has bytes on the page; by atomic store */
   LOG_PAGE *logpage;		/* The actual buffered log page */
 };
 
@@ -2711,11 +2711,13 @@ logpb_get_append_area (LOG_PAGEID pageid)
  *   start_lsa(in), end_lsa(in): the run, not empty
  *   is_tde(in): a record of an encrypted table has bytes in the run
  *
- * NOTE: With prior_lsa_mutex, after the slots were found free. The slot is taken from its old page before anybody writes
+ * NOTE: By the thread that has the place of these bytes, before it writes them. Who has the first byte of a page takes the
+ *	 slot; who has only later bytes waits for that. The slot is taken from its old page before anybody writes
  *	 into it, so that a reader that copies the old page without a lock sees the change (logpb_copy_area_if_buffered ()).
+ *	 The thread may wait for a flush here: log_append_wait_free_page ().
  */
 void
-logpb_open_append_pages (const LOG_LSA & start_lsa, const LOG_LSA & end_lsa, bool is_tde)
+logpb_open_append_pages (THREAD_ENTRY * thread_p, const LOG_LSA & start_lsa, const LOG_LSA & end_lsa, bool is_tde)
 {
   const LOG_PAGEID last_pageid = end_lsa.offset > 0 ? end_lsa.pageid : end_lsa.pageid - 1;
 
@@ -2725,16 +2727,24 @@ logpb_open_append_pages (const LOG_LSA & start_lsa, const LOG_LSA & end_lsa, boo
 
       if (pageid > start_lsa.pageid || start_lsa.offset == 0)
 	{
-	  bufptr->pageid = pageid;
-	  bufptr->has_tde_record = false;
+	  log_append_wait_free_page (thread_p, pageid);
+	  __atomic_store_n (&bufptr->has_tde_record, false, __ATOMIC_RELAXED);
+	  __atomic_store_n (&bufptr->pageid, pageid, __ATOMIC_RELEASE);
+	  std::atomic_thread_fence (std::memory_order_release);
 	}
-      assert (bufptr->pageid == pageid);
+      else if (__atomic_load_n (&bufptr->pageid, __ATOMIC_ACQUIRE) != pageid)
+	{
+	  log_append_wait_free_page (thread_p, pageid);
+	  for (int count = 0; __atomic_load_n (&bufptr->pageid, __ATOMIC_ACQUIRE) != pageid;)
+	    {
+	      log_append_pause (count);
+	    }
+	}
       if (is_tde)
 	{
-	  bufptr->has_tde_record = true;
+	  __atomic_store_n (&bufptr->has_tde_record, true, __ATOMIC_RELAXED);
 	}
     }
-  std::atomic_thread_fence (std::memory_order_release);
 }
 
 // *INDENT-OFF*
@@ -6419,8 +6429,8 @@ logpb_checkpoint_topops (THREAD_ENTRY * thread_p, LOG_INFO_CHKPT_SYSOP * &chkpt_
       /* this transaction is running system operation postpone or an atomic system operation
        * note: we cannot compare tdes->state with TRAN_UNACTIVE_TOPOPE_COMMITTED_WITH_POSTPONE. we are
        *       not synchronizing setting transaction state.
-       *       however, setting tdes->rcv.sysop_start_postpone_lsa is protected by
-       *       log_Gl.prior_info.prior_lsa_mutex. so we check this instead of state.
+       *       however, nobody sets tdes->rcv.sysop_start_postpone_lsa now, see log_append_wait_all_copied (). so we check
+       *       this instead of state.
        */
       if (ntops >= tmp_chkpt.ntops)
 	{

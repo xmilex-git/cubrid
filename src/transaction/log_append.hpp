@@ -209,6 +209,9 @@ void log_append_get_flush_target (LOG_LSA &end_lsa, LOG_LSA &long_lsa);
 LOG_LSA log_append_walk (THREAD_ENTRY *thread_p, const LOG_LSA &end_lsa, MVCCID oldest_visible, const LOG_LSA &prior_lsa);
 void log_append_set_capacity (int npages);
 void log_append_set_free_pages (LOG_PAGEID end_free_pageid);
+/* until the slot of the page is free. The caller has a place in the page: it can not give up, whatever the flush does */
+void log_append_wait_free_page (THREAD_ENTRY *thread_p, LOG_PAGEID pageid);
+void log_append_pause (int &count);
 void log_append_initialize ();
 void log_append_finalize ();
 

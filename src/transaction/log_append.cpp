@@ -1069,6 +1069,17 @@ log_append_set_free_pages (LOG_PAGEID end_free_pageid)
   prior.flushed_cond.notify_all ();
 }
 
+void
+log_append_wait_free_page (THREAD_ENTRY *thread_p, LOG_PAGEID pageid)
+{
+  const auto is_free = [pageid] { return pageid < log_Gl.prior_info.end_free_pageid.load (std::memory_order_acquire); };
+
+  while (!is_free ())
+    {
+      log_append_wait_flush (thread_p, is_free);
+    }
+}
+
 /* with prior_lsa_mutex, which it leaves while it waits */
 static void
 log_append_wait_gate (THREAD_ENTRY *thread_p)
@@ -1130,7 +1141,7 @@ log_append_get_lowest (LOG_LSA end)
   return end;
 }
 
-static void
+void
 log_append_pause (int &count)
 {
   if (++count < 1000)
@@ -1465,20 +1476,15 @@ log_append_long_record (THREAD_ENTRY *thread_p, LOG_PRIOR_NODE *node, LOG_TDES *
 
   const auto open_page = [&] (LOG_PAGEID pageid)
   {
-    const auto is_free = [&prior, pageid] { return pageid < prior.end_free_pageid.load (std::memory_order_acquire); };
-
     /* the page before is whole */
     slot.lsa.store (NULL_LSA, std::memory_order_release);
-    while (!is_free ())
-      {
-	log_append_wait_flush (thread_p, is_free);
-      }
+    log_append_wait_free_page (thread_p, pageid);
 
     std::lock_guard<std::mutex> guard (prior.prior_lsa_mutex);
     const LOG_LSA from = prior.prior_lsa.load ();
     const LOG_LSA next_page (pageid + 1, 0);
 
-    logpb_open_append_pages (from, end_lsa < next_page ? end_lsa : next_page, node->tde_encrypted);
+    logpb_open_append_pages (thread_p, from, end_lsa < next_page ? end_lsa : next_page, node->tde_encrypted);
     slot.lsa.store (from, std::memory_order_relaxed);
     prior.prior_lsa.store (end_lsa < next_page ? end_lsa : next_page);
   };
@@ -1517,7 +1523,6 @@ prior_lsa_next_record_group (THREAD_ENTRY *thread_p, LOG_PRIOR_NODE *const *node
   LOG_PRIOR_LSA_INFO &prior = log_Gl.prior_info;
   LOG_LSA start_lsa, end_lsa;
   LOG_PAGEID last_pageid;
-  bool is_tde = false;
   const bool is_system_main = tdes->is_system_main_transaction ();
 
   assert (count > 0);
@@ -1587,7 +1592,7 @@ prior_lsa_next_record_group (THREAD_ENTRY *thread_p, LOG_PRIOR_NODE *const *node
       prior.prior_lsa_mutex.lock ();
     }
 
-  /* The place is sure. From here to the end of the copy this thread waits for nothing. */
+  /* The place is sure. */
   if (before != NULL)
     {
       (*before) ();
@@ -1600,13 +1605,11 @@ prior_lsa_next_record_group (THREAD_ENTRY *thread_p, LOG_PRIOR_NODE *const *node
 	{
 	  log_append_link (nodes[i], tdes);
 	}
-      is_tde = is_tde || nodes[i]->tde_encrypted;
     }
   if (after != NULL)
     {
       (*after) ();
     }
-  logpb_open_append_pages (start_lsa, end_lsa, is_tde);
   slot.lsa.store (start_lsa, std::memory_order_relaxed);
   prior.prior_lsa.store (end_lsa);
   prior.prior_lsa_mutex.unlock ();
@@ -1617,9 +1620,11 @@ prior_lsa_next_record_group (THREAD_ENTRY *thread_p, LOG_PRIOR_NODE *const *node
 	{
 	  log_append_link (nodes[i], tdes);
 	}
+      logpb_open_append_pages (thread_p, nodes[i]->start_lsa, nodes[i]->log_header.forw_lsa, nodes[i]->tde_encrypted);
       logpb_write_record (nodes[i], NULL);
+      /* the flush may have the record before this thread waits for the slots of the next one */
+      slot.lsa.store (i + 1 < count ? nodes[i + 1]->start_lsa : NULL_LSA, std::memory_order_release);
     }
-  slot.lsa.store (NULL_LSA, std::memory_order_release);
 
   tdes->num_log_records_written += count;
   perfmon_add_stat (thread_p, PSTAT_LOG_NUM_APPENDRECS, count);
