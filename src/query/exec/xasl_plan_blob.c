@@ -42,6 +42,7 @@ static struct
   uint32_t state_size;		/* 0: not set */
   uint32_t spec_size;
 } xasl_Test_rs_sizes[RS_TYPE_MAX];
+static bool xasl_Test_rs_passes_rows[RS_TYPE_MAX];
 
 void
 exec_test_set_rs_size (ROW_SOURCE_TYPE type, uint32_t state_size, uint32_t spec_size)
@@ -49,12 +50,19 @@ exec_test_set_rs_size (ROW_SOURCE_TYPE type, uint32_t state_size, uint32_t spec_
   xasl_Test_rs_sizes[type].state_size = state_size;
   xasl_Test_rs_sizes[type].spec_size = spec_size;
 }
+
+void
+exec_test_set_rs_passes_rows (ROW_SOURCE_TYPE type, bool passes_rows)
+{
+  xasl_Test_rs_passes_rows[type] = passes_rows;
+}
 #endif /* CUBRID_UNIT_TEST_ENABLED */
 
 static int xasl_plan_corrupt (const char *reason);
 static bool xasl_plan_in_range (const XASL_PLAN_BLOB * plan, uint32_t off, uint64_t size);
 static int xasl_plan_check_rowset (const XASL_PLAN_BLOB * plan, uint32_t desc_off, uint32_t * seg_byte_idx,
 				   uint64_t * rowset_end);
+static int xasl_plan_check_shared_cols (const XASL_PLAN_BLOB * plan, const ROW_SOURCE * node);
 static bool xasl_plan_array_in_range (const XASL_PLAN_BLOB * plan, uint32_t off, uint32_t cnt, size_t elem_size);
 static int xasl_plan_check_domains (const XASL_PLAN_BLOB * plan);
 static int xasl_plan_check_meta (const XASL_PLAN_BLOB * plan);
@@ -88,6 +96,26 @@ xasl_plan_rs_size (uint32_t type, uint32_t * state_size, uint32_t * spec_size)
     default:
       return false;
     }
+}
+
+/*
+ * xasl_plan_rs_passes_rows () - whether the rows a type returns are always those of its children's batches of the moment,
+ *				 so that its output columns can be theirs (RCOL_FLAG_SHARED)
+ *   type(in): ROW_SOURCE_TYPE
+ *
+ * False for a type that keeps rows (a sort, a hash table, a spill) or takes them from one of several branches: the batch
+ * the column lies in has changed when its rows are read.
+ */
+bool
+xasl_plan_rs_passes_rows (uint32_t type)
+{
+#if defined (CUBRID_UNIT_TEST_ENABLED)
+  if (type < RS_TYPE_MAX && xasl_Test_rs_passes_rows[type])
+    {
+      return true;
+    }
+#endif /* CUBRID_UNIT_TEST_ENABLED */
+  return false;			/* no type of the product does yet */
 }
 
 static int
@@ -138,9 +166,14 @@ xasl_plan_check_rowset (const XASL_PLAN_BLOB * plan, uint32_t desc_off, uint32_t
   cols = rowset_desc_cols (desc);
   for (i = 0; i < desc->col_cnt; i++)
     {
-      if (cols[i].type_id > DB_TYPE_LAST || (cols[i].flags & ~RCOL_FLAG_CONST) != 0 || cols[i].reserved != 0)
+      if (cols[i].type_id > DB_TYPE_LAST || cols[i].reserved != 0
+	  || (cols[i].flags != 0 && cols[i].flags != RCOL_FLAG_CONST && cols[i].flags != RCOL_FLAG_SHARED))
 	{
 	  return xasl_plan_corrupt ("unknown rowset column type or flag");
+	}
+      if (cols[i].flags != RCOL_FLAG_SHARED && (cols[i].child != 0 || cols[i].child_col != 0))
+	{
+	  return xasl_plan_corrupt ("a rowset column of its own names a child");
 	}
     }
 
@@ -164,6 +197,54 @@ xasl_plan_check_rowset (const XASL_PLAN_BLOB * plan, uint32_t desc_off, uint32_t
       return xasl_plan_corrupt ("rowset out of its segment or not after the previous node's");
     }
   *rowset_end = desc->byte_offset + size;
+  return NO_ERROR;
+}
+
+/*
+ * xasl_plan_check_shared_cols () - check the shared columns of a node's output rowset, one step down for each
+ *   return: NO_ERROR or ER_QPROC_CORRUPT_PLAN_BLOB
+ *   node(in): a node of a plan whose tree and rowsets were checked
+ */
+static int
+xasl_plan_check_shared_cols (const XASL_PLAN_BLOB * plan, const ROW_SOURCE * node)
+{
+  const ROWSET_DESC *desc, *child_desc;
+  const ROWSET_COL_DESC *cols;
+  const ROW_SOURCE *child;
+  uint32_t i;
+
+  if (node->out_desc_off == XASL_PLAN_NULL_OFF)
+    {
+      return NO_ERROR;
+    }
+  desc = (const ROWSET_DESC *) ((const char *) plan + node->out_desc_off);
+  cols = rowset_desc_cols (desc);
+  for (i = 0; i < desc->col_cnt; i++)
+    {
+      if (cols[i].flags != RCOL_FLAG_SHARED)
+	{
+	  continue;
+	}
+      if (!xasl_plan_rs_passes_rows (node->type))
+	{
+	  return xasl_plan_corrupt ("a node that does not pass its children's rows on shares a column");
+	}
+      if (i >= desc->du_start && i < desc->du_end)
+	{
+	  return xasl_plan_corrupt ("a shared column in a deferred region");
+	}
+      child = xasl_plan_child (plan, node, cols[i].child);
+      if (child == NULL || child->out_desc_off == XASL_PLAN_NULL_OFF)
+	{
+	  return xasl_plan_corrupt ("a shared column of a child that returns no rows");
+	}
+      child_desc = (const ROWSET_DESC *) ((const char *) plan + child->out_desc_off);
+      if (cols[i].child_col >= child_desc->col_cnt || child_desc->cap != desc->cap
+	  || rowset_desc_cols (child_desc)[cols[i].child_col].type_id != cols[i].type_id)
+	{
+	  return xasl_plan_corrupt ("a shared column differs from the child's");
+	}
+    }
   return NO_ERROR;
 }
 
@@ -471,7 +552,32 @@ xasl_plan_validate (const XASL_PLAN_BLOB * plan, size_t byte_len)
     {
       return xasl_plan_corrupt ("node_cnt differs from the nodes of the tree");
     }
+  for (node = xasl_plan_node (plan, plan->root_off); node != NULL; node = xasl_plan_next_node (plan, node))
+    {
+      error = xasl_plan_check_shared_cols (plan, node);
+      if (error != NO_ERROR)
+	{
+	  return error;
+	}
+    }
   return NO_ERROR;
+}
+
+/*
+ * xasl_plan_child () - a child of a node by its position
+ *   return: the child, or NULL when the node has not so many
+ *   index(in): counted from 0
+ */
+const ROW_SOURCE *
+xasl_plan_child (const XASL_PLAN_BLOB * plan, const ROW_SOURCE * node, uint32_t index)
+{
+  uint32_t off = node->first_child_off;
+
+  for (; off != XASL_PLAN_NULL_OFF && index > 0; index--)
+    {
+      off = xasl_plan_node (plan, off)->next_sibling_off;
+    }
+  return off == XASL_PLAN_NULL_OFF ? NULL : xasl_plan_node (plan, off);
 }
 
 /*

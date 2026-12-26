@@ -78,7 +78,7 @@ namespace exec_test
 
   inline int64_t mock_row_value (const ROWSET *rs, uint32_t row)
   {
-    return *static_cast<const int64_t *> (rowset_fixed (&rs->cols[0], row));
+    return *static_cast<const int64_t *> (rowset_fixed (rs->cols[0], row));
   }
 
   struct mock_event
@@ -161,7 +161,7 @@ namespace exec_test
     ROWSET *out = state->out;
     mock_values_state *s = reinterpret_cast<mock_values_state *> (state);
     const mock_values_spec *spec = mock_values_spec_of (ctx, state);
-    ROWSET_COL *col = &out->cols[0];
+    ROWSET_COL *col = out->cols[0];
 
     mock_log_event (kind, state);
     rowset_reset (out);
@@ -235,8 +235,8 @@ namespace exec_test
     rowset_reset (to);
     for (uint32_t row = 0; row < from->cnt; row++)
       {
-	static_cast<int64_t *> (to->cols[0].data)[row] = mock_row_value (from, row);
-	to->cols[0].null_bits[row / 64] &= ~ ((uint64_t) 1 << (row % 64));
+	static_cast<int64_t *> (to->cols[0]->data)[row] = mock_row_value (from, row);
+	to->cols[0]->null_bits[row / 64] &= ~ ((uint64_t) 1 << (row % 64));
       }
     to->cnt = from->cnt;
     rowset_mask_fill (to);

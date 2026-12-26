@@ -100,6 +100,12 @@ TEST (RowsetLayout, ArraysLieApartAndAligned)
 	  EXPECT_TRUE (rs->has_values);
 	  spans.emplace_back ((char *) rs, (char *) (rs + 1));
 	  spans.emplace_back ((char *) rs->cols, (char *) (rs->cols + rs->col_cnt));
+	  for (uint32_t i = 0; i < rs->col_cnt; i++)
+	    {
+	      EXPECT_EQ (rs->cols[i]->owner, rs);
+	      EXPECT_EQ (rs->cols[i]->pos, i);
+	      spans.emplace_back ((char *) rs->cols[i], (char *) (rs->cols[i] + 1));
+	    }
 	  if (deferred)
 	    {
 	      ASSERT_NE (rs->delay, nullptr);
@@ -116,7 +122,7 @@ TEST (RowsetLayout, ArraysLieApartAndAligned)
 	    }
 	  for (uint32_t i = 0; i < rs->col_cnt; i++)
 	    {
-	      const ROWSET_COL *col = &rs->cols[i];
+	      const ROWSET_COL *col = rs->cols[i];
 	      uint16_t size;
 	      EXPECT_EQ (col->fmt, rowset_col_fmt_of_type (types[i], &size));
 	      EXPECT_EQ (col->elem_size, size);
@@ -162,7 +168,7 @@ TEST (RowsetLayout, ResetEmptiesTheBatchAndItsDbvalCells)
 {
   rowset_buffer l (out_of ({ DB_TYPE_INTEGER, DB_TYPE_NUMERIC }, 4, 64));
   ROWSET *rs = l.rs ();
-  DB_VALUE *cells = (DB_VALUE *) rs->cols[1].data;
+  DB_VALUE *cells = (DB_VALUE *) rs->cols[1]->data;
 
   rs->cnt = 3;
   for (uint32_t r = 0; r < 3; r++)

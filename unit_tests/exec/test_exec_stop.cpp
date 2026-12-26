@@ -115,8 +115,8 @@ namespace
       }
     for (uint32_t r = 0; r < max_rows; r++)
       {
-	static_cast<int64_t *> (out->cols[0].data)[r] = r;
-	out->cols[0].null_bits[r / 64] &= ~ ((uint64_t) 1 << (r % 64));
+	static_cast<int64_t *> (out->cols[0]->data)[r] = r;
+	out->cols[0]->null_bits[r / 64] &= ~ ((uint64_t) 1 << (r % 64));
       }
     out->cnt = (uint16_t) max_rows;
     rowset_mask_fill (out);

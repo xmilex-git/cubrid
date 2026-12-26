@@ -281,7 +281,7 @@ TEST_F (Lifecycle, OutputRowsetsAreLaidOutOnceAndKept)
       ASSERT_EQ ((char *) outs[id], ctx->segs[1] + desc->byte_offset);
       EXPECT_EQ ((uintptr_t) outs[id] % ROWSET_ARRAY_ALIGN, 0u);
       EXPECT_EQ (outs[id]->cap, desc->cap);
-      EXPECT_EQ (outs[id]->cols[0].type_id, DB_TYPE_BIGINT);
+      EXPECT_EQ (outs[id]->cols[0]->type_id, DB_TYPE_BIGINT);
       EXPECT_LE ((char *) outs[id] + rowset_layout (desc, nullptr), ctx->segs[1] + plan.seg (1)->byte_size);
     }
   EXPECT_EQ (outs[0]->cap, ROWSET_DEFAULT_CAP);
@@ -289,13 +289,13 @@ TEST_F (Lifecycle, OutputRowsetsAreLaidOutOnceAndKept)
   EXPECT_EQ (ctx->clear_rowset_cnt, 0u);
 
   const run_result first = run (ctx, UINT32_MAX, ROWSET_DEFAULT_CAP);
-  void *data = outs[0]->cols[0].data;
+  void *data = outs[0]->cols[0]->data;
   qexec_ctx_reuse_reset (nullptr, 0, ctx);
   const run_result second = run (ctx, UINT32_MAX, ROWSET_DEFAULT_CAP);
   EXPECT_EQ (first.rows, 5u);
   EXPECT_EQ (second.rows, first.rows);
   EXPECT_EQ (second.sum, first.sum);
-  EXPECT_EQ (outs[0]->cols[0].data, data);
+  EXPECT_EQ (outs[0]->cols[0]->data, data);
   EXPECT_EQ (state_of (ctx, plan, 0)->out, outs[0]);
   qexec_ctx_destroy (nullptr, ctx);
 }
@@ -346,7 +346,7 @@ TEST_F (Lifecycle, BatchesFillTheRowsetUpToMaxRows)
       EXPECT_TRUE (rowset_all_active (out));
       for (uint32_t row = 0; row < out->cnt; row++, expect++)
 	{
-	  ASSERT_FALSE (rowset_is_null (&out->cols[0], row));
+	  ASSERT_FALSE (rowset_is_null (out->cols[0], row));
 	  ASSERT_EQ (mock_row_value (out, row), expect);
 	}
     }

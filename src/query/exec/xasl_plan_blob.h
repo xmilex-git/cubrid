@@ -29,6 +29,9 @@
  * - every node's ROW_SOURCE_STATE lies in the same EXEC_SEG_RS_STATE segment, in pre-order and without overlap;
  * - a node that returns rows describes its output ROWSET (ROWSET_DESC, rowset.h); every such rowset lies in the same
  *   EXEC_SEG_ROWSET segment, in pre-order and without overlap, and takes the bytes rowset_layout () gives it;
+ * - only a node whose type passes the rows of its children on (xasl_plan_rs_passes_rows ()) has shared columns, each a
+ *   column of a child's rowset of the same cap, of the same type and outside of its own deferred region. A child lies
+ *   below its parent, so the way to the owner of a column only goes down and ends;
  * - every domain of the domain table lies in the plan;
  * - the plan's XASL_PLAN_META and its arrays lie in the plan, every lock is a LOCK, every tcard is a page count or
  *   one of the two marks the XASL generator writes, and every result column names a domain of the table.
@@ -231,6 +234,8 @@ xasl_plan_meta_ints (const XASL_PLAN_BLOB * plan, uint32_t off)
 }
 
 extern bool xasl_plan_rs_size (uint32_t type, uint32_t * state_size, uint32_t * spec_size);
+extern bool xasl_plan_rs_passes_rows (uint32_t type);
+extern const ROW_SOURCE *xasl_plan_child (const XASL_PLAN_BLOB * plan, const ROW_SOURCE * node, uint32_t index);
 extern int xasl_plan_validate (const XASL_PLAN_BLOB * plan, size_t byte_len);
 extern uint32_t xasl_plan_checksum (const XASL_PLAN_BLOB * plan);
 extern char *xasl_plan_legacy_stream (const XASL_PLAN_BLOB * plan, int *stream_size);
@@ -242,6 +247,7 @@ extern void xasl_plan_meta_stmt_info (const XASL_PLAN_BLOB * plan, struct xasl_s
 #if defined (CUBRID_UNIT_TEST_ENABLED)
 /* unit_tests/exec: the sizes of a type the test runs with its own functions */
 extern void exec_test_set_rs_size (ROW_SOURCE_TYPE type, uint32_t state_size, uint32_t spec_size);
+extern void exec_test_set_rs_passes_rows (ROW_SOURCE_TYPE type, bool passes_rows);
 #endif
 
 #endif /* _XASL_PLAN_BLOB_H_ */

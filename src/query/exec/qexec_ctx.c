@@ -57,6 +57,7 @@ exec_test_set_rs_vtable (ROW_SOURCE_TYPE type, const ROW_SOURCE_VTABLE * vtbl)
 
 static const ROWSET_DESC *qexec_node_out_desc (const XASL_PLAN_BLOB * plan, const ROW_SOURCE * node);
 static ROWSET *qexec_ctx_rowset (const QUERY_EXEC_CTX * ctx, const ROWSET_DESC * desc);
+static ROWSET_COL *qexec_ctx_shared_col (const QUERY_EXEC_CTX * ctx, const ROW_SOURCE * node, uint32_t col);
 static void qexec_ctx_bind_states (QUERY_EXEC_CTX * ctx);
 static ROW_SOURCE_STATE *qexec_ctx_node_state (const QUERY_EXEC_CTX * ctx, uint32_t node_off);
 
@@ -114,6 +115,23 @@ qexec_ctx_rowset (const QUERY_EXEC_CTX * ctx, const ROWSET_DESC * desc)
   ref.seg_byte_idx = desc->seg_byte_idx;
   ref.byte_offset = desc->byte_offset;
   return (ROWSET *) qexec_ctx_slot (ctx, ref);
+}
+
+/* the column that a shared column of node's rowset is: down from child to child, to the rowset that owns it */
+static ROWSET_COL *
+qexec_ctx_shared_col (const QUERY_EXEC_CTX * ctx, const ROW_SOURCE * node, uint32_t col)
+{
+  const ROWSET_DESC *desc = qexec_node_out_desc (ctx->plan, node);
+  const ROWSET_COL_DESC *cdesc = &rowset_desc_cols (desc)[col];
+
+  while (cdesc->flags & RCOL_FLAG_SHARED)
+    {
+      node = xasl_plan_child (ctx->plan, node, cdesc->child);
+      col = cdesc->child_col;
+      desc = qexec_node_out_desc (ctx->plan, node);
+      cdesc = &rowset_desc_cols (desc)[col];
+    }
+  return qexec_ctx_rowset (ctx, desc)->cols[col];
 }
 
 /* points every state at its node, its functions, its output rowset and the states of its parent, first child and
@@ -322,6 +340,19 @@ qexec_ctx_init (THREAD_ENTRY * thread_p, HL_HEAPID heap_id, const XASL_PLAN_BLOB
 	  if (rowset_desc_has_values (desc))
 	    {
 	      ctx->clear_rowsets[j++] = qexec_ctx_rowset (ctx, desc);
+	    }
+	}
+    }
+
+  /* every rowset is laid out: the shared columns can point at their owners' */
+  for (node = xasl_plan_node (plan, plan->root_off); node != NULL; node = xasl_plan_next_node (plan, node))
+    {
+      desc = qexec_node_out_desc (plan, node);
+      for (i = 0; desc != NULL && i < desc->col_cnt; i++)
+	{
+	  if (rowset_desc_cols (desc)[i].flags & RCOL_FLAG_SHARED)
+	    {
+	      qexec_ctx_rowset (ctx, desc)->cols[i] = qexec_ctx_shared_col (ctx, node, i);
 	    }
 	}
     }

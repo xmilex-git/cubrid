@@ -395,7 +395,7 @@ TEST (PlanBlob, RejectsBrokenOutputRowsets)
   EXPECT_TRUE (rejected (plan, "unknown rowset column type or flag"));
   plan = shape ([] (ROWSET_DESC * d)
   {
-    ((ROWSET_COL_DESC *) (d + 1))[0].flags = 0x2;
+    ((ROWSET_COL_DESC *) (d + 1))[0].flags = 0x4;
   });
   EXPECT_TRUE (rejected (plan, "unknown rowset column type or flag"));
   plan = shape ([] (ROWSET_DESC * d)
@@ -438,6 +438,82 @@ TEST (PlanBlob, RejectsBrokenOutputRowsets)
   plan = rowset_plan ();
   plan.out_desc (2)->byte_offset = plan.seg (1)->byte_size;
   EXPECT_TRUE (rejected (plan, "rowset out of its segment or not after the previous node's"));
+}
+
+TEST (PlanBlob, RejectsBadSharedColumns)
+{
+  // node 0 shares column 1 of node 1, which is column 1 of node 2; node 3 is its second child
+  const auto shares = [] (uint16_t child, uint16_t col)
+  {
+    return ROWSET_COL_DESC { DB_TYPE_BIGINT, RCOL_FLAG_SHARED, child, col, 0 };
+  };
+  const auto make = [&]
+  {
+    out_shape two = out_of ({ DB_TYPE_INTEGER, DB_TYPE_BIGINT }, 16);
+    out_shape passed = two;
+    passed.cols[1] = shares (0, 1);
+    const std::vector<char> spec = spec_bytes (mock_values_spec {});
+    return build_plan (node (RS_MOCK_CAPTURE, {
+      node (RS_MOCK_CAPTURE, { node (RS_MOCK_VALUES, {}, spec, two) }, {}, passed),
+      node (RS_MOCK_VALUES, {}, spec, two)
+    }, {}, passed));
+  };
+  const auto col = [] (plan_blob &p, uint32_t node_id, uint32_t c)
+  {
+    return reinterpret_cast<ROWSET_COL_DESC *> (p.out_desc (node_id) + 1) + c;
+  };
+
+  plan_blob plan = make ();
+  EXPECT_TRUE (rejected (plan, "a node that does not pass its children's rows on shares a column"));
+
+  exec_test_set_rs_passes_rows (RS_MOCK_CAPTURE, true);
+  plan = make ();
+  EXPECT_EQ (plan.validate (), NO_ERROR) << er_msg ();
+  // the second child can be named too
+  col (plan, 0, 1)->child = 1;
+  plan.reseal ();
+  EXPECT_EQ (plan.validate (), NO_ERROR) << er_msg ();
+  // a leaf has no child to go on to, so no way down is without an end
+  plan = make ();
+  *col (plan, 2, 1) = shares (0, 1);
+  exec_test_set_rs_passes_rows (RS_MOCK_VALUES, true);
+  EXPECT_TRUE (rejected (plan, "a shared column of a child that returns no rows"));
+  exec_test_set_rs_passes_rows (RS_MOCK_VALUES, false);
+
+  plan = make ();
+  col (plan, 0, 1)->child = 2;
+  EXPECT_TRUE (rejected (plan, "a shared column of a child that returns no rows"));
+  plan = make ();
+  col (plan, 1, 1)->child = 0xffff;
+  EXPECT_TRUE (rejected (plan, "a shared column of a child that returns no rows"));
+  plan = make ();
+  plan.node (3)->out_desc_off = XASL_PLAN_NULL_OFF;
+  col (plan, 0, 1)->child = 1;
+  EXPECT_TRUE (rejected (plan, "a shared column of a child that returns no rows"));
+  plan = make ();
+  col (plan, 0, 1)->child_col = 2;
+  EXPECT_TRUE (rejected (plan, "a shared column differs from the child's"));
+  plan = make ();
+  col (plan, 0, 1)->child_col = 0;
+  EXPECT_TRUE (rejected (plan, "a shared column differs from the child's")) << "an INTEGER as a BIGINT";
+  plan = make ();
+  plan.out_desc (0)->cap = 8;
+  EXPECT_TRUE (rejected (plan, "a shared column differs from the child's")) << "another cap";
+  plan = make ();
+  col (plan, 0, 1)->flags = RCOL_FLAG_SHARED | RCOL_FLAG_CONST;
+  EXPECT_TRUE (rejected (plan, "unknown rowset column type or flag"));
+  plan = make ();
+  col (plan, 0, 0)->child_col = 1;
+  EXPECT_TRUE (rejected (plan, "a rowset column of its own names a child"));
+
+  // the deferred region of a rowset has columns of its own only
+  out_shape deferred = out_of ({ DB_TYPE_INTEGER, DB_TYPE_BIGINT }, 16, 0, 1, 2);
+  deferred.cols[1] = shares (0, 1);
+  plan = build_plan (node (RS_MOCK_CAPTURE, { node (RS_MOCK_VALUES, {}, spec_bytes (mock_values_spec {}),
+			   out_of ({ DB_TYPE_INTEGER, DB_TYPE_BIGINT }, 16))
+					    }, {}, deferred));
+  EXPECT_TRUE (rejected (plan, "a shared column in a deferred region"));
+  exec_test_set_rs_passes_rows (RS_MOCK_CAPTURE, false);
 }
 
 namespace

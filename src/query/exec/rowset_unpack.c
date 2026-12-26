@@ -190,7 +190,7 @@ ru_decode_dbval (ROWSET * rs, ROWSET_COL * col, uint32_t cell, const QFILE_COL_L
 static inline int
 ru_unpack_col (ROWSET * rs, QFILE_TUPLE_RECORD * slot, uint32_t c, uint32_t r, bool first, bool stable)
 {
-  ROWSET_COL *col = &rs->cols[c];
+  ROWSET_COL *col = rs->cols[c];
   const uint32_t cell = rowset_cell (col, r);
   const uint64_t bit = (uint64_t) 1 << (cell % 64U);
   const char *body;
@@ -332,7 +332,8 @@ static const RU_KERNEL ru_Kernels[16] = {
   ru_unpack_1110, ru_unpack_1111
 };
 
-/* every column of the rowset reads the input's column of the same position, in the format its type gives it */
+/* every column of the rowset, none of them shared, reads the input's column of the same position, in the format its type
+ * gives it */
 static int
 ru_bind_layout (ROWSET * rs, const QFILE_TUPLE_VALUE_TYPE_LIST * layout)
 {
@@ -347,9 +348,9 @@ ru_bind_layout (ROWSET * rs, const QFILE_TUPLE_VALUE_TYPE_LIST * layout)
     }
   for (c = 0; c < rs->col_cnt; c++)
     {
-      col = &rs->cols[c];
+      col = rs->cols[c];
       cl = &layout->column_layout_array[c];
-      if (cl->type_id != col->type_id || (col->fmt == RCOL_FMT_FIXED && cl->kind != QFILE_COL_FIXED)
+      if (col->owner != rs || cl->type_id != col->type_id || (col->fmt == RCOL_FMT_FIXED && cl->kind != QFILE_COL_FIXED)
 	  || (col->fmt == RCOL_FMT_SLICE && (cl->kind != QFILE_COL_VAR || cl->value_format != QFILE_VALUE_DIRECT)))
 	{
 	  er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, ER_QPROC_CORRUPT_PLAN_BLOB, 1,
@@ -418,28 +419,57 @@ ru_expand_row (ROWSET * rs, uint32_t r, uint32_t col, bool first)
   return NO_ERROR;
 }
 
+#if !defined (NDEBUG)
+/* whether every row active in rs was active when the last deferred column was decoded */
+static bool
+ru_is_expanded_for (const ROWSET_DELAY_CTX * delay, const ROWSET * rs)
+{
+  uint32_t w;
+
+  for (w = 0; w < (rs->cap + 63U) / 64U; w++)
+    {
+      if ((rs->mask.active_bits[w] & ~delay->expanded_for.active_bits[w]) != 0)
+	{
+	  return false;
+	}
+    }
+  return true;
+}
+#endif
+
 /*
  * rowset_materialize_col () - decode a deferred column, and the deferred columns before it, for the active rows
  *   return: NO_ERROR, or the error of a value's decoding
- *   rs(in/out):
- *   col(in): a column; one that is not deferred or is decoded already costs nothing
+ *   rs(in/out): the rowset of the node that is about to read the column, or of one below it
+ *   col(in): a column of rs; one that is not deferred or is decoded already costs nothing. A shared one is decoded in the
+ *	      rowset that owns it, whose tuples and offsets it goes on from
  *
- * The rows the mask excluded are skipped and their values never decoded; with every row active the loop reads no
- * mask bit.
+ * The rows active in rs are decoded; the ones its mask or a mask below it excluded are skipped and their values never
+ * decoded. rs is the rowset as it came, before a part of a condition excluded rows from it (rowset.h). With every row
+ * active the loop reads no mask bit.
  */
 int
 rowset_materialize_col (ROWSET * rs, uint32_t col)
 {
+  ROWSET *owner = rs->cols[col]->owner;
+  const uint32_t pos = rs->cols[col]->pos;
   uint64_t bits;
   uint32_t r, w;
   int error;
   bool first = true;
 
-  if (rowset_col_ready (rs, col))
+  if (owner->delay == NULL || pos < owner->delay->du_start || pos >= owner->delay->du_end)
     {
       return NO_ERROR;
     }
-  if (rs->delay->layout == NULL)
+  assert (rs->cnt == owner->cnt);
+  /* else a row active here was left out of the last expansion, and its values would be read undecoded */
+  assert (owner->delay->expanded_up_to == owner->delay->du_start || ru_is_expanded_for (owner->delay, rs));
+  if (pos < owner->delay->expanded_up_to)
+    {
+      return NO_ERROR;
+    }
+  if (owner->delay->layout == NULL)
     {
       /* a key-only batch has no tuples to decode from */
       assert (false);
@@ -451,7 +481,7 @@ rowset_materialize_col (ROWSET * rs, uint32_t col)
     {
       for (r = 0; r < rs->cnt; r++)
 	{
-	  error = ru_expand_row (rs, r, col, r == 0);
+	  error = ru_expand_row (owner, r, pos, r == 0);
 	  if (error != NO_ERROR)
 	    {
 	      return error;
@@ -465,7 +495,7 @@ rowset_materialize_col (ROWSET * rs, uint32_t col)
 	  for (bits = rs->mask.active_bits[w]; bits != 0; bits &= bits - 1)
 	    {
 	      r = w * 64U + (uint32_t) __builtin_ctzll (bits);
-	      error = ru_expand_row (rs, r, col, first);
+	      error = ru_expand_row (owner, r, pos, first);
 	      if (error != NO_ERROR)
 		{
 		  return error;
@@ -474,7 +504,10 @@ rowset_materialize_col (ROWSET * rs, uint32_t col)
 	    }
 	}
     }
-  rs->delay->expanded_up_to = (uint16_t) (col + 1);
+  owner->delay->expanded_up_to = (uint16_t) (pos + 1);
+#if !defined (NDEBUG)
+  owner->delay->expanded_for = rs->mask;
+#endif
   return NO_ERROR;
 }
 
@@ -490,7 +523,7 @@ rowset_materialize_col (ROWSET * rs, uint32_t col)
 int
 rowset_get_dbval (const ROWSET * rs, uint32_t col, uint32_t row, DB_VALUE * out)
 {
-  const ROWSET_COL *c = &rs->cols[col];
+  const ROWSET_COL *c = rs->cols[col];
   const TP_DOMAIN *dom = c->domain;
   const ROWSET_SLICE *slice;
   const void *p;

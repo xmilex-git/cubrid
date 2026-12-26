@@ -104,6 +104,12 @@ exec_binary(test_exec_rowset_unpack)
 exec_item(test_exec_rowset_unpack test_exec_rowset_unpack 60 "RowsetUnpack.*:RowsetUnpackArena.*")
 exec_item(test_exec_rowset_deferred test_exec_rowset_unpack 60 "RowsetDeferred.*:RowsetKernel.*")
 
+# operators in a chain: shared columns, the outer row of an inner side, the calls and copies for a row; boots a database
+# for the types and the page buffer
+exec_binary(test_exec_chain)
+exec_item(test_exec_chain test_exec_chain 60 "Chain.*")
+exec_item(test_exec_chain_debug test_exec_chain 60 "ChainDebug.*")
+
 # the legacy executor under RS_LEGACY_XASL_BRIDGE returns what it returns alone (CBRD-28930)
 exec_binary(test_exec_legacy_bridge)
 exec_item(test_exec_legacy_bridge test_exec_legacy_bridge 60 "LegacyBridge.*")

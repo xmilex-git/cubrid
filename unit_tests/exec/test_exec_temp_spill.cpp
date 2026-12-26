@@ -270,7 +270,7 @@ namespace
 
   int row_id (const ROWSET *rs, uint32_t row)
   {
-    return *static_cast<const int *> (rowset_fixed (&rs->cols[0], row));
+    return *static_cast<const int *> (rowset_fixed (rs->cols[0], row));
   }
 
   // a query entry of this transaction for the spill's temp files, ended with the test
@@ -554,7 +554,7 @@ TEST (TempSpill, RowsLongerThanAPage)
 	}
       for (uint32_t r = 0; r < rd.rs ()->cnt; r++, id++)
 	{
-	  const ROWSET_SLICE *slice = rowset_slice (&rd.rs ()->cols[1], r);
+	  const ROWSET_SLICE *slice = rowset_slice (rd.rs ()->cols[1], r);
 	  ASSERT_EQ (row_id (rd.rs (), r), id);
 	  ASSERT_EQ (std::string (slice->ptr, slice->len), texts[id]) << "row " << id;
 	}

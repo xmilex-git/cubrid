@@ -35,13 +35,38 @@
  *
  * Columns [du_start, du_end) may be deferred: the producer keeps where each row's values start (ROWSET_DELAY_CTX) and
  * decodes them only when a consumer asks for one of them, only for the rows still active (rowset_materialize_col).
+ *
+ * A column of a node that passes the rows of its children on (a filter, a limit, a view, a nested loop) may be a column
+ * of a child's rowset: a shared column (RCOL_FLAG_SHARED). The plan names the child and its column, which may be shared
+ * too, and cols[c] is the ROWSET_COL of the rowset that owns it, so reading it takes no step more and nothing is copied.
+ * - Both rowsets have the same cap, and row r is the same row in both. The node takes the child's rows
+ *   (rowset_take_rows) after the reset of its own rowset, and excludes rows from its own mask only.
+ * - Only the owner fills the column, and only its reset clears it. The values live as long as the owner's batch: the node
+ *   asks the child for the next one when it is asked itself.
+ * - A node whose rows are not its child's batch of the moment (a sort, a hash table, a spill, a set operation) shares
+ *   nothing; the validator refuses it.
+ * So a filter copies no value. A nested loop whose inner side gives at most one row shares the columns of the outer batch
+ * and copies the inner row's into columns of its own; with more inner rows it shares the inner batch, and the outer row's
+ * columns are its own, constant ones (RCOL_FLAG_CONST).
+ *
+ * A mask only gets smaller on the way up, and rowset_materialize_col () decodes for the rows active in the rowset it is
+ * given, not for all of the owner's. So what a node asks for is decoded for every reader above it, provided that the node
+ * asks before it excludes rows by a part of a condition: to evaluate OR or CASE for some of the rows, it keeps those in a
+ * mask of its own and asks with the rowset as it is, else the rows it had decided already are read undecoded.
+ *
+ * cur_row is the row of the batch a parent works on when it runs another child for each row (the inner side of a nested
+ * loop, a correlated subquery). The parent sets it in the rowset of the child that gives it the rows, and a node below
+ * the other child reads its outer values there: it names that rowset and the column in it, whoever owns the column. The
+ * parent materializes the deferred columns that side reads, once for the batch, before it opens it.
  */
 
 #ifndef _ROWSET_H_
 #define _ROWSET_H_
 
+#include <assert.h>
 #include <stddef.h>
 #include <stdint.h>
+#include <string.h>
 
 #include "dbtype_def.h"
 #include "system.h"
@@ -63,6 +88,7 @@ typedef enum rowset_col_fmt
 } ROWSET_COL_FMT;
 
 #define RCOL_FLAG_CONST       0x1	/* every row has the value of row 0: only row 0 is filled and read */
+#define RCOL_FLAG_SHARED      0x2	/* in the plan only: the column is one of a child's rowset */
 
 #define RCOL_SLICE_ENCODED    0x1	/* the value as its column stores it, read only through rowset_get_dbval ()
 					 * (a VARCHAR that carries a LOB stream marker) */
@@ -74,12 +100,16 @@ typedef struct rowset_slice
   uint32_t flags;		/* RCOL_SLICE_* */
 } ROWSET_SLICE;
 
+typedef struct rowset ROWSET;
+
 typedef struct rowset_col
 {
   uint8_t fmt;			/* ROWSET_COL_FMT */
   uint8_t type_id;		/* DB_TYPE */
   uint16_t elem_size;		/* the bytes of one element of data */
-  uint16_t flags;		/* RCOL_FLAG_* */
+  uint16_t flags;		/* RCOL_FLAG_CONST */
+  uint16_t pos;			/* its position in the rowset that owns it */
+  ROWSET *owner;		/* the rowset it lies in; the others that have it share it */
   const struct tp_domain *domain;	/* the domain the producer read the values with */
   uint64_t *null_bits;		/* bit r set: row r is NULL */
   void *data;			/* cap elements: the FIXED value, a ROWSET_SLICE or a DB_VALUE */
@@ -87,8 +117,8 @@ typedef struct rowset_col
 
 typedef struct rowset_mask
 {
+  uint16_t active_cnt;		/* beside the first word, which is all a small rowset uses */
   uint64_t active_bits[ROWSET_MASK_WORDS];	/* bit r set: row r is active; no bit at or past cnt is set */
-  uint16_t active_cnt;
 } ROWSET_MASK;
 
 /* where each row's deferred values start; rows of one batch decode the same columns, so one column index serves all */
@@ -99,7 +129,8 @@ typedef struct rowset_delay_ctx
   uint32_t *next_off;		/* next_off[r]: the offset in tuples[r] where column expanded_up_to starts */
   uint16_t du_start;
   uint16_t du_end;
-  uint16_t expanded_up_to;	/* columns [du_start, expanded_up_to) are decoded for every active row */
+  uint16_t expanded_up_to;	/* columns [du_start, expanded_up_to) are decoded for the rows of expanded_for */
+  ROWSET_MASK expanded_for;	/* the rows of the last expansion; a debug build checks that who reads has no others */
 } ROWSET_DELAY_CTX;
 
 typedef struct rowset_arena_chunk ROWSET_ARENA_CHUNK;
@@ -114,17 +145,18 @@ typedef struct rowset_arena
   const HL_HEAPID *heap_id;	/* the heap the chunks are from: that of the running execution */
 } ROWSET_ARENA;
 
-typedef struct rowset
+struct rowset
 {
-  ROWSET_COL *cols;
+  ROWSET_COL **cols;		/* cols[c]: column c, in this rowset or in the one it is shared from */
   ROWSET_DELAY_CTX *delay;	/* NULL when no column is deferred */
   uint16_t col_cnt;
   uint16_t cap;
   uint16_t cnt;			/* rows [0, cnt) are filled */
   uint16_t has_values;		/* a SLICE or DBVAL column or a deferred region: the reset has work to do */
   ROWSET_ARENA arena;
+  uint16_t cur_row;		/* the row the parent runs another child for */
   ROWSET_MASK mask;
-} ROWSET;
+};
 
 /* the plan's description of a row source's output rowset; ROWSET_COL_DESC[col_cnt] follows it */
 typedef struct rowset_desc
@@ -141,7 +173,9 @@ typedef struct rowset_desc
 typedef struct rowset_col_desc
 {
   uint8_t type_id;		/* DB_TYPE */
-  uint8_t flags;		/* RCOL_FLAG_* */
+  uint8_t flags;		/* RCOL_FLAG_CONST or RCOL_FLAG_SHARED or none */
+  uint16_t child;		/* a shared column: the node's child it comes from, counted from 0; else 0 */
+  uint16_t child_col;		/* ... and the column of that child's rowset */
   uint16_t reserved;		/* 0 */
 } ROWSET_COL_DESC;
 
@@ -171,7 +205,10 @@ extern int rowset_get_dbval (const ROWSET * rs, uint32_t col, uint32_t row, DB_V
 static inline bool
 rowset_col_ready (const ROWSET * rs, uint32_t col)
 {
-  return rs->delay == NULL || col < rs->delay->du_start || col >= rs->delay->du_end || col < rs->delay->expanded_up_to;
+  const uint32_t pos = rs->cols[col]->pos;
+  const ROWSET_DELAY_CTX *delay = rs->cols[col]->owner->delay;
+
+  return delay == NULL || pos < delay->du_start || pos >= delay->du_end || pos < delay->expanded_up_to;
 }
 
 extern ROWSET_COL_FMT rowset_col_fmt_of_type (int type_id, uint16_t * elem_size);
@@ -220,6 +257,17 @@ rowset_mask_fill (ROWSET * rs)
       rs->mask.active_bits[i] = 0;
     }
   rs->mask.active_cnt = rs->cnt;
+}
+
+/* rs, empty after its reset, gets the rows of from, a child's rowset it shares columns with. Rows rs excludes afterwards
+ * stay active in from */
+static inline void
+rowset_take_rows (ROWSET * rs, const ROWSET * from)
+{
+  assert (rs->cap == from->cap && rs->cnt == 0);
+  rs->cnt = from->cnt;
+  rs->mask.active_cnt = from->mask.active_cnt;
+  memcpy (rs->mask.active_bits, from->mask.active_bits, (rs->cap + 63U) / 64U * sizeof (uint64_t));
 }
 
 static inline bool

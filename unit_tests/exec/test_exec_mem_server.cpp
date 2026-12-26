@@ -118,8 +118,8 @@ namespace
 	  {
 	    rowset_reset (rs);
 	    rs->cnt = (uint16_t) std::min<uint32_t> (rs->cap, rows - first);
-	    memcpy (rs->cols[0].data, s->blocks[b] + first, rs->cnt * sizeof (int64_t));
-	    memset (rs->cols[0].null_bits, 0, (rs->cap + 63) / 64 * sizeof (uint64_t));
+	    memcpy (rs->cols[0]->data, s->blocks[b] + first, rs->cnt * sizeof (int64_t));
+	    memset (rs->cols[0]->null_bits, 0, (rs->cap + 63) / 64 * sizeof (uint64_t));
 	    rowset_mask_fill (rs);
 	    error = temp_spill_write_rowset (thread_p, &s->spill, 0, rs);
 	  }
@@ -195,7 +195,7 @@ namespace
 	    (void) workmem_area_add_used (&s->area, HOLD_BLOCK);
 	  }
 	EXPECT_EQ (in->cnt, in->cap);	// a block is a whole number of rowsets
-	memcpy (s->blocks[s->block_cnt - 1] + s->last_rows, in->cols[0].data, in->cnt * sizeof (int64_t));
+	memcpy (s->blocks[s->block_cnt - 1] + s->last_rows, in->cols[0]->data, in->cnt * sizeof (int64_t));
 	s->last_rows += in->cnt;
 	if (!others.empty ())
 	  {
@@ -226,8 +226,8 @@ namespace
       }
     for (; s->emitted < rows && out->cnt < max_rows; s->emitted++, out->cnt++)
       {
-	static_cast<int64_t *> (out->cols[0].data)[out->cnt] = s->blocks[s->emitted / HOLD_ROWS][s->emitted % HOLD_ROWS];
-	out->cols[0].null_bits[out->cnt / 64] &= ~ ((uint64_t) 1 << (out->cnt % 64));
+	static_cast<int64_t *> (out->cols[0]->data)[out->cnt] = s->blocks[s->emitted / HOLD_ROWS][s->emitted % HOLD_ROWS];
+	out->cols[0]->null_bits[out->cnt / 64] &= ~ ((uint64_t) 1 << (out->cnt % 64));
       }
     rowset_mask_fill (out);
     return out->cnt > 0 ? RS_MORE : RS_EOF;

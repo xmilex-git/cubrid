@@ -63,7 +63,7 @@ namespace exec_test
     out_shape out;
     for (int type : types)
       {
-	out.cols.push_back (ROWSET_COL_DESC { (uint8_t) type, 0, 0 });
+	out.cols.push_back (ROWSET_COL_DESC { (uint8_t) type, 0, 0, 0, 0 });
       }
     out.cap = cap;
     out.arena_bytes = arena_bytes;

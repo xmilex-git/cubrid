@@ -110,7 +110,7 @@ rowset_col_fmt_of_type (int type_id, uint16_t * elem_size)
 
 /*
  * rowset_desc_has_values () - whether a rowset of desc can hold values its reset must give back: a SLICE or DBVAL
- *			       column, or deferred columns (their tuples may be copied into the arena)
+ *			       column of its own, or deferred columns (their tuples may be copied into the arena)
  */
 bool
 rowset_desc_has_values (const ROWSET_DESC * desc)
@@ -125,7 +125,8 @@ rowset_desc_has_values (const ROWSET_DESC * desc)
     }
   for (i = 0; i < desc->col_cnt; i++)
     {
-      if (rowset_col_fmt_of_type (cdesc[i].type_id, &elem_size) != RCOL_FMT_FIXED)
+      if (!(cdesc[i].flags & RCOL_FLAG_SHARED)
+	  && rowset_col_fmt_of_type (cdesc[i].type_id, &elem_size) != RCOL_FMT_FIXED)
 	{
 	  return true;
 	}
@@ -139,8 +140,10 @@ rowset_desc_has_values (const ROWSET_DESC * desc)
  *   desc(in): a description xasl_plan_validate () accepted, or that it is checking
  *   base(in): a zeroed, ROWSET_ARRAY_ALIGN aligned place of at least that many bytes, or NULL to only measure
  *
- * The rowset, its column table, the deferred region's arrays, each column's NULL bits and data, and the arena slab,
- * in that order. The validator and qexec_ctx_init () both call it, so the size it checks is the size laid out.
+ * The rowset, its column table, its own columns, the deferred region's arrays, each own column's NULL bits and data, and
+ * the arena slab, in that order. A shared column takes only its place in the column table, which is left NULL here:
+ * qexec_ctx_init () points it at the owner's column. The validator and qexec_ctx_init () both call this, so the size the
+ * one checks is the size the other lays out.
  */
 uint64_t
 rowset_layout (const ROWSET_DESC * desc, char *base)
@@ -156,11 +159,24 @@ rowset_layout (const ROWSET_DESC * desc, char *base)
   off = ROWSET_ALIGN_UP (sizeof (ROWSET), sizeof (void *));
   if (base != NULL)
     {
-      rs->cols = (ROWSET_COL *) (base + off);
+      rs->cols = (ROWSET_COL **) (base + off);
       rs->col_cnt = desc->col_cnt;
       rs->cap = desc->cap;
     }
-  off += (uint64_t) desc->col_cnt * sizeof (ROWSET_COL);
+  off += (uint64_t) desc->col_cnt * sizeof (ROWSET_COL *);
+  for (i = 0; i < desc->col_cnt; i++)
+    {
+      if (!(cdesc[i].flags & RCOL_FLAG_SHARED))
+	{
+	  if (base != NULL)
+	    {
+	      rs->cols[i] = (ROWSET_COL *) (base + off);
+	      rs->cols[i]->owner = rs;
+	      rs->cols[i]->pos = (uint16_t) i;
+	    }
+	  off += sizeof (ROWSET_COL);
+	}
+    }
 
   if (desc->du_start < desc->du_end)
     {
@@ -181,10 +197,14 @@ rowset_layout (const ROWSET_DESC * desc, char *base)
     {
       const ROWSET_COL_FMT fmt = rowset_col_fmt_of_type (cdesc[i].type_id, &elem_size);
 
+      if (cdesc[i].flags & RCOL_FLAG_SHARED)
+	{
+	  continue;
+	}
       off = ROWSET_ALIGN_UP (off, sizeof (uint64_t));
       if (base != NULL)
 	{
-	  col = &rs->cols[i];
+	  col = rs->cols[i];
 	  col->fmt = (uint8_t) fmt;
 	  col->type_id = cdesc[i].type_id;
 	  col->elem_size = elem_size;
@@ -227,7 +247,8 @@ rowset_layout (const ROWSET_DESC * desc, char *base)
  *   rs(in):
  *
  * Clears the DBVAL cells the last batch filled and frees the arena's overflow chunks; the thread that filled the
- * batch calls it, since a DBVAL cell may own memory of that thread's private heap.
+ * batch calls it, since a DBVAL cell may own memory of that thread's private heap. A shared column is its owner's to
+ * clear.
  */
 void
 rowset_reset (ROWSET * rs)
@@ -240,8 +261,8 @@ rowset_reset (ROWSET * rs)
     {
       for (i = 0; i < rs->col_cnt; i++)
 	{
-	  col = &rs->cols[i];
-	  if (col->fmt != RCOL_FMT_DBVAL)
+	  col = rs->cols[i];
+	  if (col->fmt != RCOL_FMT_DBVAL || col->owner != rs)
 	    {
 	      continue;
 	    }
@@ -260,6 +281,7 @@ rowset_reset (ROWSET * rs)
 	}
     }
   rs->cnt = 0;
+  rs->cur_row = 0;
   rowset_mask_fill (rs);
 }
 
