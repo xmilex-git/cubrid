@@ -29,6 +29,7 @@
 
 #include <algorithm>
 #include <mutex>
+#include <new>
 #include <utility>
 #include <cstddef>
 #include <cstdint>
@@ -2581,7 +2582,15 @@ namespace cubstorage
     // the size reaches the count the list cannot be empty, hence get_tail_from_list () cannot return null here.
     if (TLS_cache.size < cache_count)
       {
-	cache = new registry_entry;
+	try
+	  {
+	    cache = new registry_entry;
+	  }
+	catch (const std::bad_alloc &)
+	  {
+	    // the next call looks in the global list again
+	    return entry;
+	  }
 	TLS_cache.size++;
       }
     else
