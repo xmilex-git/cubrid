@@ -19,9 +19,10 @@
  * test_exec_lifecycle.cpp - the execution context and the life cycle of row sources (CBRD-28930)
  *
  * Lifecycle: qexec_ctx_init () allocates once and links the states as the plan's tree; a re-execution after
- * qexec_ctx_reuse_reset () allocates nothing; close_pass keeps what a pass allocated and release frees it; a swapped
- * next_fn is called from then on until the reset; an error, an early end or a failed open still releases every node
- * on the release list once, children first; a nested save and the save of the whole tree save each state once.
+ * qexec_ctx_reuse_reset () allocates nothing; a source opened again needs no close between its passes; close_pass
+ * closes the open children and keeps what a pass allocated, and release frees it; a swapped next_fn is called from
+ * then on until the reset; an error, an early end or a failed open still closes every open node and releases every node
+ * on the release list once, children first.
  * SharedPlan: threads that execute one plan, each in its own context, never write the plan.
  */
 
@@ -103,9 +104,59 @@ namespace
     return static_cast<ROW_SOURCE_STATE *> (qexec_ctx_slot (ctx, plan.node (node_id)->state_slot));
   }
 
+  // as a hash join: it reads its first child to the end in its first pass and keeps the sum, and opens its second child
+  // for every pass. It leaves the first child open, and its open stops where one of the two fails
+  struct build_state
+  {
+    ROW_SOURCE_STATE base;
+    bool built;
+    int64_t sum;
+  };
+
+  int build_open (THREAD_ENTRY *thread_p, QUERY_EXEC_CTX *ctx, ROW_SOURCE_STATE *state)
+  {
+    build_state *s = reinterpret_cast<build_state *> (state);
+    ROW_SOURCE_STATE *input = state->first_child;
+
+    mock_log_event ('o', state);
+    EXPECT_EQ ((state->state_flags & RS_STATE_OPEN) != 0, s->built) << "open sees whether it is the first pass";
+    if (!s->built)
+      {
+	const int error = qexec_rs_open (thread_p, ctx, input);
+	if (error != NO_ERROR)
+	  {
+	    return error;
+	  }
+	while (qexec_rs_next (thread_p, ctx, input, input->out, 1) == RS_MORE)
+	  {
+	    s->sum += mock_row_value (input->out, 0);
+	  }
+	s->built = true;
+      }
+    return qexec_rs_open (thread_p, ctx, input->next_sibling);
+  }
+
+  RS_STATUS build_next (THREAD_ENTRY *thread_p, QUERY_EXEC_CTX *ctx, ROW_SOURCE_STATE *state, ROWSET *out,
+			uint32_t max_rows)
+  {
+    return qexec_rs_next (thread_p, ctx, state->first_child->next_sibling, out, max_rows);
+  }
+
+  int build_close_pass (THREAD_ENTRY *, QUERY_EXEC_CTX *, ROW_SOURCE_STATE *state)
+  {
+    mock_log_event ('c', state);
+    return NO_ERROR;
+  }
+
+  const ROW_SOURCE_VTABLE build_vtable = { build_open, build_next, build_close_pass, nullptr };
+
   class Lifecycle : public ::testing::Test
   {
     protected:
+      void TearDown () override
+      {
+	register_mocks ();
+      }
       void SetUp () override
       {
 	mock_log_clear ();
@@ -291,23 +342,27 @@ TEST_F (Lifecycle, ClosePassKeepsTheBufferAndReleaseFreesIt)
   ASSERT_EQ (qexec_ctx_init (nullptr, 0, plan.head (), &ctx), NO_ERROR);
   ROW_SOURCE_STATE *inner = state_of (ctx, plan, 1);
 
-  // the inner side of a nested loop: opened, read and closed once per outer row
+  // the inner side of a nested loop: opened and read once per outer row, closed after the last
   for (int pass = 0; pass < 3; pass++)
     {
+      uint32_t rows = 0;
       ASSERT_EQ (qexec_rs_open (nullptr, ctx, inner), NO_ERROR);
+      EXPECT_TRUE (inner->state_flags & RS_STATE_OPEN);
       while (qexec_rs_next (nullptr, ctx, inner, inner->out, 1) == RS_MORE)
 	{
+	  rows++;
 	}
-      ASSERT_EQ (qexec_rs_close_pass (nullptr, ctx, inner), NO_ERROR);
-      EXPECT_FALSE (inner->state_flags & RS_STATE_OPEN);
+      EXPECT_EQ (rows, 2u) << "pass " << pass;
     }
+  ASSERT_EQ (qexec_rs_close_pass (nullptr, ctx, inner), NO_ERROR);
+  EXPECT_FALSE (inner->state_flags & RS_STATE_OPEN);
   EXPECT_EQ (mock_buffer_allocs, 1u);
   EXPECT_EQ (mock_buffer_frees, 0u);
   EXPECT_NE (reinterpret_cast<mock_values_state *> (inner)->buffer, nullptr);
 
   ASSERT_EQ (qexec_ctx_release (nullptr, ctx), NO_ERROR);
   EXPECT_EQ (mock_buffer_frees, 1u);
-  EXPECT_EQ (mock_trace ("ocx"), "o1 c1 o1 c1 o1 c1 x1");
+  EXPECT_EQ (mock_trace ("ocx"), "o1 o1 o1 c1 x1");
 
   // the context is released already: destroying it releases nothing again
   qexec_ctx_destroy (nullptr, ctx);
@@ -348,9 +403,9 @@ TEST_F (Lifecycle, ErrorReleasesEveryNodeOnce)
   EXPECT_EQ (result.rows, 4u);
   EXPECT_EQ (er_errid (), ER_GENERIC_ERROR);
 
-  // children first: node 4 was never opened, node 3 failed while open, node 1 ended its pass before
+  // node 3 failed while open and node 1 ended its pass before; then children first, also node 4, which was never opened
   ASSERT_EQ (qexec_ctx_release (nullptr, ctx), NO_ERROR);
-  EXPECT_EQ (mock_trace ("ocx"), "o0 o1 c1 o2 o3 x4 c3 x3 x1");
+  EXPECT_EQ (mock_trace ("ocx"), "o0 o1 c1 o2 o3 c0 c2 c3 x4 x3 x1");
   qexec_ctx_destroy (nullptr, ctx);
 }
 
@@ -363,60 +418,82 @@ TEST_F (Lifecycle, EarlyEndReleasesEveryNodeOnce)
   // a LIMIT above the root stops after 2 rows and leaves node 1 open
   EXPECT_EQ (run (ctx, 2).end, RS_MORE);
   qexec_ctx_destroy (nullptr, ctx);
-  EXPECT_EQ (mock_trace ("ocx"), "o0 o1 x4 x3 c1 x1");
+  EXPECT_EQ (mock_trace ("ocx"), "o0 o1 c0 c1 x4 x3 x1");
 }
 
-TEST_F (Lifecycle, FailedOpenLeavesTheNodeClosed)
+TEST_F (Lifecycle, FailedOpenIsClosedWithWhatItOpened)
 {
   mock_values_spec fails = {};
   fails.fail_open = 1;
-  plan_blob plan = build_plan (capture ({ values (1, 0, fails) }));
+  plan_blob plan = build_plan (capture ({ capture ({ values (1, 0, fails) }) }));
   QUERY_EXEC_CTX *ctx = nullptr;
   ASSERT_EQ (qexec_ctx_init (nullptr, 0, plan.head (), &ctx), NO_ERROR);
 
   EXPECT_EQ (qexec_rs_open (nullptr, ctx, ctx->root), ER_GENERIC_ERROR);
-  EXPECT_FALSE (ctx->root->state_flags & RS_STATE_OPEN);
-  EXPECT_FALSE (state_of (ctx, plan, 1)->state_flags & RS_STATE_OPEN);
   ASSERT_EQ (qexec_ctx_release (nullptr, ctx), NO_ERROR);
-  EXPECT_EQ (mock_trace ("ocx"), "o0 o1 x1");
+  EXPECT_EQ (mock_trace ("ocx"), "o0 o1 o2 c0 c1 c2 x2");
+  for (uint32_t id = 0; id < 3; id++)
+    {
+      EXPECT_FALSE (state_of (ctx, plan, id)->state_flags & RS_STATE_OPEN) << id;
+    }
   qexec_ctx_destroy (nullptr, ctx);
 }
 
-TEST_F (Lifecycle, NestedSaveSavesEachStateOnce)
+TEST_F (Lifecycle, ASecondOpenKeepsWhatTheFirstBuilt)
 {
-  plan_blob plan = build_plan (sample_tree ());
+  exec_test_set_rs_vtable (RS_MOCK_CAPTURE, &build_vtable);
+  exec_test_set_rs_size (RS_MOCK_CAPTURE, sizeof (build_state), 0);
+  plan_blob plan = build_plan (capture ({ values (3, 10), values (2, 20) }));
   QUERY_EXEC_CTX *ctx = nullptr;
   ASSERT_EQ (qexec_ctx_init (nullptr, 0, plan.head (), &ctx), NO_ERROR);
-  ROW_SOURCE_STATE *s[5];
-  for (uint32_t id = 0; id < 5; id++)
-    {
-      s[id] = state_of (ctx, plan, id);
-    }
-  // a capture opens its first child: nodes 0 to 3 are open, node 4 is not
-  ASSERT_EQ (qexec_rs_open (nullptr, ctx, s[0]), NO_ERROR);
-  ASSERT_EQ (qexec_rs_open (nullptr, ctx, s[2]), NO_ERROR);
-  mock_log_clear ();
 
-  // node 2 calls a nested statement: its subtree saves, and so does the whole tree when the cursor is suspended
-  ASSERT_EQ (qexec_rs_save_cursor (nullptr, ctx, s[2]), NO_ERROR);
-  EXPECT_EQ (mock_trace ("sr"), "s3");
-  ASSERT_EQ (qexec_rs_save_cursor (nullptr, ctx, ctx->root), NO_ERROR);
-  EXPECT_EQ (mock_trace ("sr"), "s3 s1");
-  for (uint32_t id = 0; id < 4; id++)
+  for (int pass = 0; pass < 3; pass++)
     {
-      EXPECT_TRUE (s[id]->state_flags & RS_STATE_SAVED) << id;
+      EXPECT_EQ (run (ctx).sum, 20 + 21) << "pass " << pass;
+      EXPECT_EQ (reinterpret_cast<build_state *> (ctx->root)->sum, 10 + 11 + 12);
+      // the driver leaves the children of a source opened again as they are
+      EXPECT_TRUE (state_of (ctx, plan, 1)->state_flags & RS_STATE_OPEN);
     }
-  EXPECT_FALSE (s[4]->state_flags & RS_STATE_SAVED);
-
-  ASSERT_EQ (qexec_rs_restore_cursor (nullptr, ctx, ctx->root), NO_ERROR);
-  EXPECT_EQ (mock_trace ("sr"), "s3 s1 r1 r3");
-  ASSERT_EQ (qexec_rs_restore_cursor (nullptr, ctx, s[2]), NO_ERROR);
-  EXPECT_EQ (mock_trace ("sr"), "s3 s1 r1 r3");
-  for (uint32_t id = 0; id < 5; id++)
-    {
-      EXPECT_FALSE (s[id]->state_flags & RS_STATE_SAVED) << id;
-    }
+  ASSERT_EQ (qexec_ctx_release (nullptr, ctx), NO_ERROR);
+  EXPECT_EQ (mock_trace ("ocx"), "o0 o1 o2 o0 o2 o0 o2 c0 c1 c2 x2 x1");
   qexec_ctx_destroy (nullptr, ctx);
+}
+
+TEST_F (Lifecycle, AFailedOpenOfTheSecondChildIsClosedInAnyPass)
+{
+  exec_test_set_rs_vtable (RS_MOCK_CAPTURE, &build_vtable);
+  exec_test_set_rs_size (RS_MOCK_CAPTURE, sizeof (build_state), 0);
+  const char *traces[] = { "o0 o1 o2 c0 c1 c2 x2 x1", "o0 o1 o2 o0 o2 c0 c1 c2 x2 x1" };
+
+  for (uint32_t pass = 1; pass <= 2; pass++)
+    {
+      mock_values_spec fails = {};
+      fails.fail_open = pass;
+      plan_blob plan = build_plan (capture ({ values (3, 10), values (2, 20, fails) }));
+      QUERY_EXEC_CTX *ctx = nullptr;
+      ASSERT_EQ (qexec_ctx_init (nullptr, 0, plan.head (), &ctx), NO_ERROR);
+      mock_log_clear ();
+
+      for (uint32_t i = 1; i < pass; i++)
+	{
+	  EXPECT_EQ (run (ctx).end, RS_EOF);
+	}
+      EXPECT_EQ (qexec_rs_open (nullptr, ctx, ctx->root), ER_GENERIC_ERROR);
+      ASSERT_EQ (qexec_ctx_release (nullptr, ctx), NO_ERROR);
+      EXPECT_EQ (mock_trace ("ocx"), traces[pass - 1]);
+      for (uint32_t id = 0; id < 3; id++)
+	{
+	  EXPECT_FALSE (state_of (ctx, plan, id)->state_flags & RS_STATE_OPEN) << id;
+	}
+
+      // the context runs again
+      qexec_ctx_reuse_reset (nullptr, 0, ctx);
+      if (pass == 2)
+	{
+	  EXPECT_EQ (run (ctx).sum, 20 + 21);
+	}
+      qexec_ctx_destroy (nullptr, ctx);
+    }
 }
 
 TEST (SharedPlan, ThreadsExecuteOneReadOnlyPlan)

@@ -58,7 +58,6 @@ static const ROWSET_DESC *qexec_node_out_desc (const XASL_PLAN_BLOB * plan, cons
 static ROWSET *qexec_ctx_rowset (const QUERY_EXEC_CTX * ctx, const ROWSET_DESC * desc);
 static void qexec_ctx_bind_states (QUERY_EXEC_CTX * ctx);
 static ROW_SOURCE_STATE *qexec_ctx_node_state (const QUERY_EXEC_CTX * ctx, uint32_t node_off);
-static ROW_SOURCE_STATE *qexec_rs_next_in_subtree (ROW_SOURCE_STATE * subtree, ROW_SOURCE_STATE * state);
 
 /*
  * qexec_rs_vtable () - the functions of a row source type
@@ -331,8 +330,8 @@ qexec_ctx_init (THREAD_ENTRY * thread_p, HL_HEAPID heap_id, const XASL_PLAN_BLOB
 }
 
 /*
- * qexec_ctx_release () - end an execution: close the open nodes on the release list and release every one of them,
- *			  children before their parents, then reset the output rowsets that can hold values
+ * qexec_ctx_release () - end an execution: close the root with everything open below it, release the nodes on the
+ *			  release list, children before their parents, then reset the output rowsets that can hold values
  *   return: NO_ERROR, or the first error a close_pass returned; every node is released either way
  *   thread_p(in):
  *   ctx(in):
@@ -341,7 +340,7 @@ int
 qexec_ctx_release (THREAD_ENTRY * thread_p, QUERY_EXEC_CTX * ctx)
 {
   ROW_SOURCE_STATE *state;
-  int error = NO_ERROR, close_error;
+  int error;
   bool old_check_interrupt;
   uint32_t i;
 
@@ -352,15 +351,12 @@ qexec_ctx_release (THREAD_ENTRY * thread_p, QUERY_EXEC_CTX * ctx)
   ctx->released = true;
   old_check_interrupt = logtb_set_check_interrupt (thread_p, false);
 
+  error = qexec_rs_close_pass (thread_p, ctx, ctx->root);
   /* pre-order puts a node before its descendants, so the reverse order releases them first */
   for (i = ctx->close_cnt; i-- > 0;)
     {
       state = ctx->close_nodes[i];
-      close_error = qexec_rs_close_pass (thread_p, ctx, state);
-      if (error == NO_ERROR)
-	{
-	  error = close_error;
-	}
+      assert (!(state->state_flags & RS_STATE_OPEN));	/* an open node has only open nodes above it */
       state->vtbl->release (thread_p, ctx, state);
     }
   /* every node with a work area has a release, which gave it back */
@@ -463,115 +459,45 @@ qexec_check_stop (THREAD_ENTRY * thread_p, const QUERY_EXEC_CTX * ctx)
 }
 
 /*
- * qexec_rs_open () - start a pass of a row source
- *   return: NO_ERROR, or the error of the type's open; the state stays closed then
+ * qexec_rs_open () - start a pass of a row source, also of one that is open
+ *   return: NO_ERROR, or the error of the type's open; the state is open either way
  */
 int
 qexec_rs_open (THREAD_ENTRY * thread_p, QUERY_EXEC_CTX * ctx, ROW_SOURCE_STATE * state)
 {
-  int error;
+  const int error = state->vtbl->open != NULL ? state->vtbl->open (thread_p, ctx, state) : NO_ERROR;
 
-  assert (!(state->state_flags & RS_STATE_OPEN));
-  if (state->vtbl->open != NULL)
-    {
-      error = state->vtbl->open (thread_p, ctx, state);
-      if (error != NO_ERROR)
-	{
-	  return error;
-	}
-    }
+  /* after a failure too: a child it had opened is closed with it */
   state->state_flags |= RS_STATE_OPEN;
-  return NO_ERROR;
+  return error;
 }
 
 /*
- * qexec_rs_close_pass () - end the pass of an open row source; a closed one is left as it is
- *   return: NO_ERROR, or the error of the type's close_pass; the state is closed either way
+ * qexec_rs_close_pass () - end the pass of an open row source, then those of its open children; a closed one is left as
+ *			    it is
+ *   return: NO_ERROR, or the first error of a type's close_pass; the states are closed either way
  */
 int
 qexec_rs_close_pass (THREAD_ENTRY * thread_p, QUERY_EXEC_CTX * ctx, ROW_SOURCE_STATE * state)
 {
+  ROW_SOURCE_STATE *child;
+  int error, child_error;
+
   if (!(state->state_flags & RS_STATE_OPEN))
     {
       return NO_ERROR;
     }
   state->state_flags &= ~RS_STATE_OPEN;
-  return state->vtbl->close_pass != NULL ? state->vtbl->close_pass (thread_p, ctx, state) : NO_ERROR;
-}
-
-/* the state after state in the pre-order of subtree, or NULL at its end */
-static ROW_SOURCE_STATE *
-qexec_rs_next_in_subtree (ROW_SOURCE_STATE * subtree, ROW_SOURCE_STATE * state)
-{
-  if (state->first_child != NULL)
+  error = state->vtbl->close_pass != NULL ? state->vtbl->close_pass (thread_p, ctx, state) : NO_ERROR;
+  for (child = state->first_child; child != NULL; child = child->next_sibling)
     {
-      return state->first_child;
-    }
-  while (state != subtree && state->next_sibling == NULL)
-    {
-      state = state->parent;
-    }
-  return state == subtree ? NULL : state->next_sibling;
-}
-
-/*
- * qexec_rs_save_cursor () - save the open, not yet saved states of a subtree before its execution is suspended
- *   return: NO_ERROR, or the first error of a save_cursor; the states saved before it stay saved
- *   subtree(in): the root of the subtree; ctx->root saves the whole plan
- */
-int
-qexec_rs_save_cursor (THREAD_ENTRY * thread_p, QUERY_EXEC_CTX * ctx, ROW_SOURCE_STATE * subtree)
-{
-  ROW_SOURCE_STATE *state;
-  int error;
-
-  for (state = subtree; state != NULL; state = qexec_rs_next_in_subtree (subtree, state))
-    {
-      if ((state->state_flags & (RS_STATE_OPEN | RS_STATE_SAVED)) != RS_STATE_OPEN)
+      child_error = qexec_rs_close_pass (thread_p, ctx, child);
+      if (error == NO_ERROR)
 	{
-	  continue;
+	  error = child_error;
 	}
-      if (state->vtbl->save_cursor != NULL)
-	{
-	  error = state->vtbl->save_cursor (thread_p, ctx, state);
-	  if (error != NO_ERROR)
-	    {
-	      return error;
-	    }
-	}
-      state->state_flags |= RS_STATE_SAVED;
     }
-  return NO_ERROR;
-}
-
-/*
- * qexec_rs_restore_cursor () - restore the saved states of a subtree before its execution goes on
- *   return: NO_ERROR, or the first error of a restore_cursor; the states after it stay saved
- *   subtree(in): the root of the subtree
- */
-int
-qexec_rs_restore_cursor (THREAD_ENTRY * thread_p, QUERY_EXEC_CTX * ctx, ROW_SOURCE_STATE * subtree)
-{
-  ROW_SOURCE_STATE *state;
-  int error;
-
-  for (state = subtree; state != NULL; state = qexec_rs_next_in_subtree (subtree, state))
-    {
-      if (!(state->state_flags & RS_STATE_SAVED))
-	{
-	  continue;
-	}
-      if (state->vtbl->restore_cursor != NULL)
-	{
-	  error = state->vtbl->restore_cursor (thread_p, ctx, state);
-	  if (error != NO_ERROR)
-	    {
-	      return error;
-	    }
-	}
-      state->state_flags &= ~RS_STATE_SAVED;
-    }
-  return NO_ERROR;
+  return error;
 }
 
 /*

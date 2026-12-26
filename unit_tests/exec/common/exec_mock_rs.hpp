@@ -24,7 +24,7 @@
  * max_rows rows, numbered on from the value of the row before.
  *
  * Each call logs one event of this thread into a fixed array, so the log itself allocates nothing:
- * o open, n next, f the fast next a node swaps in, c close_pass, s save_cursor, r restore_cursor, x release.
+ * o open, n next, f the fast next a node swaps in, c close_pass, x release.
  * register_mocks () installs both types; build plans after it, since the builder sizes states by the types' sizes.
  */
 
@@ -48,7 +48,7 @@ namespace exec_test
   {
     uint32_t rows;		// rows a pass returns
     uint32_t first_value;	// the value of the first row; each next row adds 1
-    uint32_t fail_open;		// open fails
+    uint32_t fail_open;		// the pass whose open fails, counted from 1; 0 for none
     uint32_t fail_at_row;	// the row whose next fails, counted from 1; 0 for none
     uint32_t swap_after;	// next_fn becomes the fast one after this many rows; 0 for never
     uint32_t use_buffer;	// open allocates a work buffer if it has none; release frees it
@@ -58,6 +58,7 @@ namespace exec_test
   struct mock_values_state
   {
     ROW_SOURCE_STATE base;
+    uint32_t opens;		// the passes begun
     uint32_t emitted;
     char *buffer;
     workmem_area_t area;
@@ -138,7 +139,7 @@ namespace exec_test
     const mock_values_spec *spec = mock_values_spec_of (ctx, state);
 
     mock_log_event ('o', state);
-    if (spec->fail_open)
+    if (++s->opens == spec->fail_open)
       {
 	return mock_fail ();
       }
@@ -206,18 +207,6 @@ namespace exec_test
     return NO_ERROR;
   }
 
-  inline int mock_values_save (THREAD_ENTRY *, QUERY_EXEC_CTX *, ROW_SOURCE_STATE *state)
-  {
-    mock_log_event ('s', state);
-    return NO_ERROR;
-  }
-
-  inline int mock_values_restore (THREAD_ENTRY *, QUERY_EXEC_CTX *, ROW_SOURCE_STATE *state)
-  {
-    mock_log_event ('r', state);
-    return NO_ERROR;
-  }
-
   inline void mock_values_release (THREAD_ENTRY *, QUERY_EXEC_CTX *ctx, ROW_SOURCE_STATE *state)
   {
     mock_values_state *s = reinterpret_cast<mock_values_state *> (state);
@@ -266,25 +255,22 @@ namespace exec_test
     return RS_EOF;
   }
 
-  inline int mock_capture_close_pass (THREAD_ENTRY *thread_p, QUERY_EXEC_CTX *ctx, ROW_SOURCE_STATE *state)
+  // its open child is closed by qexec_rs_close_pass ()
+  inline int mock_capture_close_pass (THREAD_ENTRY *, QUERY_EXEC_CTX *, ROW_SOURCE_STATE *state)
   {
-    mock_capture_state *s = reinterpret_cast<mock_capture_state *> (state);
-
     mock_log_event ('c', state);
-    return s->current != nullptr ? qexec_rs_close_pass (thread_p, ctx, s->current) : NO_ERROR;
+    return NO_ERROR;
   }
 
   static const ROW_SOURCE_VTABLE mock_values_vtable =
   {
-    mock_values_open, mock_values_next, mock_values_close_pass,
-    mock_values_save, mock_values_restore, mock_values_release
+    mock_values_open, mock_values_next, mock_values_close_pass, mock_values_release
   };
 
-  // no save, restore or release: the release list and the saves skip it
+  // no release: the release list skips it
   static const ROW_SOURCE_VTABLE mock_capture_vtable =
   {
-    mock_capture_open, mock_capture_next, mock_capture_close_pass, nullptr, nullptr,
-    nullptr
+    mock_capture_open, mock_capture_next, mock_capture_close_pass, nullptr
   };
 
   inline void register_mocks ()

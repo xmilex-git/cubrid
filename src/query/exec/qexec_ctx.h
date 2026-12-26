@@ -23,20 +23,26 @@
  * the states of its parent, first child and next sibling, so a run never computes an address from the plan again.
  *
  * Life cycle of a row source:
- * - open starts a pass; the parent opens the children it pulls from.
+ * - open starts a pass; the parent opens the children it pulls from. The next pass of a source that is open (the inner
+ *   side of a nested loop, a correlated subquery) starts with another open, without a close between them. Open sees it:
+ *   RS_STATE_OPEN is still set, and so are its children's. The node decides what it keeps: what it built from an input
+ *   that is the same in every pass (a hash table, a sorted result) it returns again and leaves that child alone; a
+ *   child whose rows it needs anew it opens again. After an open that failed the source is open too, so that its close
+ *   ends what it had begun: a close_pass takes a state in which open stopped anywhere.
  * - next_fn returns rows: RS_MORE with a batch of 1 to max_rows rows in out while there are more, then RS_EOF with
  *   none, or RS_ERROR with the error set. It resets out before it fills it (rowset_reset), so the parent reads a
  *   batch before it asks for the next one; out is usually the node's own output rowset (state->out), and max_rows
  *   is at most out->cap. The parent calls it through qexec_rs_next (). An operator whose way of producing rows is
  *   settled during the run stores another function in next_fn once, and every later call goes straight to it.
- * - close_pass ends a pass and keeps what the pass allocated, so a node opened again (the inner side of a nested
- *   loop, a correlated subquery) does not allocate it again.
- * - save_cursor / restore_cursor let go of what a node holds while its execution is suspended and take it back.
- *   A nested statement runs in a context of its own; before calling it, an operator saves its own subtree. A state
- *   already saved is not saved again, so a later save of the whole tree (the suspension of the outer cursor) and
- *   the restore after it handle each state once.
- * - release gives back everything at the end of an execution. Only the nodes whose type has a release are visited,
- *   children before their parents; release accepts a state that was never opened, and gives back the node's work area
+ * - close_pass ends the last pass of a node and keeps what it allocated, so a node opened again does not allocate it
+ *   again. qexec_rs_close_pass () then closes the children that are open: a type's close_pass ends only its own part.
+ * - Between two calls a node holds no page fix or latch, and nothing that belongs to the thread that called it: memory
+ *   of its private heap (but the DBVAL cells of its batch), a scan cache, a lock entry. Its parent may work for long, run
+ *   a nested statement or wait, and another thread may go on with the execution. So an execution can stop between two
+ *   batches without a word to its nodes. A node that cannot keep to this says so in its own issue.
+ * - release gives back everything at the end of an execution, after the close of the root and all that is open below
+ *   it. Only the nodes whose type has a release are visited, children before their parents; release accepts a state
+ *   that was never opened, and gives back the node's work area
  *   (exec_mem_mgr.h). Then the output rowsets that can hold values (SLICE, DBVAL, deferred columns) are
  *   reset, on the thread that ran the execution.
  *
@@ -104,8 +110,7 @@ typedef enum rs_status
 typedef RS_STATUS (*RS_NEXT_FN) (THREAD_ENTRY * thread_p, QUERY_EXEC_CTX * ctx, ROW_SOURCE_STATE * state,
 				 ROWSET * out, uint32_t max_rows);
 
-#define RS_STATE_OPEN    0x1	/* between open and close_pass */
-#define RS_STATE_SAVED   0x2	/* between save_cursor and restore_cursor */
+#define RS_STATE_OPEN    0x1	/* between the first open and close_pass */
 
 /* the head of every row source's state; the type's own fields follow it */
 struct row_source_state
@@ -134,8 +139,6 @@ struct row_source_vtable
   int (*open) (THREAD_ENTRY * thread_p, QUERY_EXEC_CTX * ctx, ROW_SOURCE_STATE * state);
   RS_NEXT_FN default_next;	/* installed into next_fn when the context is set up */
   int (*close_pass) (THREAD_ENTRY * thread_p, QUERY_EXEC_CTX * ctx, ROW_SOURCE_STATE * state);
-  int (*save_cursor) (THREAD_ENTRY * thread_p, QUERY_EXEC_CTX * ctx, ROW_SOURCE_STATE * state);
-  int (*restore_cursor) (THREAD_ENTRY * thread_p, QUERY_EXEC_CTX * ctx, ROW_SOURCE_STATE * state);
   void (*release) (THREAD_ENTRY * thread_p, QUERY_EXEC_CTX * ctx, ROW_SOURCE_STATE * state);
 };
 
@@ -208,8 +211,6 @@ extern void qexec_ctx_destroy (THREAD_ENTRY * thread_p, QUERY_EXEC_CTX * ctx);
 extern int qexec_check_stop (THREAD_ENTRY * thread_p, const QUERY_EXEC_CTX * ctx);
 extern int qexec_rs_open (THREAD_ENTRY * thread_p, QUERY_EXEC_CTX * ctx, ROW_SOURCE_STATE * state);
 extern int qexec_rs_close_pass (THREAD_ENTRY * thread_p, QUERY_EXEC_CTX * ctx, ROW_SOURCE_STATE * state);
-extern int qexec_rs_save_cursor (THREAD_ENTRY * thread_p, QUERY_EXEC_CTX * ctx, ROW_SOURCE_STATE * subtree);
-extern int qexec_rs_restore_cursor (THREAD_ENTRY * thread_p, QUERY_EXEC_CTX * ctx, ROW_SOURCE_STATE * subtree);
 extern RS_STATUS qexec_rs_next_eof (THREAD_ENTRY * thread_p, QUERY_EXEC_CTX * ctx, ROW_SOURCE_STATE * state,
 				    ROWSET * out, uint32_t max_rows);
 

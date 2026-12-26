@@ -243,7 +243,7 @@ namespace
     exec_mem_area_release (ctx, &s->area);
   }
 
-  const ROW_SOURCE_VTABLE hold_vtable = { hold_open, hold_next, nullptr, nullptr, nullptr, hold_release };
+  const ROW_SOURCE_VTABLE hold_vtable = { hold_open, hold_next, nullptr, hold_release };
 
   void register_hold ()
   {
