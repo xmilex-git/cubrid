@@ -4331,6 +4331,9 @@ vacuum_worker_allocate_resources (THREAD_ENTRY * thread_p, VACUUM_WORKER * worke
 	}
       catch (const std::bad_alloc &)
 	{
+	}
+      if (thread_p->get_system_tdes () == NULL)
+	{
 	  er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, ER_OUT_OF_VIRTUAL_MEMORY, 1, sizeof (LOG_TDES));
 	  return ER_OUT_OF_VIRTUAL_MEMORY;
 	}

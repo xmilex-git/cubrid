@@ -44,7 +44,11 @@ std::map<TRANID, log_tdes *> systb_System_tdes;
 static log_tdes *
 systdes_create_tdes ()
 {
-  std::unique_ptr<log_tdes> tdes (new log_tdes ());
+  std::unique_ptr<log_tdes> tdes (new log_tdes ());	// does not throw, see memory_wrapper.hpp
+  if (tdes == NULL)
+    {
+      throw std::bad_alloc ();
+    }
   logtb_initialize_tdes (tdes.get (), LOG_SYSTEM_TRAN_INDEX);
   if (tdes->log_upd_stats.unique_stats_hash == NULL || tdes->log_upd_stats.classes_cos_hash == NULL)
     {
