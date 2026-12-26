@@ -657,9 +657,6 @@ TEST_F (Chain, AViewSharesColumnsAtOtherPositions)
       }
     while (!passes (r));
     EXPECT_EQ (*static_cast<const int64_t *> (rowset_fixed (rs->cols[1], row)), a_of (r));
-    // a reset of the view's rowset leaves the values to the scan's
-    ROWSET view = *rs;
-    rowset_reset (&view);
     ASSERT_EQ (rowset_get_dbval (rs, 0, row, &json), NO_ERROR);
     ASSERT_FALSE (DB_IS_NULL (&json)) << r;
     char *text = db_get_json_raw_body (&json);
@@ -715,6 +712,28 @@ TEST_F (Chain, AJoinSharesTheOuterBatch)
       qexec_ctx_destroy (thread_p, m_ctx);
       m_ctx = nullptr;
     }
+}
+
+TEST_F (Chain, OnlyTheOwnerClearsItsColumns)
+{
+  THREAD_ENTRY *thread_p = thread_get_thread_entry_info ();
+  make (join (16));
+  ROWSET *out = m_ctx->root->out;
+
+  ASSERT_EQ (qexec_rs_open (thread_p, m_ctx, m_ctx->root), NO_ERROR);
+  ASSERT_EQ (qexec_rs_next (thread_p, m_ctx, m_ctx->root, 16), RS_MORE);
+  ASSERT_EQ (rowset_materialize_col (out, 3), NO_ERROR);
+  uint32_t row = 0;
+  while (!rowset_row_active (out, row))
+    {
+      row++;
+    }
+  // the join has values of its own beside the scan's JSON, so its reset goes through the columns
+  rowset_reset (out);
+  EXPECT_EQ (out->cnt, 0u);
+  EXPECT_FALSE (DB_IS_NULL (rowset_dbval (out->cols[3], row)));
+  rowset_reset (out->cols[3]->owner);
+  EXPECT_TRUE (DB_IS_NULL (rowset_dbval (out->cols[3], row)));
 }
 
 TEST_F (Chain, OneInnerRowTakesTwoOpensAndTwoCalls)

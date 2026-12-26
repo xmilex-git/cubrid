@@ -459,6 +459,21 @@ TEST_F (Lifecycle, TheReleaseForgetsTheBindValues)
   qexec_ctx_destroy (nullptr, ctx);
 }
 
+TEST_F (Lifecycle, ASourceWithNothingMoreGivesAnEmptyBatch)
+{
+  plan_blob plan = build_plan (values (3));
+  QUERY_EXEC_CTX *ctx = nullptr;
+  ASSERT_EQ (qexec_ctx_init (nullptr, 0, plan.head (), &ctx), NO_ERROR);
+
+  ASSERT_EQ (qexec_rs_open (nullptr, ctx, ctx->root), NO_ERROR);
+  ASSERT_EQ (qexec_rs_next (nullptr, ctx, ctx->root, 1), RS_MORE);
+  ASSERT_EQ (ctx->root->out->cnt, 1u);
+  ctx->root->next_fn = qexec_rs_next_eof;
+  EXPECT_EQ (qexec_rs_next (nullptr, ctx, ctx->root, 1), RS_EOF);
+  EXPECT_EQ (ctx->root->out->cnt, 0u) << "the rows of the batch before are not given again";
+  qexec_ctx_destroy (nullptr, ctx);
+}
+
 TEST_F (Lifecycle, AnErrorAfterRowsOfABatchGivesNone)
 {
   mock_values_spec fails = {};

@@ -493,6 +493,18 @@ TEST (PlanBlob, RejectsBadSharedColumns)
   plan = make ();
   col (plan, 0, 1)->child_col = 2;
   EXPECT_TRUE (rejected (plan, "a shared column differs from the child's"));
+  // the bytes after the child's columns look like the column that is asked for
+  {
+    const std::vector<char> spec = spec_bytes (mock_values_spec {});
+    out_shape one = out_of ({ DB_TYPE_BIGINT }, 16);
+    one.cols[0] = shares (0, 2);
+    plan = build_plan (node (RS_MOCK_CAPTURE, { node (RS_MOCK_VALUES, {}, spec,
+			     out_of ({ DB_TYPE_INTEGER, DB_TYPE_INTEGER, DB_TYPE_BIGINT }, 16))
+					      }, {}, one));
+    EXPECT_EQ (plan.validate (), NO_ERROR) << er_msg ();
+    plan.out_desc (1)->col_cnt = 2;
+    EXPECT_TRUE (rejected (plan, "a shared column differs from the child's"));
+  }
   plan = make ();
   col (plan, 0, 1)->child_col = 0;
   EXPECT_TRUE (rejected (plan, "a shared column differs from the child's")) << "an INTEGER as a BIGINT";
