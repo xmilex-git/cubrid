@@ -1436,6 +1436,7 @@ extern void log_set_ha_promotion_time (THREAD_ENTRY * thread_p, INT64 ha_promoti
 extern void log_set_db_restore_time (THREAD_ENTRY * thread_p, INT64 db_restore_time);
 
 // *INDENT-OFF*
+extern char *logpb_get_append_area (LOG_PAGEID pageid);
 extern void logpb_open_append_pages (const LOG_LSA & start_lsa, const LOG_LSA & end_lsa, bool is_tde);
 extern void logpb_write_record (const LOG_PRIOR_NODE * node, const std::function<void (LOG_PAGEID)> * begin_page);
 // *INDENT-ON*

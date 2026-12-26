@@ -1665,17 +1665,13 @@ log_initialize_internal (THREAD_ENTRY * thread_p, const char *db_fullname, const
     {
       goto error;
     }
+  /* the walk of the flush treats the records of recovery in another way: prior_update_header_mvcc_info () */
+  logpb_flush_pages_direct (thread_p);
   log_Gl.rcv_phase = LOG_RESTARTED;
 
   LSA_COPY (&log_Gl.rcv_phase_lsa, &log_Gl.hdr.chkpt_lsa);
   log_Gl.chkpt_every_npages = prm_get_integer_value (PRM_ID_LOG_CHECKPOINT_NPAGES);
 
-  if (log_Gl.append.prev_lsa.load () != log_Gl.prior_info.prev_lsa.load ())
-    {
-      assert (0);
-      /* defense code */
-      log_Gl.prior_info.prev_lsa.store (log_Gl.append.prev_lsa.load ());
-    }
   if (log_Gl.hdr.append_lsa.load () != log_Gl.prior_info.prior_lsa.load ())
     {
       assert (0);
@@ -2000,6 +1996,11 @@ log_final (THREAD_ENTRY * thread_p)
 
   LOG_CS_ENTER (thread_p);
 
+  if (log_Gl.append.log_pgptr != NULL)
+    {
+      /* the walk of the flush asks for the phase in which a record was made */
+      logpb_flush_pages_direct (thread_p);
+    }
   /* reset log_Gl.rcv_phase */
   log_Gl.rcv_phase = LOG_RECOVERY_ANALYSIS_PHASE;
 
@@ -8914,7 +8915,7 @@ log_get_next_nested_top (THREAD_ENTRY * thread_p, LOG_TDES * tdes, LOG_LSA * sta
       if (log_rec->type == LOG_SYSOP_END)
 	{
 	  /* Read the DATA HEADER */
-	  LOG_LSA prev_tran_lsa = log_rec->back_lsa;
+	  LOG_LSA prev_tran_lsa = log_rec->prev_tranlsa;
 
 	  LSA_COPY (&tmp_log_lsa, &top_result_lsa);
 	  LOG_READ_ADD_ALIGN (thread_p, sizeof (LOG_RECORD_HEADER), &tmp_log_lsa, log_pgptr);

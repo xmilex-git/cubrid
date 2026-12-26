@@ -389,6 +389,9 @@ flashback_make_summary_list (THREAD_ENTRY * thread_p, FLASHBACK_SUMMARY_CONTEXT 
 
   LSA_COPY (&process_lsa, &(context->end_lsa));
 
+  /* the walk back needs back_lsa, which a record gets when it is flushed */
+  logpb_flush_log_for_wal (thread_p, &process_lsa);
+
   /*fetch log page */
   error = logpb_fetch_page (thread_p, &process_lsa, LOG_CS_SAFE_READER, log_page_p);
   if (error != NO_ERROR)

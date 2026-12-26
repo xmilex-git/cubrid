@@ -134,16 +134,23 @@ struct log_prior_lsa_info
 {
   /* Advanced under prior_lsa_mutex while readers outside it sample them, so both are published whole. */
   LOG_LSA_ATOMIC prior_lsa;
-  LOG_LSA_ATOMIC prev_lsa;
 
   std::mutex prior_lsa_mutex;
 
   /* under prior_lsa_mutex */
   const THREAD_ENTRY *gate_owner;	/* no other thread appends */
   LOG_LSA long_lsa;		/* start of a record that is appended piece by piece, until it is whole */
-  LOG_LSA long_back_lsa;	/* the record before it */
 
   LOG_LSA_ATOMIC readable_lsa;	/* not NULL: nothing from here on may be read yet, such a record is not on disk */
+
+  /* The walk of the flush, log_append_walk (): it links the records in the order of the log before they are written. The fields
+   * of log_Gl.hdr for the vacuum block belong to it. Under walk_mutex, which is the last one that a thread takes. */
+  std::mutex walk_mutex;
+  LOG_LSA walked_lsa;		/* the records before it are linked */
+  LOG_LSA walked_back_lsa;	/* the last of them */
+  MVCCID oldest_bound;		/* no later record has a lower MVCCID, except those with an explicit one */
+  MVCCID next_oldest_bound;	/* the same for the records from next_bound_lsa on */
+  LOG_LSA next_bound_lsa;
 
   /* written by the flush only */
   alignas (64) std::atomic<LOG_PAGEID> end_free_pageid;	/* the slots of the pages below it are free */
@@ -195,9 +202,10 @@ void log_append_open_gate ();
 
 /* Until every record below lsa, or below the end of the log now, is copied. Never waits for a flush. */
 LOG_LSA log_append_wait_copied (const LOG_LSA &lsa);
-/* What a flush can write now: the end of the last record that is whole and the record before that end, or, inside a long
- * record, the end of its last whole piece and the start of that record. */
-void log_append_get_flush_target (LOG_LSA &end_lsa, LOG_LSA &back_lsa, LOG_LSA &long_lsa);
+/* What a flush can write now: the end of the last record that is whole, or, inside a long record, the end of its last whole
+ * piece and the start of that record. */
+void log_append_get_flush_target (LOG_LSA &end_lsa, LOG_LSA &long_lsa);
+LOG_LSA log_append_walk (THREAD_ENTRY *thread_p, const LOG_LSA &end_lsa, MVCCID oldest_visible, const LOG_LSA &prior_lsa);
 void log_append_set_capacity (int npages);
 void log_append_set_free_pages (LOG_PAGEID end_free_pageid);
 void log_append_initialize ();

@@ -114,12 +114,16 @@ log_append_info::advance_copied_lsa (const LOG_LSA &copied)
 
 log_prior_lsa_info::log_prior_lsa_info ()
   : prior_lsa (NULL_LSA)
-  , prev_lsa (NULL_LSA)
   , prior_lsa_mutex ()
   , gate_owner (NULL)
   , long_lsa (NULL_LSA)
-  , long_back_lsa (NULL_LSA)
   , readable_lsa (NULL_LSA)
+  , walk_mutex ()
+  , walked_lsa (NULL_LSA)
+  , walked_back_lsa (NULL_LSA)
+  , oldest_bound (MVCCID_NULL)
+  , next_oldest_bound (MVCCID_NULL)
+  , next_bound_lsa (NULL_LSA)
   , end_free_pageid (0)
 {
 }
@@ -130,15 +134,15 @@ LOG_RESET_APPEND_LSA (const LOG_LSA *lsa)
   // todo - prior_info.prior_lsa is set without prior_lsa_mutex
   log_Gl.hdr.append_lsa.store (*lsa);
   log_Gl.prior_info.prior_lsa.store (*lsa);
+  log_Gl.prior_info.walked_lsa = *lsa;
   log_Gl.append.set_copied_lsa (*lsa);
 }
 
 void
 LOG_RESET_PREV_LSA (const LOG_LSA *lsa)
 {
-  // todo - prior_info.prev_lsa is set without prior_lsa_mutex
   log_Gl.append.prev_lsa.store (*lsa);
-  log_Gl.prior_info.prev_lsa.store (*lsa);
+  log_Gl.prior_info.walked_back_lsa = *lsa;
 }
 
 char *
@@ -762,6 +766,8 @@ prior_lsa_prepare_crumbs (THREAD_ENTRY *thread_p, LOG_PRIOR_NODE *node, LOG_RECT
 static void
 prior_update_header_mvcc_info (const LOG_LSA &record_lsa, MVCCID mvccid, bool is_explicit_mvccid)
 {
+  LOG_PRIOR_LSA_INFO &prior = log_Gl.prior_info;
+
   assert (MVCCID_IS_VALID (mvccid));
   if (is_explicit_mvccid && !LOG_ISRESTARTED ())
     {
@@ -775,7 +781,12 @@ prior_update_header_mvcc_info (const LOG_LSA &record_lsa, MVCCID mvccid, bool is
   if (!log_Gl.hdr.does_block_need_vacuum)
     {
       // first mvcc record for this block
-      log_Gl.hdr.oldest_visible_mvccid = log_Gl.mvcc_table.get_global_oldest_visible ();
+      if (prior.next_bound_lsa <= record_lsa)
+	{
+	  prior.oldest_bound = prior.next_oldest_bound;
+	}
+      log_Gl.hdr.oldest_visible_mvccid = (MVCCID_IS_VALID (prior.oldest_bound) ? prior.oldest_bound
+					  : log_Gl.mvcc_table.get_global_oldest_visible ());
       log_Gl.hdr.newest_block_mvccid = mvccid;
     }
   else
@@ -801,6 +812,89 @@ prior_update_header_mvcc_info (const LOG_LSA &record_lsa, MVCCID mvccid, bool is
 }
 
 /*
+ * log_append_link_flushed - link a whole record to the records before it, and keep the information of its vacuum block
+ *
+ *   header(in/out):
+ *   data_header(in/out):
+ *   lsa(in): where the record starts: walked_lsa
+ *
+ * NOTE: With walk_mutex, one record after the other in the order of the log. The threads that append know neither the
+ *	 record before theirs nor the MVCC record before it: back_lsa and prev_mvcc_op_log_lsa are NULL until here.
+ */
+static void
+log_append_link_flushed (THREAD_ENTRY *thread_p, LOG_RECORD_HEADER *header, char *data_header, const LOG_LSA &lsa)
+{
+  LOG_PRIOR_LSA_INFO &prior = log_Gl.prior_info;
+  LOG_VACUUM_INFO *vacuum_info = NULL;
+  MVCCID mvccid = MVCCID_NULL;
+  bool is_explicit_mvccid = false;
+
+  assert (prior.walked_lsa == lsa && header->back_lsa.is_null () && lsa < header->forw_lsa);
+
+  header->back_lsa = prior.walked_back_lsa;
+  prior.walked_back_lsa = lsa;
+  prior.walked_lsa = header->forw_lsa;
+
+  if (LOG_ISRESTARTED () && log_Gl.hdr.does_block_need_vacuum)
+    {
+      assert (!LSA_ISNULL (&log_Gl.hdr.mvcc_op_log_lsa));
+      if (vacuum_get_log_blockid (log_Gl.hdr.mvcc_op_log_lsa.pageid) != vacuum_get_log_blockid (lsa.pageid))
+	{
+	  assert (vacuum_get_log_blockid (log_Gl.hdr.mvcc_op_log_lsa.pageid) <= (vacuum_get_log_blockid (lsa.pageid) - 1));
+
+	  vacuum_produce_log_block_data (thread_p);
+	}
+    }
+
+  /* Is this a valid MVCC operations: 1. node must be undoredo/undo type and must have undo data. 2. record index must
+   * the index of MVCC operations. */
+  switch (header->type)
+    {
+    case LOG_MVCC_UNDO_DATA:
+    {
+      LOG_REC_MVCC_UNDO *mvcc_undo = (LOG_REC_MVCC_UNDO *) data_header;
+
+      vacuum_info = &mvcc_undo->vacuum_info;
+      mvccid = mvcc_undo->mvccid;
+      is_explicit_mvccid = mvcc_undo->undo.data.rcvindex == RVOOS_NOTIFY_VACUUM;
+      break;
+    }
+    case LOG_MVCC_UNDOREDO_DATA:
+    case LOG_MVCC_DIFF_UNDOREDO_DATA:
+    {
+      LOG_REC_MVCC_UNDOREDO *mvcc_undoredo = (LOG_REC_MVCC_UNDOREDO *) data_header;
+
+      vacuum_info = &mvcc_undoredo->vacuum_info;
+      mvccid = mvcc_undoredo->mvccid;
+      break;
+    }
+    case LOG_SYSOP_END:
+      if (((LOG_REC_SYSOP_END *) data_header)->type == LOG_SYSOP_END_LOGICAL_MVCC_UNDO)
+	{
+	  LOG_REC_MVCC_UNDO *mvcc_undo = &((LOG_REC_SYSOP_END *) data_header)->mvcc_undo;
+
+	  vacuum_info = &mvcc_undo->vacuum_info;
+	  mvccid = mvcc_undo->mvccid;
+	  is_explicit_mvccid = mvcc_undo->undo.data.rcvindex == RVOOS_NOTIFY_VACUUM;
+	}
+      break;
+    default:
+      break;
+    }
+  if (vacuum_info == NULL)
+    {
+      return;
+    }
+
+  /* Link the log record to previous MVCC delete/update log record */
+  /* Will be used by vacuum */
+  vacuum_info->prev_mvcc_op_log_lsa = log_Gl.hdr.mvcc_op_log_lsa;
+  vacuum_er_log (VACUUM_ER_LOG_LOGGING, "log mvcc op at (%lld, %d) and create link with log_lsa(%lld, %d)",
+		 LSA_AS_ARGS (&lsa), LSA_AS_ARGS (&log_Gl.hdr.mvcc_op_log_lsa));
+  prior_update_header_mvcc_info (lsa, mvccid, is_explicit_mvccid);
+}
+
+/*
  * The line of one thread: what it copies now. Written under prior_lsa_mutex before prior_lsa moves over the record, and
  * cleared by the thread when every byte is written. So whoever loads prior_lsa and then the lines finds each record below
  * that address that is not whole yet.
@@ -808,7 +902,6 @@ prior_update_header_mvcc_info (const LOG_LSA &record_lsa, MVCCID mvccid, bool is
 struct alignas (64) log_append_slot
 {
   std::atomic<LOG_LSA> lsa;	/* start of the bytes, NULL_LSA when there are none */
-  LOG_LSA back_lsa;		/* the record before; under prior_lsa_mutex */
 };
 static log_append_slot *log_Append_slots = NULL;
 static size_t log_Append_slot_count = 0;
@@ -854,7 +947,6 @@ log_append_initialize ()
   for (size_t i = 0; i < log_Append_slot_count; i++)
     {
       log_Append_slots[i].lsa.store (NULL_LSA, std::memory_order_relaxed);
-      log_Append_slots[i].back_lsa = NULL_LSA;
       log_Append_slot_of_thread[i] = -1;
     }
 }
@@ -945,7 +1037,7 @@ log_append_wait_flush (THREAD_ENTRY *thread_p, Cond cond)
 #if defined (SERVER_MODE)
   if (!LOG_CS_OWN_WRITE_MODE (thread_p) && BO_IS_SERVER_RESTARTED () && log_is_log_flush_daemon_available ())
     {
-      const LOG_LSA last_lsa = log_Gl.prior_info.prev_lsa.load ();
+      const LOG_LSA last_lsa = log_Gl.prior_info.prior_lsa.load ();
 
       /* the checkpoint asks for the transaction table with LOG_CS held */
       assert (csect_check_own (thread_p, CSECT_TRAN_TABLE) == 0);
@@ -1022,7 +1114,7 @@ log_append_open_gate ()
 
 /* the lowest address that is not copied yet, end when there is none below it */
 static LOG_LSA
-log_append_get_lowest (LOG_LSA end, LOG_LSA *back_lsa)
+log_append_get_lowest (LOG_LSA end)
 {
   const int count = log_Append_used_count.load (std::memory_order_acquire);
 
@@ -1033,10 +1125,6 @@ log_append_get_lowest (LOG_LSA end, LOG_LSA *back_lsa)
       if (!lsa.is_null () && lsa < end)
 	{
 	  end = lsa;
-	  if (back_lsa != NULL)
-	    {
-	      *back_lsa = log_Append_slots[i].back_lsa;
-	    }
 	}
     }
   return end;
@@ -1075,7 +1163,7 @@ log_append_wait_copied (const LOG_LSA &lsa)
 
   for (;;)
     {
-      const LOG_LSA lowest = log_append_get_lowest (limit, NULL);
+      const LOG_LSA lowest = log_append_get_lowest (limit);
 
       if (lowest == limit || lsa < lowest)
 	{
@@ -1087,7 +1175,7 @@ log_append_wait_copied (const LOG_LSA &lsa)
 }
 
 void
-log_append_get_flush_target (LOG_LSA &end_lsa, LOG_LSA &back_lsa, LOG_LSA &long_lsa)
+log_append_get_flush_target (LOG_LSA &end_lsa, LOG_LSA &long_lsa)
 {
   LOG_PRIOR_LSA_INFO &prior = log_Gl.prior_info;
   int count = 0;
@@ -1099,11 +1187,10 @@ log_append_get_flush_target (LOG_LSA &end_lsa, LOG_LSA &back_lsa, LOG_LSA &long_
 
 	/* no line is set while the mutex is held, only cleared */
 	long_lsa = prior.long_lsa;
-	back_lsa = prior.prev_lsa.load ();
 	end_lsa = prior.prior_lsa.load ();
 	if (is_last)
 	  {
-	    end_lsa = log_append_get_lowest (end_lsa, &back_lsa);
+	    end_lsa = log_append_get_lowest (end_lsa);
 	  }
       }
       if (is_last)
@@ -1112,7 +1199,7 @@ log_append_get_flush_target (LOG_LSA &end_lsa, LOG_LSA &back_lsa, LOG_LSA &long_
 	}
       /* The copies below end_lsa end soon, and who waits for this flush waits for them. Not without an end: a copy can be
        * long, its thread can have lost its CPU, or be this one after a fatal error. */
-      while (log_append_get_lowest (end_lsa, NULL) != end_lsa && count < 3000)
+      while (log_append_get_lowest (end_lsa) != end_lsa && count < 3000)
 	{
 	  log_append_pause (count);
 	}
@@ -1127,17 +1214,72 @@ log_append_get_flush_target (LOG_LSA &end_lsa, LOG_LSA &back_lsa, LOG_LSA &long_
       if (end_lsa <= long_lsa)
 	{
 	  /* the long record itself is not in this flush */
-	  back_lsa = (end_lsa == long_lsa) ? prior.long_back_lsa : back_lsa;
 	  long_lsa = NULL_LSA;
 	}
       else if (log_Gl.append.get_nxio_lsa () < long_lsa)
 	{
 	  /* first what is before it: the end of the log on disk stays at its start until it is whole */
 	  end_lsa = long_lsa;
-	  back_lsa = prior.long_back_lsa;
 	  long_lsa = NULL_LSA;
 	}
     }
+}
+
+/*
+ * log_append_walk - link the records up to end_lsa, which is the start of a record; all of them are whole in the buffer
+ *
+ * return: the last record before end_lsa
+ *
+ *   end_lsa(in): NULL_LSA: no record is new
+ *   oldest_visible(in): the global oldest visible MVCCID, read before prior_lsa
+ *   prior_lsa(in):
+ *
+ * NOTE: With LOG_CS, before the pages are written.
+ *	 A vacuum block needs a lower bound of the MVCCIDs in it and in every later block, and it may not fall from block to
+ *	 block. A record that gets its place after oldest_visible was read has no lower MVCCID, since its transaction was
+ *	 active or not born then. So oldest_visible is a bound for the records from prior_lsa on.
+ */
+LOG_LSA
+log_append_walk (THREAD_ENTRY *thread_p, const LOG_LSA &end_lsa, MVCCID oldest_visible, const LOG_LSA &prior_lsa)
+{
+  /* a few records of usual length ahead: another CPU has just written them */
+  constexpr int PREFETCH_DISTANCE = 1024;
+  LOG_PRIOR_LSA_INFO &prior = log_Gl.prior_info;
+  LOG_PAGEID pageid = NULL_PAGEID;
+  char *area = NULL;
+
+  std::lock_guard<std::mutex> guard (prior.walk_mutex);
+
+  if (prior.next_bound_lsa <= prior.walked_lsa)
+    {
+      prior.oldest_bound = prior.next_oldest_bound;
+      prior.next_oldest_bound = oldest_visible;
+      prior.next_bound_lsa = prior_lsa;
+    }
+
+  while (prior.walked_lsa < end_lsa)
+    {
+      const LOG_LSA lsa = prior.walked_lsa;
+
+      if (pageid != lsa.pageid)
+	{
+	  pageid = lsa.pageid;
+	  area = logpb_get_append_area (pageid);
+	}
+
+      LOG_RECORD_HEADER *header = (LOG_RECORD_HEADER *) (area + lsa.offset);
+      LOG_LSA_UNPACKED data_lsa = lsa;
+
+      __builtin_prefetch ((char *) header + PREFETCH_DISTANCE, 1);
+      __builtin_prefetch ((char *) header + PREFETCH_DISTANCE + 64, 1);
+
+      log_lsa_add_align (data_lsa, sizeof (LOG_RECORD_HEADER));
+      log_lsa_skip_page_end (data_lsa, prior_lsa_get_data_header_length (header->type));
+      log_append_link_flushed (thread_p, header, (data_lsa.pageid == pageid ? area
+			       : logpb_get_append_area (data_lsa.pageid)) + data_lsa.offset, lsa);
+    }
+  assert (end_lsa.is_null () || prior.walked_lsa == end_lsa || !prior.long_lsa.is_null ());
+  return prior.walked_back_lsa;
 }
 
 /*
@@ -1154,11 +1296,6 @@ log_append_get_flush_target (LOG_LSA &end_lsa, LOG_LSA &back_lsa, LOG_LSA &long_
 static LOG_LSA
 log_append_link (THREAD_ENTRY *thread_p, LOG_PRIOR_NODE *node, LOG_TDES *tdes, const LOG_LSA &start_lsa)
 {
-  LOG_REC_MVCC_UNDO *mvcc_undo = NULL;
-  LOG_REC_MVCC_UNDOREDO *mvcc_undoredo = NULL;
-  LOG_VACUUM_INFO *vacuum_info = NULL;
-  MVCCID mvccid = MVCCID_NULL;
-
   node->start_lsa = start_lsa;
   node->log_header.trid = tdes->trid;
 
@@ -1190,67 +1327,11 @@ log_append_link (THREAD_ENTRY *thread_p, LOG_PRIOR_NODE *node, LOG_TDES *tdes, c
       LSA_COPY (&tdes->undo_nxlsa, &start_lsa);
     }
 
-  node->log_header.back_lsa = log_Gl.prior_info.prev_lsa.load ();
-  log_Gl.prior_info.prev_lsa.store (start_lsa);
+  /* the flush sets it: log_append_walk () */
+  LSA_SET_NULL (&node->log_header.back_lsa);
   node->log_header.forw_lsa = log_append_get_end (node, start_lsa);
 
-  if (LOG_ISRESTARTED () && log_Gl.hdr.does_block_need_vacuum)
-    {
-      assert (!LSA_ISNULL (&log_Gl.hdr.mvcc_op_log_lsa));
-      if (vacuum_get_log_blockid (log_Gl.hdr.mvcc_op_log_lsa.pageid) != vacuum_get_log_blockid (start_lsa.pageid))
-	{
-	  assert (vacuum_get_log_blockid (log_Gl.hdr.mvcc_op_log_lsa.pageid)
-		  <= (vacuum_get_log_blockid (start_lsa.pageid) - 1));
-
-	  vacuum_produce_log_block_data (thread_p);
-	}
-    }
-
-  /* Is this a valid MVCC operations: 1. node must be undoredo/undo type and must have undo data. 2. record index must
-   * the index of MVCC operations. */
-  if (node->log_header.type == LOG_MVCC_UNDO_DATA || node->log_header.type == LOG_MVCC_UNDOREDO_DATA
-      || node->log_header.type == LOG_MVCC_DIFF_UNDOREDO_DATA
-      || (node->log_header.type == LOG_SYSOP_END
-	  && ((LOG_REC_SYSOP_END *) node->data_header)->type == LOG_SYSOP_END_LOGICAL_MVCC_UNDO))
-    {
-      /* Link the log record to previous MVCC delete/update log record */
-      /* Will be used by vacuum */
-      if (node->log_header.type == LOG_MVCC_UNDO_DATA)
-	{
-	  /* Read from mvcc_undo structure */
-	  mvcc_undo = (LOG_REC_MVCC_UNDO *) node->data_header;
-	  vacuum_info = &mvcc_undo->vacuum_info;
-	  mvccid = mvcc_undo->mvccid;
-	}
-      else if (node->log_header.type == LOG_SYSOP_END)
-	{
-	  /* Read from mvcc_undo structure */
-	  mvcc_undo = & ((LOG_REC_SYSOP_END *) node->data_header)->mvcc_undo;
-	  vacuum_info = &mvcc_undo->vacuum_info;
-	  mvccid = mvcc_undo->mvccid;
-	}
-      else
-	{
-	  /* Read for mvcc_undoredo structure */
-	  assert (node->log_header.type == LOG_MVCC_UNDOREDO_DATA
-		  || node->log_header.type == LOG_MVCC_DIFF_UNDOREDO_DATA);
-
-	  mvcc_undoredo = (LOG_REC_MVCC_UNDOREDO *) node->data_header;
-	  vacuum_info = &mvcc_undoredo->vacuum_info;
-	  mvccid = mvcc_undoredo->mvccid;
-	}
-
-      /* Save previous mvcc operation log lsa to vacuum info */
-      LSA_COPY (&vacuum_info->prev_mvcc_op_log_lsa, &log_Gl.hdr.mvcc_op_log_lsa);
-
-      vacuum_er_log (VACUUM_ER_LOG_LOGGING,
-		     "log mvcc op at (%lld, %d) and create link with log_lsa(%lld, %d)",
-		     LSA_AS_ARGS (&node->start_lsa), LSA_AS_ARGS (&log_Gl.hdr.mvcc_op_log_lsa));
-
-      prior_update_header_mvcc_info (start_lsa, mvccid,
-				     mvcc_undo != NULL && mvcc_undo->undo.data.rcvindex == RVOOS_NOTIFY_VACUUM);
-    }
-  else if (node->log_header.type == LOG_SYSOP_START_POSTPONE)
+  if (node->log_header.type == LOG_SYSOP_START_POSTPONE)
     {
       /* we need the system operation start postpone LSA for recovery. we have to save it under prior_lsa_mutex
        * protection.
@@ -1270,7 +1351,8 @@ log_append_link (THREAD_ENTRY *thread_p, LOG_PRIOR_NODE *node, LOG_TDES *tdes, c
       /* for correct checkpoint, this state change must be done under the protection of prior_lsa_mutex */
       tdes->state = TRAN_UNACTIVE_TOPOPE_COMMITTED_WITH_POSTPONE;
     }
-  else if (node->log_header.type == LOG_SYSOP_END)
+  else if (node->log_header.type == LOG_SYSOP_END
+	   && ((LOG_REC_SYSOP_END *) node->data_header)->type != LOG_SYSOP_END_LOGICAL_MVCC_UNDO)
     {
       /* reset tdes->rcv.sysop_start_postpone_lsa and tdes->rcv.atomic_sysop_start_lsa, if this system op is not nested.
        * we'll use lastparent_lsa to check if system op is nested or not. */
@@ -1332,10 +1414,21 @@ log_append_long_record (THREAD_ENTRY *thread_p, LOG_PRIOR_NODE *node, LOG_TDES *
     std::lock_guard<std::mutex> guard (prior.prior_lsa_mutex);
     const LOG_LSA start_lsa = prior.prior_lsa.load ();
 
-    prior.long_back_lsa = prior.prev_lsa.load ();
     prior.long_lsa = start_lsa;
     prior.readable_lsa.store (start_lsa);
     end_lsa = log_append_link (thread_p, node, tdes, start_lsa);
+  }
+
+  /* The first pages of the record leave the buffer before it is whole, so the walk of the flush can not link it. Nobody else
+   * appends now: when everything before it is on disk, the walk is here. */
+  const auto is_next = [&prior, node] { return log_Gl.append.get_nxio_lsa () >= node->start_lsa; };
+  while (!is_next ())
+    {
+      log_append_wait_flush (thread_p, is_next);
+    }
+  {
+    std::lock_guard<std::mutex> guard (prior.walk_mutex);
+    log_append_link_flushed (thread_p, &node->log_header, node->data_header, node->start_lsa);
   }
 
   const auto open_page = [&] (LOG_PAGEID pageid)
@@ -1354,7 +1447,6 @@ log_append_long_record (THREAD_ENTRY *thread_p, LOG_PRIOR_NODE *node, LOG_TDES *
     const LOG_LSA next_page (pageid + 1, 0);
 
     logpb_open_append_pages (from, end_lsa < next_page ? end_lsa : next_page, node->tde_encrypted);
-    slot.back_lsa = prior.long_back_lsa;
     slot.lsa.store (from, std::memory_order_relaxed);
     prior.prior_lsa.store (end_lsa < next_page ? end_lsa : next_page);
   };
@@ -1467,7 +1559,6 @@ prior_lsa_next_record_group (THREAD_ENTRY *thread_p, LOG_PRIOR_NODE *const *node
     {
       (*before) ();
     }
-  slot.back_lsa = prior.prev_lsa.load ();
   end_lsa = start_lsa;
   for (int i = 0; i < count; i++)
     {

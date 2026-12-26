@@ -1065,7 +1065,8 @@ xvacuum (THREAD_ENTRY * thread_p)
   vacuum_er_log (VACUUM_ER_LOG_MASTER, "Start searching jobs at " vacuum_job_cursor_print_format,
 		 vacuum_job_cursor_print_args (cursor));
 
-  // must start with empty vacuum_Block_data_buffer
+  // must start with empty vacuum_Block_data_buffer; the flush hands the blocks over
+  logpb_force_flush_pages (thread_p);
   if (!vacuum_Block_data_buffer->is_empty ())
     {
       // start by updating vacuum data
@@ -1105,6 +1106,7 @@ xvacuum (THREAD_ENTRY * thread_p)
 	}
       cursor.increment_blockid ();
 
+      logpb_force_flush_pages (thread_p);
       if (!vacuum_Block_data_buffer->is_empty ()	// there is a new block
 	  || vacuum_Finished_job_queue->is_full ()	// finished queue is full and must be consumed
 	  || !cursor.is_valid ()	// cursor is at the end; we might still get another block by vacuum data update
@@ -1461,6 +1463,7 @@ vacuum_boot (THREAD_ENTRY * thread_p)
 	  LOG_LSA after;
 
 	  log_append_empty_record (thread_p, LOG_DUMMY_GENERIC, NULL);
+	  logpb_force_flush_pages (thread_p);
 	  after = log_Gl.prior_info.prior_lsa.load ();
 	  if (LSA_EQ (&before, &after))
 	    {
@@ -5864,7 +5867,7 @@ vacuum_consume_buffer_log_blocks (THREAD_ENTRY * thread_p)
 	{
 	  // don't let vacuum data go too far back; try to update last blockid
 	  // need to make sure that log_Gl.hdr.does_block_need_vacuum is not true; safest choice is to also hold
-	  // log_Gl.prior_info.prior_lsa_mutex while doing it
+	  // log_Gl.prior_info.walk_mutex while doing it
 
 	  if (log_Gl.hdr.does_block_need_vacuum)
 	    {
@@ -5873,7 +5876,7 @@ vacuum_consume_buffer_log_blocks (THREAD_ENTRY * thread_p)
 	    }
 
           // *INDENT-OFF*
-          std::unique_lock<std::mutex> ulock { log_Gl.prior_info.prior_lsa_mutex };
+          std::unique_lock<std::mutex> ulock { log_Gl.prior_info.walk_mutex };
           // *INDENT-ON*
 	  // need to double check log_Gl.hdr.does_block_need_vacuum while holding mutex
 	  if (log_Gl.hdr.does_block_need_vacuum)
@@ -5884,9 +5887,9 @@ vacuum_consume_buffer_log_blocks (THREAD_ENTRY * thread_p)
 	  // check buffer again, it is possible that a new block was added
 	  if (vacuum_Block_data_buffer->is_empty ())
 	    {
-	      // update last blockid
-	      LOG_LSA log_lsa = log_Gl.prior_info.prior_lsa;
-	      ulock.unlock ();	// unlock after reading prior_lsa
+	      // update last blockid; the records behind the walk of the flush are not looked at yet
+	      LOG_LSA log_lsa = log_Gl.prior_info.walked_lsa;
+	      ulock.unlock ();	// unlock after reading walked_lsa
 
 	      const VACUUM_LOG_BLOCKID LOG_BLOCK_TRAILING_DIFF = 2;
 	      VACUUM_LOG_BLOCKID log_blockid = vacuum_get_log_blockid (log_lsa.pageid);
@@ -6598,6 +6601,8 @@ vacuum_recover_lost_block_data (THREAD_ENTRY * thread_p)
 		 "vacuum_recover_lost_block_data, lsa = %lld|%d, global_oldest_visible_mvccid = %llu",
 		 LSA_AS_ARGS (&vacuum_Data.recovery_lsa),
 		 (unsigned long long int) log_Gl.mvcc_table.get_global_oldest_visible ());
+  /* the header names the last MVCC op record only when the log is flushed */
+  logpb_force_flush_pages (thread_p);
   if (LSA_ISNULL (&vacuum_Data.recovery_lsa))
     {
       /* No recovery was done. The MVCC op log records that are not in vacuum data yet are those cached in log header.
@@ -9056,6 +9061,7 @@ vacuum_sa_reflect_last_blockid (THREAD_ENTRY * thread_p)
       /* A failed or skipped vacuum may leave full blocks, or a partial block published by later shutdown logging.
        * Persist queued entries before log_final, and never reflect unfinished blocks as already covered. */
       thread_type save_type;
+      logpb_force_flush_pages (thread_p);
       vacuum_convert_thread_to_master (thread_p, save_type);
       vacuum_Data.update ();
       vacuum_restore_thread (thread_p, save_type);

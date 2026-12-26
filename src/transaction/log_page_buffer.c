@@ -625,7 +625,7 @@ logpb_finalize_pool (THREAD_ENTRY * thread_p)
   /* nothing is reachable through logpb_fetch_page () with the pool down */
   log_Gl.append.set_copied_lsa (NULL_LSA);
 
-  /* clears log_Gl.append.prev_lsa and copies it to log_Gl.prior_info.prev_lsa */
+  /* clears log_Gl.append.prev_lsa and the last record of the walk */
   LOG_RESET_PREV_LSA (&NULL_LSA);
 
 #if defined(CUBRID_DEBUG)
@@ -1124,14 +1124,13 @@ logpb_dump_information (FILE * out_fp)
   const LOG_LSA prev_lsa = log_Gl.append.prev_lsa;
 
   const LOG_LSA prior_lsa = log_Gl.prior_info.prior_lsa;
-  const LOG_LSA prior_prev_lsa = log_Gl.prior_info.prev_lsa;
 
   fprintf (out_fp, " Next IO_LSA = %lld|%d, Current append LSA = %lld|%d, Prev append LSA = %lld|%d\n"
-	   " Prior LSA = %lld|%d, Prev prior LSA = %lld|%d\n\n",
+	   " Prior LSA = %lld|%d\n\n",
 	   (long long int) log_Gl.append.get_nxio_lsa ().pageid, (int) log_Gl.append.get_nxio_lsa ().offset,
 	   (long long int) append_lsa.pageid, (int) append_lsa.offset,
 	   (long long int) prev_lsa.pageid, (int) prev_lsa.offset,
-	   LSA_AS_ARGS (&prior_lsa), LSA_AS_ARGS (&prior_prev_lsa));
+	   LSA_AS_ARGS (&prior_lsa));
 
   if (log_Gl.append.log_pgptr == NULL)
     {
@@ -2491,6 +2490,7 @@ logpb_fetch_start_append_page (THREAD_ENTRY * thread_p)
   log_Gl.append.set_nxio_lsa (log_Gl.hdr.append_lsa);
   log_Gl.append.set_copied_lsa (log_Gl.hdr.append_lsa);	/* same value here, different axis */
   log_Gl.prior_info.prior_lsa.store (append_lsa);	/* not set yet when the log is created */
+  log_Gl.prior_info.walked_lsa = append_lsa;
 
   log_Pb.has_long_first_page = false;
   log_Pb.is_start_page_dirty = false;
@@ -2693,6 +2693,16 @@ logpb_page_get_first_null_block_lsa (THREAD_ENTRY * thread_p, LOG_PAGE * log_pgp
 	  break;
 	}
     }
+}
+
+/* the bytes of a page that is in the log page buffer and not on disk yet */
+char *
+logpb_get_append_area (LOG_PAGEID pageid)
+{
+  LOG_BUFFER *bufptr = &log_Pb.buffers[logpb_get_log_buffer_index (pageid)];
+
+  assert (bufptr->pageid == pageid);
+  return bufptr->logpage->area;
 }
 
 /*
@@ -3144,7 +3154,11 @@ logpb_flush_all_append_pages (THREAD_ENTRY * thread_p)
       return 0;
     }
 
-  log_append_get_flush_target (end_lsa, back_lsa, long_lsa);
+  /* first the MVCCID, then the end of the log: see log_append_walk () */
+  const MVCCID oldest_visible = log_Gl.mvcc_table.get_global_oldest_visible ();
+  const LOG_LSA prior_lsa = log_Gl.prior_info.prior_lsa.load ();
+
+  log_append_get_flush_target (end_lsa, long_lsa);
   nxio_lsa = log_Gl.append.get_nxio_lsa ();
   assert (nxio_lsa <= end_lsa);
 
@@ -3172,6 +3186,7 @@ logpb_flush_all_append_pages (THREAD_ENTRY * thread_p)
   if (long_lsa.is_null ())
     {
       log_Gl.append.advance_copied_lsa (end_lsa);
+      back_lsa = log_append_walk (thread_p, end_lsa, oldest_visible, prior_lsa);
       logpb_prepare_active_log (thread_p, end_lsa.pageid);
       log_Gl.append.prev_lsa.store (back_lsa);
       log_Gl.hdr.append_lsa.store (end_lsa);
