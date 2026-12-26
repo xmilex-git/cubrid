@@ -104,6 +104,11 @@ exec_binary(test_exec_rowset_unpack)
 exec_item(test_exec_rowset_unpack test_exec_rowset_unpack 60 "RowsetUnpack.*:RowsetUnpackArena.*")
 exec_item(test_exec_rowset_deferred test_exec_rowset_unpack 60 "RowsetDeferred.*:RowsetKernel.*")
 
+# what a collation compares equal hashes alike, for every collation (CBRD-28989); boots a database with all locales
+exec_binary(test_exec_collation)
+exec_item(test_exec_collation_rule test_exec_collation 60 "CollationRule.*")
+exec_item(test_exec_collation_like test_exec_collation 60 "CollationLike.*")
+
 # operators in a chain: shared columns, the outer row of an inner side, the calls and copies for a row; boots a database
 # for the types and the page buffer
 exec_binary(test_exec_chain)

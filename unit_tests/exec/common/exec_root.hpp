@@ -37,7 +37,7 @@ namespace exec_test
   namespace fs = std::filesystem;
 
   // makes the root and its database from scratch, and points every CUBRID path of this process and its children at it
-  inline void make_exec_root (const std::string &db, fs::path &root)
+  inline void make_exec_root (const std::string &db, fs::path &root, bool all_locales = false)
   {
     const char *install = getenv ("CUBRID");
     const char *item = getenv ("EXEC_TEST_ITEM");
@@ -67,6 +67,13 @@ namespace exec_test
 	  {
 	    fs::copy_file (entry.path (), root / "conf" / entry.path ().filename ());
 	  }
+      }
+    if (all_locales)
+      {
+	// lib/libcubrid_all_locales.so, or the library a file of EXEC_TEST_LOCALES names (a line of cubrid_locales.txt)
+	const char *other = getenv ("EXEC_TEST_LOCALES");
+	fs::copy_file (other != nullptr ? fs::path (other) : root / "conf" / "cubrid_locales.all.txt",
+		       root / "conf" / "cubrid_locales.txt", fs::copy_options::overwrite_existing);
       }
 
     const std::string cubrid = (fs::path (install) / "bin" / "cubrid").string ();

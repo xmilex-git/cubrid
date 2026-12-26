@@ -36,14 +36,14 @@ namespace exec_test
   class ExecSaEnv : public ::testing::Environment
   {
     public:
-      explicit ExecSaEnv (std::string db_name = "execdb")
-	: m_db (std::move (db_name))
+      explicit ExecSaEnv (std::string db_name = "execdb", bool all_locales = false)
+	: m_db (std::move (db_name)), m_all_locales (all_locales)
       {
       }
 
       void SetUp () override
       {
-	ASSERT_NO_FATAL_FAILURE (make_exec_root (m_db, m_root));
+	ASSERT_NO_FATAL_FAILURE (make_exec_root (m_db, m_root, m_all_locales));
 
 	er_init ((m_root / "log" / (m_db + ".err")).c_str (), ER_NEVER_EXIT);
 	// a client type no program has keeps db_restart from starting the PL server, which no item uses yet
@@ -65,6 +65,7 @@ namespace exec_test
 
     private:
       std::string m_db;
+      bool m_all_locales;
       fs::path m_root;
       bool m_booted = false;
   };
