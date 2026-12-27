@@ -759,34 +759,22 @@ eb_cell_fixed (const EB_COL * col, const EB_LOC * loc, const HEAP_REC_LAYOUT * l
     }
 }
 
-/* numeric_agg_expr_from_disk () for a coefficient of at most 8 bytes, here: the same fields read the same way --
- * the value's size and sign in byte 0, the scale's sign in byte 1, the scale in byte 2, then the magnitude's bytes,
- * big-endian, into the coefficient (zero takes no sign) -- with the magnitude in one 64-bit word instead of the
- * 128-bit shifts; a wider value, or a header the bytes do not hold, goes to the call, which decides as it always
- * did.  The two read the same value for every input. */
+/* numeric_agg_expr_from_disk () for a value of at most 8 pairs, here, without a call; a wider value goes to the call.
+ * The two read the same value for every input. */
 static inline bool
 eb_num_from_disk (const unsigned char *disk, int avail, NUMERIC_AGG_EXPR_VAL * num)
 {
-  uint64_t c = 0;
-  int size, nbytes, i;
+  uint64_t c;
+  int scale;
+  bool is_negative;
 
-  if (avail < NUMERIC_HEADER_SIZE)
+  if (!numeric_disk_read_u64 (disk, &c, &scale, &is_negative))
     {
       return numeric_agg_expr_from_disk (disk, avail, num);
-    }
-  size = disk[0] & 0x7F;
-  nbytes = size - NUMERIC_HEADER_SIZE;
-  if (nbytes < 0 || nbytes > (int) sizeof (c) || size > avail)
-    {
-      return numeric_agg_expr_from_disk (disk, avail, num);
-    }
-  for (i = 0; i < nbytes; i++)
-    {
-      c = (c << 8) | disk[NUMERIC_HEADER_SIZE + i];
     }
   num->coefficient = c;
-  num->scale = (disk[1] & NUMERIC_HEADER_SCALE_SIGN_BIT_MASK) ? -((int) disk[2]) : (int) disk[2];
-  num->is_negative = (c != 0 && (disk[0] & NUMERIC_VALUE_SIGN_BIT_MASK) != 0);
+  num->scale = scale;
+  num->is_negative = is_negative;
   return true;
 }
 
@@ -815,7 +803,7 @@ eb_cell_num (const EB_COL * col, const EB_LOC * loc, const HEAP_REC_LAYOUT * lay
 }
 
 /* eb_cell_num () as a signed coefficient at the column's scale, straight into *v: 1 a value, 0 NULL, -1 a cell it
- * refuses.  A coefficient of at most 8 bytes is read here, the fields eb_num_from_disk () reads, without the
+ * refuses.  A value of at most 8 pairs is read here, as eb_num_from_disk () does, without the
  * NUMERIC_AGG_EXPR_VAL a caller reads back: its halves stored and then loaded as one 16-byte value stalled the
  * filter leaf over a NUMERIC column for half its time. */
 static inline int
@@ -830,29 +818,21 @@ eb_cell_num_signed (const EB_COL * col, const EB_LOC * loc, const HEAP_REC_LAYOU
     {
       return 0;
     }
-  if (avail >= NUMERIC_HEADER_SIZE)
-    {
-      const int size = disk[0] & 0x7F;
-      const int nbytes = size - NUMERIC_HEADER_SIZE;
+  {
+    uint64_t c;
+    int scale;
+    bool is_negative;
 
-      if (nbytes >= 0 && nbytes <= (int) sizeof (uint64_t) && size <= avail)
-	{
-	  const int scale = (disk[1] & NUMERIC_HEADER_SCALE_SIGN_BIT_MASK) ? -((int) disk[2]) : (int) disk[2];
-	  uint64_t c = 0;
-	  int i;
-
-	  if (scale != col->scale)
-	    {
-	      return -1;
-	    }
-	  for (i = 0; i < nbytes; i++)
-	    {
-	      c = (c << 8) | disk[NUMERIC_HEADER_SIZE + i];
-	    }
-	  *v = (c != 0 && (disk[0] & NUMERIC_VALUE_SIGN_BIT_MASK) != 0) ? -(__int128) c : (__int128) c;
-	  return 1;
-	}
-    }
+    if (numeric_disk_read_u64 (disk, &c, &scale, &is_negative))
+      {
+	if (scale != col->scale)
+	  {
+	    return -1;
+	  }
+	*v = is_negative ? -(__int128) c : (__int128) c;
+	return 1;
+      }
+  }
   {
     NUMERIC_AGG_EXPR_VAL num;
     const int rc = eb_cell_num (col, loc, lay, &num);

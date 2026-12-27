@@ -43,8 +43,7 @@ typedef enum
   RADIX_KEY_BIT,		/* BIT: its bytes as they lie, zero past the key, a word at a time over the width */
   RADIX_KEY_VARBIT,		/* VARBIT: its bytes in whole words, zero past them, then a word of their count */
   RADIX_KEY_STRING,		/* CHAR, VARCHAR: the bytes the collation sees, then a count word if shorter_first */
-  RADIX_KEY_FIXED_NUMERIC,	/* NUMERIC(p, s): its magnitude right aligned behind a byte for the sign */
-  RADIX_KEY_FLOAT_NUMERIC,	/* NUMERIC without a precision: sign, decimal exponent, the magnitude made 40 digits */
+  RADIX_KEY_NUMERIC,		/* the stored bytes up to the end mark, as they lie */
   RADIX_KEY_MIDXKEY		/* a MIDXKEY: no word of its own, each column a key of its own format */
 } RADIX_KEY_FORMAT;
 
