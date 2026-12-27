@@ -58,6 +58,7 @@ typedef struct workmem_area
   size_t used_bytes;		/* exact operator-reported used bytes */
   size_t reported_used_bytes;	/* atomic: last byte count flushed to global/account atomics */
   rtmem_query_account_t *account;
+  uint64_t *trace_peak;		/* gets the most that was reported by the one thread of the area; NULL for none */
 } workmem_area_t;
 
 /* Global lifecycle & parameter refresh */

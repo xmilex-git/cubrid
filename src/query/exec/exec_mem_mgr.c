@@ -24,6 +24,7 @@
 #include <assert.h>
 
 #include "qexec_ctx.h"
+#include "qexec_trace.h"
 #include "storage_common.h"
 #include "system_parameter.h"
 
@@ -79,6 +80,10 @@ exec_mem_area_acquire (QUERY_EXEC_CTX * ctx, workmem_area_t * area, bool backed_
 
   (void) workmem_area_acquire (area, backed_by_heap, false, floor_bytes, MAX (floor_bytes, max_bytes),
 			       rtmem_heap_get_account (ctx->heap_id));
+  if (ctx->trace != NULL && ctx->running != NULL)
+    {
+      area->trace_peak = &ctx->trace->nodes[ctx->running->plan->node_id].memory_bytes;
+    }
   ctx->live_area_cnt++;
 }
 

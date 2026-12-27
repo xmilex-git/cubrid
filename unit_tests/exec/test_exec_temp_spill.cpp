@@ -50,6 +50,7 @@
 #include "object_domain.h"
 #include "object_primitive.h"
 #include "page_buffer.h"
+#include "qexec_trace.h"
 #include "qfile_tuple_layout.h"
 #include "query_manager.h"
 #include "rowset.h"
@@ -563,6 +564,52 @@ TEST (TempSpill, RowsLongerThanAPage)
   temp_spill_destroy (thread_p, &spill);
   EXPECT_EQ (q.temp_files (), 0);
   free (tl.domp);
+}
+
+// the pages that a spill wrote to files count for the node that ran when it was opened, not for the one that ends it
+TEST (TempSpill, ItsFilesCountForTheNodeThatOpenedIt)
+{
+  THREAD_ENTRY *thread_p = thread_get_thread_entry_info ();
+  ROW_SOURCE plan[2] = {};
+  ROW_SOURCE_STATE states[2] = {};
+  QEXEC_NODE_STATS nodes[2] = {};
+  QEXEC_TRACE trace = { 2, nodes };
+  QUERY_EXEC_CTX ctx = {};
+
+  for (uint32_t i = 0; i < 2; i++)
+    {
+      plan[i].node_id = i;
+      states[i].plan = &plan[i];
+    }
+  ctx.trace = &trace;
+  thread_p->exec_ctx = &ctx;
+  for (int rows :
+       {
+	       10, 20000
+       })
+    {
+      row_set set (rows);
+      test_query q (false);
+      TEMP_SPILL spill;
+      uint64_t file_bytes = 0;
+
+      ctx.running = &states[1];
+      open_spill (thread_p, &spill, q, set, 2, nullptr);	// nothing is written to the second one
+      ASSERT_EQ (temp_spill_write_raw_tuples (thread_p, &spill, 0, (const QFILE_TUPLE *) set.tuples.data (), rows),
+		 NO_ERROR);
+      const QFILE_LIST_ID *list = bridge_temp_spill_part_list (&spill, 0);
+      if (list->page_cnt > list->tfile_vfid->membuf_npages)
+	{
+	  file_bytes = (uint64_t) (list->page_cnt - list->tfile_vfid->membuf_npages) * DB_PAGESIZE;
+	}
+      EXPECT_EQ (file_bytes > 0, rows > 10);
+      nodes[1].temp_bytes = 0;
+      ctx.running = &states[0];
+      temp_spill_destroy (thread_p, &spill);
+      EXPECT_EQ (nodes[1].temp_bytes, file_bytes);
+      EXPECT_EQ (nodes[0].temp_bytes, 0u);
+    }
+  thread_p->exec_ctx = nullptr;
 }
 
 // a partition nobody wrote reads as empty, before and after a seek to its start

@@ -30,6 +30,7 @@
 #include "log_impl.h"
 #include "memory_alloc.h"
 #include "page_buffer.h"
+#include "qexec_trace.h"
 #include "query_manager.h"
 #include "rowset_expr.h"
 #include "runtime_memory.h"
@@ -324,6 +325,7 @@ qexec_ctx_init (THREAD_ENTRY * thread_p, HL_HEAPID heap_id, const XASL_PLAN_BLOB
   ctx->exprs = (ROWSET_EXPR_STATE **) (ctx->clear_rowsets + clear_rowset_cnt);
   ctx->plan = plan;
   ctx->running = NULL;
+  ctx->trace = NULL;
   ctx->outer = NULL;
   ctx->entered = false;
   ctx->close_cnt = close_cnt;
@@ -471,6 +473,7 @@ qexec_ctx_reuse_reset (THREAD_ENTRY * thread_p, HL_HEAPID heap_id, QUERY_EXEC_CT
   uint32_t i;
 
   (void) qexec_ctx_release (thread_p, ctx);
+  qexec_trace_end (ctx);
   assert (!ctx->entered);
 
   for (i = 0; i < ctx->plan->seg_cnt; i++)
@@ -497,6 +500,7 @@ void
 qexec_ctx_destroy (THREAD_ENTRY * thread_p, QUERY_EXEC_CTX * ctx)
 {
   (void) qexec_ctx_release (thread_p, ctx);
+  qexec_trace_end (ctx);
   assert (!ctx->entered);	/* else a thread keeps a pointer to it */
   (void) rtmem_free (ctx->block_heap_id, ctx);
 }
@@ -617,7 +621,14 @@ qexec_rs_open (THREAD_ENTRY * thread_p, QUERY_EXEC_CTX * ctx, ROW_SOURCE_STATE *
   int error;
 
   ctx->running = state;
-  error = state->vtbl->open != NULL ? state->vtbl->open (thread_p, ctx, state) : NO_ERROR;
+  if (ctx->trace != NULL)
+    {
+      error = qexec_rs_open_traced (thread_p, ctx, state);
+    }
+  else
+    {
+      error = state->vtbl->open != NULL ? state->vtbl->open (thread_p, ctx, state) : NO_ERROR;
+    }
   ctx->running = caller;
 
   /* after a failure too: a child it had opened is closed with it */
@@ -634,8 +645,7 @@ int
 qexec_rs_close_pass (THREAD_ENTRY * thread_p, QUERY_EXEC_CTX * ctx, ROW_SOURCE_STATE * state)
 {
   ROW_SOURCE_STATE *const caller = ctx->running;
-  ROW_SOURCE_STATE *child;
-  int error, child_error;
+  int error;
 
   if (!(state->state_flags & RS_STATE_OPEN))
     {
@@ -643,6 +653,19 @@ qexec_rs_close_pass (THREAD_ENTRY * thread_p, QUERY_EXEC_CTX * ctx, ROW_SOURCE_S
     }
   state->state_flags &= ~RS_STATE_OPEN;
   ctx->running = state;
+  error = ctx->trace == NULL ? qexec_rs_close_type (thread_p, ctx, state)
+    : qexec_rs_close_pass_traced (thread_p, ctx, state);
+  ctx->running = caller;
+  return error;
+}
+
+/* the close_pass of the type, then those of the children that are open; for qexec_rs_close_pass () */
+int
+qexec_rs_close_type (THREAD_ENTRY * thread_p, QUERY_EXEC_CTX * ctx, ROW_SOURCE_STATE * state)
+{
+  ROW_SOURCE_STATE *child;
+  int error, child_error;
+
   error = state->vtbl->close_pass != NULL ? state->vtbl->close_pass (thread_p, ctx, state) : NO_ERROR;
   for (child = state->first_child; child != NULL; child = child->next_sibling)
     {
@@ -652,7 +675,6 @@ qexec_rs_close_pass (THREAD_ENTRY * thread_p, QUERY_EXEC_CTX * ctx, ROW_SOURCE_S
 	  error = child_error;
 	}
     }
-  ctx->running = caller;
   return error;
 }
 

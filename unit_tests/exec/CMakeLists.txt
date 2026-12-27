@@ -199,6 +199,11 @@ exec_server_binary(test_exec_stop)
 exec_item(test_exec_stop_reasons test_exec_stop 60 "Stop.EveryReason*")
 exec_item(test_exec_stop_error test_exec_stop 60 "Stop.TheLook*:Stop.A*")
 
+# what the trace of an execution counts for each node (CBRD-28964); boots a database for the page buffer
+exec_binary(test_exec_trace)
+exec_item(test_exec_trace_counts test_exec_trace 60 "Trace.*:TraceMemory.*")
+exec_item(test_exec_trace_off test_exec_trace 60 "TraceOff.*")
+
 # the node that a thread runs, for the crash output and a core (CBRD-28964); a SERVER_MODE server of its own
 exec_server_binary(test_exec_running)
 exec_item(test_exec_running test_exec_running 60 "RunningNode.*")

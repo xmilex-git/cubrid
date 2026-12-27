@@ -29,6 +29,7 @@
 #include "exec_test_hooks.h"
 #include "list_file.h"
 #include "qfile_tuple_layout.h"
+#include "qexec_trace.h"
 #include "query_manager.h"
 #include "rowset.h"
 
@@ -90,6 +91,7 @@ temp_spill_open (THREAD_ENTRY * thread_p, TEMP_SPILL * spill, QUERY_ID query_id,
 {
   const size_t bytes = part_cnt * sizeof (TEMP_SPILL_PART) + type_list->type_cnt * sizeof (DB_VALUE)
     + ROWSET_MAX_CAP * sizeof (const char *);
+  QEXEC_NODE_STATS *node;
   char *block;
 
   assert (part_cnt > 0 && type_list->type_cnt > 0);
@@ -110,6 +112,8 @@ temp_spill_open (THREAD_ENTRY * thread_p, TEMP_SPILL * spill, QUERY_ID query_id,
   spill->type_list = type_list;
   spill->area = area;
   spill->heap_id = heap_id;
+  node = qexec_trace_running (thread_p);
+  spill->trace_temp_bytes = node != NULL ? &node->temp_bytes : NULL;
   temp_spill_add_held (spill, bytes);
   return NO_ERROR;
 }
@@ -472,6 +476,11 @@ temp_spill_destroy (THREAD_ENTRY * thread_p, TEMP_SPILL * spill)
 	}
       if (part->list != NULL)
 	{
+	  if (spill->trace_temp_bytes != NULL && part->list->page_cnt > part->list->tfile_vfid->membuf_npages)
+	    {
+	      *spill->trace_temp_bytes += (uint64_t) (part->list->page_cnt - part->list->tfile_vfid->membuf_npages)
+		* DB_PAGESIZE;
+	    }
 	  qfile_close_list (thread_p, part->list);
 	  qfile_destroy_list (thread_p, part->list);
 	  QFILE_FREE_AND_INIT_LIST_ID (part->list);

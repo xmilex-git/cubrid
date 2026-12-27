@@ -128,6 +128,7 @@ struct xasl_plan_linked;
 struct xasl_state;
 
 typedef struct query_exec_ctx QUERY_EXEC_CTX;
+typedef struct qexec_trace QEXEC_TRACE;
 typedef struct row_source_state ROW_SOURCE_STATE;
 typedef struct row_source_vtable ROW_SOURCE_VTABLE;
 
@@ -166,12 +167,21 @@ typedef struct rs_legacy_bridge_state
 
 /* what a row source type does; a NULL entry does nothing and succeeds. The sizes of its state and its spec are the
  * client's too (xasl_plan_rs_size ()) */
+/* what a trace shows of a row source type beside what it counts for every node */
+typedef struct rs_trace_desc
+{
+  const char *const *stats;	/* the names of the numbers the type counts itself (QEXEC_TRACE_ADD ()) */
+  uint32_t stat_cnt;
+} RS_TRACE_DESC;
+
 struct row_source_vtable
 {
   int (*open) (THREAD_ENTRY * thread_p, QUERY_EXEC_CTX * ctx, ROW_SOURCE_STATE * state);
   RS_NEXT_FN default_next;	/* installed into next_fn when the context is set up */
   int (*close_pass) (THREAD_ENTRY * thread_p, QUERY_EXEC_CTX * ctx, ROW_SOURCE_STATE * state);
   void (*release) (THREAD_ENTRY * thread_p, QUERY_EXEC_CTX * ctx, ROW_SOURCE_STATE * state);
+
+  const RS_TRACE_DESC *trace;	/* NULL when a trace has nothing of the type's own */
 };
 
 /*
@@ -202,6 +212,7 @@ struct query_exec_ctx
   const XASL_PLAN_BLOB *plan;
   ROW_SOURCE_STATE *root;
   ROW_SOURCE_STATE *running;	/* the node that runs now */
+  QEXEC_TRACE *trace;		/* what each node took, NULL when the statement is not on trace (qexec_trace.h) */
   QUERY_EXEC_CTX *outer;	/* what the thread that is in this execution was in before */
   ROW_SOURCE_STATE **close_nodes;	/* the nodes whose type has a release, in pre-order */
   ROWSET **clear_rowsets;	/* the output rowsets the end of an execution resets */
@@ -262,6 +273,11 @@ extern void qexec_rs_check_batch (THREAD_ENTRY * thread_p, ROW_SOURCE_STATE * st
 				  uint32_t max_rows, int held_pages);
 #endif
 
+extern int qexec_rs_close_type (THREAD_ENTRY * thread_p, QUERY_EXEC_CTX * ctx, ROW_SOURCE_STATE * state);
+extern int qexec_rs_close_pass_traced (THREAD_ENTRY * thread_p, QUERY_EXEC_CTX * ctx, ROW_SOURCE_STATE * state);
+extern RS_STATUS qexec_rs_next_traced (THREAD_ENTRY * thread_p, QUERY_EXEC_CTX * ctx, ROW_SOURCE_STATE * state,
+				       uint32_t max_rows);
+
 /* the next batch of a row source, in state->out: the only way a parent asks for one */
 static inline RS_STATUS
 qexec_rs_next (THREAD_ENTRY * thread_p, QUERY_EXEC_CTX * ctx, ROW_SOURCE_STATE * state, uint32_t max_rows)
@@ -277,7 +293,8 @@ qexec_rs_next (THREAD_ENTRY * thread_p, QUERY_EXEC_CTX * ctx, ROW_SOURCE_STATE *
       return RS_ERROR;
     }
   ctx->running = state;
-  status = state->next_fn (thread_p, ctx, state, max_rows);
+  status = __builtin_expect (ctx->trace == NULL, 1) ? state->next_fn (thread_p, ctx, state, max_rows)
+    : qexec_rs_next_traced (thread_p, ctx, state, max_rows);
   ctx->running = caller;
 #if !defined (NDEBUG)
   qexec_rs_check_batch (thread_p, state, status, max_rows, held_pages);

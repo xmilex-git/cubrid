@@ -751,6 +751,10 @@ workmem_area_set_used (workmem_area_t * area, size_t new_used_bytes)
 			|| (new_used_bytes == 0 && old_reported != 0) || new_used_bytes > cur_grant, 0))
     {
       __atomic_store_n (&area->reported_used_bytes, new_used_bytes, __ATOMIC_RELAXED);
+      if (area->trace_peak != NULL && new_used_bytes > *area->trace_peak)
+	{
+	  *area->trace_peak = new_used_bytes;
+	}
       if (area->backed_by_heap)
 	{
 	  if (!area->growing)

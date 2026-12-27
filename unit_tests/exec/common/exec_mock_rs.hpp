@@ -281,13 +281,13 @@ namespace exec_test
 
   static const ROW_SOURCE_VTABLE mock_values_vtable =
   {
-    mock_values_open, mock_values_next, mock_values_close_pass, mock_values_release
+    mock_values_open, mock_values_next, mock_values_close_pass, mock_values_release, nullptr
   };
 
   // no release: the release list skips it
   static const ROW_SOURCE_VTABLE mock_capture_vtable =
   {
-    mock_capture_open, mock_capture_next, mock_capture_close_pass, nullptr
+    mock_capture_open, mock_capture_next, mock_capture_close_pass, nullptr, nullptr
   };
 
   inline void register_mocks ()

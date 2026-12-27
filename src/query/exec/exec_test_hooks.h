@@ -40,6 +40,7 @@ typedef enum
   EXEC_TEST_COUNTER_ROWSET_DECODE,	/* values decoded into a rowset cell, NULLs included */
   EXEC_TEST_COUNTER_WORK_MEMORY_WRITE,	/* atomic writes of a work area's ask, a CAS that fails too */
   EXEC_TEST_COUNTER_HASH_GBY_SHRINK,	/* a hash GROUP BY's table gave work buffers back while it still took rows */
+  EXEC_TEST_COUNTER_TRACE_CLOCK,	/* looks at the clock for the trace of a node */
   EXEC_TEST_COUNTER_COUNT
 } EXEC_TEST_COUNTER;
 

@@ -102,7 +102,7 @@ namespace
     see ('x', ctx, state);
   }
 
-  const ROW_SOURCE_VTABLE see_vtable = { see_open, see_next, see_close, see_release };
+  const ROW_SOURCE_VTABLE see_vtable = { see_open, see_next, see_close, see_release, nullptr };
 
   // node 1 below node 0
   plan_blob two_nodes (uint32_t fail_open = 0, uint32_t fail_next = 0)

@@ -434,7 +434,7 @@ namespace
     return NO_ERROR;
   }
 
-  const ROW_SOURCE_VTABLE chain_vtable = { chain_open, chain_next, chain_close, nullptr };
+  const ROW_SOURCE_VTABLE chain_vtable = { chain_open, chain_next, chain_close, nullptr, nullptr };
 
   plan_node chain_node (chain_kind kind, std::vector<plan_node> children, out_shape out)
   {

@@ -82,6 +82,7 @@ typedef struct temp_spill
   char *read_buf;
   size_t read_buf_cap;
   size_t held_bytes;		/* what the spill has reported to area */
+  uint64_t *trace_temp_bytes;	/* gets what the partitions wrote to temp files; NULL for none */
 } TEMP_SPILL;
 
 extern int temp_spill_open (THREAD_ENTRY * thread_p, TEMP_SPILL * spill, QUERY_ID query_id, HL_HEAPID heap_id,
