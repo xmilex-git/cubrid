@@ -165,8 +165,6 @@ typedef struct rs_legacy_bridge_state
   int error;			/* what qexec_execute_mainblock () returned */
 } RS_LEGACY_BRIDGE_STATE;
 
-/* what a row source type does; a NULL entry does nothing and succeeds. The sizes of its state and its spec are the
- * client's too (xasl_plan_rs_size ()) */
 /* a number that a row source type counts itself */
 typedef struct rs_trace_stat
 {
@@ -187,6 +185,8 @@ typedef struct rs_trace_desc
 		       size_t size);
 } RS_TRACE_DESC;
 
+/* what a row source type does; a NULL entry does nothing and succeeds. The sizes of its state and its spec are the
+ * client's too (xasl_plan_rs_size ()) */
 struct row_source_vtable
 {
   int (*open) (THREAD_ENTRY * thread_p, QUERY_EXEC_CTX * ctx, ROW_SOURCE_STATE * state);
