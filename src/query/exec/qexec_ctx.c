@@ -31,9 +31,11 @@
 #include "memory_alloc.h"
 #include "page_buffer.h"
 #include "query_manager.h"
+#include "rowset_expr.h"
 #include "runtime_memory.h"
 #include "tz_support.h"
 #include "util_func.h"
+#include "xasl_plan_link.h"
 
 // XXX: SHOULD BE THE LAST INCLUDE HEADER
 #include "memory_wrapper.hpp"
@@ -238,7 +240,7 @@ static size_t
 qexec_ctx_head_size (const XASL_PLAN_BLOB * plan, uint32_t close_cnt, uint32_t clear_rowset_cnt)
 {
   return sizeof (QUERY_EXEC_CTX) + plan->seg_cnt * sizeof (char *) + close_cnt * sizeof (ROW_SOURCE_STATE *)
-    + clear_rowset_cnt * sizeof (ROWSET *);
+    + clear_rowset_cnt * sizeof (ROWSET *) + plan->expr_cnt * sizeof (ROWSET_EXPR_STATE *);
 }
 
 /*
@@ -259,7 +261,21 @@ qexec_ctx_block_size (const XASL_PLAN_BLOB * plan)
       /* a size_t align: DB_ALIGN makes its mask in the type of align */
       seg_area_size = DB_ALIGN (seg_area_size, (size_t) segs[i].align) + segs[i].byte_size;
     }
+  seg_area_size = DB_ALIGN (seg_area_size, (size_t) QEXEC_CTX_SEG_AREA_ALIGN) + rowset_expr_states_size (plan);
   return qexec_ctx_head_size (plan, close_cnt, clear_rowset_cnt) + QEXEC_CTX_SEG_AREA_ALIGN + seg_area_size;
+}
+
+/* the output rowset of the node node_id, which has one */
+ROWSET *
+qexec_ctx_node_rowset (const QUERY_EXEC_CTX * ctx, uint32_t node_id)
+{
+  const ROW_SOURCE *node = xasl_plan_node (ctx->plan, ctx->plan->root_off);
+
+  while (node->node_id != node_id)
+    {
+      node = xasl_plan_next_node (ctx->plan, node);
+    }
+  return qexec_ctx_rowset (ctx, qexec_node_out_desc (ctx->plan, node));
 }
 
 /*
@@ -269,13 +285,15 @@ qexec_ctx_block_size (const XASL_PLAN_BLOB * plan)
  *   heap_id(in): the heap of the context's block, which is also that of the execution until qexec_ctx_reuse_reset ()
  *		  names another. Only a test runs without a query: it gives 0
  *   plan(in): a plan xasl_plan_validate () accepted; it is only read
+ *   linked(in): its link table, which lives as long as the context; NULL for a plan without a program of expressions
  *   ctx_out(out): the context, to be freed by qexec_ctx_destroy () on any thread of the query
  *
  * One allocation holds the context, the segment table, the release lists and the zeroed segments, in which every
  * output rowset is laid out.
  */
 int
-qexec_ctx_init (THREAD_ENTRY * thread_p, HL_HEAPID heap_id, const XASL_PLAN_BLOB * plan, QUERY_EXEC_CTX ** ctx_out)
+qexec_ctx_init (THREAD_ENTRY * thread_p, HL_HEAPID heap_id, const XASL_PLAN_BLOB * plan,
+		const XASL_PLAN_LINKED * linked, QUERY_EXEC_CTX ** ctx_out)
 {
   const EXEC_SEG_DESC *segs = xasl_plan_segs (plan);
   const ROW_SOURCE *node;
@@ -301,6 +319,7 @@ qexec_ctx_init (THREAD_ENTRY * thread_p, HL_HEAPID heap_id, const XASL_PLAN_BLOB
   ctx->segs = (char **) (ctx + 1);
   ctx->close_nodes = (ROW_SOURCE_STATE **) (ctx->segs + plan->seg_cnt);
   ctx->clear_rowsets = (ROWSET **) (ctx->close_nodes + close_cnt);
+  ctx->exprs = (ROWSET_EXPR_STATE **) (ctx->clear_rowsets + clear_rowset_cnt);
   ctx->plan = plan;
   ctx->close_cnt = close_cnt;
   ctx->clear_rowset_cnt = clear_rowset_cnt;
@@ -359,6 +378,15 @@ qexec_ctx_init (THREAD_ENTRY * thread_p, HL_HEAPID heap_id, const XASL_PLAN_BLOB
 	}
     }
 
+  if (plan->expr_cnt > 0)
+    {
+      char *const states = (char *) (seg_area + DB_ALIGN (seg_off, (size_t) QEXEC_CTX_SEG_AREA_ALIGN));
+
+      assert (linked != NULL);
+      memset (states, 0, rowset_expr_states_size (plan));
+      rowset_expr_layout (ctx, linked->exprs, states);
+    }
+
   *ctx_out = ctx;
   return NO_ERROR;
 }
@@ -398,6 +426,10 @@ qexec_ctx_release (THREAD_ENTRY * thread_p, QUERY_EXEC_CTX * ctx)
   for (i = 0; i < ctx->clear_rowset_cnt; i++)
     {
       rowset_reset (ctx->clear_rowsets[i]);
+    }
+  for (i = 0; i < ctx->plan->expr_cnt; i++)
+    {
+      rowset_expr_release (ctx->exprs[i]);
     }
   ctx->dbvals = NULL;
   ctx->dbval_cnt = 0;

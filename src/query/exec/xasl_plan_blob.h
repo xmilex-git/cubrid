@@ -33,6 +33,7 @@
  *   column of a child's rowset of the same cap, of the same type and outside of its own deferred region. A child lies
  *   below its parent, so the way to the owner of a column only goes down and ends;
  * - every domain of the domain table lies in the plan;
+ * - the programs of the nodes' expressions keep to rowset_expr_plan.h;
  * - the plan's XASL_PLAN_META and its arrays lie in the plan, every lock is a LOCK, every tcard is a page count or
  *   one of the two marks the XASL generator writes, and every result column names a domain of the table.
  *
@@ -132,6 +133,9 @@ typedef struct xasl_plan_blob
   uint32_t domain_off;		/* XASL_PLAN_DOMAIN[domain_cnt], XASL_PLAN_NULL_OFF when domain_cnt is 0 */
   uint32_t domain_cnt;
   uint32_t reserved;		/* 0; keeps the header a multiple of XASL_PLAN_ALIGN */
+  uint32_t expr_off;		/* ROWSET_EXPR_PROG[expr_cnt] (rowset_expr_plan.h), in the order of their nodes; XASL_PLAN_NULL_OFF
+				 * when expr_cnt is 0 */
+  uint32_t expr_cnt;
 } XASL_PLAN_BLOB;
 
 /* the statement constants an execution takes at its start besides the time and RAND (): only for a plan that reads
@@ -237,6 +241,9 @@ extern bool xasl_plan_rs_size (uint32_t type, uint32_t * state_size, uint32_t * 
 extern bool xasl_plan_rs_passes_rows (uint32_t type);
 extern const ROW_SOURCE *xasl_plan_child (const XASL_PLAN_BLOB * plan, const ROW_SOURCE * node, uint32_t index);
 extern int xasl_plan_validate (const XASL_PLAN_BLOB * plan, size_t byte_len);
+extern int xasl_plan_corrupt (const char *reason);
+extern bool xasl_plan_array_in_range (const XASL_PLAN_BLOB * plan, uint32_t off, uint32_t cnt, size_t elem_size);
+extern int xasl_plan_check_rowset_shape (const XASL_PLAN_BLOB * plan, uint32_t desc_off);
 extern uint32_t xasl_plan_checksum (const XASL_PLAN_BLOB * plan);
 extern char *xasl_plan_legacy_stream (const XASL_PLAN_BLOB * plan, int *stream_size);
 extern const ROW_SOURCE *xasl_plan_next_node (const XASL_PLAN_BLOB * plan, const ROW_SOURCE * node);

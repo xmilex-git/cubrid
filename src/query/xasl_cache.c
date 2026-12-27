@@ -1597,7 +1597,8 @@ xcache_get_clone (THREAD_ENTRY * thread_p, XASL_CACHE_ENTRY * xcache_entry, XASL
 
       if (plan != NULL && qexec_ctx_block_size (plan) <= QEXEC_CTX_MAX_KEPT_BYTES)
 	{
-	  error_code = qexec_ctx_init (thread_p, rtmem_arena_to_heap_id (arena), plan, &xclone->ctx);
+	  error_code = qexec_ctx_init (thread_p, rtmem_arena_to_heap_id (arena), plan, xcache_entry->stream.linked,
+				       &xclone->ctx);
 	  if (error_code != NO_ERROR)
 	    {
 	      /* nothing has run on the tree: all of it is in the arena */

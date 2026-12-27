@@ -43,6 +43,7 @@
 #include "rowset.h"
 #include "xasl_plan_blob.h"
 
+struct rowset_expr_prog;
 struct tp_domain;
 
 /* a domain the plan names, and where its bytes are */
@@ -66,6 +67,9 @@ typedef struct xasl_blob_builder
   XASL_BLOB_DOMAIN *domains;
   uint32_t domain_cnt;
   uint32_t domain_cap;
+  struct rowset_expr_prog *exprs;	/* the programs of expressions, whose tables are in the plan */
+  uint32_t expr_cnt;
+  uint32_t expr_cap;
 } XASL_BLOB_BUILDER;
 
 extern void xasl_blob_builder_init (XASL_BLOB_BUILDER * builder);
@@ -73,6 +77,7 @@ extern uint32_t xasl_blob_builder_put (XASL_BLOB_BUILDER * builder, const void *
 extern uint32_t xasl_blob_builder_node (XASL_BLOB_BUILDER * builder, uint32_t parent_off, uint32_t type,
 					const void *spec, const ROWSET_DESC * out);
 extern uint32_t xasl_blob_builder_domain (XASL_BLOB_BUILDER * builder, struct tp_domain *domain);
+extern uint32_t xasl_blob_builder_expr (XASL_BLOB_BUILDER * builder, const struct rowset_expr_prog *prog);
 extern int xasl_blob_builder_finish (XASL_BLOB_BUILDER * builder, const XASL_PLAN_META_SRC * meta,
 				     XASL_PLAN_BLOB ** plan);
 extern void xasl_blob_builder_clear (XASL_BLOB_BUILDER * builder);

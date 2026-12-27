@@ -26,6 +26,7 @@
 #include "object_domain.h"
 #include "object_primitive.h"
 #include "object_representation.h"
+#include "rowset_expr.h"
 #include "runtime_memory.h"
 
 // XXX: SHOULD BE THE LAST INCLUDE HEADER
@@ -84,7 +85,7 @@ xasl_plan_link (const XASL_PLAN_BLOB * plan, XASL_PLAN_LINKED ** linked)
   int error;
 
   *linked = NULL;
-  arena = rtmem_arena_create (RTMEM_ARENA_HEAD_BYTES + table_bytes);
+  arena = rtmem_arena_create (RTMEM_ARENA_HEAD_BYTES + table_bytes + rowset_expr_link_size (plan));
   if (arena == NULL)
     {
       return ER_OUT_OF_VIRTUAL_MEMORY;	/* set by the pool */
@@ -95,8 +96,6 @@ xasl_plan_link (const XASL_PLAN_BLOB * plan, XASL_PLAN_LINKED ** linked)
       rtmem_arena_destroy (arena);
       return ER_OUT_OF_VIRTUAL_MEMORY;
     }
-  rtmem_arena_close (arena);
-  table->mem_bytes = rtmem_arena_get_held_bytes (arena);
   table->arena = arena;
   table->domains = (TP_DOMAIN **) (table + 1);
   for (i = 0; i < plan->domain_cnt; i++)
@@ -108,6 +107,14 @@ xasl_plan_link (const XASL_PLAN_BLOB * plan, XASL_PLAN_LINKED ** linked)
 	  return error;
 	}
     }
+  error = rowset_expr_link (plan, table->domains, arena, &table->exprs);
+  if (error != NO_ERROR)
+    {
+      xasl_plan_unlink (table);
+      return error;
+    }
+  rtmem_arena_close (arena);
+  table->mem_bytes = rtmem_arena_get_held_bytes (arena);
   *linked = table;
   return NO_ERROR;
 }

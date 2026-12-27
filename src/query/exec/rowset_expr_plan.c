@@ -1,0 +1,834 @@
+/*
+ * Copyright 2016 CUBRID Corporation
+ *
+ *  Licensed under the Apache License, Version 2.0 (the "License");
+ *  you may not use this file except in compliance with the License.
+ *  You may obtain a copy of the License at
+ *
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ *
+ *  Unless required by applicable law or agreed to in writing, software
+ *  distributed under the License is distributed on an "AS IS" BASIS,
+ *  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ *  See the License for the specific language governing permissions and
+ *  limitations under the License.
+ *
+ */
+
+/*
+ * rowset_expr_plan.c - checks of the programs of a read-only plan (CBRD-28933)
+ */
+
+#include "rowset_expr_plan.h"
+
+#include <assert.h>
+#include <string.h>
+
+#include "dbtype.h"
+#include "domain_rules.h"
+#include "error_manager.h"
+#include "language_support.h"
+#include "object_domain.h"
+#include "object_primitive.h"
+#include "xasl_rel_op.hpp"
+
+// XXX: SHOULD BE THE LAST INCLUDE HEADER
+#include "memory_wrapper.hpp"
+
+/* what a step's dst, a and b name */
+typedef enum rex_operand
+{
+  REX_NO = 0,			/* nothing: 0 */
+  REX_BITS,
+  REX_BITS_OR_NONE,
+  REX_MASK,
+  REX_VALUE,
+  REX_VALUE_OR_NONE
+} REX_OPERAND;
+
+typedef struct rex_op_shape
+{
+  uint8_t dst;			/* REX_OPERAND */
+  uint8_t a;
+  uint8_t b;
+} REX_OP_SHAPE;
+
+/* by ROWSET_EXPR_OP */
+static const REX_OP_SHAPE rex_Shapes[] = {
+  {REX_NO, REX_NO, REX_NO},	/* REX_INVALID */
+  {REX_BITS, REX_BITS, REX_NO},	/* REX_FILTER_PART */
+  {REX_NO, REX_BITS, REX_BITS_OR_NONE},	/* REX_FILTER_LAST */
+  {REX_MASK, REX_BITS, REX_NO},	/* REX_ROWS_NOT_FALSE */
+  {REX_MASK, REX_BITS, REX_NO},	/* REX_ROWS_NOT_TRUE */
+  {REX_MASK, REX_BITS, REX_NO},	/* REX_ROWS_TRUE */
+  {REX_MASK, REX_VALUE, REX_VALUE_OR_NONE},	/* REX_ROWS_NOT_NULL */
+  {REX_BITS, REX_BITS, REX_NO},	/* REX_AND */
+  {REX_BITS, REX_BITS, REX_NO},	/* REX_OR */
+  {REX_BITS, REX_BITS, REX_NO},	/* REX_NOT */
+  {REX_BITS, REX_VALUE, REX_NO},	/* REX_IS_NULL */
+  {REX_BITS, REX_VALUE, REX_VALUE},	/* REX_EQ */
+  {REX_BITS, REX_VALUE, REX_VALUE},	/* REX_NE */
+  {REX_BITS, REX_VALUE, REX_VALUE},	/* REX_LT */
+  {REX_BITS, REX_VALUE, REX_VALUE},	/* REX_LE */
+  {REX_BITS, REX_VALUE, REX_VALUE},	/* REX_NULLSAFE_EQ */
+  {REX_BITS, REX_VALUE, REX_VALUE},	/* REX_COMPARE */
+  {REX_NO, REX_VALUE, REX_NO},	/* REX_LOAD */
+  {REX_VALUE, REX_NO, REX_NO},	/* REX_SET_NULL */
+  {REX_VALUE, REX_VALUE, REX_NO},	/* REX_COPY */
+  {REX_VALUE, REX_VALUE, REX_NO},	/* REX_WIDEN */
+  {REX_VALUE, REX_VALUE, REX_VALUE},	/* REX_ADD */
+  {REX_VALUE, REX_VALUE, REX_VALUE},	/* REX_SUB */
+  {REX_VALUE, REX_VALUE, REX_VALUE},	/* REX_MUL */
+  {REX_VALUE, REX_VALUE, REX_VALUE},	/* REX_DIV */
+  {REX_VALUE, REX_BITS, REX_NO},	/* REX_BOOLEAN */
+#if defined (CUBRID_UNIT_TEST_ENABLED)
+  {REX_VALUE, REX_VALUE, REX_NO},	/* REX_TEST */
+#endif
+};
+
+static_assert (sizeof (rex_Shapes) / sizeof (rex_Shapes[0]) == REX_OP_MAX, "each op has a shape");
+
+/* what the walk over the steps of a program knows: which values, bits and masks are computed at the step it is at. A block
+ * forgets at its end what was computed in it */
+typedef struct rex_check
+{
+  const XASL_PLAN_BLOB *plan;
+  const ROWSET_EXPR_PROG *prog;
+  const ROWSET_EXPR_STEP *steps;
+  const ROWSET_EXPR_VALUE *values;
+  const ROWSET_DESC *node_desc;
+  uint8_t value_known[ROWSET_EXPR_MAX_VALUES];
+  uint8_t bits_known[ROWSET_EXPR_MAX_BITS];
+  uint16_t log[ROWSET_EXPR_MAX_STEPS];	/* what became known, in order: a value, or bits from REX_LOG_BITS on */
+  uint16_t block_step[ROWSET_EXPR_MAX_STEPS];	/* the mask step of each open block */
+  uint16_t block_log[ROWSET_EXPR_MAX_STEPS];	/* the length of the log at its start */
+  uint32_t log_cnt;
+  uint32_t block_cnt;
+} REX_CHECK;
+
+#define REX_LOG_BITS 0x8000U
+
+static bool rex_is_const (const ROWSET_EXPR_VALUE * value, const REX_CHECK * c);
+static bool rex_is_fixed_for (const ROWSET_EXPR_VALUE * value, uint32_t kind);
+static const ROWSET_DESC *rex_node_desc (const XASL_PLAN_BLOB * plan, const ROW_SOURCE * node);
+static bool rex_col_is_deferred (const XASL_PLAN_BLOB * plan, const ROW_SOURCE * node, uint32_t col);
+static int rex_check_rowset (const XASL_PLAN_BLOB * plan, uint32_t desc_off, uint32_t cap);
+static int rex_check_value (const XASL_PLAN_BLOB * plan, const ROWSET_EXPR_PROG * prog, const ROW_SOURCE * node,
+			    const ROWSET_EXPR_VALUE * value);
+static int rex_check_literal (const XASL_PLAN_BLOB * plan, const ROWSET_EXPR_VALUE * value);
+static int rex_check_compare (const XASL_PLAN_BLOB * plan, const ROWSET_EXPR_COMPARE * compare);
+static int rex_check_step (REX_CHECK * c, uint32_t i);
+static bool rex_source_ok (const ROWSET_EXPR_VALUE * value, const ROWSET_EXPR_COMPARE * compare, int side);
+static int rex_check_types (const REX_CHECK * c, const ROWSET_EXPR_STEP * step);
+static void rex_know (REX_CHECK * c, uint8_t * known, uint32_t index, uint32_t log_entry);
+static void rex_end_blocks (REX_CHECK * c, uint32_t i);
+static int rex_check_prog (const XASL_PLAN_BLOB * plan, const ROWSET_EXPR_PROG * prog, const ROW_SOURCE * node);
+
+/* a type whose comparison has kernels: its cell is of a fixed size and has an order of its own */
+bool
+rowset_expr_type_has_kernels (int type_id)
+{
+  switch (type_id)
+    {
+    case DB_TYPE_SHORT:
+    case DB_TYPE_INTEGER:
+    case DB_TYPE_BIGINT:
+    case DB_TYPE_FLOAT:
+    case DB_TYPE_DOUBLE:
+    case DB_TYPE_DATE:
+    case DB_TYPE_TIME:
+    case DB_TYPE_TIMESTAMP:
+    case DB_TYPE_TIMESTAMPLTZ:
+    case DB_TYPE_TIMESTAMPTZ:
+    case DB_TYPE_DATETIME:
+    case DB_TYPE_DATETIMELTZ:
+    case DB_TYPE_DATETIMETZ:
+      return true;
+    default:
+      return false;
+    }
+}
+
+bool
+rowset_expr_type_is_number (int type_id)
+{
+  return type_id == DB_TYPE_SHORT || type_id == DB_TYPE_INTEGER || type_id == DB_TYPE_BIGINT || type_id == DB_TYPE_FLOAT
+    || type_id == DB_TYPE_DOUBLE;
+}
+
+/* a number of from is one of to by a conversion of C that cannot fail, the one the row path makes */
+bool
+rowset_expr_widens (int from, int to)
+{
+  switch (from)
+    {
+    case DB_TYPE_SHORT:
+      return to == DB_TYPE_INTEGER || to == DB_TYPE_BIGINT || to == DB_TYPE_FLOAT || to == DB_TYPE_DOUBLE;
+    case DB_TYPE_INTEGER:
+      return to == DB_TYPE_BIGINT || to == DB_TYPE_FLOAT || to == DB_TYPE_DOUBLE;
+    case DB_TYPE_BIGINT:
+      return to == DB_TYPE_FLOAT || to == DB_TYPE_DOUBLE;
+    case DB_TYPE_FLOAT:
+      return to == DB_TYPE_DOUBLE;
+    default:
+      return false;
+    }
+}
+
+/* a type whose values a plan can carry as literals */
+bool
+rowset_expr_literal_type (int type_id)
+{
+  uint16_t elem_size;
+
+  return type_id == DB_TYPE_NUMERIC || (type_id != DB_TYPE_OID && type_id != DB_TYPE_MONETARY
+					&& rowset_col_fmt_of_type (type_id, &elem_size) != RCOL_FMT_DBVAL);
+}
+
+static const ROWSET_DESC *
+rex_node_desc (const XASL_PLAN_BLOB * plan, const ROW_SOURCE * node)
+{
+  return rowset_expr_desc (plan, node->out_desc_off);
+}
+
+/* whether the owner of the column decodes it late; every way to the owner only goes down */
+static bool
+rex_col_is_deferred (const XASL_PLAN_BLOB * plan, const ROW_SOURCE * node, uint32_t col)
+{
+  const ROWSET_DESC *desc = rex_node_desc (plan, node);
+
+  while (rowset_desc_cols (desc)[col].flags & RCOL_FLAG_SHARED)
+    {
+      const ROWSET_COL_DESC *shared = &rowset_desc_cols (desc)[col];
+
+      node = xasl_plan_child (plan, node, shared->child);
+      col = shared->child_col;
+      desc = rex_node_desc (plan, node);
+    }
+  return col >= desc->du_start && col < desc->du_end;
+}
+
+/* a rowset of the program's own: constants for cap 1, else temporary columns */
+static int
+rex_check_rowset (const XASL_PLAN_BLOB * plan, uint32_t desc_off, uint32_t cap)
+{
+  const ROWSET_DESC *desc;
+  uint32_t i;
+  int error;
+
+  if (desc_off == XASL_PLAN_NULL_OFF)
+    {
+      return NO_ERROR;
+    }
+  error = xasl_plan_check_rowset_shape (plan, desc_off);
+  if (error != NO_ERROR)
+    {
+      return error;
+    }
+  desc = rowset_expr_desc (plan, desc_off);
+  if (desc->cap != cap || desc->du_start != desc->du_end || desc->arena_bytes != 0 || desc->seg_byte_idx != 0
+      || desc->byte_offset != 0)
+    {
+      return xasl_plan_corrupt ("a rowset of a program has another shape");
+    }
+  for (i = 0; i < desc->col_cnt; i++)
+    {
+      if (rowset_desc_cols (desc)[i].flags & RCOL_FLAG_SHARED)
+	{
+	  return xasl_plan_corrupt ("a rowset of a program shares a column");
+	}
+    }
+  return NO_ERROR;
+}
+
+static int
+rex_check_literal (const XASL_PLAN_BLOB * plan, const ROWSET_EXPR_VALUE * value)
+{
+  const ROWSET_EXPR_LITERAL *literal;
+  uint16_t elem_size;
+  uint32_t size;
+
+  if (!xasl_plan_array_in_range (plan, value->ref, 1, sizeof (ROWSET_EXPR_LITERAL)))
+    {
+      return xasl_plan_corrupt ("a literal out of range");
+    }
+  literal = (const ROWSET_EXPR_LITERAL *) ((const char *) plan + value->ref);
+  if (literal->is_null > 1 || literal->reserved != 0 || (literal->slice_flags & ~RCOL_SLICE_MAX) != 0
+      || literal->size > plan->total_bytes
+      || !xasl_plan_array_in_range (plan, value->ref, 1, sizeof (ROWSET_EXPR_LITERAL) + literal->size))
+    {
+      return xasl_plan_corrupt ("a literal out of range");
+    }
+  if (literal->is_null)
+    {
+      return NO_ERROR;
+    }
+  if (!rowset_expr_literal_type (value->type_id))
+    {
+      return xasl_plan_corrupt ("a literal of a type that has none");
+    }
+  switch (rowset_col_fmt_of_type (value->type_id, &elem_size))
+    {
+    case RCOL_FMT_FIXED:
+      size = elem_size;
+      break;
+    case RCOL_FMT_DBVAL:
+      size = sizeof (DB_VALUE);
+      break;
+    default:
+      size = literal->size;
+      break;
+    }
+  if (literal->size != size)
+    {
+      return xasl_plan_corrupt ("a literal of another size");
+    }
+  if (value->type_id == DB_TYPE_NUMERIC)
+    {
+      const DB_VALUE *number = (const DB_VALUE *) (literal + 1);
+
+      if (DB_VALUE_DOMAIN_TYPE (number) != DB_TYPE_NUMERIC || DB_IS_NULL (number) || number->need_clear)
+	{
+	  return xasl_plan_corrupt ("a literal of another type");
+	}
+    }
+  return NO_ERROR;
+}
+
+static int
+rex_check_value (const XASL_PLAN_BLOB * plan, const ROWSET_EXPR_PROG * prog, const ROW_SOURCE * node,
+		 const ROWSET_EXPR_VALUE * value)
+{
+  const ROW_SOURCE *other, *end;
+  const ROWSET_DESC *desc, *other_desc;
+  uint16_t elem_size;
+
+  if (value->kind >= REX_VALUE_KIND_MAX || value->type_id > DB_TYPE_LAST || value->deferred > 1 || value->reserved != 0
+      || value->domain >= plan->domain_cnt)
+    {
+      return xasl_plan_corrupt ("a value of a program is unknown");
+    }
+  switch (value->kind)
+    {
+    case REX_COLUMN:
+      desc = rex_node_desc (plan, node);
+      break;
+    case REX_LITERAL:
+      desc = rowset_expr_desc (plan, prog->literals_off);
+      break;
+    case REX_BIND:
+    case REX_ONCE:
+      desc = rowset_expr_desc (plan, prog->fixed_off);
+      break;
+    case REX_OUTER:
+    case REX_PASS:
+      desc = rowset_expr_desc (plan, prog->pass_off);
+      break;
+    default:
+      desc = rowset_expr_desc (plan, prog->temps_off);
+      break;
+    }
+  if (desc == NULL || value->col >= desc->col_cnt || rowset_desc_cols (desc)[value->col].type_id != value->type_id
+      || (desc->cap == 1 && value->kind != REX_COLUMN && value->kind != REX_TEMP
+	  && rowset_desc_cols (desc)[value->col].flags != RCOL_FLAG_CONST))
+    {
+      return xasl_plan_corrupt ("a value of a program has no column of its type");
+    }
+  if (value->deferred != (value->kind == REX_COLUMN && rex_col_is_deferred (plan, node, value->col)))
+    {
+      return xasl_plan_corrupt ("a program does not know that a column is deferred");
+    }
+  if ((value->kind == REX_ONCE || value->kind == REX_PASS) && value->type_id != DB_TYPE_NUMERIC
+      && rowset_col_fmt_of_type (value->type_id, &elem_size) == RCOL_FMT_DBVAL)
+    {
+      return xasl_plan_corrupt ("a value that owns memory is computed once");
+    }
+
+  if (value->kind == REX_LITERAL)
+    {
+      return value->outer_col == 0 ? rex_check_literal (plan,
+							value) : xasl_plan_corrupt ("a field of a value is not 0");
+    }
+  if (value->kind == REX_BIND)
+    {
+      const XASL_PLAN_META *meta = xasl_plan_meta (plan);
+
+      if (value->outer_col != 0 || (meta != NULL && (int64_t) value->ref >= meta->dbval_cnt))
+	{
+	  return xasl_plan_corrupt ("a bind value out of range");
+	}
+      return NO_ERROR;
+    }
+  if (value->kind != REX_OUTER)
+    {
+      return (value->outer_col == 0 && value->ref == 0) ? NO_ERROR : xasl_plan_corrupt ("a field of a value is not 0");
+    }
+
+  /* the other node: not this one and none below it, whose rows are not there when this one is opened */
+  for (other = xasl_plan_node (plan, plan->root_off); other != NULL && other->node_id != value->ref;
+       other = xasl_plan_next_node (plan, other))
+    {
+      if (other == node)
+	{
+	  /* go on behind the subtree of the node */
+	  for (end = node; end->next_sibling_off == XASL_PLAN_NULL_OFF && end->parent_off != XASL_PLAN_NULL_OFF;)
+	    {
+	      end = xasl_plan_node (plan, end->parent_off);
+	    }
+	  if (end->next_sibling_off == XASL_PLAN_NULL_OFF
+	      || value->ref < xasl_plan_node (plan, end->next_sibling_off)->node_id)
+	    {
+	      return xasl_plan_corrupt ("an outer value is of the program's node or below it");
+	    }
+	}
+    }
+  other_desc = (other == NULL || other == node) ? NULL : rex_node_desc (plan, other);
+  if (other_desc == NULL || value->outer_col >= other_desc->col_cnt
+      || rowset_desc_cols (other_desc)[value->outer_col].type_id != value->type_id)
+    {
+      return xasl_plan_corrupt ("an outer value has no column of its type");
+    }
+  return NO_ERROR;
+}
+
+static int
+rex_check_compare (const XASL_PLAN_BLOB * plan, const ROWSET_EXPR_COMPARE * compare)
+{
+  const bool op_known = (compare->rel_op >= R_EQ && compare->rel_op <= R_LE) || compare->rel_op == R_EQ_TORDER
+    || compare->rel_op == R_NULLSAFE_EQ;
+
+  if (!op_known || compare->method > DOMAIN_COMPARE_KEYS || compare->coercion > 1 || compare->first > 1
+      || compare->source[0] > DB_TYPE_LAST || compare->source[1] > DB_TYPE_LAST
+      || compare->converted_first > DB_TYPE_LAST || compare->converts > 3 || compare->codeset_side < -1
+      || compare->codeset_side > 1 || compare->collation < 0 || compare->collation >= LANG_MAX_COLLATIONS
+      || (compare->converts == 0 ? compare->target != 0 : compare->target >= plan->domain_cnt))
+    {
+      return xasl_plan_corrupt ("a comparison of a program is unknown");
+    }
+  return NO_ERROR;
+}
+
+/* the value is the same for every row of a batch */
+static bool
+rex_is_const (const ROWSET_EXPR_VALUE * value, const REX_CHECK * c)
+{
+  const ROWSET_DESC *desc;
+
+  if (value->kind == REX_COLUMN)
+    {
+      desc = c->node_desc;
+    }
+  else if (value->kind == REX_TEMP)
+    {
+      desc = rowset_expr_desc (c->plan, c->prog->temps_off);
+    }
+  else
+    {
+      return true;
+    }
+  return rowset_desc_cols (desc)[value->col].flags == RCOL_FLAG_CONST;
+}
+
+/* the value can be read by what is computed once (kind REX_ONCE) or for an open (REX_PASS) */
+static bool
+rex_is_fixed_for (const ROWSET_EXPR_VALUE * value, uint32_t kind)
+{
+  return value->kind == REX_LITERAL || value->kind == REX_BIND || value->kind == REX_ONCE
+    || (kind == REX_PASS && (value->kind == REX_OUTER || value->kind == REX_PASS));
+}
+
+/* side i of a decided comparison takes values of this type; a string of one type can come for one of another */
+static bool
+rex_source_ok (const ROWSET_EXPR_VALUE * value, const ROWSET_EXPR_COMPARE * compare, int side)
+{
+  const int source = compare->source[side];
+
+  return compare->method == DOMAIN_COMPARE_VALUES || value->type_id == source
+    || (TP_IS_CHAR_TYPE (value->type_id) && TP_IS_CHAR_TYPE (source));
+}
+
+/* the types and the kinds of the values of a step whose operands are in range */
+static int
+rex_check_types (const REX_CHECK * c, const ROWSET_EXPR_STEP * step)
+{
+  const REX_OP_SHAPE shape = rex_Shapes[step->op];
+  const ROWSET_EXPR_VALUE *dst = shape.dst == REX_VALUE ? &c->values[step->dst] : NULL;
+  const ROWSET_EXPR_VALUE *a = shape.a == REX_VALUE ? &c->values[step->a] : NULL;
+  const ROWSET_EXPR_VALUE *b = shape.b == REX_VALUE ? &c->values[step->b] : NULL;
+  const ROWSET_EXPR_COMPARE *compare =
+    step->op == REX_COMPARE ? &rowset_expr_compares (c->plan, c->prog)[step->aux] : NULL;
+  bool ok = true;
+
+  switch (step->op)
+    {
+    case REX_EQ:
+    case REX_NE:
+    case REX_LT:
+    case REX_LE:
+    case REX_NULLSAFE_EQ:
+      ok = rowset_expr_type_has_kernels (step->type_id) && a->type_id == step->type_id && b->type_id == step->type_id;
+      break;
+    case REX_ADD:
+    case REX_SUB:
+    case REX_MUL:
+    case REX_DIV:
+      ok = rowset_expr_type_is_number (step->type_id) && a->type_id == step->type_id && b->type_id == step->type_id
+	&& dst->type_id == step->type_id;
+      break;
+    case REX_WIDEN:
+      ok = a->type_id == step->type_id && rowset_expr_widens (step->type_id, dst->type_id);
+      break;
+    case REX_COPY:
+      ok = step->type_id == 0 && a->type_id == dst->type_id;
+      break;
+    case REX_BOOLEAN:
+      ok = step->type_id == 0 && dst->type_id == DB_TYPE_INTEGER;
+      break;
+    case REX_LOAD:
+      ok = step->type_id == 0 && a->deferred;
+      break;
+    case REX_COMPARE:
+      ok = step->type_id == 0 && rex_source_ok (a, compare, 0) && rex_source_ok (b, compare, 1);
+      break;
+    default:
+      ok = step->type_id == 0;
+      break;
+    }
+  if (!ok)
+    {
+      return xasl_plan_corrupt ("a step of a program has values of other types");
+    }
+
+  if (dst != NULL)
+    {
+      const bool one_step = step->op != REX_SET_NULL && step->op != REX_COPY && step->op != REX_BOOLEAN;
+
+      switch (dst->kind)
+	{
+	case REX_ONCE:
+	case REX_PASS:
+	  ok = one_step && rex_is_fixed_for (a, dst->kind) && (b == NULL || rex_is_fixed_for (b, dst->kind));
+	  break;
+	case REX_TEMP:
+	  ok = !rex_is_const (dst, c) || (one_step && rex_is_const (a, c) && (b == NULL || rex_is_const (b, c)));
+	  break;
+	case REX_COLUMN:
+	  /* its own column, one value for each row */
+	  ok = rowset_desc_cols (c->node_desc)[dst->col].flags == 0 && !dst->deferred;
+	  break;
+	default:
+	  ok = false;
+	  break;
+	}
+      if (!ok)
+	{
+	  return xasl_plan_corrupt ("a step of a program writes a value it may not");
+	}
+    }
+  return NO_ERROR;
+}
+
+static void
+rex_know (REX_CHECK * c, uint8_t * known, uint32_t index, uint32_t log_entry)
+{
+  if (!known[index])
+    {
+      known[index] = 1;
+      c->log[c->log_cnt++] = (uint16_t) log_entry;	/* at most one for each step, and one for each block that ends */
+    }
+}
+
+/* the blocks that end before step i: forget what was computed in them */
+static void
+rex_end_blocks (REX_CHECK * c, uint32_t i)
+{
+  while (c->block_cnt > 0 && c->steps[c->block_step[c->block_cnt - 1]].jump <= i)
+    {
+      const ROWSET_EXPR_STEP *step = &c->steps[c->block_step[--c->block_cnt]];
+
+      while (c->log_cnt > c->block_log[c->block_cnt])
+	{
+	  const uint32_t entry = c->log[--c->log_cnt];
+
+	  if (entry & REX_LOG_BITS)
+	    {
+	      c->bits_known[entry & ~REX_LOG_BITS] = 0;
+	    }
+	  else
+	    {
+	      c->value_known[entry] = 0;
+	    }
+	}
+      if (step->op == REX_ROWS_NOT_NULL && step->b != ROWSET_EXPR_NONE)
+	{
+	  rex_know (c, c->value_known, step->b, step->b);
+	}
+    }
+}
+
+static int
+rex_check_step (REX_CHECK * c, uint32_t i)
+{
+  const ROWSET_EXPR_PROG *prog = c->prog;
+  const ROWSET_EXPR_STEP *step = &c->steps[i];
+  const REX_OP_SHAPE shape = rex_Shapes[step->op];
+  const uint8_t kinds[3] = { shape.dst, shape.a, shape.b };
+  const uint16_t names[3] = { step->dst, step->a, step->b };
+  const uint32_t bits_unit = 2 * ROWSET_EXPR_WORDS (c->node_desc->cap);
+  const bool of_rows = step->op >= REX_FILTER_PART && step->op <= REX_ROWS_NOT_NULL;
+  const uint32_t flags = step->op == REX_FILTER_PART ? REX_FLAG_FIRST : 0;
+  uint32_t rows, k, limit;
+  bool in_place = false;
+  int error;
+
+  if (step->level == 0 || step->level > prog->max_level || (step->flags & ~flags) != 0)
+    {
+      return xasl_plan_corrupt ("a flag or the level of a step is unknown");
+    }
+  for (k = 0; k < 3; k++)
+    {
+      const bool none = names[k] == ROWSET_EXPR_NONE && (kinds[k] == REX_BITS_OR_NONE || kinds[k] == REX_VALUE_OR_NONE);
+
+      switch (kinds[k])
+	{
+	case REX_NO:
+	  limit = 1;
+	  break;
+	case REX_MASK:
+	  limit = prog->mask_cnt;
+	  break;
+	case REX_VALUE:
+	case REX_VALUE_OR_NONE:
+	  limit = prog->value_cnt;
+	  break;
+	default:
+	  limit = names[k] % bits_unit == 0 ? prog->bits_cnt * bits_unit : 0;
+	  break;
+	}
+      if (!none && names[k] >= limit)
+	{
+	  return xasl_plan_corrupt ("a step of a program names what is not there");
+	}
+    }
+
+  /* its rows are those of the block it is in */
+  rows = c->block_cnt > 0 ? c->steps[c->block_step[c->block_cnt - 1]].dst : 0;
+  if (step->rows != rows)
+    {
+      return xasl_plan_corrupt ("a step works on rows that are not those of its block");
+    }
+  if (step->op == REX_COMPARE ? step->aux >= prog->compare_cnt : (step->aux != 0 && step->op < REX_BOOLEAN + 1))
+    {
+      return xasl_plan_corrupt ("a comparison of a program out of range");
+    }
+
+  if (of_rows)
+    {
+      const uint32_t end = c->block_cnt > 0 ? c->steps[c->block_step[c->block_cnt - 1]].jump : prog->step_cnt;
+
+      if (step->op == REX_FILTER_PART || step->op == REX_FILTER_LAST)
+	{
+	  if (c->block_cnt > 0 || step->jump != prog->step_cnt)
+	    {
+	      return xasl_plan_corrupt ("the condition of the rowset is in a block or does not jump to the end");
+	    }
+	}
+      else if (step->jump <= i || step->jump > end || step->dst == 0 || step->dst < rows
+	       || (step->dst == rows && step->jump != end))
+	{
+	  return xasl_plan_corrupt ("a block of a program does not end in the one around it");
+	}
+    }
+  else if (step->jump != 0)
+    {
+      return xasl_plan_corrupt ("a step that does not jump has a jump");
+    }
+
+  /* what it reads is computed */
+  for (k = 1; k < 3; k++)
+    {
+      if (kinds[k] == REX_VALUE && !c->value_known[names[k]] && step->op != REX_LOAD)
+	{
+	  return xasl_plan_corrupt ("a step reads a value that is not computed there");
+	}
+      if ((kinds[k] == REX_BITS || kinds[k] == REX_BITS_OR_NONE) && names[k] != ROWSET_EXPR_NONE
+	  && !c->bits_known[names[k] / bits_unit])
+	{
+	  return xasl_plan_corrupt ("a step reads bits that are not computed there");
+	}
+    }
+  in_place = step->op == REX_AND || step->op == REX_OR
+    || (step->op == REX_FILTER_PART && !(step->flags & REX_FLAG_FIRST));
+  if (in_place && !c->bits_known[step->dst / bits_unit])
+    {
+      return xasl_plan_corrupt ("a step reads bits that are not computed there");
+    }
+  if (step->op == REX_ROWS_NOT_NULL && step->b != ROWSET_EXPR_NONE
+      && c->values[step->b].kind != REX_TEMP && c->values[step->b].kind != REX_ONCE
+      && c->values[step->b].kind != REX_PASS)
+    {
+      return xasl_plan_corrupt ("the right operand of a block is not computed in it");
+    }
+  error = rex_check_types (c, step);
+  if (error != NO_ERROR)
+    {
+      return error;
+    }
+
+  if (of_rows && step->op >= REX_ROWS_NOT_FALSE)
+    {
+      c->block_step[c->block_cnt] = (uint16_t) i;
+      c->block_log[c->block_cnt++] = (uint16_t) c->log_cnt;
+    }
+  else if (shape.dst == REX_VALUE)
+    {
+      rex_know (c, c->value_known, step->dst, step->dst);
+    }
+  else if (shape.dst == REX_BITS)
+    {
+      rex_know (c, c->bits_known, step->dst / bits_unit, (step->dst / bits_unit) | REX_LOG_BITS);
+    }
+  else if (step->op == REX_LOAD)
+    {
+      rex_know (c, c->value_known, step->a, step->a);
+    }
+  return NO_ERROR;
+}
+
+static int
+rex_check_prog (const XASL_PLAN_BLOB * plan, const ROWSET_EXPR_PROG * prog, const ROW_SOURCE * node)
+{
+  REX_CHECK c;
+  const ROWSET_DESC *desc = rex_node_desc (plan, node);
+  uint32_t i;
+  int error;
+
+  if (desc == NULL)
+    {
+      return xasl_plan_corrupt ("a program of a node without rows");
+    }
+  if ((prog->flags & ~ROWSET_EXPR_ROW_ORDER) != 0 || prog->reserved != 0 || prog->reserved2 != 0 || prog->step_cnt == 0
+      || prog->step_cnt > ROWSET_EXPR_MAX_STEPS || prog->start_cnt > prog->step_cnt || prog->value_cnt == 0
+      || prog->value_cnt > ROWSET_EXPR_MAX_VALUES || prog->mask_cnt == 0 || prog->mask_cnt > ROWSET_EXPR_MAX_MASKS
+      || prog->bits_cnt > ROWSET_EXPR_MAX_BITS)
+    {
+      return xasl_plan_corrupt ("a program out of bounds");
+    }
+  if (!xasl_plan_array_in_range (plan, prog->step_off, prog->step_cnt, sizeof (ROWSET_EXPR_STEP))
+      || !xasl_plan_array_in_range (plan, prog->value_off, prog->value_cnt, sizeof (ROWSET_EXPR_VALUE))
+      || !xasl_plan_array_in_range (plan, prog->compare_off, prog->compare_cnt, sizeof (ROWSET_EXPR_COMPARE)))
+    {
+      return xasl_plan_corrupt ("a table of a program out of range");
+    }
+  if ((error = rex_check_rowset (plan, prog->literals_off, 1)) != NO_ERROR
+      || (error = rex_check_rowset (plan, prog->fixed_off, 1)) != NO_ERROR
+      || (error = rex_check_rowset (plan, prog->pass_off, 1)) != NO_ERROR
+      || (error = rex_check_rowset (plan, prog->temps_off, desc->cap)) != NO_ERROR)
+    {
+      return error;
+    }
+  for (i = 0; i < prog->compare_cnt; i++)
+    {
+      error = rex_check_compare (plan, &rowset_expr_compares (plan, prog)[i]);
+      if (error != NO_ERROR)
+	{
+	  return error;
+	}
+    }
+
+  c.plan = plan;
+  c.prog = prog;
+  c.steps = rowset_expr_steps (plan, prog);
+  c.values = rowset_expr_values (plan, prog);
+  c.node_desc = desc;
+  c.log_cnt = 0;
+  c.block_cnt = 0;
+  memset (c.value_known, 0, sizeof (c.value_known));
+  memset (c.bits_known, 0, sizeof (c.bits_known));
+  for (i = 0; i < prog->value_cnt; i++)
+    {
+      error = rex_check_value (plan, prog, node, &c.values[i]);
+      if (error != NO_ERROR)
+	{
+	  return error;
+	}
+      c.value_known[i] = c.values[i].kind == REX_LITERAL || c.values[i].kind == REX_BIND
+	|| c.values[i].kind == REX_OUTER || (c.values[i].kind == REX_COLUMN && !c.values[i].deferred);
+    }
+  /* every op is known; and a column that the program writes has no value before that */
+  for (i = 0; i < prog->step_cnt; i++)
+    {
+      if (c.steps[i].op == REX_INVALID || c.steps[i].op >= REX_OP_MAX)
+	{
+	  return xasl_plan_corrupt ("unknown step of a program");
+	}
+      if (rex_Shapes[c.steps[i].op].dst == REX_VALUE && c.steps[i].dst < prog->value_cnt)
+	{
+	  c.value_known[c.steps[i].dst] = 0;
+	}
+    }
+  for (i = 0; i <= prog->step_cnt; i++)
+    {
+      rex_end_blocks (&c, i);
+      if (i == prog->step_cnt)
+	{
+	  break;
+	}
+      if (i < prog->start_cnt && (c.steps[i].op != REX_WIDEN || c.steps[i].dst >= prog->value_cnt
+				  || c.values[c.steps[i].dst].kind != REX_ONCE))
+	{
+	  return xasl_plan_corrupt ("a step that is not one of the start is there");
+	}
+      error = rex_check_step (&c, i);
+      if (error != NO_ERROR)
+	{
+	  return error;
+	}
+    }
+  for (i = 0; i < prog->value_cnt; i++)
+    {
+      if (c.values[i].kind == REX_COLUMN && !c.values[i].deferred && !c.value_known[i])
+	{
+	  return xasl_plan_corrupt ("a column that a program writes is not written for all rows");
+	}
+    }
+  return NO_ERROR;
+}
+
+/*
+ * rowset_expr_validate () - check the programs of a plan whose nodes and rowsets are checked
+ *   return: NO_ERROR or ER_QPROC_CORRUPT_PLAN_BLOB
+ *
+ * What it accepts a program can run without a look at an index, a type or a place: a step reads only what a step before it
+ * computed for at least its own rows. Domains are bytes here; the link compares their types (rowset_expr_link ()).
+ */
+int
+rowset_expr_validate (const XASL_PLAN_BLOB * plan)
+{
+  const ROW_SOURCE *node;
+  uint32_t i;
+  int error;
+
+  if (!xasl_plan_array_in_range (plan, plan->expr_off, plan->expr_cnt, sizeof (ROWSET_EXPR_PROG)))
+    {
+      return xasl_plan_corrupt ("the programs out of range");
+    }
+  node = xasl_plan_node (plan, plan->root_off);
+  for (i = 0; i < plan->expr_cnt; i++)
+    {
+      while (node != NULL && node->node_id != rowset_expr_prog (plan, i)->node_id)
+	{
+	  node = xasl_plan_next_node (plan, node);
+	}
+      if (node == NULL)
+	{
+	  return xasl_plan_corrupt ("a program of no node, or not in the order of the nodes");
+	}
+      error = rex_check_prog (plan, rowset_expr_prog (plan, i), node);
+      if (error != NO_ERROR)
+	{
+	  return error;
+	}
+    }
+  return NO_ERROR;
+}

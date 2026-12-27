@@ -82,7 +82,7 @@ qexec_execute_legacy_bridge (THREAD_ENTRY * thread_p, const XASL_PLAN_BLOB * pla
     }
   else
     {
-      error = qexec_ctx_init (thread_p, heap_id, plan, &ctx);
+      error = qexec_ctx_init (thread_p, heap_id, plan, NULL, &ctx);
       if (error != NO_ERROR)
 	{
 	  return error;

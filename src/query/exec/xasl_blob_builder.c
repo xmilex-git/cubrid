@@ -30,12 +30,14 @@
 #include "object_domain.h"
 #include "object_primitive.h"
 #include "object_representation.h"
+#include "rowset_expr_plan.h"
 
 // XXX: SHOULD BE THE LAST INCLUDE HEADER
 #include "memory_wrapper.hpp"
 
 #define XASL_BLOB_MIN_CAP       1024U
 #define XASL_BLOB_MIN_DOMAINS   16U
+#define XASL_BLOB_MIN_EXPRS     8U
 
 /* the state segment starts at a cache line, as a rowset segment does */
 #define XASL_BLOB_STATE_SEG_ALIGN  ROWSET_ARRAY_ALIGN
@@ -293,6 +295,38 @@ xasl_blob_builder_domain (XASL_BLOB_BUILDER * builder, struct tp_domain * domain
 }
 
 /*
+ * xasl_blob_builder_expr () - add a program of expressions to the node that is added next
+ *   return: its index in the plan's table of programs, by which the node's spec names it; 0 on a failure
+ *   prog(in): its tables are in the plan already (xasl_blob_builder_put ()); node_id is settled here
+ */
+uint32_t
+xasl_blob_builder_expr (XASL_BLOB_BUILDER * builder, const ROWSET_EXPR_PROG * prog)
+{
+  ROWSET_EXPR_PROG *exprs;
+
+  if (builder->error != NO_ERROR)
+    {
+      return 0;
+    }
+  if (builder->expr_cnt == builder->expr_cap)
+    {
+      const uint32_t cap = MAX (builder->expr_cap * 2, XASL_BLOB_MIN_EXPRS);
+
+      exprs = (ROWSET_EXPR_PROG *) db_private_realloc (NULL, builder->exprs, cap * sizeof (ROWSET_EXPR_PROG));
+      if (exprs == NULL)
+	{
+	  xasl_blob_builder_fail (builder, cap * sizeof (ROWSET_EXPR_PROG));
+	  return 0;
+	}
+      builder->exprs = exprs;
+      builder->expr_cap = cap;
+    }
+  builder->exprs[builder->expr_cnt] = *prog;
+  builder->exprs[builder->expr_cnt].node_id = builder->node_cnt;
+  return builder->expr_cnt++;
+}
+
+/*
  * xasl_blob_builder_finish () - write the segments, the domain table, the meta and the header
  *   return: NO_ERROR, or the first failure since xasl_blob_builder_init ()
  *   builder(in/out): cleared
@@ -303,7 +337,7 @@ int
 xasl_blob_builder_finish (XASL_BLOB_BUILDER * builder, const XASL_PLAN_META_SRC * meta, XASL_PLAN_BLOB ** plan)
 {
   const uint32_t seg_cnt = builder->rowset_bytes > 0 ? 2 : 1;
-  uint32_t seg_off, domain_off = XASL_PLAN_NULL_OFF, meta_off = XASL_PLAN_NULL_OFF, i;
+  uint32_t seg_off, domain_off = XASL_PLAN_NULL_OFF, meta_off = XASL_PLAN_NULL_OFF, expr_off, i;
   EXEC_SEG_DESC *segs;
   XASL_PLAN_BLOB *head;
   int error;
@@ -314,6 +348,7 @@ xasl_blob_builder_finish (XASL_BLOB_BUILDER * builder, const XASL_PLAN_META_SRC 
     {
       domain_off = xasl_blob_builder_reserve (builder, builder->domain_cnt * sizeof (XASL_PLAN_DOMAIN));
     }
+  expr_off = xasl_blob_builder_put (builder, builder->exprs, builder->expr_cnt * sizeof (ROWSET_EXPR_PROG));
   if (meta != NULL)
     {
       meta_off = xasl_blob_builder_reserve (builder, xasl_plan_meta_size (meta));
@@ -347,6 +382,8 @@ xasl_blob_builder_finish (XASL_BLOB_BUILDER * builder, const XASL_PLAN_META_SRC 
       head->meta_off = XASL_PLAN_NULL_OFF;
       head->domain_off = domain_off;
       head->domain_cnt = builder->domain_cnt;
+      head->expr_off = expr_off;
+      head->expr_cnt = builder->expr_cnt;
       if (meta != NULL)
 	{
 	  xasl_plan_meta_write (head, meta_off, meta);
@@ -372,5 +409,9 @@ xasl_blob_builder_clear (XASL_BLOB_BUILDER * builder)
   if (builder->domains != NULL)
     {
       db_private_free_and_init (NULL, builder->domains);
+    }
+  if (builder->exprs != NULL)
+    {
+      db_private_free_and_init (NULL, builder->exprs);
     }
 }

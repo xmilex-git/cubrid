@@ -277,6 +277,9 @@ set(QUERY_SOURCES
   ${QUERY_DIR}/string_regex_re2.cpp
   ${QUERY_DIR}/xasl_to_stream.c
   ${QUERY_DIR}/exec/rowset.c
+  ${QUERY_DIR}/exec/rowset_expr_compile.c
+  ${QUERY_DIR}/exec/rowset_expr_emit.c
+  ${QUERY_DIR}/exec/rowset_expr_plan.c
   ${QUERY_DIR}/exec/xasl_blob_builder.c
   ${QUERY_DIR}/exec/xasl_plan_blob.c
   ${QUERY_DIR}/exec/xasl_plan_compile.c

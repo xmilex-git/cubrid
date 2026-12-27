@@ -20,7 +20,8 @@
  *
  * qexec_ctx_init () allocates one block for an execution of a plan: the context, its segment table, the list of
  * nodes to release and the segments the plan describes. Each node's ROW_SOURCE_STATE lies in that block, linked to
- * the states of its parent, first child and next sibling, so a run never computes an address from the plan again.
+ * the states of its parent, first child and next sibling, so a run never computes an address from the plan again. The
+ * states of the plan's programs of expressions lie behind the segments.
  *
  * Life cycle of a row source:
  * - open starts a pass; the parent opens the children it pulls from. The next pass of a source that is open (the inner
@@ -55,7 +56,8 @@
  * - release gives back everything at the end of an execution, after the close of the root and all that is open below
  *   it. Only the nodes whose type has a release are visited, children before their parents; release accepts a state
  *   that was never opened, and gives back the node's work area (exec_mem_mgr.h). Then the output rowsets that can hold
- *   values (SLICE, DBVAL, deferred columns) are reset, on the thread that ran the execution.
+ *   values (SLICE, DBVAL, deferred columns) are reset, on the thread that ran the execution, and the states of the
+ *   programs of expressions forget its bind values, its results and a kept error (rowset_expr.h).
  *
  * What every operator keeps to, so that a statement stops, encrypts and counts as on the legacy executor:
  * - Stop: an interrupt, killtran, query_timeout and runtime_memory_limit end a statement where qexec_check_stop () looks.
@@ -107,7 +109,9 @@
 #include "thread_compat.hpp"
 #include "xasl_plan_blob.h"
 
+struct rowset_expr_state;
 struct xasl_node;
+struct xasl_plan_linked;
 struct xasl_state;
 
 typedef struct query_exec_ctx QUERY_EXEC_CTX;
@@ -188,6 +192,7 @@ struct query_exec_ctx
   ROWSET **clear_rowsets;	/* the output rowsets the end of an execution resets */
   uint32_t close_cnt;
   uint32_t clear_rowset_cnt;
+  struct rowset_expr_state **exprs;	/* the states of the plan's programs (rowset_expr.h); a spec names one by its index */
   bool released;		/* the last execution has been released */
   uint32_t live_area_cnt;	/* work areas the operators have acquired and not released (exec_mem_mgr.h) */
   HL_HEAPID heap_id;		/* what the running execution allocates from: the context of its query */
@@ -220,7 +225,8 @@ extern const ROW_SOURCE_VTABLE *qexec_rs_vtable (uint32_t type);
 extern int qexec_stmt_const_take (THREAD_ENTRY * thread_p, uint32_t const_flags, STMT_CONST_SNAPSHOT * stmt_const);
 extern size_t qexec_ctx_block_size (const XASL_PLAN_BLOB * plan);
 extern int qexec_ctx_init (THREAD_ENTRY * thread_p, HL_HEAPID heap_id, const XASL_PLAN_BLOB * plan,
-			   QUERY_EXEC_CTX ** ctx_out);
+			   const struct xasl_plan_linked *linked, QUERY_EXEC_CTX ** ctx_out);
+extern ROWSET *qexec_ctx_node_rowset (const QUERY_EXEC_CTX * ctx, uint32_t node_id);
 extern int qexec_ctx_release (THREAD_ENTRY * thread_p, QUERY_EXEC_CTX * ctx);
 extern void qexec_ctx_reuse_reset (THREAD_ENTRY * thread_p, HL_HEAPID heap_id, QUERY_EXEC_CTX * ctx);
 extern void qexec_ctx_destroy (THREAD_ENTRY * thread_p, QUERY_EXEC_CTX * ctx);

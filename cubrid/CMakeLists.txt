@@ -314,6 +314,9 @@ set(QUERY_SOURCES
   ${QUERY_DIR}/exec/exec_test_hooks.c
   ${QUERY_DIR}/exec/qexec_ctx.c
   ${QUERY_DIR}/exec/rowset.c
+  ${QUERY_DIR}/exec/rowset_expr.c
+  ${QUERY_DIR}/exec/rowset_expr_kernels.c
+  ${QUERY_DIR}/exec/rowset_expr_plan.c
   ${QUERY_DIR}/exec/rowset_string.c
   ${QUERY_DIR}/exec/rowset_unpack.c
   ${QUERY_DIR}/exec/rs_legacy_bridge.c

@@ -176,7 +176,7 @@ TEST (MemAreaContext, OperatorsGiveAreasBackAtRelease)
   // node ids: 0 capture (1 values 3 rows, 2 values 2 rows, 3 values 1 row)
   plan_blob plan = build_plan (capture ({ values (3, spec), values (2, spec), values (1, spec) }));
   ASSERT_EQ (plan.validate (), NO_ERROR);
-  ASSERT_EQ (qexec_ctx_init (nullptr, 0, plan.head (), &ctx), NO_ERROR);
+  ASSERT_EQ (qexec_ctx_init (nullptr, 0, plan.head (), nullptr, &ctx), NO_ERROR);
 
   // the children open one after another and each keeps its area until the end of the execution
   EXPECT_EQ (pull_all (ctx), RS_EOF);
@@ -197,7 +197,7 @@ TEST (MemAreaContext, OperatorsGiveAreasBackAtRelease)
   mock_values_spec fails = spec;
   fails.fail_at_row = 2;
   plan = build_plan (capture ({ values (3, spec), values (2, fails), values (1, spec) }));
-  ASSERT_EQ (qexec_ctx_init (nullptr, 0, plan.head (), &ctx), NO_ERROR);
+  ASSERT_EQ (qexec_ctx_init (nullptr, 0, plan.head (), nullptr, &ctx), NO_ERROR);
   EXPECT_EQ (pull_all (ctx), RS_ERROR);
   EXPECT_EQ (ctx->live_area_cnt, 2U);
   EXPECT_EQ (qexec_ctx_release (nullptr, ctx), NO_ERROR);
@@ -231,7 +231,7 @@ TEST (MemAreaContext, TheQueryCountsTheContextAndItsChunks)
     return rtmem_account_get_used_bytes (acc);
   };
 
-  ASSERT_EQ (qexec_ctx_init (nullptr, rtmem_qctx_to_heap_id (first), plan.head (), &ctx), NO_ERROR);
+  ASSERT_EQ (qexec_ctx_init (nullptr, rtmem_qctx_to_heap_id (first), plan.head (), nullptr, &ctx), NO_ERROR);
   const size_t with_block = used (first_acc);
   if (is_counted)
     {

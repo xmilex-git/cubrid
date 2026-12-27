@@ -39,6 +39,7 @@ typedef struct xasl_plan_linked
   struct rtmem_arena *arena;	/* the table is in it */
   struct tp_domain **domains;	/* domains[i]: domain i of the plan's domain table, in the process's domain cache, which
 				 * keeps it until the process ends */
+  struct rowset_expr_link *exprs;	/* exprs[i]: what program i names (rowset_expr.h); NULL for a plan without one */
 } XASL_PLAN_LINKED;
 
 extern int xasl_plan_link (const XASL_PLAN_BLOB * plan, XASL_PLAN_LINKED ** linked);

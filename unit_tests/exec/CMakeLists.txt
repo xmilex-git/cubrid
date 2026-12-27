@@ -207,3 +207,12 @@ exec_item(test_exec_counters test_exec_counters 60 "Counters.*")
 # for the statements
 exec_binary(test_exec_expr_rules)
 exec_item(test_exec_expr_rules test_exec_expr_rules 60 "ExprRules.*")
+
+# the engine of batch expressions against the row path over random rows, for each type and for random trees (CBRD-28933)
+exec_binary(test_exec_rowset_expr)
+exec_item(test_exec_rowset_expr_types test_exec_rowset_expr 60 "ExprTypes.*")
+exec_item(test_exec_rowset_expr_trees test_exec_rowset_expr 60 "ExprTrees.*")
+# ... what it does not compute, what it keeps and gives back, outer values, damaged programs
+exec_binary(test_exec_rowset_expr_run)
+exec_item(test_exec_rowset_expr_run test_exec_rowset_expr_run 60 "ExprRun.*")
+exec_item(test_exec_rowset_expr_damage test_exec_rowset_expr_run 60 "ExprDamage.*")

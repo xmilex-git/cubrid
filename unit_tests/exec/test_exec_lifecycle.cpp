@@ -195,7 +195,7 @@ TEST_F (Lifecycle, InitAllocatesOnceAndLinksTheStates)
   QUERY_EXEC_CTX *ctx = nullptr;
 
   const uint64_t heap_before = heap_alloc_count;
-  ASSERT_EQ (qexec_ctx_init (nullptr, 0, plan.head (), &ctx), NO_ERROR);
+  ASSERT_EQ (qexec_ctx_init (nullptr, 0, plan.head (), nullptr, &ctx), NO_ERROR);
   EXPECT_EQ (heap_alloc_count - heap_before, 1u);
 
   EXPECT_EQ ((uintptr_t) ctx->segs[0] % plan.seg (0)->align, 0u);
@@ -243,7 +243,7 @@ TEST_F (Lifecycle, ReexecutionAllocatesNothing)
 {
   plan_blob plan = build_plan (sample_tree ());
   QUERY_EXEC_CTX *ctx = nullptr;
-  ASSERT_EQ (qexec_ctx_init (nullptr, 0, plan.head (), &ctx), NO_ERROR);
+  ASSERT_EQ (qexec_ctx_init (nullptr, 0, plan.head (), nullptr, &ctx), NO_ERROR);
   char *const segment = ctx->segs[0];
 
   ASSERT_EQ (run (ctx).sum, 10 + 11 + 12 + 20 + 21 + 30);
@@ -271,7 +271,7 @@ TEST_F (Lifecycle, OutputRowsetsAreLaidOutOnceAndKept)
 {
   plan_blob plan = build_plan (capture ({ values (3, 10), values (2, 20) }, ROWSET_DEFAULT_CAP));
   QUERY_EXEC_CTX *ctx = nullptr;
-  ASSERT_EQ (qexec_ctx_init (nullptr, 0, plan.head (), &ctx), NO_ERROR);
+  ASSERT_EQ (qexec_ctx_init (nullptr, 0, plan.head (), nullptr, &ctx), NO_ERROR);
   ASSERT_EQ (plan.head ()->seg_cnt, 2u);
 
   ROWSET *outs[3];
@@ -307,7 +307,7 @@ TEST_F (Lifecycle, ReleaseResetsTheRowsetsThatHoldValues)
   root.out = out_of ({ DB_TYPE_BIGINT, DB_TYPE_VARCHAR }, 4);
   plan_blob plan = build_plan (root);
   QUERY_EXEC_CTX *ctx = nullptr;
-  ASSERT_EQ (qexec_ctx_init (nullptr, 0, plan.head (), &ctx), NO_ERROR);
+  ASSERT_EQ (qexec_ctx_init (nullptr, 0, plan.head (), nullptr, &ctx), NO_ERROR);
   ASSERT_EQ (ctx->clear_rowset_cnt, 1u);
   ASSERT_EQ (ctx->clear_rowsets[0], ctx->root->out);
 
@@ -332,7 +332,7 @@ TEST_F (Lifecycle, BatchesFillTheRowsetUpToMaxRows)
 {
   plan_blob plan = build_plan (capture ({ values (600, 1) }, ROWSET_DEFAULT_CAP));
   QUERY_EXEC_CTX *ctx = nullptr;
-  ASSERT_EQ (qexec_ctx_init (nullptr, 0, plan.head (), &ctx), NO_ERROR);
+  ASSERT_EQ (qexec_ctx_init (nullptr, 0, plan.head (), nullptr, &ctx), NO_ERROR);
   ROWSET *out = ctx->root->out;
 
   ASSERT_EQ (qexec_rs_open (nullptr, ctx, ctx->root), NO_ERROR);
@@ -368,7 +368,7 @@ TEST_F (Lifecycle, ClosePassKeepsTheBufferAndReleaseFreesIt)
   spec.use_buffer = 1;
   plan_blob plan = build_plan (capture ({ values (2, 0, spec) }));
   QUERY_EXEC_CTX *ctx = nullptr;
-  ASSERT_EQ (qexec_ctx_init (nullptr, 0, plan.head (), &ctx), NO_ERROR);
+  ASSERT_EQ (qexec_ctx_init (nullptr, 0, plan.head (), nullptr, &ctx), NO_ERROR);
   ROW_SOURCE_STATE *inner = state_of (ctx, plan, 1);
 
   // the inner side of a nested loop: opened and read once per outer row, closed after the last
@@ -402,7 +402,7 @@ TEST_F (Lifecycle, NextFnSwapsOnceAndResetRestoresIt)
   spec.swap_after = 1;
   plan_blob plan = build_plan (values (3, 0, spec));
   QUERY_EXEC_CTX *ctx = nullptr;
-  ASSERT_EQ (qexec_ctx_init (nullptr, 0, plan.head (), &ctx), NO_ERROR);
+  ASSERT_EQ (qexec_ctx_init (nullptr, 0, plan.head (), nullptr, &ctx), NO_ERROR);
 
   ASSERT_EQ (run (ctx).rows, 3u);
   EXPECT_EQ (mock_trace ("nf"), "n0 f0 f0");
@@ -423,7 +423,7 @@ TEST_F (Lifecycle, ErrorReleasesEveryNodeOnce)
   fails.fail_at_row = 2;
   plan_blob plan = build_plan (capture ({ values (3, 10), capture ({ values (2, 20, fails), values (1, 30) }) }));
   QUERY_EXEC_CTX *ctx = nullptr;
-  ASSERT_EQ (qexec_ctx_init (nullptr, 0, plan.head (), &ctx), NO_ERROR);
+  ASSERT_EQ (qexec_ctx_init (nullptr, 0, plan.head (), nullptr, &ctx), NO_ERROR);
 
   const run_result result = run (ctx);
   EXPECT_EQ (result.end, RS_ERROR);
@@ -440,7 +440,7 @@ TEST_F (Lifecycle, TheReleaseForgetsTheBindValues)
 {
   plan_blob plan = build_plan (values (1));
   QUERY_EXEC_CTX *ctx = nullptr;
-  ASSERT_EQ (qexec_ctx_init (nullptr, 0, plan.head (), &ctx), NO_ERROR);
+  ASSERT_EQ (qexec_ctx_init (nullptr, 0, plan.head (), nullptr, &ctx), NO_ERROR);
   EXPECT_EQ (ctx->dbvals, nullptr);
 
   for (int execution = 0; execution < 2; execution++)
@@ -463,7 +463,7 @@ TEST_F (Lifecycle, ASourceWithNothingMoreGivesAnEmptyBatch)
 {
   plan_blob plan = build_plan (values (3));
   QUERY_EXEC_CTX *ctx = nullptr;
-  ASSERT_EQ (qexec_ctx_init (nullptr, 0, plan.head (), &ctx), NO_ERROR);
+  ASSERT_EQ (qexec_ctx_init (nullptr, 0, plan.head (), nullptr, &ctx), NO_ERROR);
 
   ASSERT_EQ (qexec_rs_open (nullptr, ctx, ctx->root), NO_ERROR);
   ASSERT_EQ (qexec_rs_next (nullptr, ctx, ctx->root, 1), RS_MORE);
@@ -480,7 +480,7 @@ TEST_F (Lifecycle, AnErrorAfterRowsOfABatchGivesNone)
   fails.fail_at_row = 3;
   plan_blob plan = build_plan (capture ({ values (4, 10, fails) }, 4));
   QUERY_EXEC_CTX *ctx = nullptr;
-  ASSERT_EQ (qexec_ctx_init (nullptr, 0, plan.head (), &ctx), NO_ERROR);
+  ASSERT_EQ (qexec_ctx_init (nullptr, 0, plan.head (), nullptr, &ctx), NO_ERROR);
 
   const run_result result = run (ctx, UINT32_MAX, 4);
   EXPECT_EQ (state_of (ctx, plan, 1)->out->cnt, 2u) << "the rows before the error lie in the batch";
@@ -495,7 +495,7 @@ TEST_F (Lifecycle, ADebugBuildStopsAWrongCall)
 {
   plan_blob plan = build_plan (values (1));
   QUERY_EXEC_CTX *ctx = nullptr;
-  ASSERT_EQ (qexec_ctx_init (nullptr, 0, plan.head (), &ctx), NO_ERROR);
+  ASSERT_EQ (qexec_ctx_init (nullptr, 0, plan.head (), nullptr, &ctx), NO_ERROR);
   const auto ask = [ctx]
   {
     const rlimit no_core = { 0, 0 };
@@ -517,7 +517,7 @@ TEST_F (Lifecycle, EarlyEndReleasesEveryNodeOnce)
 {
   plan_blob plan = build_plan (sample_tree ());
   QUERY_EXEC_CTX *ctx = nullptr;
-  ASSERT_EQ (qexec_ctx_init (nullptr, 0, plan.head (), &ctx), NO_ERROR);
+  ASSERT_EQ (qexec_ctx_init (nullptr, 0, plan.head (), nullptr, &ctx), NO_ERROR);
 
   // a LIMIT above the root stops after 2 rows and leaves node 1 open
   EXPECT_EQ (run (ctx, 2).end, RS_MORE);
@@ -531,7 +531,7 @@ TEST_F (Lifecycle, FailedOpenIsClosedWithWhatItOpened)
   fails.fail_open = 1;
   plan_blob plan = build_plan (capture ({ capture ({ values (1, 0, fails) }) }));
   QUERY_EXEC_CTX *ctx = nullptr;
-  ASSERT_EQ (qexec_ctx_init (nullptr, 0, plan.head (), &ctx), NO_ERROR);
+  ASSERT_EQ (qexec_ctx_init (nullptr, 0, plan.head (), nullptr, &ctx), NO_ERROR);
 
   EXPECT_EQ (qexec_rs_open (nullptr, ctx, ctx->root), ER_GENERIC_ERROR);
   ASSERT_EQ (qexec_ctx_release (nullptr, ctx), NO_ERROR);
@@ -549,7 +549,7 @@ TEST_F (Lifecycle, ASecondOpenKeepsWhatTheFirstBuilt)
   exec_test_set_rs_size (RS_MOCK_CAPTURE, sizeof (build_state), 0);
   plan_blob plan = build_plan (capture ({ values (3, 10), values (2, 20) }));
   QUERY_EXEC_CTX *ctx = nullptr;
-  ASSERT_EQ (qexec_ctx_init (nullptr, 0, plan.head (), &ctx), NO_ERROR);
+  ASSERT_EQ (qexec_ctx_init (nullptr, 0, plan.head (), nullptr, &ctx), NO_ERROR);
 
   for (int pass = 0; pass < 3; pass++)
     {
@@ -575,7 +575,7 @@ TEST_F (Lifecycle, AFailedOpenOfTheSecondChildIsClosedInAnyPass)
       fails.fail_open = pass;
       plan_blob plan = build_plan (capture ({ values (3, 10), values (2, 20, fails) }));
       QUERY_EXEC_CTX *ctx = nullptr;
-      ASSERT_EQ (qexec_ctx_init (nullptr, 0, plan.head (), &ctx), NO_ERROR);
+      ASSERT_EQ (qexec_ctx_init (nullptr, 0, plan.head (), nullptr, &ctx), NO_ERROR);
       mock_log_clear ();
 
       for (uint32_t i = 1; i < pass; i++)
@@ -622,7 +622,7 @@ TEST (SharedPlan, ThreadsExecuteOneReadOnlyPlan)
       workers.emplace_back ([&] ()
       {
 	QUERY_EXEC_CTX *ctx = nullptr;
-	if (qexec_ctx_init (nullptr, 0, plan, &ctx) != NO_ERROR)
+	if (qexec_ctx_init (nullptr, 0, plan, nullptr, &ctx) != NO_ERROR)
 	  {
 	    failures++;
 	    return;

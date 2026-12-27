@@ -30,6 +30,7 @@
 #include "lock_table.h"
 #include "qexec_ctx.h"
 #include "rowset.h"
+#include "rowset_expr_plan.h"
 #include "xasl.h"
 #include "xasl_stream.hpp"
 
@@ -58,12 +59,10 @@ exec_test_set_rs_passes_rows (ROW_SOURCE_TYPE type, bool passes_rows)
 }
 #endif /* CUBRID_UNIT_TEST_ENABLED */
 
-static int xasl_plan_corrupt (const char *reason);
 static bool xasl_plan_in_range (const XASL_PLAN_BLOB * plan, uint32_t off, uint64_t size);
 static int xasl_plan_check_rowset (const XASL_PLAN_BLOB * plan, uint32_t desc_off, uint32_t * seg_byte_idx,
 				   uint64_t * rowset_end);
 static int xasl_plan_check_shared_cols (const XASL_PLAN_BLOB * plan, const ROW_SOURCE * node);
-static bool xasl_plan_array_in_range (const XASL_PLAN_BLOB * plan, uint32_t off, uint32_t cnt, size_t elem_size);
 static int xasl_plan_check_domains (const XASL_PLAN_BLOB * plan);
 static int xasl_plan_check_meta (const XASL_PLAN_BLOB * plan);
 static bool xasl_plan_bridge_spec_ok (const XASL_PLAN_BLOB * plan, const RS_LEGACY_BRIDGE_SPEC * spec);
@@ -118,7 +117,7 @@ xasl_plan_rs_passes_rows (uint32_t type)
   return false;			/* no type of the product does yet */
 }
 
-static int
+int
 xasl_plan_corrupt (const char *reason)
 {
   er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, ER_QPROC_CORRUPT_PLAN_BLOB, 1, reason);
@@ -133,20 +132,15 @@ xasl_plan_in_range (const XASL_PLAN_BLOB * plan, uint32_t off, uint64_t size)
 }
 
 /*
- * xasl_plan_check_rowset () - check a node's output rowset: its description lies in the plan and has a shape the
- *			       executor can lay out, and its place lies in the rowset segment after the previous one's
+ * xasl_plan_check_rowset_shape () - check that the description of a rowset lies in the plan and that rowset_layout () can
+ *				     lay it out; its place is not looked at
  *   return: NO_ERROR or ER_QPROC_CORRUPT_PLAN_BLOB
- *   desc_off(in): the node's out_desc_off
- *   seg_byte_idx(in/out): the rowset segment of the rowsets met before, XASL_PLAN_NULL_OFF before the first
- *   rowset_end(in/out): where the previous rowset ends in that segment
  */
-static int
-xasl_plan_check_rowset (const XASL_PLAN_BLOB * plan, uint32_t desc_off, uint32_t * seg_byte_idx, uint64_t * rowset_end)
+int
+xasl_plan_check_rowset_shape (const XASL_PLAN_BLOB * plan, uint32_t desc_off)
 {
   const ROWSET_DESC *desc;
   const ROWSET_COL_DESC *cols;
-  const EXEC_SEG_DESC *seg;
-  uint64_t size;
   uint32_t i;
 
   if (!xasl_plan_in_range (plan, desc_off, sizeof (ROWSET_DESC)))
@@ -176,7 +170,31 @@ xasl_plan_check_rowset (const XASL_PLAN_BLOB * plan, uint32_t desc_off, uint32_t
 	  return xasl_plan_corrupt ("a rowset column of its own names a child");
 	}
     }
+  return NO_ERROR;
+}
 
+/*
+ * xasl_plan_check_rowset () - check a node's output rowset: its description lies in the plan and has a shape the
+ *			       executor can lay out, and its place lies in the rowset segment after the previous one's
+ *   return: NO_ERROR or ER_QPROC_CORRUPT_PLAN_BLOB
+ *   desc_off(in): the node's out_desc_off
+ *   seg_byte_idx(in/out): the rowset segment of the rowsets met before, XASL_PLAN_NULL_OFF before the first
+ *   rowset_end(in/out): where the previous rowset ends in that segment
+ */
+static int
+xasl_plan_check_rowset (const XASL_PLAN_BLOB * plan, uint32_t desc_off, uint32_t * seg_byte_idx, uint64_t * rowset_end)
+{
+  const ROWSET_DESC *desc;
+  const EXEC_SEG_DESC *seg;
+  uint64_t size;
+  int error;
+
+  error = xasl_plan_check_rowset_shape (plan, desc_off);
+  if (error != NO_ERROR)
+    {
+      return error;
+    }
+  desc = (const ROWSET_DESC *) ((const char *) plan + desc_off);
   if (desc->seg_byte_idx % sizeof (void *) != 0 || desc->seg_byte_idx / sizeof (void *) >= plan->seg_cnt)
     {
       return xasl_plan_corrupt ("rowset segment out of range");
@@ -249,7 +267,7 @@ xasl_plan_check_shared_cols (const XASL_PLAN_BLOB * plan, const ROW_SOURCE * nod
 }
 
 /* an array of cnt elements at off: NULL for none, else in the plan */
-static bool
+bool
 xasl_plan_array_in_range (const XASL_PLAN_BLOB * plan, uint32_t off, uint32_t cnt, size_t elem_size)
 {
   return cnt == 0 ? off == XASL_PLAN_NULL_OFF : xasl_plan_in_range (plan, off, (uint64_t) cnt * elem_size);
@@ -383,7 +401,7 @@ xasl_plan_checksum (const XASL_PLAN_BLOB * plan)
  *   plan(in): the plan, aligned to XASL_PLAN_ALIGN
  *   byte_len(in): the length of the buffer that holds it
  *
- * Allocates nothing and visits each node and segment once. A node met twice (a cycle) or out of pre-order breaks
+ * Allocates nothing and visits each node and segment once, then the programs. A node met twice (a cycle) or out of pre-order breaks
  * the node_id rule at once, so the walk ends after at most node_cnt nodes.
  */
 int
@@ -560,7 +578,7 @@ xasl_plan_validate (const XASL_PLAN_BLOB * plan, size_t byte_len)
 	  return error;
 	}
     }
-  return NO_ERROR;
+  return rowset_expr_validate (plan);
 }
 
 /*

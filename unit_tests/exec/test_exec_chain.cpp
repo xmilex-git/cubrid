@@ -558,7 +558,7 @@ namespace
       {
 	m_plan = build_plan (root);
 	ASSERT_EQ (m_plan.validate (), NO_ERROR) << er_msg ();
-	ASSERT_EQ (qexec_ctx_init (thread_get_thread_entry_info (), 0, m_plan.head (), &m_ctx), NO_ERROR);
+	ASSERT_EQ (qexec_ctx_init (thread_get_thread_entry_info (), 0, m_plan.head (), nullptr, &m_ctx), NO_ERROR);
       }
 
       void TearDown () override

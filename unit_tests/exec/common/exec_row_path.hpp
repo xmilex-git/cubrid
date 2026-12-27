@@ -67,6 +67,15 @@ namespace exec_test
 	   && (a.error == NO_ERROR || a.error_row == b.error_row);
   }
 
+  // a NULL has no type of its own in a rowset: its column has it. The sign of a NaN depends on which operand of an
+  // addition the C compiler puts first
+  inline std::string item_text (const DB_VALUE *value)
+  {
+    const std::string text = DB_IS_NULL (value) ? "NULL" : value_text (value);
+    const std::string::size_type at = text.find ("-nan");
+    return at == std::string::npos ? text : text.substr (0, at) + text.substr (at + 1);
+  }
+
   class row_path
   {
     public:
@@ -103,7 +112,32 @@ namespace exec_test
 
       bool ok () const
       {
-	return m_xasl != nullptr && !::testing::Test::HasFatalFailure ();
+	return m_xasl != nullptr && m_bound;
+      }
+
+      // the compiler found that no row can pass: there is no plan
+      bool folded () const
+      {
+	return m_folded;
+      }
+
+      // the condition, which reads the row in row_values (), for a test that evaluates it another way
+      PRED_EXPR *where () const
+      {
+	return m_where;
+      }
+      std::vector<REGU_VARIABLE *> select_list () const
+      {
+	std::vector<REGU_VARIABLE *> items;
+	for (regu_variable_list_node *item = m_xasl->outptr_list->valptrp; item != nullptr; item = item->next)
+	  {
+	    items.push_back (&item->value);
+	  }
+	return items;
+      }
+      DB_VALUE *row_values ()
+      {
+	return m_row.data ();
       }
 
       row_outcome run (const std::vector<value_row> &rows)
@@ -131,7 +165,7 @@ namespace exec_test
 		  {
 		    return failed (out, r);
 		  }
-		texts.push_back (value_text (value));
+		texts.push_back (item_text (value));
 	      }
 	    out.rows.push_back (r);
 	    out.values.push_back (texts);
@@ -156,8 +190,8 @@ namespace exec_test
 	{
 	  plan_capture plans;
 	  EXPECT_EQ (run_sql (sql.c_str ()).error, NO_ERROR) << er_msg ();
-	  EXPECT_FALSE (plans.plans ().empty ());
-	  if (!plans.plans ().empty ())
+	  m_folded = plans.plans ().empty ();
+	  if (!m_folded)
 	    {
 	      m_stream = plans.plans ().back ().stream ();
 	    }
@@ -168,7 +202,8 @@ namespace exec_test
       void unpack ()
       {
 	XASL_UNPACK_INFO *const outer = m_thread->xasl_unpack_info_ptr;
-	const int error = stx_map_stream_to_xasl (m_thread, &m_xasl, false, m_stream.data (), (int) m_stream.size (), &m_unpack);
+	const int error = stx_map_stream_to_xasl (m_thread, &m_xasl, false, m_stream.data (), (int) m_stream.size (),
+			  &m_unpack);
 	m_thread->xasl_unpack_info_ptr = outer;
 	EXPECT_EQ (error, NO_ERROR) << er_msg ();
 	if (error != NO_ERROR || m_xasl->spec_list == nullptr || m_xasl->spec_list->next != nullptr)
@@ -225,6 +260,10 @@ namespace exec_test
 	    to_row (regu, regu->value.attr_descr.id);
 	    break;
 	  case TYPE_CONSTANT:
+	    if (regu->value.dbvalptr >= m_row.data () && regu->value.dbvalptr < m_row.data () + m_row.size ())
+	      {
+		return;	// two expressions share the leaf
+	      }
 	    for (const auto &slot : m_slots)
 	      {
 		if (slot.first == regu->value.dbvalptr)
@@ -233,7 +272,8 @@ namespace exec_test
 		    return;
 		  }
 	      }
-	    ADD_FAILURE () << "a value that is no column";
+	    m_bound = false;
+	    ADD_FAILURE () << "a value that is no column, of " << domain_text (regu->domain) << ", flags " << regu->flags;
 	    break;
 	  case TYPE_INARITH:
 	  case TYPE_OUTARITH:
@@ -284,6 +324,8 @@ namespace exec_test
       XASL_NODE *m_xasl = nullptr;
       XASL_UNPACK_INFO *m_unpack = nullptr;
       PRED_EXPR *m_where = nullptr;
+      bool m_folded = false;
+      bool m_bound = true;		// every leaf is read from the row
       std::vector<int> m_attr_ids;	// in the order of the table's definition
       std::vector<std::pair<const DB_VALUE *, int>> m_slots;	// where the scan puts a column, and its attribute id
       value_row m_row;

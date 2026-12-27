@@ -288,7 +288,7 @@ namespace
 	}
       else
 	{
-	  ASSERT_EQ (qexec_ctx_init (thread_p, rtmem_qctx_to_heap_id (qctx), plan.head (), &ctx), NO_ERROR);
+	  ASSERT_EQ (qexec_ctx_init (thread_p, rtmem_qctx_to_heap_id (qctx), plan.head (), nullptr, &ctx), NO_ERROR);
 	}
       ctx->query_id = query_id;
       others_at_block = drop_at_block;
@@ -417,8 +417,8 @@ TEST (MemServer, AKeptContextRunsAgainAfterAnErrorOrAnInterrupt)
     rtmem_arena_t *arena = rtmem_arena_create (qexec_ctx_block_size (rows.head ()) + qexec_ctx_block_size (values.head ()));
     ASSERT_NE (arena, nullptr);
     QUERY_EXEC_CTX *kept = nullptr, *kept_values = nullptr;
-    ASSERT_EQ (qexec_ctx_init (thread_p, rtmem_arena_to_heap_id (arena), rows.head (), &kept), NO_ERROR);
-    ASSERT_EQ (qexec_ctx_init (thread_p, rtmem_arena_to_heap_id (arena), values.head (), &kept_values), NO_ERROR);
+    ASSERT_EQ (qexec_ctx_init (thread_p, rtmem_arena_to_heap_id (arena), rows.head (), nullptr, &kept), NO_ERROR);
+    ASSERT_EQ (qexec_ctx_init (thread_p, rtmem_arena_to_heap_id (arena), values.head (), nullptr, &kept_values), NO_ERROR);
     rtmem_arena_close (arena);
     const size_t held = rtmem_arena_get_held_bytes (arena);
     hold_state end = {};
@@ -514,7 +514,7 @@ TEST (MemServer, TwoWorkersCountInOneAccount)
     rtmem_worker_guard guard (thread_p->private_heap_id, acc, qctx);
     QUERY_EXEC_CTX *ctx = nullptr;
     workmem_area_t area = {};
-    EXPECT_EQ (qexec_ctx_init (thread_p, rtmem_qctx_to_heap_id (qctx), plan.head (), &ctx), NO_ERROR);
+    EXPECT_EQ (qexec_ctx_init (thread_p, rtmem_qctx_to_heap_id (qctx), plan.head (), nullptr, &ctx), NO_ERROR);
     exec_mem_area_acquire (ctx, &area, false, 0, 8 * MB);
     void *buffer = workmem_buf_alloc (&area, 2 * MB);
     EXPECT_NE (buffer, nullptr);
@@ -562,7 +562,7 @@ TEST (MemServer, ARefusedBlockEndsTheStatement)
       QUERY_EXEC_CTX *ctx = nullptr;
       int values = 0;
 
-      ASSERT_EQ (qexec_ctx_init (thread_p, rtmem_qctx_to_heap_id (qctx), plan.head (), &ctx), NO_ERROR);
+      ASSERT_EQ (qexec_ctx_init (thread_p, rtmem_qctx_to_heap_id (qctx), plan.head (), nullptr, &ctx), NO_ERROR);
       er_clear ();
       // the values of one batch: none is given back before the limit
       while (values < 32 && rowset_arena_alloc (&ctx->root->out->arena, 4 * MB) != nullptr)

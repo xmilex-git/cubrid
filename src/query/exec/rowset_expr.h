@@ -1,0 +1,196 @@
+/*
+ * Copyright 2016 CUBRID Corporation
+ *
+ *  Licensed under the Apache License, Version 2.0 (the "License");
+ *  you may not use this file except in compliance with the License.
+ *  You may obtain a copy of the License at
+ *
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ *
+ *  Unless required by applicable law or agreed to in writing, software
+ *  distributed under the License is distributed on an "AS IS" BASIS,
+ *  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ *  See the License for the specific language governing permissions and
+ *  limitations under the License.
+ *
+ */
+
+/*
+ * rowset_expr.h - conditions and expressions over a batch of rows (CBRD-28933)
+ *
+ * One program (rowset_expr_plan.h) evaluates a node's condition and its expressions, for one row and for a batch. The
+ * rows, values and errors are those of the row path (eval_pred (), fetch_peek_dbval ()) for the same tree. An operator:
+ *
+ *   open:	rowset_expr_open (thread_p, ctx, x)
+ *   next:	if (rowset_expr_has_error (x)) return rowset_expr_raise (x);
+ *		max_rows = rowset_expr_max_rows (x, max_rows);
+ *		do
+ *		  fill the node's rowset with at most max_rows rows, asking a child for at most max_rows
+ *		  if (rowset_expr_run (thread_p, x) != NO_ERROR) return RS_ERROR;
+ *		  status = rowset_expr_status (x, status);
+ *		while (status == RS_MORE and no row of the rowset is active);
+ *		return status;
+ *
+ * Errors. The row path takes the rows in order, in a row the condition and then the expressions in order; the first error
+ * ends the statement, after the rows before it went to the parent; and a parent that stops earlier never sees it. A step
+ * works on many rows before the next step starts. So:
+ * - A step that finds an error at a row keeps it (rowset_expr_row_error ()). The rows from that one on leave every mask,
+ *   the rowset's too; its cnt stays. The later steps go on with the rows before, and an error they find is at an earlier
+ *   row, so it replaces the kept one. What stays is the first error of the row path, for the steps run in its order.
+ * - The rows before it are the batch. The error is raised by the next call, or at once when no row is left
+ *   (rowset_expr_status ()). The next open and the release drop it.
+ * - What has to end the statement is no error of a row: a step returns it, and the batch is lost.
+ *
+ * Steps have two forms, and the link chooses the functions (rowset_expr_kernels.c):
+ * - the batch form, fn (x, step, rows), for the rows of a mask. It may compute other rows too when that is cheaper and
+ *   cannot be seen: the columns' cells of a row that is not in rows are not read by anybody. At its first row with an error
+ *   it calls rowset_expr_row_error () and returns NO_ERROR; its results for the rows before are complete.
+ * - the row form, fn (x, step), when the batch is one row. It reads and writes cell 0 and bit 0 and looks at no mask: who
+ *   reaches a step has the row. After an error it returns ROWSET_EXPR_END. A step without a row form is called in its
+ *   batch form with a mask of one row.
+ *
+ * Side effects. A program with a step whose side effect others see (a serial, a session variable) has ROWSET_EXPR_ROW_ORDER.
+ * Its node works on one row at a time and asks its child for one, so the steps of a row come before those of the next, and
+ * no step runs for a row that nobody asks for: after an error, or behind a LIMIT.
+ *
+ * What a value lives in, and how long:
+ * - a column of the node's rowset: as rowset.h says. A cell that is copied into it is its own; a string of it lies in the
+ *   arena of the rowset, or where its source has it if that lives as long as the batch;
+ * - a literal: in the link table (rowset_expr_link ()), which all threads read and nobody writes, its cur_row included;
+ * - a bind value and what is computed once: in the rowset fixed, from the first open of an execution to its release. A
+ *   fixed-size value is copied; a string or a DB_VALUE points into the caller's, which the release forgets;
+ * - an outer value and what is computed for an open: in the rowset pass, until the next open. The outer value is not
+ *   copied: its constant column points at the cell of the row cur_row of the other rowset, whose parent keeps it and has
+ *   materialized the column. So every form reads it as cell 0;
+ * - a temporary column: in the rowset temps, until the end of rowset_expr_run (), whichever way it ends. Its DBVAL cells may
+ *   own memory of the thread's private heap, so nothing of that is left between two calls.
+ * fixed and pass never own a DB_VALUE: what is computed into them is of a fixed size, a NUMERIC or a string in their arena,
+ * which is of the memory of the query. The text of a kept error is of it too.
+ * What an operator reads after the run is in its rowset, never in a temporary column.
+ */
+
+#ifndef _ROWSET_EXPR_H_
+#define _ROWSET_EXPR_H_
+
+#include <stdint.h>
+
+#include "qexec_ctx.h"
+#include "rowset.h"
+#include "rowset_expr_plan.h"
+#include "rowset_string.h"
+
+struct rtmem_arena;
+struct tp_domain;
+
+typedef struct rowset_expr_state ROWSET_EXPR_STATE;
+
+#define ROWSET_EXPR_JUMP   1	/* the program goes on at the step's jump */
+#define ROWSET_EXPR_END    2	/* the row form: the program ends for its row */
+
+typedef int (*ROWSET_EXPR_FN) (ROWSET_EXPR_STATE * x, const ROWSET_EXPR_STEP * step, const ROWSET_MASK * rows);
+typedef int (*ROWSET_EXPR_ROW_FN) (ROWSET_EXPR_STATE * x, const ROWSET_EXPR_STEP * step);
+
+/* what a program names that only this process has; made with the link table of the plan, read by every execution */
+typedef struct rowset_expr_link
+{
+  const ROWSET_EXPR_FN *fns;	/* fns[i]: the batch form of step i */
+  const ROWSET_EXPR_ROW_FN *row_fns;
+  const DOMAIN_COMPARE *compares;
+  const ROWSET_STR_CMP *rules;	/* how the comparisons compare strings; one with a bind value is settled by each execution */
+  struct tp_domain **domains;	/* the plan's */
+  ROWSET *literals;		/* NULL for none */
+} ROWSET_EXPR_LINK;
+
+#define ROWSET_EXPR_NO_ROW  UINT32_MAX
+
+struct rowset_expr_state
+{
+  const ROWSET_EXPR_LINK *link;
+  const ROWSET_EXPR_STEP *steps;
+  ROWSET_COL **vals;		/* vals[v]: value v of the program */
+  ROWSET_MASK **masks;		/* masks[0]: that of rs */
+  uint64_t *bits;
+  uint32_t words;		/* of one bitmap */
+  uint32_t cnt;			/* the rows of the batch */
+  ROWSET *rs;			/* the node's rowset */
+  uint32_t start_cnt;
+  uint32_t step_cnt;
+  ROWSET *temps;		/* NULL for none, as fixed and pass */
+  bool temps_own;		/* temps has a DBVAL column */
+  bool opened;			/* this execution has opened the node */
+  uint32_t max_level;
+  int max_depth;		/* max_recursion_sql_depth */
+  uint32_t row_of_once;		/* the row a step that runs once runs for; else ROWSET_EXPR_NO_ROW */
+
+  /* the kept error */
+  uint32_t error_row;		/* ROWSET_EXPR_NO_ROW for none */
+  int error;
+  int severity;			/* of an error with a text */
+  char *message;		/* its text, of ctx->heap_id; NULL: the error has no arguments and was not set yet */
+
+  const ROWSET_STR_CMP **rules;	/* rules[i]: the rule of comparison i, in the link or below */
+  ROWSET_STR_CMP *own_rules;	/* those with a bind value */
+  uint32_t *done;		/* done[v]: a value computed once: the pass that did it (1 for the execution), 0 for not yet */
+  uint32_t pass;		/* the number of the open, from 2 */
+  ROWSET *fixed;
+  ROWSET *pass_rs;
+  ROWSET **outer;		/* outer[v]: the rowset an outer value is read from */
+  const ROWSET_EXPR_PROG *prog;
+  const ROWSET_EXPR_VALUE *values;
+  QUERY_EXEC_CTX *ctx;
+  THREAD_ENTRY *thread_p;	/* that of the running call */
+};
+
+/* the bitmaps of bits number n, TRUE; UNKNOWN is x->words behind it */
+#define REX_TRUE(x, n)     ((x)->bits + (n))
+#define REX_UNKNOWN(x, n)  ((x)->bits + (n) + (x)->words)
+
+extern size_t rowset_expr_link_size (const XASL_PLAN_BLOB * plan);
+extern int rowset_expr_link (const XASL_PLAN_BLOB * plan, struct tp_domain **domains, struct rtmem_arena *arena,
+			     ROWSET_EXPR_LINK ** links);
+extern size_t rowset_expr_states_size (const XASL_PLAN_BLOB * plan);
+extern void rowset_expr_layout (QUERY_EXEC_CTX * ctx, const ROWSET_EXPR_LINK * links, char *base);
+extern void rowset_expr_release (ROWSET_EXPR_STATE * x);
+
+extern int rowset_expr_open (THREAD_ENTRY * thread_p, QUERY_EXEC_CTX * ctx, ROWSET_EXPR_STATE * x);
+extern int rowset_expr_run (THREAD_ENTRY * thread_p, ROWSET_EXPR_STATE * x);
+extern RS_STATUS rowset_expr_raise (ROWSET_EXPR_STATE * x);
+
+extern int rowset_expr_row_error (ROWSET_EXPR_STATE * x, uint32_t row, int error);
+extern int rowset_expr_row_error_set (ROWSET_EXPR_STATE * x, uint32_t row);
+
+extern ROWSET_EXPR_FN rowset_expr_fn (const ROWSET_EXPR_VALUE * values, const ROWSET_EXPR_STEP * step);
+extern ROWSET_EXPR_ROW_FN rowset_expr_row_fn (const ROWSET_EXPR_VALUE * values, const ROWSET_EXPR_STEP * step);
+
+static inline bool
+rowset_expr_has_error (const ROWSET_EXPR_STATE * x)
+{
+  return x->error_row != ROWSET_EXPR_NO_ROW;
+}
+
+/* how many rows the node may put into a batch and ask a child for */
+static inline uint32_t
+rowset_expr_max_rows (const ROWSET_EXPR_STATE * x, uint32_t max_rows)
+{
+  return (x->prog->flags & ROWSET_EXPR_ROW_ORDER) ? 1 : max_rows;
+}
+
+/* what the node returns for the batch it ran the program over; status is what it would return without an error */
+static inline RS_STATUS
+rowset_expr_status (ROWSET_EXPR_STATE * x, RS_STATUS status)
+{
+  if (__builtin_expect (x->error_row == ROWSET_EXPR_NO_ROW, 1))
+    {
+      return status;
+    }
+  return x->rs->mask.active_cnt > 0 ? RS_MORE : rowset_expr_raise (x);
+}
+
+#if defined (CUBRID_UNIT_TEST_ENABLED)
+/* unit_tests/exec: REX_TEST calls it for each row of the step: the step's aux, the row, the value of a and that of dst, whose
+ * cell it fills. An error it returns is set */
+extern int (*rowset_expr_Test_fn) (ROWSET_EXPR_STATE * x, uint32_t aux, uint32_t row, const ROWSET_COL * a,
+				   ROWSET_COL * dst);
+#endif
+
+#endif /* _ROWSET_EXPR_H_ */

@@ -28,6 +28,7 @@
 #include "gtest/gtest.h"
 
 #include "exec_diff.hpp"
+#include "exec_expr_rows.hpp"
 #include "exec_row_path.hpp"
 #include "exec_server_env.hpp"
 
@@ -102,8 +103,35 @@ namespace
 	  }
 	// the tree is as it was: a second run gives the same
 	EXPECT_TRUE (path.run (rows) == got);
+	expect_of_program (path, rows, got);
 	expect_of_statement (list_and_where, rows, want);
       }
+
+      // the program of the same trees, in batches of one row, of two and of all rows
+      void expect_of_program (row_path &path, const std::vector<value_row> &rows, const row_outcome &want)
+      {
+	for (uint16_t cap :
+	     {
+		     1, 2, 64
+	     })
+	  {
+	    SCOPED_TRACE (cap);
+	    expr_rows program (path, "er_t", cap);
+	    if (!program.native ())
+	      {
+		s_not_native++;
+		return;
+	      }
+	    ASSERT_TRUE (program.ok ());
+	    s_native++;
+	    const row_outcome got = program.run (rows);
+	    EXPECT_EQ (got.rows, want.rows);
+	    EXPECT_EQ (got.values, want.values);
+	    EXPECT_EQ (got.error, want.error);
+	    EXPECT_EQ (got.message, want.message);
+	  }
+      }
+      static inline int s_native = 0, s_not_native = 0;
 
       // the statement itself, over a table with the rows: its error, or how many rows it returns
       void expect_of_statement (const std::string &list_and_where, const std::vector<value_row> &rows, const expected &want)
@@ -187,7 +215,11 @@ TEST_F (ExprRules, ThePlanOrdersTheTermsOfAWhere)
   fill (rows);
   const sql_result result = run_sql ((std::string ("SELECT a FROM er_filled") + where).c_str ());
   EXPECT_EQ (db_abort_transaction (), NO_ERROR);
-  EXPECT_EQ (got.error, result.error);
+  // measured: a / b > 1 comes first here, and the first row has b = 0
+  EXPECT_EQ (got.error, ER_QPROC_ZERO_DIVIDE);
+  EXPECT_EQ (got.error_row, 0U);
+  EXPECT_EQ (result.error, ER_QPROC_ZERO_DIVIDE);
+  expect_of_program (path, rows, got);
 }
 
 TEST_F (ExprRules, OrDoesNotComputeItsRightSideAfterTrue)

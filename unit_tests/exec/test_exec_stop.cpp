@@ -366,7 +366,7 @@ namespace
       rtmem_arena_t *arena = rtmem_arena_create (qexec_ctx_block_size (plan.head ()));
       QUERY_EXEC_CTX *ctx = nullptr;
       EXPECT_NE (arena, nullptr);
-      EXPECT_EQ (qexec_ctx_init (thread_p, rtmem_arena_to_heap_id (arena), plan.head (), &ctx), NO_ERROR);
+      EXPECT_EQ (qexec_ctx_init (thread_p, rtmem_arena_to_heap_id (arena), plan.head (), nullptr, &ctx), NO_ERROR);
       rtmem_arena_close (arena);
       if (ctx != nullptr)
 	{
