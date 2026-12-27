@@ -344,6 +344,7 @@ extern int pr_midxkey_add_elements (DB_VALUE * keyval, DB_VALUE * dbvals, int nu
 				    struct tp_domain *dbvals_domain_list);
 
 extern int pr_index_writeval_disk_size (DB_VALUE * value);
+extern int pr_numeric_stored_key_size (const char *stored);
 extern int pr_data_writeval_disk_size (DB_VALUE * value);
 extern void pr_data_writeval (struct or_buf *buf, DB_VALUE * value);
 extern int pr_numeric_declared_size (const struct tp_domain *domain);

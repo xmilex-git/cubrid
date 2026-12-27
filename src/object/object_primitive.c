@@ -8911,6 +8911,20 @@ mr_data_lengthval_numeric (DB_VALUE * value, int disk)
   return len;
 }
 
+/*
+ * pr_numeric_stored_key_size () - The bytes of a stored NUMERIC that are its key in an index as they lie
+ *   return: the size, 0 when the value is stored wider than its digits need (pr_numeric_writeval_sized
+ *	   ()) and has to be written again
+ *   stored(in): the value in a heap record
+ */
+int
+pr_numeric_stored_key_size (const char *stored)
+{
+  const int size = OR_GET_BYTE (stored) & 0x7F;
+
+  return size == numeric_repr_disk_size_by_precision (OR_GET_BYTE (stored + 1) & 0x7F) ? size : 0;
+}
+
 static int
 mr_index_writeval_numeric (OR_BUF * buf, DB_VALUE * value)
 {
