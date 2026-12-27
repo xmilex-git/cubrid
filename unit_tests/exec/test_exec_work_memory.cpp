@@ -31,6 +31,14 @@
  * WorkMemory.AManualGrantStays: with work_memory_policy=manual neither happens.
  * WorkMemory.WorkersShareHalfOfTheTarget: what an area of a parallel worker may have follows the number of the workers as
  * they come and go; what they leave goes to the other areas.
+ * WorkMemory.AShareOfAnEarlierMomentDoesNotStay: the areas change while a thread is between its look at them and the store of
+ * the share; the share that the others get then is of the areas that are there.
+ * WorkMemory.AShareOfWorkersThatMoveDoesNotStay: the same for the areas of workers whose part has become smaller.
+ * WorkMemory.AShareThatIsLeftOldIsMadeByAnAsk: areas come and go in every round of the thread that makes the share; it leaves, and
+ * the next ask gets the share of the areas that are there.
+ * WorkMemory.AShareCountsAnAreaThatStarts: a share that another thread makes while an area starts is of that area too.
+ * WorkMemory.AShareFollowsWhatTheAreasMayTake: one large area that goes gives its part to the other large one, however many
+ * small ones there are.
  * WorkMemory.LanesAskAtOnce: lanes that share an area ask while areas and workers come and go; the reservation stays within
  * the grant, and nothing stays reserved at the end.
  */
@@ -42,6 +50,7 @@
 #include <atomic>
 #include <random>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include <pthread.h>
@@ -626,6 +635,285 @@ TEST (WorkMemory, WorkersShareHalfOfTheTarget)
 	rtmem_qctx_destroy (qctx, false);
 	expect_all_given_back (64 * MB);
       }
+  });
+}
+
+namespace
+{
+  // the thread waits at a point, one time, until the other one has changed the areas
+  barrier *Held = nullptr;
+
+  void hold (size_t)
+  {
+    exec_test_set_call (EXEC_TEST_CALL_WORK_MEMORY_BOUND, nullptr);
+    exec_test_set_call (EXEC_TEST_CALL_WORK_MEMORY_COUNTED, nullptr);
+    Held->wait ();
+    Held->wait ();
+  }
+}
+
+TEST (WorkMemory, AShareOfAnEarlierMomentDoesNotStay)
+{
+  memory_params params (64 * MB, 0, WORKMEM_POLICY_AUTO);
+  for (const bool comes :
+       {
+	       true, false
+       })
+    {
+      barrier held (2), step (2);
+      Held = &held;
+      test_area kept, other, late;
+      run_together (2, [&] (THREAD_ENTRY *, int index)
+      {
+	if (index == 0)
+	  {
+	    (void) kept.acquire (64 * MB);
+	    if (!comes)
+	      {
+		(void) other.acquire (64 * MB);
+	      }
+	    step.wait ();
+	    held.wait ();	// the other thread has looked at the areas
+	    if (comes)
+	      {
+		(void) other.acquire (64 * MB);
+	      }
+	    else
+	      {
+		other.release ();
+	      }
+	    held.wait ();
+	    step.wait ();
+	    const size_t got = kept.ask (64 * MB);
+	    EXPECT_LE (got, 64 * MB / (comes ? 3 : 2));
+	    EXPECT_GE (got, 64 * MB / (comes ? 3 : 2) - 1 * MB);
+	    kept.release ();
+	    other.release ();
+	    step.wait ();
+	  }
+	else
+	  {
+	    step.wait ();
+	    exec_test_set_call (EXEC_TEST_CALL_WORK_MEMORY_BOUND, hold);
+	    (void) late.acquire (64 * MB);
+	    step.wait ();
+	    step.wait ();
+	    late.release ();
+	    expect_all_given_back (64 * MB);
+	  }
+      });
+    }
+}
+
+TEST (WorkMemory, AShareOfWorkersThatMoveDoesNotStay)
+{
+  if (!threads_are_counted ())
+    {
+      return;			// no number of workers, so no area gets another maximum
+    }
+  memory_params params (64 * MB, 0, WORKMEM_POLICY_AUTO);
+  const int WORKERS = 4;
+  barrier held (2), step (WORKERS + 1);
+  Held = &held;
+  THREAD_ENTRY *leader = nullptr;
+  rtmem_query_ctx_t *qctx = nullptr;
+  rtmem_query_account_t *acc = nullptr;
+
+  run_together (WORKERS + 1, [&] (THREAD_ENTRY *thread_p, int index)
+  {
+    test_area area;
+    std::unique_ptr<rtmem_worker_guard> leads;
+    std::unique_ptr<worker_of> worker;
+    if (index == 0)
+      {
+	leader = thread_p;
+	qctx = rtmem_qctx_create_with_account (thread_p->tran_index);
+	acc = rtmem_qctx_get_account (qctx);
+	leads.reset (new rtmem_worker_guard (thread_p->private_heap_id, acc));
+	(void) area.acquire (64 * MB, false, acc);
+      }
+    step.wait ();
+    // the part of the first three is above 8 MB when they start, and 8 MB when the fourth has come
+    for (int i = 1; i <= WORKERS; i++)
+      {
+	if (index == i)
+	  {
+	    worker.reset (new worker_of (thread_p, leader, acc));
+	    (void) area.acquire (32 * MB, false, acc);
+	  }
+	step.wait ();
+      }
+    if (index == 1)
+      {
+	(void) area.ask (32 * MB);
+      }
+    step.wait ();
+    if (index == 2)
+      {
+	exec_test_set_call (EXEC_TEST_CALL_WORK_MEMORY_BOUND, hold);
+	(void) area.ask (32 * MB);
+      }
+    else if (index == 3)
+      {
+	held.wait ();		// worker 2 has looked at the areas
+	(void) area.ask (32 * MB);
+	held.wait ();
+      }
+    step.wait ();
+    if (index == 0)
+      {
+	EXPECT_GE (area.ask (32 * MB), 31 * MB);
+      }
+    step.wait ();
+    area.release ();
+    worker.reset ();
+    step.wait ();
+    if (index == 0)
+      {
+	leads.reset ();
+	rtmem_qctx_destroy (qctx, false);
+	expect_all_given_back (64 * MB);
+      }
+  });
+}
+
+namespace
+{
+  // at each look of the thread that makes the share, the other thread changes the areas one time
+  std::atomic<int> Looks { 0 }, Changed { 0 };
+  const int MANY_LOOKS = 100;
+
+  void let_the_other_change (size_t)
+  {
+    if (Looks < MANY_LOOKS)
+      {
+	const int look = ++Looks;
+	while (Changed < look)
+	  {
+	    std::this_thread::yield ();
+	  }
+      }
+  }
+}
+
+TEST (WorkMemory, AShareThatIsLeftOldIsMadeByAnAsk)
+{
+  memory_params params (64 * MB, 0, WORKMEM_POLICY_AUTO);
+  // the last change is a large area that comes, or one that goes
+  for (const int before :
+       {
+	       0, 1
+       })
+    {
+      Looks = 0;
+      Changed = 0;
+      std::atomic<bool> made { false };
+      barrier step (2);
+      run_together (2, [&] (THREAD_ENTRY *, int index)
+      {
+	test_area kept, other;
+	bool is_there = before == 1;
+	if (index == 0)
+	  {
+	    (void) kept.acquire (64 * MB);
+	    if (is_there)
+	      {
+		(void) other.acquire (64 * MB);
+	      }
+	    step.wait ();
+	    while (!made)
+	      {
+		if (Changed < Looks)
+		  {
+		    is_there ? other.release () : (void) other.acquire (64 * MB);
+		    is_there = !is_there;
+		    Changed++;
+		  }
+	      }
+	    EXPECT_LT (Changed.load (), MANY_LOOKS);
+	    const size_t areas = is_there ? 3 : 2, got = kept.ask (64 * MB);
+	    EXPECT_LE (got, 64 * MB / areas);
+	    EXPECT_GE (got, 64 * MB / areas - 1 * MB);
+	    kept.release ();
+	    other.release ();
+	    step.wait ();
+	  }
+	else
+	  {
+	    step.wait ();
+	    exec_test_set_call (EXEC_TEST_CALL_WORK_MEMORY_BOUND, let_the_other_change);
+	    (void) kept.acquire (64 * MB);
+	    exec_test_set_call (EXEC_TEST_CALL_WORK_MEMORY_BOUND, nullptr);
+	    made = true;
+	    step.wait ();
+	    kept.release ();
+	    expect_all_given_back (64 * MB);
+	  }
+      });
+    }
+}
+
+TEST (WorkMemory, AShareCountsAnAreaThatStarts)
+{
+  memory_params params (64 * MB, 0, WORKMEM_POLICY_AUTO);
+  barrier held (2), step (2);
+  Held = &held;
+  run_together (2, [&] (THREAD_ENTRY *, int index)
+  {
+    test_area area;
+    if (index == 0)
+      {
+	test_area passing;
+	(void) area.acquire (64 * MB);
+	step.wait ();
+	held.wait ();		// the small area of the other thread is counted
+	(void) passing.acquire (64 * MB);
+	passing.release ();
+	held.wait ();
+	step.wait ();
+	// all but what the small one may take
+	EXPECT_GE (area.ask (64 * MB), 60 * MB);
+      }
+    else
+      {
+	step.wait ();
+	exec_test_set_call (EXEC_TEST_CALL_WORK_MEMORY_COUNTED, hold);
+	(void) area.acquire (1 * MB);
+	step.wait ();
+      }
+    step.wait ();
+    area.release ();
+    step.wait ();
+    if (index == 0)
+      {
+	expect_all_given_back (64 * MB);
+      }
+  });
+}
+
+TEST (WorkMemory, AShareFollowsWhatTheAreasMayTake)
+{
+  memory_params params (64 * MB, 0, WORKMEM_POLICY_AUTO);
+  run_together (1, [] (THREAD_ENTRY *, int)
+  {
+    std::vector<test_area> small (10);
+    test_area large, other;
+    for (test_area &area : small)
+      {
+	(void) area.acquire (1 * MB);
+      }
+    (void) large.acquire (64 * MB);
+    (void) other.acquire (64 * MB);
+    EXPECT_LE (large.ask (64 * MB), 27 * MB);
+    // 64 MB but for what the ten may take
+    other.release ();
+    EXPECT_GE (large.ask (64 * MB), 50 * MB);
+    large.release ();
+    for (test_area &area : small)
+      {
+	area.release ();
+      }
+    expect_all_given_back (64 * MB);
   });
 }
 

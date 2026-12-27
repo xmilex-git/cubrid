@@ -62,6 +62,8 @@ typedef enum
 				 * work buffers have */
   EXEC_TEST_CALL_HASH_GBY_GROUPS,	/* it asks because of the group that it just took, before that group's row is done */
   EXEC_TEST_CALL_TEMP_FILE_RETIRE,	/* a temp file is given back; the address of its VFID */
+  EXEC_TEST_CALL_WORK_MEMORY_COUNTED,	/* a work area that starts is counted, and its thread has not looked at the others */
+  EXEC_TEST_CALL_WORK_MEMORY_BOUND,	/* a thread has looked at the work areas and has not stored their bound */
   EXEC_TEST_CALL_COUNT
 } EXEC_TEST_CALL_POINT;
 
