@@ -926,7 +926,7 @@ TEST (WorkMemory, LanesAskAtOnce)
   rtmem_query_ctx_t *qctx = nullptr;
   rtmem_query_account_t *acc = nullptr;
   test_area shared;
-  std::atomic<int> ups { 0 }, downs { 0 };
+  int lowered = 0;
 
   run_together (THREADS, [&] (THREAD_ENTRY *thread_p, int index)
   {
@@ -948,7 +948,6 @@ TEST (WorkMemory, LanesAskAtOnce)
     step.wait ();
     for (int round = 0; round < ROUNDS; round++)
       {
-	const size_t before = shared.area.grant_bytes;
 	step.wait ();
 	if (index < LANES)
 	  {
@@ -964,6 +963,8 @@ TEST (WorkMemory, LanesAskAtOnce)
 	      {
 		(void) other.acquire (32 * MB, (random () & 1) != 0);
 	      }
+	    // the lanes may all be done before or after the others are there: one ask is surely beside them
+	    lowered += workmem_area_check_grant (&shared.area, 1) < 32 * MB;
 	    for (test_area &other : others)
 	      {
 		other.release ();
@@ -983,8 +984,6 @@ TEST (WorkMemory, LanesAskAtOnce)
 	    // every lane is out of the call
 	    EXPECT_LE (shared.area.reserved_bytes, shared.area.grant_bytes);
 	    EXPECT_LE (shared.area.grant_bytes, 32 * MB);
-	    ups += shared.area.grant_bytes > before;
-	    downs += shared.area.grant_bytes < before;
 	  }
 	step.wait ();
       }
@@ -997,7 +996,7 @@ TEST (WorkMemory, LanesAskAtOnce)
       }
   });
   // the rounds did move it
-  EXPECT_GT (ups.load () + downs.load (), 0);
+  EXPECT_GT (lowered, 0);
 }
 
 int
