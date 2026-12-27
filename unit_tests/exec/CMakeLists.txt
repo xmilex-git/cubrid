@@ -172,12 +172,23 @@ exec_item(test_exec_work_memory_workers test_exec_work_memory 60 "WorkMemory.*Sh
 exec_item(test_exec_work_memory_table test_exec_work_memory 60 "WorkMemory.*Table*")
 exec_item(test_exec_work_memory_lanes test_exec_work_memory 60 "WorkMemory.*Lanes*")
 
-# the partitions a blocking operator spills to (CBRD-28932); boots a database for the list files and their temp files
-exec_binary(test_exec_temp_spill)
-exec_item(test_exec_temp_spill test_exec_temp_spill 60 "TempSpill.*")
-exec_item(test_exec_temp_spill_tde test_exec_temp_spill 60 "TempSpillTde.TempFiles*")
-exec_item(test_exec_temp_spill_statements test_exec_temp_spill 60 "TempSpillTde.Statements*")
-exec_item(test_exec_temp_spill_cleanup test_exec_temp_spill 60 "TempSpillCleanup.*")
+# the rows of a blocking operator in memory and in one temp file (CBRD-28932); boots a database for the file
+exec_binary(test_exec_temp_store)
+exec_item(test_exec_temp_store test_exec_temp_store 60 "TempStore.*")
+exec_item(test_exec_temp_store_tde test_exec_temp_store 60 "TempStoreTde.TheFile*")
+exec_item(test_exec_temp_store_statements test_exec_temp_store 60 "TempStoreTde.Statements*")
+exec_item(test_exec_temp_store_cleanup test_exec_temp_store 60 "TempStoreCleanup.*")
+exec_item(test_exec_temp_store_limit test_exec_temp_store 60 "TempStoreLimit.*")
+foreach(variant "" "_mc")
+  set_property(TEST test_exec_temp_store_limit${variant} APPEND PROPERTY ENVIRONMENT "CUBRID_TEMP_FILE_MAX_SIZE_IN_PAGES=6400")
+endforeach()
+
+# pages of a store that are used again while the page buffer flushes them; a server with the least page buffer
+exec_server_binary(test_exec_temp_store_server)
+exec_item(test_exec_temp_store_server test_exec_temp_store_server 60 "TempStoreServer.*")
+foreach(variant "" "_mc")
+  set_property(TEST test_exec_temp_store_server${variant} APPEND PROPERTY ENVIRONMENT "CUBRID_DATA_BUFFER_SIZE=16M")
+endforeach()
 
 # the meta of a plan answers what the server reads from an XASL stream (CBRD-28984); boots a database for the statements
 exec_item(test_exec_plan_blob_meta test_exec_plan_blob 30 "PlanMeta.*")

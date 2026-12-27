@@ -117,6 +117,13 @@ rs_compare_row (const ROWSET_STR_CMP * rule, REL_OP op, unsigned int wanted, con
   bool can_compare = true;
   int error;
 
+  if (a->fmt == RCOL_FMT_SLICE && b->fmt == RCOL_FMT_SLICE
+      && (((const ROWSET_SLICE *) a->data)[row & rs_cell_mask (a)].flags
+	  & ((const ROWSET_SLICE *) b->data)[row & rs_cell_mask (b)].flags & RCOL_SLICE_MAX))
+    {
+      *result = (wanted & RS_EQ) ? V_TRUE : V_FALSE;	/* mr_cmpval_string () says so too, after an assert */
+      return NO_ERROR;
+    }
   db_make_null (&value[0]);
   db_make_null (&value[1]);
   error = rs_get_value (a, row, &value[0]);
@@ -484,7 +491,8 @@ rowset_str_weighs_bytes (const ROWSET_STR_CMP * rule)
 }
 
 /*
- * rowset_str_plain () - the characters of a string that its column stores in a form of its own (RCOL_SLICE_ENCODED)
+ * rowset_str_plain () - the characters of a string that its column stores in a form of its own (RCOL_SLICE_ENCODED); the
+ *			 maximum string has none
  *   return: NO_ERROR, or the error of a value that cannot be read
  *   plain(out): in the arena of the rowset that owns the column
  */
@@ -494,6 +502,13 @@ rowset_str_plain (const ROWSET_COL * col, uint32_t row, ROWSET_SLICE * plain)
   DB_VALUE value;
   int error;
 
+  if (((const ROWSET_SLICE *) col->data)[row & rs_cell_mask (col)].flags & RCOL_SLICE_MAX)
+    {
+      *plain = ROWSET_SLICE
+      {
+      "", 0, 0};
+      return NO_ERROR;
+    }
   db_make_null (&value);
   error = rs_get_value (col, row, &value);
   if (error == NO_ERROR)
@@ -557,12 +572,15 @@ rowset_str_hash (const ROWSET_STR_CMP * rule, const ROWSET_COL * col, const ROWS
 	    {
 	      hash[row] = mht_mixhash64 (coll->mht2str (coll, (const unsigned char *) slice->ptr, (int) slice->len));
 	    }
+	  else if (slice->flags & RCOL_SLICE_MAX)
+	    {
+	      hash[row] = 0;
+	    }
 	  else
 	    {
 	      DB_VALUE value;
 	      int error;
 
-	      assert (!(slice->flags & RCOL_SLICE_MAX));
 	      db_make_null (&value);
 	      error = rs_get_value (col, row, &value);
 	      if (error == NO_ERROR)

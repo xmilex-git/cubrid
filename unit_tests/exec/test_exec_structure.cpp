@@ -53,7 +53,7 @@ namespace
   {
     { 0, { "exec_test_hooks" } },
     { 9, { "xasl_plan_compile" } },
-    { 7, { "xasl_plan_link", "qexec_", "exec_mem_mgr", "temp_spill" } },	// the context of an execution and what serves it
+    { 7, { "xasl_plan_link", "qexec_", "exec_mem_mgr", "temp_store" } },	// the context of an execution and what serves it
     { 3, { "row_source_types", "xasl_plan_", "xasl_blob_builder", "exec_run" } },	// the plan, and what is read of a run
     { 1, { "rowset_type", "rowset_unpack" } },
     { 2, { "row_format", "rowset_fn", "rowset_key", "rowset_numeric", "rowset_string" } },	// functions over a batch
@@ -170,7 +170,7 @@ TEST (Structure, DbValuesStayWhereTheyAre)
     "exec_run.h", "rowset.c", "rowset.h", "rowset_expr.c", "rowset_expr.h", "rowset_expr_call.c",
     "rowset_expr_collection.c", "rowset_expr_compile.c", "rowset_expr_dbval.h", "rowset_expr_emit.c",
     "rowset_expr_emit.h", "rowset_expr_match.c", "rowset_expr_rows.c", "rowset_expr_session.c",
-    "rowset_expr_value.c", "rowset_string.c", "rowset_type.h", "rowset_unpack.c", "temp_spill.c", "temp_spill.h",
+    "rowset_expr_value.c", "rowset_string.c", "rowset_type.h", "rowset_unpack.c",
   };
   const std::regex names ("\\b(DB_VALUE|DB_COLLECTION|SETOBJ|DB_ELO)\\b");
 

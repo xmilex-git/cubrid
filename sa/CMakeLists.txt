@@ -348,7 +348,7 @@ set(QUERY_SOURCES
   ${QUERY_DIR}/exec/rowset_string.c
   ${QUERY_DIR}/exec/rowset_unpack.c
   ${QUERY_DIR}/exec/rs_legacy_bridge.c
-  ${QUERY_DIR}/exec/temp_spill.c
+  ${QUERY_DIR}/exec/temp_store.c
   ${QUERY_DIR}/exec/xasl_blob_builder.c
   ${QUERY_DIR}/exec/xasl_plan_blob.c
   ${QUERY_DIR}/exec/xasl_plan_dump.c

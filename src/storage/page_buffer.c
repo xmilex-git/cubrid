@@ -5633,6 +5633,12 @@ pgbuf_copy_temp_page_to_area_and_discard (THREAD_ENTRY * thread_p, const VPID * 
       || pgbuf_bcb_is_async_flush_request (bufptr) || pgbuf_bcb_is_direct_victim (bufptr)
       || pgbuf_bcb_is_invalid_direct_victim (bufptr))
     {
+#if defined (CUBRID_UNIT_TEST_ENABLED)
+      if (pgbuf_bcb_is_flushing (bufptr))
+	{
+	  EXEC_TEST_COUNT (EXEC_TEST_COUNTER_DISCARD_IN_FLUSH);
+	}
+#endif /* CUBRID_UNIT_TEST_ENABLED */
       /* not fixed by us, so no unfix will move it: move it here, as the unfix of a page marked for the bottom would */
       if (!pgbuf_is_bcb_fixed_by_any (bufptr, true) && (pgbuf_bcb_get_zone (bufptr) & PGBUF_LRU_ZONE_MASK))
 	{

@@ -576,6 +576,55 @@ TEST (KeyColumns, OtherStringsHaveOtherHashes)
     }
 }
 
+// the maximum string (LIKE_MATCH_UPPER_BOUND ()) has no bytes and is no empty string
+TEST (KeyColumns, TheMaximumStringEqualsOnlyItself)
+{
+  for (int collation :
+       {
+	       (int) LANG_COLL_UTF8_BINARY, (int) LANG_COLL_UTF8_EN_CI
+       })
+    {
+      TP_DOMAIN *const domain = tp_domain_resolve (DB_TYPE_VARCHAR, nullptr, 100, 0, nullptr, collation);
+      key_value_list list;
+      DB_VALUE most, peek;
+      ASSERT_EQ (db_value_domain_max (&most, DB_TYPE_VARCHAR, 100, 0, INTL_CODESET_UTF8, collation, nullptr), NO_ERROR);
+      list.add (&most);
+      for (const char *text :
+	   {
+		   "", "a"
+	   })
+	{
+	  DB_VALUE value;
+	  db_make_varchar (&peek, 100, text, (int) strlen (text), INTL_CODESET_UTF8, collation);
+	  ASSERT_EQ (pr_clone_value (&peek, &value), NO_ERROR);
+	  list.add (&value);
+	}
+      // a tuple has it as an empty string, an expression gives it as it is
+      value_batch a (domain, list.get (), { 0, 0, 0, 1, 2 }), b (domain, list.get (), { 0, 1, 2, 0, 0 });
+      for (int r = 0; r < 3; r++)
+	{
+	  ((ROWSET_SLICE *) a.col ()->data)[r] = ROWSET_SLICE { "", 0, RCOL_SLICE_MAX };
+	}
+      for (int r :
+	   {
+		   0, 3, 4
+	   })
+	{
+	  ((ROWSET_SLICE *) b.col ()->data)[r] = ROWSET_SLICE { "", 0, RCOL_SLICE_MAX };
+	}
+      const ROWSET_KEY key = settled (domain, domain);
+      std::vector<uint64_t> hash_a, hash_b;
+      hash_of (key, a.col (), a.rs ()->mask, 5, hash_a);
+      hash_of (key, b.col (), b.rs ()->mask, 5, hash_b);
+      EXPECT_EQ (hash_a[0], hash_b[0]);
+      const ROWSET_COL *const key_a = a.col (), *const key_b = b.col ();
+      ROWSET_MASK equal {};
+      uint32_t row;
+      ASSERT_EQ (rowset_key_equal (&key, &key_a, &key_b, 1, &a.rs ()->mask, 5, &equal, &row), NO_ERROR);
+      EXPECT_EQ (equal.active_bits[0], 1u) << "collation " << collation;
+    }
+}
+
 // a string that its column stores in a form of its own hashes as its characters do
 TEST (KeyColumns, AnEncodedStringIsItsCharacters)
 {

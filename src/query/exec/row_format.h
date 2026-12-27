@@ -26,7 +26,8 @@
  *   bits     one for each column: it is NULL
  *   fixed    the cell of each column of a fixed size, as the batch has it, in the byte order of the host. A NULL one is zeros
  *   slices   for each other column its length and its bytes, nothing for a NULL: a byte with the length, or ROW_SLICE_LONG and a uint32
- *	      with the length and ROW_SLICE_ENCODED (RCOL_SLICE_ENCODED). The bytes of a JSON document start at a multiple of 4
+ *	      with the length and ROW_SLICE_ENCODED (RCOL_SLICE_ENCODED). The bytes of a JSON document start at a multiple of 4.
+ *	      An encoded string has bytes, so one without is the maximum string (RCOL_SLICE_MAX, LIKE_MATCH_UPPER_BOUND ())
  *
  * All but the slices stands at a place that is settled once, when the operator opens. The format knows sizes and NULL and no
  * type: a cell is copied as it is. Who has a key puts its columns first (rowset_key.h) and reads those alone to compare them.

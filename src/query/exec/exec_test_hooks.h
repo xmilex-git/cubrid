@@ -43,6 +43,7 @@ typedef enum
   EXEC_TEST_COUNTER_TRACE_CLOCK,	/* looks at the clock for the trace of a node */
   EXEC_TEST_COUNTER_NUMBERS_MADE,	/* columns of a batch, and constants, that became numbers (rowset_numeric.h) */
   EXEC_TEST_COUNTER_STEP_DBVAL,	/* cells that a step of a program read or wrote as a DB_VALUE */
+  EXEC_TEST_COUNTER_DISCARD_IN_FLUSH,	/* a temp page is read for the last time while its flush is under way */
   EXEC_TEST_COUNTER_COUNT
 } EXEC_TEST_COUNTER;
 
@@ -50,8 +51,8 @@ typedef enum
  * true at the hit exec_test_fail_after () armed, on the arming thread, once */
 typedef enum
 {
-  EXEC_TEST_FAIL_SPILL_WRITE,	/* a row a spill partition is about to take */
-  EXEC_TEST_FAIL_SPILL_READ,	/* a row a spill partition is about to give */
+  EXEC_TEST_FAIL_SPILL_WRITE,	/* a cluster a TEMP_STORE is about to write */
+  EXEC_TEST_FAIL_SPILL_READ,	/* a cluster a TEMP_STORE is about to read */
   EXEC_TEST_FAIL_HASH_GBY_EVICT,	/* a group a hash GROUP BY's table is about to let go */
   EXEC_TEST_FAIL_CTX_ALLOC,	/* the block of a context: no memory */
   EXEC_TEST_FAIL_COUNT

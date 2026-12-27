@@ -285,9 +285,9 @@ TEST (RowFormat, LengthsOfSlices)
   std::vector<uint16_t> rows;
   for (uint32_t r = 0; r < 2 * CNT; r++)
     {
-      // the second half: a string that its column stores in a form of its own
+      // the second half: a string that its column stores in a form of its own; without a byte the maximum string
       batch.put (0, r, text.data () + r, MIN (lengths[r % CNT], (uint32_t) text.size () - r),
-		 r >= CNT ? RCOL_SLICE_ENCODED : 0);
+		 r < CNT ? 0 : lengths[r % CNT] > 0 ? RCOL_SLICE_ENCODED : RCOL_SLICE_MAX);
       batch.put (1, r, text.data () + 1, lengths[ (r + 5) % CNT]);
       batch.put (2, r, text.data () + 2, lengths[ (r + 9) % CNT]);	// bits
       rows.push_back ((uint16_t) r);

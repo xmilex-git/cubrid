@@ -144,7 +144,7 @@ row_format_sizes (const ROW_FORMAT * format, const ROWSET_COL * const *cols, con
 	    {
 	      continue;
 	    }
-	  assert ((slice->flags & RCOL_SLICE_MAX) == 0);
+	  assert (slice->flags == 0 || (slice->flags == RCOL_SLICE_MAX) == (slice->len == 0));
 	  end = (uint64_t) rf_slice_start (f, length[i], rf_is_long (slice)) + rf_bytes (f, slice->len);
 	  if (__builtin_expect (end > ROW_RECORD_MATCHED - 2 * ROW_RECORD_ALIGN, 0))
 	    {
@@ -424,7 +424,7 @@ row_format_read (const ROW_FORMAT * format, const char *const *records, uint32_t
 	    {
 	      slices[i].ptr = record + start;
 	      slices[i].len = len;
-	      slices[i].flags = is_encoded ? RCOL_SLICE_ENCODED : 0;
+	      slices[i].flags = !is_encoded ? 0 : len > 0 ? RCOL_SLICE_ENCODED : RCOL_SLICE_MAX;
 	    }
 	  at[i] = start + rf_bytes (f, len);
 	}

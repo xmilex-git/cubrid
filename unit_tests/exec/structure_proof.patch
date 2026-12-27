@@ -16,7 +16,7 @@ index 015aa7d45f..1779e14525 100644
    ${QUERY_DIR}/exec/rowset_unpack.c
 +  ${QUERY_DIR}/exec/rs_first_rows.c
    ${QUERY_DIR}/exec/rs_legacy_bridge.c
-   ${QUERY_DIR}/exec/temp_spill.c
+   ${QUERY_DIR}/exec/temp_store.c
    ${QUERY_DIR}/exec/xasl_blob_builder.c
 diff --git a/sa/CMakeLists.txt b/sa/CMakeLists.txt
 index 234f212dfc..a2625e3cec 100644
@@ -36,7 +36,7 @@ index 234f212dfc..a2625e3cec 100644
    ${QUERY_DIR}/exec/rowset_unpack.c
 +  ${QUERY_DIR}/exec/rs_first_rows.c
    ${QUERY_DIR}/exec/rs_legacy_bridge.c
-   ${QUERY_DIR}/exec/temp_spill.c
+   ${QUERY_DIR}/exec/temp_store.c
    ${QUERY_DIR}/exec/xasl_blob_builder.c
 diff --git a/src/query/exec/qexec_ctx.h b/src/query/exec/qexec_ctx.h
 index 0659ef949e..b4c09f1936 100644

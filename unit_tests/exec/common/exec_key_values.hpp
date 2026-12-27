@@ -361,14 +361,18 @@ namespace exec_test
   inline void add_bits (key_value_list &list, const TP_DOMAIN *domain, std::mt19937 &random, int random_cnt)
   {
     const int most = domain->precision;
-    for (int i = 0; i < 4 + random_cnt; i++)
+    // the first bit alone in as many bits as each other domain has: equal to its value of i == 2
+    const int widths[] = { 1, 8, 12, 32 };
+    for (int i = 0; i < 8 + random_cnt; i++)
       {
 	// of a VARBIT any number of bits: B'1' and B'10' have the same byte
-	const int bits = TP_DOMAIN_TYPE (domain) == DB_TYPE_BIT || i < 4 ? most : 1 + (int) (random () % (unsigned) most);
+	const int bits = TP_DOMAIN_TYPE (domain) == DB_TYPE_BIT
+			 || i < 4 ? most : i < 8 ? MIN (widths[i - 4], most) : 1 + (int) (random () % (unsigned) most);
 	char bytes[8] = { 0 };
 	for (int b = 0; b < bits; b++)
 	  {
-	    const bool is_set = i == 0 ? false : i == 1 ? true : i == 2 ? b == 0 : i == 3 ? b == bits - 1 : random () % 4 == 0;
+	    const bool is_set = i == 0 ? false : i == 1 ? true : i == 2 || (i >= 4
+				&& i < 8) ? b == 0 : i == 3 ? b == bits - 1 : random () % 4 == 0;
 	    bytes[b / 8] |= (char) (is_set ? 0x80 >> (b % 8) : 0);
 	  }
 	DB_VALUE from, value;

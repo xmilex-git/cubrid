@@ -51,7 +51,7 @@
 #include "log_manager.h"
 #include "object_domain.h"
 #include "qexec_ctx.h"
-#include "temp_spill.h"
+#include "exec_temp_records.hpp"
 
 using namespace exec_test;
 
@@ -76,7 +76,7 @@ namespace
   struct op_state
   {
     ROW_SOURCE_STATE base;
-    TEMP_SPILL spill;
+    spilled_rows spill;
     workmem_area_t area;
     char *blocks;		// each begins with the address of the one before
     uint32_t batches;
@@ -128,17 +128,12 @@ namespace
 
   int op_open (THREAD_ENTRY *thread_p, QUERY_EXEC_CTX *ctx, ROW_SOURCE_STATE *state)
   {
-    static TP_DOMAIN *domains[1];
-    static QFILE_TUPLE_VALUE_TYPE_LIST types;
     op_state *s = reinterpret_cast<op_state *> (state);
 
     exec_mem_area_acquire (ctx, &s->area, true, MB, 8 * MB);
     if (static_cast<const op_spec *> (qexec_rs_spec (ctx, state))->mode == SPILL)
       {
-	domains[0] = &tp_Bigint_domain;
-	types.type_cnt = 1;
-	types.domp = domains;
-	const int error = temp_spill_open (thread_p, &s->spill, ctx->query_id, ctx->heap_id, &types, 1, &s->area);
+	const int error = s->spill.open (thread_p, ctx->query_id, ctx->heap_id, &s->area, state->first_child->out);
 	if (error != NO_ERROR)
 	  {
 	    return error;
@@ -183,7 +178,8 @@ namespace
       {
 	logtb_set_tran_index_interrupt (thread_p, LOG_FIND_THREAD_TRAN_INDEX (thread_p), true);
       }
-    return temp_spill_write_rowset (thread_p, &s->spill, 0, in);
+    const int error = s->spill.put (thread_p, in);
+    return error != NO_ERROR ? error : temp_store_write_out (thread_p, &s->spill.store, 0);
   }
 
   RS_STATUS op_next (THREAD_ENTRY *thread_p, QUERY_EXEC_CTX *ctx, ROW_SOURCE_STATE *state, uint32_t)
@@ -231,20 +227,20 @@ namespace
   {
     op_state *s = reinterpret_cast<op_state *> (state);
 
-    if (s->spill.parts != nullptr)
+    if (s->spill.store.parts != nullptr)
       {
-	QFILE_LIST_ID *list = bridge_temp_spill_part_list (&s->spill, 0);
-	if (list != nullptr && !VFID_ISNULL (&list->tfile_vfid->temp_vfid))
+	const QMGR_TEMP_FILE *file = s->spill.store.file;
+	if (file != nullptr && !VFID_ISNULL (&file->temp_vfid))
 	  {
 	    TDE_ALGORITHM algo;
-	    EXPECT_EQ (file_get_tde_algorithm (thread_p, &list->tfile_vfid->temp_vfid, PGBUF_UNCONDITIONAL_LATCH, &algo),
+	    EXPECT_EQ (file_get_tde_algorithm (thread_p, &file->temp_vfid, PGBUF_UNCONDITIONAL_LATCH, &algo),
 		       NO_ERROR) << "a page fix of the release failed: " << er_msg ();
 	  }
 	void *block = rtmem_alloc (ctx->heap_id, 2 * MB);
 	EXPECT_NE (block, nullptr) << "a block of the release was refused";
 	(void) rtmem_free (ctx->heap_id, block);
       }
-    temp_spill_destroy (thread_p, &s->spill);
+    s->spill.close (thread_p);
     while (s->blocks != nullptr)
       {
 	char *block = s->blocks;
@@ -400,7 +396,7 @@ TEST (Stop, EveryReasonEndsEveryOperator)
 	    EXPECT_EQ (s->batches, 200u);
 	    if (mode == SPILL)
 	      {
-		EXPECT_EQ (temp_spill_part_rows (&s->spill, 0), 200u * 1024);
+		EXPECT_EQ (s->spill.store.parts[0].record_cnt, 200u * 1024);
 	      }
 	  });
 	};

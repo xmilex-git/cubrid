@@ -35,7 +35,6 @@
 #include "page_buffer.h"
 #include "qexec_ctx.h"
 #include "qexec_trace.h"
-#include "temp_spill.h"
 #include "thread_entry.hpp"
 #include "thread_manager.hpp"
 
@@ -320,12 +319,11 @@ TEST (TraceOff, AContextOfABridgeHasNoBlock)
 
 namespace
 {
-  // a node with a work area and a spill, which its parent gives back
+  // a node with a work area, which its parent gives back
   struct holder_state
   {
     ROW_SOURCE_STATE base;
     workmem_area_t area;
-    TEMP_SPILL spill;
   };
 
   const size_t MB = 1024 * 1024;

@@ -54,7 +54,7 @@
 #include "query_manager.h"
 #include "rowset.h"
 #include "runtime_memory.h"
-#include "temp_spill.h"
+#include "exec_temp_records.hpp"
 #include "work_memory.h"
 #include "xserver_interface.h"
 
@@ -73,7 +73,7 @@ namespace
   {
     ROW_SOURCE_STATE base;
     workmem_area_t area;
-    TEMP_SPILL spill;
+    spilled_rows spill;
     int64_t *blocks[1024];
     uint32_t block_cnt;
     uint32_t last_rows;		// in the last block
@@ -99,17 +99,12 @@ namespace
 
   int hold_write_out (THREAD_ENTRY *thread_p, QUERY_EXEC_CTX *ctx, hold_state *s)
   {
-    static TP_DOMAIN *domains[1];
-    static QFILE_TUPLE_VALUE_TYPE_LIST types;
     ROWSET *rs = s->base.out;
     int error = NO_ERROR;
 
-    if (s->spill.parts == nullptr)
+    if (s->spill.store.parts == nullptr)
       {
-	domains[0] = &tp_Bigint_domain;
-	types.type_cnt = 1;
-	types.domp = domains;
-	error = temp_spill_open (thread_p, &s->spill, ctx->query_id, ctx->heap_id, &types, 1, &s->area);
+	error = s->spill.open (thread_p, ctx->query_id, ctx->heap_id, &s->area, rs);
       }
     for (uint32_t b = 0; b < s->block_cnt && error == NO_ERROR; b++)
       {
@@ -121,8 +116,12 @@ namespace
 	    memcpy (rs->cols[0]->data, s->blocks[b] + first, rs->cnt * sizeof (int64_t));
 	    memset (rs->cols[0]->null_bits, 0, (rs->cap + 63) / 64 * sizeof (uint64_t));
 	    rowset_mask_fill (rs);
-	    error = temp_spill_write_rowset (thread_p, &s->spill, 0, rs);
+	    error = s->spill.put (thread_p, rs);
 	  }
+      }
+    if (error == NO_ERROR)
+      {
+	error = temp_store_write_out (thread_p, &s->spill.store, 0);
       }
     for (uint32_t b = 0; b < s->block_cnt; b++)
       {
@@ -213,9 +212,9 @@ namespace
     const uint32_t rows = s->block_cnt == 0 ? 0 : (s->block_cnt - 1) * HOLD_ROWS + s->last_rows;
 
     rowset_reset (out);
-    if (s->spill.parts != nullptr)
+    if (s->spill.store.parts != nullptr)
       {
-	if (temp_spill_read_rowset (thread_p, &s->spill, 0, out, max_rows) != NO_ERROR)
+	if (s->spill.get (thread_p, out, max_rows) != NO_ERROR)
 	  {
 	    return RS_ERROR;
 	  }
@@ -237,7 +236,7 @@ namespace
   {
     hold_state *s = reinterpret_cast<hold_state *> (state);
 
-    temp_spill_destroy (thread_p, &s->spill);
+    s->spill.close (thread_p);
     for (; s->block_cnt > 0; s->block_cnt--)
       {
 	(void) rtmem_free (ctx->heap_id, s->blocks[s->block_cnt - 1]);
@@ -377,12 +376,12 @@ TEST (MemServer, EveryEndLeavesTheAccountAtZero)
     run_hold (thread_p, 1024 * 1024, 0, &end);
     run_hold (thread_p, 1024 * 1024, 65, &end);
 
-    // while it writes its first block, with 4 MB in memory, and while it reads the spill back
-    exec_test_fail_after (EXEC_TEST_FAIL_SPILL_WRITE, 3000);
+    // while it writes its first blocks, with 4 MB in memory, and while it reads the spill back
+    exec_test_fail_after (EXEC_TEST_FAIL_SPILL_WRITE, 2);
     run_hold (thread_p, 1024 * 1024, 65, &end, ER_GENERIC_ERROR);
     exec_test_disarm (EXEC_TEST_FAIL_SPILL_WRITE);
     EXPECT_EQ (end.spills, 1U);
-    exec_test_fail_after (EXEC_TEST_FAIL_SPILL_READ, 300000);
+    exec_test_fail_after (EXEC_TEST_FAIL_SPILL_READ, 20);
     run_hold (thread_p, 1024 * 1024, 65, &end, ER_GENERIC_ERROR);
     exec_test_disarm (EXEC_TEST_FAIL_SPILL_READ);
     EXPECT_GE (end.spills, 2U);
@@ -433,11 +432,11 @@ TEST (MemServer, AKeptContextRunsAgainAfterAnErrorOrAnInterrupt)
 
     exec_test_reset_counts ();
     runs_well ();
-    exec_test_fail_after (EXEC_TEST_FAIL_SPILL_WRITE, 3000);
+    exec_test_fail_after (EXEC_TEST_FAIL_SPILL_WRITE, 2);
     run_hold (thread_p, ROWS, 65, &end, ER_GENERIC_ERROR, kept);
     exec_test_disarm (EXEC_TEST_FAIL_SPILL_WRITE);
     runs_well ();
-    exec_test_fail_after (EXEC_TEST_FAIL_SPILL_READ, 300000);
+    exec_test_fail_after (EXEC_TEST_FAIL_SPILL_READ, 20);
     run_hold (thread_p, ROWS, 65, &end, ER_GENERIC_ERROR, kept);
     exec_test_disarm (EXEC_TEST_FAIL_SPILL_READ);
     runs_well ();

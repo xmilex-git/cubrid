@@ -82,7 +82,7 @@
  *   section tells its other workers, also those in the middle of a subquery.
  * - close_pass and release at the end of an execution run with the interrupt check of the thread off: the interrupt
  *   or the deadline that ended it still stands, and would fail every page fix of the clean-up. They must not wait.
- * - TDE: rows go to disk only through temp_spill.h or a list file of ctx->query_id. Both are encrypted when the query
+ * - TDE: rows go to disk only through temp_store.h or a list file of ctx->query_id. Both are encrypted when the query
  *   reads a TDE class; a temp file an operator made itself would not be.
  * - Counters (perf_monitor.h) are raised by the operator that takes the work over, as often as the legacy executor does:
  *     Num_query_selects	the root of a query block, at each end of the block without an error
@@ -211,7 +211,7 @@ struct query_exec_ctx:public EXEC_RUN
   bool entered;			/* a thread is between qexec_ctx_enter () and qexec_ctx_leave () */
   uint32_t live_area_cnt;	/* work areas the operators have acquired and not released (exec_mem_mgr.h) */
   HL_HEAPID block_heap_id;	/* what this block is from */
-  QUERY_ID query_id;		/* the execution's query, which owns the temp files of its operators (temp_spill.h) */
+  QUERY_ID query_id;		/* the execution's query, which owns the temp files of its operators (temp_store.h) */
 
   /* the legacy XASL tree RS_LEGACY_XASL_BRIDGE runs; removed with it (CBRD-28951) */
   struct xasl_node *legacy_xasl;
