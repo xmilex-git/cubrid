@@ -282,6 +282,7 @@ set(QUERY_SOURCES
   ${QUERY_DIR}/exec/rowset_expr_plan.c
   ${QUERY_DIR}/exec/xasl_blob_builder.c
   ${QUERY_DIR}/exec/xasl_plan_blob.c
+  ${QUERY_DIR}/exec/xasl_plan_dump.c
   ${QUERY_DIR}/exec/xasl_plan_compile.c
   )
 set(QUERY_HEADERS

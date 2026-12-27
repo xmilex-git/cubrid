@@ -250,6 +250,11 @@ namespace exec_test
 	return out;
       }
 
+      const XASL_PLAN_BLOB *plan () const
+      {
+	return m_plan;
+      }
+
       // the execution ends; the context stays for the next one
       void release ()
       {
@@ -321,6 +326,7 @@ namespace exec_test
 	(void) xasl_blob_builder_node (&builder, XASL_PLAN_NULL_OFF, RS_MOCK_VALUES, &spec, rowset);
 	ASSERT_EQ (xasl_blob_builder_finish (&builder, nullptr, &m_plan), NO_ERROR) << er_msg ();
 	ASSERT_EQ (xasl_plan_validate (m_plan, m_plan->total_bytes), NO_ERROR) << er_msg ();
+	expect_dump (m_plan);
 	ASSERT_EQ (xasl_plan_link (m_plan, &m_linked), NO_ERROR) << er_msg ();
 	ASSERT_EQ (qexec_ctx_init (m_thread, 0, m_plan, m_linked, &m_ctx), NO_ERROR) << er_msg ();
       }

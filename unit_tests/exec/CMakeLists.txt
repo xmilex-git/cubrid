@@ -123,6 +123,10 @@ exec_binary(test_exec_chain)
 exec_item(test_exec_chain test_exec_chain 60 "Chain.*")
 exec_item(test_exec_chain_debug test_exec_chain 60 "ChainDebug.*")
 
+# a plan as text, valid, cut and changed (CBRD-28964); boots a database for the types
+exec_binary(test_exec_plan_dump)
+exec_item(test_exec_plan_dump test_exec_plan_dump 60 "PlanDump.*")
+
 # the legacy executor under RS_LEGACY_XASL_BRIDGE returns what it returns alone (CBRD-28930)
 exec_binary(test_exec_legacy_bridge)
 exec_item(test_exec_legacy_bridge test_exec_legacy_bridge 60 "LegacyBridge.*")

@@ -35,6 +35,7 @@
 #include "system_parameter.h"
 #include "xasl.h"
 #include "xasl_blob_builder.h"
+#include "xasl_plan_dump.h"
 #include "xasl_stream.hpp"
 #include "xasl_to_stream.h"
 
@@ -197,6 +198,10 @@ xasl_plan_compile (const XASL_NODE * xasl, XASL_STREAM * stream)
       exec_test_Plan_compiled (plan);
     }
 #endif
+  if (prm_get_bool_value (PRM_ID_XASL_DEBUG_DUMP))
+    {
+      xasl_plan_dump (stdout, plan, plan->total_bytes);
+    }
   db_private_free_and_init (NULL, stream->buffer);
   stream->buffer = (char *) plan;
   stream->buffer_size = (int) plan->total_bytes;

@@ -1445,6 +1445,7 @@ extern OR_VARINFO *or_get_var_table_internal (OR_BUF * buf, int nvars, char *(*a
 /* DOMAIN functions */
 extern int or_packed_domain_size (struct tp_domain *domain, int include_classoids);
 extern char *or_pack_domain (char *ptr, struct tp_domain *domain, int include_classoids, int is_null);
+extern int or_packed_domain_type (const char *ptr);
 extern char *or_unpack_domain (char *ptr, struct tp_domain **domain_ptr, int *is_null);
 extern int or_put_domain (OR_BUF * buf, struct tp_domain *domain, int include_classoids, int is_null);
 extern struct tp_domain *or_get_domain (OR_BUF * buf, struct tp_domain *dom, int *is_null);

@@ -39,6 +39,7 @@
 #include <vector>
 
 #include "error_manager.h"
+#include "exec_plan_dump.hpp"
 #include "memory_alloc.h"
 #include "object_domain.h"
 #include "qexec_ctx.h"
@@ -255,6 +256,7 @@ namespace exec_test
     plan.bytes = built->total_bytes;
     plan.words.resize (plan.bytes / sizeof (uint64_t));
     std::memcpy (plan.data (), built, plan.bytes);
+    expect_dump (built);
     db_private_free (nullptr, built);
     return plan;
   }

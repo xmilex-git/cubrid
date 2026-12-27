@@ -3015,6 +3015,24 @@ or_put_domain (OR_BUF * buf, TP_DOMAIN * domain, int include_classoids, int is_n
 
 
 /*
+ * or_packed_domain_type () - the type in the first word of a domain or_pack_domain () wrote, without making the domain
+ *   return: DB_TYPE, or what stands there when the bytes are no domain
+ *   ptr(in): OR_INT_SIZE bytes
+ */
+int
+or_packed_domain_type (const char *ptr)
+{
+  const unsigned int carrier = OR_GET_INT (ptr);
+  const int type = carrier & OR_DOMAIN_TYPE_MASK;
+
+  if (type == DB_TYPE_NULL && (carrier & OR_DOMAIN_BUILTIN_FLAG))
+    {
+      return (int) ((carrier & OR_DOMAIN_PRECISION_MASK) >> OR_DOMAIN_PRECISION_SHIFT) - 1;
+    }
+  return type;
+}
+
+/*
  * unpack_domain_2 - read a TP_DOMAIN from a buffer
  *    return: TP_DOMAIN read
  *    buf(in): input buffer
