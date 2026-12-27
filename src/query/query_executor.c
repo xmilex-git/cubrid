@@ -43340,6 +43340,10 @@ qexec_set_xasl_trace_to_session (THREAD_ENTRY * thread_p, XASL_NODE * xasl)
 	}
     }
   (void) session_set_trace_plan_detail (thread_p, plan_detail);
+  if (plan_detail != NULL)
+    {
+      free_and_init (plan_detail);
+    }
 
   if (thread_p->trace_format == QUERY_TRACE_TEXT)
     {
@@ -43364,6 +43368,7 @@ qexec_set_xasl_trace_to_session (THREAD_ENTRY * thread_p, XASL_NODE * xasl)
   if (trace_str != NULL)
     {
       session_set_trace_stats (thread_p, trace_str, thread_p->trace_format);
+      free_and_init (trace_str);
     }
 }
 #endif /* SERVER_MODE */

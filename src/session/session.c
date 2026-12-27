@@ -132,6 +132,14 @@ struct session_query_entry
   SESSION_QUERY_ENTRY *next;
 };
 
+/* a text of the session's last trace: written once, only read and dropped whole, so it has an arena of its own */
+typedef struct session_text SESSION_TEXT;
+struct session_text
+{
+  rtmem_arena_t *arena;		/* NULL for no text */
+  char *str;
+};
+
 typedef struct session_state SESSION_STATE;
 struct session_state
 {
@@ -154,9 +162,9 @@ struct session_state
   SESSION_QUERY_ENTRY *queries;
   time_t active_time;
   SESSION_PARAM *session_parameters;
-  char *trace_stats;
-  char *plan_string;
-  char *plan_detail;		/* the server's part of the trace's plan section (qdump_print_plan_detail_text ()) */
+  SESSION_TEXT trace_stats;
+  SESSION_TEXT plan_string;
+  SESSION_TEXT plan_detail;	/* the server's part of the trace's plan section (qdump_print_plan_detail_text ()) */
   int trace_format;
   int ref_count;
   TZ_REGION session_tz_region;
@@ -371,9 +379,12 @@ session_state_init (void *st)
   session_p->statements = NULL;
   session_p->queries = NULL;
   session_p->session_parameters = NULL;
-  session_p->trace_stats = NULL;
-  session_p->plan_string = NULL;
-  session_p->plan_detail = NULL;
+  session_p->trace_stats.arena = NULL;
+  session_p->trace_stats.str = NULL;
+  session_p->plan_string.arena = NULL;
+  session_p->plan_string.str = NULL;
+  session_p->plan_detail.arena = NULL;
+  session_p->plan_detail.str = NULL;
   session_p->ref_count = 0;
   session_p->trace_format = QUERY_TRACE_TEXT;
   session_p->private_lru_index = -1;
@@ -429,6 +440,44 @@ session_state_init (void *st)
     }
 
   return NO_ERROR;
+}
+
+/*
+ * session_set_text () - keep a copy of a text of the trace instead of the one before
+ *   text(in/out):
+ *   str(in): NULL for none
+ *
+ * Without memory the text is lost and the statement goes on: a trace is no reason to end it.
+ */
+static void
+session_set_text (SESSION_TEXT * text, const char *str)
+{
+  const size_t size = str != NULL ? strlen (str) + 1 : 0;
+
+  if (text->arena != NULL)
+    {
+      rtmem_arena_destroy (text->arena);
+      text->arena = NULL;
+      text->str = NULL;
+    }
+  if (str == NULL)
+    {
+      return;
+    }
+  er_stack_push ();
+  text->arena = rtmem_arena_create (size <= RTMEM_ARENA_MAX_POOL_BLOCK ? RTMEM_ARENA_HEAD_BYTES + size : 0);
+  text->str = text->arena != NULL ? (char *) rtmem_arena_alloc (text->arena, size, 1) : NULL;
+  if (text->str != NULL)
+    {
+      memcpy (text->str, str, size);
+      rtmem_arena_close (text->arena);
+    }
+  else if (text->arena != NULL)
+    {
+      rtmem_arena_destroy (text->arena);
+      text->arena = NULL;
+    }
+  er_stack_pop ();
 }
 
 /*
@@ -538,21 +587,9 @@ session_state_uninit (void *st)
   pr_clear_value (&session->cur_insert_id);
   pr_clear_value (&session->last_insert_id);
 
-  if (session->trace_stats != NULL)
-    {
-      free_and_init (session->trace_stats);
-    }
-
-  if (session->plan_string != NULL)
-    {
-      free_and_init (session->plan_string);
-    }
-
-  if (session->plan_detail != NULL)
-    {
-      free_and_init (session->plan_detail);
-    }
-
+  session_set_text (&session->trace_stats, NULL);
+  session_set_text (&session->plan_string, NULL);
+  session_set_text (&session->plan_detail, NULL);
   return NO_ERROR;
 }
 
@@ -1599,12 +1636,7 @@ session_add_variable (THREAD_ENTRY * thread_p, SESSION_STATE * state_p, const DB
     }
   else if (strncasecmp (name_str, "trace_plan", 10) == 0)
     {
-      if (state_p->plan_string != NULL)
-	{
-	  free_and_init (state_p->plan_string);
-	}
-
-      state_p->plan_string = strdup (db_get_string (value));
+      session_set_text (&state_p->plan_string, db_get_string (value));
     }
 
   current = state_p->session_variables;
@@ -3426,7 +3458,7 @@ session_get_trace_stats (THREAD_ENTRY * thread_p, DB_VALUE * result)
       return ER_FAILED;
     }
 
-  if (state_p->plan_string == NULL && state_p->plan_detail == NULL && state_p->trace_stats == NULL)
+  if (state_p->plan_string.str == NULL && state_p->plan_detail.str == NULL && state_p->trace_stats.str == NULL)
     {
       db_make_null (result);
       return NO_ERROR;
@@ -3437,24 +3469,24 @@ session_get_trace_stats (THREAD_ENTRY * thread_p, DB_VALUE * result)
       fp = port_open_memstream (&trace_str, &sizeloc);
       if (fp)
 	{
-	  if (state_p->plan_string != NULL)
+	  if (state_p->plan_string.str != NULL)
 	    {
-	      fprintf (fp, "\nQuery Plan:\n%s", state_p->plan_string);
+	      fprintf (fp, "\nQuery Plan:\n%s", state_p->plan_string.str);
 	    }
 
-	  if (state_p->plan_detail != NULL)
+	  if (state_p->plan_detail.str != NULL)
 	    {
 	      /* what the server's execution decided of the plan: after the client's plan, under the same title */
-	      if (state_p->plan_string == NULL)
+	      if (state_p->plan_string.str == NULL)
 		{
 		  fprintf (fp, "\nQuery Plan:\n");
 		}
-	      fprintf (fp, "\n  expression programs:\n%s", state_p->plan_detail);
+	      fprintf (fp, "\n  expression programs:\n%s", state_p->plan_detail.str);
 	    }
 
-	  if (state_p->trace_stats != NULL)
+	  if (state_p->trace_stats.str != NULL)
 	    {
-	      fprintf (fp, "\nTrace Statistics:\n%s", state_p->trace_stats);
+	      fprintf (fp, "\nTrace Statistics:\n%s", state_p->trace_stats.str);
 	    }
 
 	  port_close_memstream (fp, &trace_str, &sizeloc);
@@ -3464,20 +3496,20 @@ session_get_trace_stats (THREAD_ENTRY * thread_p, DB_VALUE * result)
     {
       stats = trace_json_object ();
 
-      if (state_p->plan_string != NULL)
+      if (state_p->plan_string.str != NULL)
 	{
-	  plan = trace_json_loads (state_p->plan_string);
+	  plan = trace_json_loads (state_p->plan_string.str);
 	  if (plan != NULL)
 	    {
 	      trace_json_object_set_new (stats, "Query Plan", plan);
 	    }
 	}
 
-      if (state_p->plan_detail != NULL)
+      if (state_p->plan_detail.str != NULL)
 	{
 	  /* the text block's lines, indent kept: the listing is a tree of lines, not of objects */
 	  trace_json_t *lines = trace_json_array ();
-	  const char *line = state_p->plan_detail, *nl;
+	  const char *line = state_p->plan_detail.str, *nl;
 
 	  while (*line != '\0')
 	    {
@@ -3504,9 +3536,9 @@ session_get_trace_stats (THREAD_ENTRY * thread_p, DB_VALUE * result)
 	  trace_json_object_set_new (stats, "Expression Programs", lines);
 	}
 
-      if (state_p->trace_stats != NULL)
+      if (state_p->trace_stats.str != NULL)
 	{
-	  xasl = trace_json_loads (state_p->trace_stats);
+	  xasl = trace_json_loads (state_p->trace_stats.str);
 	  if (xasl != NULL)
 	    {
 	      trace_json_object_set_new (stats, "Trace Statistics", xasl);
@@ -3542,7 +3574,7 @@ session_get_trace_stats (THREAD_ENTRY * thread_p, DB_VALUE * result)
  *   format(in) :
  */
 int
-session_set_trace_stats (THREAD_ENTRY * thread_p, char *stats, int format)
+session_set_trace_stats (THREAD_ENTRY * thread_p, const char *stats, int format)
 {
   SESSION_STATE *state_p = NULL;
 
@@ -3552,12 +3584,7 @@ session_set_trace_stats (THREAD_ENTRY * thread_p, char *stats, int format)
       return ER_FAILED;
     }
 
-  if (state_p->trace_stats != NULL)
-    {
-      free_and_init (state_p->trace_stats);
-    }
-
-  state_p->trace_stats = stats;
+  session_set_text (&state_p->trace_stats, stats);
   state_p->trace_format = format;
 
   return NO_ERROR;
@@ -3566,31 +3593,23 @@ session_set_trace_stats (THREAD_ENTRY * thread_p, char *stats, int format)
 /*
  * session_set_trace_plan_detail () - save the server's part of the trace's plan section to session
  *   return  : NO_ERROR or ER_FAILED (no session; the block is freed)
- *   plan_detail(in) : the block (the session owns it from here), or NULL: the statement has none
+ *   plan_detail(in) : the block, which the session copies, or NULL: the statement has none
  *
  * Called for every traced statement before its statistics (qexec_set_xasl_trace_to_session ()), so that a statement
  * without the block does not show the one of the statement before it.
  */
 int
-session_set_trace_plan_detail (THREAD_ENTRY * thread_p, char *plan_detail)
+session_set_trace_plan_detail (THREAD_ENTRY * thread_p, const char *plan_detail)
 {
   SESSION_STATE *state_p = NULL;
 
   state_p = session_get_session_state (thread_p);
   if (state_p == NULL)
     {
-      if (plan_detail != NULL)
-	{
-	  free_and_init (plan_detail);
-	}
       return ER_FAILED;
     }
 
-  if (state_p->plan_detail != NULL)
-    {
-      free_and_init (state_p->plan_detail);
-    }
-  state_p->plan_detail = plan_detail;
+  session_set_text (&state_p->plan_detail, plan_detail);
 
   return NO_ERROR;
 }
@@ -3614,21 +3633,9 @@ session_clear_trace_stats (THREAD_ENTRY * thread_p)
       return ER_FAILED;
     }
 
-  if (state_p->plan_string != NULL)
-    {
-      free_and_init (state_p->plan_string);
-    }
-
-  if (state_p->plan_detail != NULL)
-    {
-      free_and_init (state_p->plan_detail);
-    }
-
-  if (state_p->trace_stats != NULL)
-    {
-      free_and_init (state_p->trace_stats);
-    }
-
+  session_set_text (&state_p->plan_string, NULL);
+  session_set_text (&state_p->plan_detail, NULL);
+  session_set_text (&state_p->trace_stats, NULL);
   thread_set_clear_trace (thread_p, false);
 
   return NO_ERROR;
