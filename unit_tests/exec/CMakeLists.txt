@@ -199,6 +199,10 @@ exec_server_binary(test_exec_stop)
 exec_item(test_exec_stop_reasons test_exec_stop 60 "Stop.EveryReason*")
 exec_item(test_exec_stop_error test_exec_stop 60 "Stop.TheLook*:Stop.A*")
 
+# the node that a thread runs, for the crash output and a core (CBRD-28964); a SERVER_MODE server of its own
+exec_server_binary(test_exec_running)
+exec_item(test_exec_running test_exec_running 60 "RunningNode.*")
+
 # a statement raises the same statistics on both executors (CBRD-28985); boots a database for the statements
 exec_binary(test_exec_counters)
 exec_item(test_exec_counters test_exec_counters 60 "Counters.*")

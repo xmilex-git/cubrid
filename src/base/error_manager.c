@@ -3956,6 +3956,19 @@ namespace cuberr
 } // namespace cuberr
 /* *INDENT-ON* */
 
+/* what a process adds to its crash output, written behind the call stack */
+static void (*er_Crash_printer) (FILE * fp) = NULL;
+
+/*
+ * er_set_crash_printer () - have the crash output of this process end with what printer writes
+ *   printer(in): runs on the thread that crashed, in the handler of the signal
+ */
+void
+er_set_crash_printer (void (*printer) (FILE * fp))
+{
+  er_Crash_printer = printer;
+}
+
 #if !defined(WINDOWS)
 void
 er_print_crash_callstack (int sig)
@@ -4078,6 +4091,12 @@ er_print_crash_callstack (int sig)
   else
     {
       er_dump_call_stack (fp);
+    }
+  if (er_Crash_printer != NULL)
+    {
+      /* what is written stays when the printer meets broken memory */
+      fflush (fp);
+      er_Crash_printer (fp);
     }
   fclose (fp);
 

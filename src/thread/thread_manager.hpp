@@ -346,6 +346,8 @@ namespace cubthread
 
   // get the main/system thread entry (lives outside the managed entry array); may be NULL before/after init
   entry *get_main_entry (void);
+  // the entry of the calling thread, NULL if it has none
+  entry *find_entry (void);
 
   // get current thread's entry
   entry &get_entry (void);

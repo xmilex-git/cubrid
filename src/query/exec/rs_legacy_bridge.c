@@ -95,16 +95,20 @@ qexec_execute_legacy_bridge (THREAD_ENTRY * thread_p, const XASL_PLAN_BLOB * pla
   ctx->dbvals = xasl_state->vd.dbval_ptr;
   ctx->dbval_cnt = (uint32_t) xasl_state->vd.dbval_cnt;
 
+  qexec_ctx_enter (thread_p, ctx);
   error = qexec_rs_open (thread_p, ctx, ctx->root);
   if (error == NO_ERROR)
     {
       /* the bridge fills no rowset: its rows are in the tree's list file. Not through qexec_rs_next (): the tree
        * looks for a stop where the legacy executor does */
+      ctx->running = ctx->root;
       if (ctx->root->next_fn (thread_p, ctx, ctx->root, 0) == RS_ERROR)
 	{
 	  error = ((RS_LEGACY_BRIDGE_STATE *) ctx->root)->error;
 	}
+      ctx->running = NULL;
     }
+  qexec_ctx_leave (thread_p, ctx);
   if (kept != NULL)
     {
       /* what the operators took is of this query */

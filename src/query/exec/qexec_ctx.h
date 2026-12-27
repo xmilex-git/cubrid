@@ -59,6 +59,17 @@
  *   values (SLICE, DBVAL, deferred columns) are reset, on the thread that ran the execution, and the states of the
  *   programs of expressions forget its bind values, its results and a kept error (rowset_expr.h).
  *
+ * The running node: ctx->running is the node whose open, next_fn, close_pass or release runs now, NULL between the calls
+ * of the driver. Each call of the driver sets it and puts back what was there, also after an error, so it is right again
+ * in the parent. qexec_ctx_enter () makes the execution that of the thread (THREAD_ENTRY.exec_ctx) and
+ * qexec_ctx_leave () the one before it, so a statement below another one never touches the node of the outer one. Who runs
+ * an execution stays between the two for as long as it works on it: a cursor enters it again at each FETCH, on the thread
+ * of that request, and a parallel worker enters the context of its own. An execution that nobody is in belongs to no
+ * thread, and only such a one is freed. The crash output of the server names the running node and those above it
+ * (qexec_print_running ()); in a core it is
+ *   ((QUERY_EXEC_CTX *) thread_p->exec_ctx)->running->plan->node_id
+ * The plan is there as long as somebody is in its execution. Only the thread itself reads and writes these fields.
+ *
  * What every operator keeps to, so that a statement stops, encrypts and counts as on the legacy executor:
  * - Stop: an interrupt, killtran, query_timeout and runtime_memory_limit end a statement where qexec_check_stop () looks.
  *   qexec_rs_next () looks before every batch, so next_fn is never called without it. A loop of an operator that works
@@ -101,6 +112,8 @@
 
 #ifndef _QEXEC_CTX_H_
 #define _QEXEC_CTX_H_
+
+#include <stdio.h>
 
 #include "dbtype_def.h"
 #include "exec_mem_mgr.h"
@@ -188,12 +201,15 @@ struct query_exec_ctx
   char **segs;			/* segs[i]: segment i of the plan */
   const XASL_PLAN_BLOB *plan;
   ROW_SOURCE_STATE *root;
+  ROW_SOURCE_STATE *running;	/* the node that runs now */
+  QUERY_EXEC_CTX *outer;	/* what the thread that is in this execution was in before */
   ROW_SOURCE_STATE **close_nodes;	/* the nodes whose type has a release, in pre-order */
   ROWSET **clear_rowsets;	/* the output rowsets the end of an execution resets */
   uint32_t close_cnt;
   uint32_t clear_rowset_cnt;
   struct rowset_expr_state **exprs;	/* the states of the plan's programs (rowset_expr.h); a spec names one by its index */
   bool released;		/* the last execution has been released */
+  bool entered;			/* a thread is between qexec_ctx_enter () and qexec_ctx_leave () */
   uint32_t live_area_cnt;	/* work areas the operators have acquired and not released (exec_mem_mgr.h) */
   HL_HEAPID heap_id;		/* what the running execution allocates from: the context of its query */
   HL_HEAPID block_heap_id;	/* what this block is from */
@@ -231,6 +247,10 @@ extern int qexec_ctx_release (THREAD_ENTRY * thread_p, QUERY_EXEC_CTX * ctx);
 extern void qexec_ctx_reuse_reset (THREAD_ENTRY * thread_p, HL_HEAPID heap_id, QUERY_EXEC_CTX * ctx);
 extern void qexec_ctx_destroy (THREAD_ENTRY * thread_p, QUERY_EXEC_CTX * ctx);
 
+extern void qexec_ctx_enter (THREAD_ENTRY * thread_p, QUERY_EXEC_CTX * ctx);
+extern void qexec_ctx_leave (THREAD_ENTRY * thread_p, QUERY_EXEC_CTX * ctx);
+extern void qexec_print_running (FILE * fp);
+
 extern int qexec_check_stop (THREAD_ENTRY * thread_p, const QUERY_EXEC_CTX * ctx);
 extern int qexec_rs_open (THREAD_ENTRY * thread_p, QUERY_EXEC_CTX * ctx, ROW_SOURCE_STATE * state);
 extern int qexec_rs_close_pass (THREAD_ENTRY * thread_p, QUERY_EXEC_CTX * ctx, ROW_SOURCE_STATE * state);
@@ -248,20 +268,21 @@ qexec_rs_next (THREAD_ENTRY * thread_p, QUERY_EXEC_CTX * ctx, ROW_SOURCE_STATE *
 {
 #if !defined (NDEBUG)
   const int held_pages = qexec_rs_check_call (thread_p, state);
-  RS_STATUS status;
 #endif
+  ROW_SOURCE_STATE *const caller = ctx->running;
+  RS_STATUS status;
 
   if (qexec_check_stop (thread_p, ctx) != NO_ERROR)
     {
       return RS_ERROR;
     }
-#if !defined (NDEBUG)
+  ctx->running = state;
   status = state->next_fn (thread_p, ctx, state, max_rows);
+  ctx->running = caller;
+#if !defined (NDEBUG)
   qexec_rs_check_batch (thread_p, state, status, max_rows, held_pages);
-  return status;
-#else
-  return state->next_fn (thread_p, ctx, state, max_rows);
 #endif
+  return status;
 }
 
 extern const ROW_SOURCE_VTABLE rs_Legacy_bridge_vtable;

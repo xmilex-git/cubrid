@@ -71,6 +71,8 @@ struct xasl_unpack_info;
 // from page_buffer.h
 struct pgbuf_holder_anchor;
 
+struct query_exec_ctx;
+
 struct serial_repl_apply;
 
 // forward resource trackers
@@ -456,6 +458,9 @@ namespace cubthread
       /* UUIDv7 per-thread state for monotonic generation */
       uint64_t uuidv7_last_ms;        /* last used millisecond timestamp */
       uint8_t uuidv7_seq;            /* sequence counter within same millisecond (GUID_V7_SEQ_BITS : 8 bits) */
+
+      struct query_exec_ctx *exec_ctx;	/* the execution of a plan that the thread works on now, NULL for none: it knows
+					 * the node that runs (qexec_ctx_enter ()) */
 #if defined (SERVER_MODE)
       /* concurrency slot held by the entry; only set for workers from an elastic worker pool */
       std::unique_ptr<cubthread::concurrency_slot> m_slot;

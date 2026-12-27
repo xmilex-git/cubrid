@@ -194,6 +194,9 @@ typedef struct xasl_plan_meta_src
   const uint32_t *out_domains;
 } XASL_PLAN_META_SRC;
 
+/* the Id of a node in a trace, a dump and the crash output: 0 is the statement */
+#define XASL_PLAN_LINE_ID(node_id) ((node_id) + 1)
+
 #define XASL_PLAN_CHECKSUM_START (offsetof (XASL_PLAN_BLOB, checksum) + sizeof (uint32_t))
 
 /* the plan at bytes, or NULL when they are an XASL stream. A client sends either one in the same place: an XASL stream
@@ -239,6 +242,7 @@ xasl_plan_meta_ints (const XASL_PLAN_BLOB * plan, uint32_t off)
 
 extern bool xasl_plan_rs_size (uint32_t type, uint32_t * state_size, uint32_t * spec_size);
 extern bool xasl_plan_rs_passes_rows (uint32_t type);
+extern const char *xasl_plan_rs_words (uint32_t type, const char **options);
 extern const ROW_SOURCE *xasl_plan_child (const XASL_PLAN_BLOB * plan, const ROW_SOURCE * node, uint32_t index);
 extern int xasl_plan_validate (const XASL_PLAN_BLOB * plan, size_t byte_len);
 extern int xasl_plan_corrupt (const char *reason);

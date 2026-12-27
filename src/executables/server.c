@@ -51,6 +51,7 @@
 #include "perf_monitor.h"
 #include "util_func.h"
 #include "connection_sr.h"
+#include "qexec_ctx.h"
 #if defined(WINDOWS)
 #include "wintcp.h"
 #else /* !defined (WINDOWS) */
@@ -293,6 +294,7 @@ main (int argc, char **argv)
   register_fatal_signal_handler (SIGBUS);
   register_fatal_signal_handler (SIGSEGV);
   register_fatal_signal_handler (SIGSYS);
+  er_set_crash_printer (qexec_print_running);
 #endif /* WINDOWS */
 
   {				/* to make indent happy */

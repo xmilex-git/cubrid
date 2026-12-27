@@ -64,6 +64,7 @@ namespace cubthread
   entry_manager::retire_context (entry &context)
   {
     on_retire (context);
+    assert (context.exec_ctx == NULL);	// each way out of an execution leaves it (qexec_ctx_leave ())
 
     // clear error messages
     context.get_error_context ().deregister_thread_local ();
@@ -98,6 +99,7 @@ namespace cubthread
   entry_manager::recycle_context (entry &context)
   {
     er_clear ();    // clear errors
+    assert (context.exec_ctx == NULL);	// each way out of an execution leaves it (qexec_ctx_leave ())
     assert (!context.m_pending_record_scratch.in_use);
     context.end_resource_tracks ();
     std::memset (&context.event_stats, 0, sizeof (context.event_stats));  // clear even stats

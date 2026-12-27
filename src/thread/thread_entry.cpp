@@ -191,6 +191,7 @@ namespace cubthread
     , m_holder_anchor (NULL)
     , uuidv7_last_ms (0)
     , uuidv7_seq (0)
+    , exec_ctx (NULL)
 #if defined (SERVER_MODE)
     , m_slot (nullptr)
 #endif

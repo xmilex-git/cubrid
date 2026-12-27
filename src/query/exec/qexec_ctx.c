@@ -33,6 +33,8 @@
 #include "query_manager.h"
 #include "rowset_expr.h"
 #include "runtime_memory.h"
+#include "thread_entry.hpp"
+#include "thread_manager.hpp"
 #include "tz_support.h"
 #include "util_func.h"
 #include "xasl_plan_link.h"
@@ -321,6 +323,9 @@ qexec_ctx_init (THREAD_ENTRY * thread_p, HL_HEAPID heap_id, const XASL_PLAN_BLOB
   ctx->clear_rowsets = (ROWSET **) (ctx->close_nodes + close_cnt);
   ctx->exprs = (ROWSET_EXPR_STATE **) (ctx->clear_rowsets + clear_rowset_cnt);
   ctx->plan = plan;
+  ctx->running = NULL;
+  ctx->outer = NULL;
+  ctx->entered = false;
   ctx->close_cnt = close_cnt;
   ctx->clear_rowset_cnt = clear_rowset_cnt;
   ctx->released = false;
@@ -401,6 +406,8 @@ qexec_ctx_init (THREAD_ENTRY * thread_p, HL_HEAPID heap_id, const XASL_PLAN_BLOB
 int
 qexec_ctx_release (THREAD_ENTRY * thread_p, QUERY_EXEC_CTX * ctx)
 {
+  /* the thread that ends an execution need not be the one that ran it */
+  const bool enters = !ctx->entered && thread_p != NULL;
   ROW_SOURCE_STATE *state;
   int error;
   bool old_check_interrupt;
@@ -411,6 +418,11 @@ qexec_ctx_release (THREAD_ENTRY * thread_p, QUERY_EXEC_CTX * ctx)
       return NO_ERROR;
     }
   ctx->released = true;
+  assert (enters || thread_p == NULL || thread_p->exec_ctx == ctx);	/* nobody else is in it */
+  if (enters)
+    {
+      qexec_ctx_enter (thread_p, ctx);
+    }
   old_check_interrupt = logtb_set_check_interrupt (thread_p, false);
 
   error = qexec_rs_close_pass (thread_p, ctx, ctx->root);
@@ -419,8 +431,10 @@ qexec_ctx_release (THREAD_ENTRY * thread_p, QUERY_EXEC_CTX * ctx)
     {
       state = ctx->close_nodes[i];
       assert (!(state->state_flags & RS_STATE_OPEN));	/* an open node has only open nodes above it */
+      ctx->running = state;
       state->vtbl->release (thread_p, ctx, state);
     }
+  ctx->running = NULL;
   /* every node with a work area has a release, which gave it back */
   assert (ctx->live_area_cnt == 0);
   for (i = 0; i < ctx->clear_rowset_cnt; i++)
@@ -434,6 +448,10 @@ qexec_ctx_release (THREAD_ENTRY * thread_p, QUERY_EXEC_CTX * ctx)
   ctx->dbvals = NULL;
   ctx->dbval_cnt = 0;
   (void) logtb_set_check_interrupt (thread_p, old_check_interrupt);
+  if (enters)
+    {
+      qexec_ctx_leave (thread_p, ctx);
+    }
   return error;
 }
 
@@ -453,6 +471,7 @@ qexec_ctx_reuse_reset (THREAD_ENTRY * thread_p, HL_HEAPID heap_id, QUERY_EXEC_CT
   uint32_t i;
 
   (void) qexec_ctx_release (thread_p, ctx);
+  assert (!ctx->entered);
 
   for (i = 0; i < ctx->plan->seg_cnt; i++)
     {
@@ -478,7 +497,68 @@ void
 qexec_ctx_destroy (THREAD_ENTRY * thread_p, QUERY_EXEC_CTX * ctx)
 {
   (void) qexec_ctx_release (thread_p, ctx);
+  assert (!ctx->entered);	/* else a thread keeps a pointer to it */
   (void) rtmem_free (ctx->block_heap_id, ctx);
+}
+
+/*
+ * qexec_ctx_enter () - the thread begins to work on an execution, or goes on with it
+ *   thread_p(in):
+ *   ctx(in): an execution no thread is in
+ */
+void
+qexec_ctx_enter (THREAD_ENTRY * thread_p, QUERY_EXEC_CTX * ctx)
+{
+  assert (!ctx->entered);
+  ctx->entered = true;
+  ctx->outer = thread_p->exec_ctx;
+  thread_p->exec_ctx = ctx;
+}
+
+/*
+ * qexec_ctx_leave () - the thread stops to work on the execution it entered last, on every way out
+ */
+void
+qexec_ctx_leave (THREAD_ENTRY * thread_p, QUERY_EXEC_CTX * ctx)
+{
+  assert (ctx->entered && thread_p->exec_ctx == ctx && ctx->running == NULL);
+  thread_p->exec_ctx = ctx->outer;
+  ctx->outer = NULL;
+  ctx->entered = false;
+}
+
+/*
+ * qexec_print_running () - the node that the calling thread runs, the nodes above it and the executions around it, for the
+ *			    crash output of the server
+ *   fp(in):
+ *
+ * Takes no lock and no memory and reads no page: the thread has crashed. A thread that is in no execution prints nothing.
+ */
+void
+qexec_print_running (FILE * fp)
+{
+  const THREAD_ENTRY *thread_p = cubthread::find_entry ();
+  const QUERY_EXEC_CTX *ctx;
+  const ROW_SOURCE_STATE *state;
+  const char *operation, *options;
+
+  for (ctx = thread_p != NULL ? thread_p->exec_ctx : NULL; ctx != NULL; ctx = ctx->outer)
+    {
+      fprintf (fp, "\n%s: query_id %lld, ", ctx == thread_p->exec_ctx ? "running node" : "below the execution",
+	       (long long) ctx->query_id);
+      if (ctx->running == NULL)
+	{
+	  fprintf (fp, "between two calls of its nodes\n");
+	  continue;
+	}
+      for (state = ctx->running; state != NULL; state = state->parent)
+	{
+	  operation = xasl_plan_rs_words (state->plan->type, &options);
+	  fprintf (fp, "%s%u %s%s%s", state == ctx->running ? "" : " < ", XASL_PLAN_LINE_ID (state->plan->node_id),
+		   operation, options[0] != '\0' ? " " : "", options);
+	}
+      fprintf (fp, "\n");
+    }
 }
 
 /* The part of the look that a statement that goes on pays, for each row when a parent asks for one row at a time: false
@@ -533,7 +613,12 @@ qexec_check_stop (THREAD_ENTRY * thread_p, const QUERY_EXEC_CTX * ctx)
 int
 qexec_rs_open (THREAD_ENTRY * thread_p, QUERY_EXEC_CTX * ctx, ROW_SOURCE_STATE * state)
 {
-  const int error = state->vtbl->open != NULL ? state->vtbl->open (thread_p, ctx, state) : NO_ERROR;
+  ROW_SOURCE_STATE *const caller = ctx->running;
+  int error;
+
+  ctx->running = state;
+  error = state->vtbl->open != NULL ? state->vtbl->open (thread_p, ctx, state) : NO_ERROR;
+  ctx->running = caller;
 
   /* after a failure too: a child it had opened is closed with it */
   state->state_flags = RS_STATE_OPEN;
@@ -548,6 +633,7 @@ qexec_rs_open (THREAD_ENTRY * thread_p, QUERY_EXEC_CTX * ctx, ROW_SOURCE_STATE *
 int
 qexec_rs_close_pass (THREAD_ENTRY * thread_p, QUERY_EXEC_CTX * ctx, ROW_SOURCE_STATE * state)
 {
+  ROW_SOURCE_STATE *const caller = ctx->running;
   ROW_SOURCE_STATE *child;
   int error, child_error;
 
@@ -556,6 +642,7 @@ qexec_rs_close_pass (THREAD_ENTRY * thread_p, QUERY_EXEC_CTX * ctx, ROW_SOURCE_S
       return NO_ERROR;
     }
   state->state_flags &= ~RS_STATE_OPEN;
+  ctx->running = state;
   error = state->vtbl->close_pass != NULL ? state->vtbl->close_pass (thread_p, ctx, state) : NO_ERROR;
   for (child = state->first_child; child != NULL; child = child->next_sibling)
     {
@@ -565,6 +652,7 @@ qexec_rs_close_pass (THREAD_ENTRY * thread_p, QUERY_EXEC_CTX * ctx, ROW_SOURCE_S
 	  error = child_error;
 	}
     }
+  ctx->running = caller;
   return error;
 }
 

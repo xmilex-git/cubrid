@@ -117,6 +117,32 @@ xasl_plan_rs_passes_rows (uint32_t type)
   return false;			/* no type of the product does yet */
 }
 
+/*
+ * xasl_plan_rs_words () - what a trace, a dump and the crash output call a node
+ *   return: the operation; never NULL, also for a type a plan cannot have
+ *   type(in): ROW_SOURCE_TYPE
+ *   options(out): what tells its variants apart, "" for none
+ */
+const char *
+xasl_plan_rs_words (uint32_t type, const char **options)
+{
+  *options = "";
+  switch (type)
+    {
+    case RS_LEGACY_XASL_BRIDGE:
+      return "ROW EXECUTOR";
+#if defined (CUBRID_UNIT_TEST_ENABLED)
+    case RS_MOCK_VALUES:
+      *options = "VALUES";
+      return "MOCK";
+    case RS_MOCK_CAPTURE:
+      return "CAPTURE";
+#endif /* CUBRID_UNIT_TEST_ENABLED */
+    default:
+      return "UNKNOWN";
+    }
+}
+
 int
 xasl_plan_corrupt (const char *reason)
 {

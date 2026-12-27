@@ -447,6 +447,13 @@ namespace cubthread
     return *tl_Entry_p;
   }
 
+  entry *
+  find_entry (void)
+  {
+    // NULL for a thread without an entry, which may ask here (the crash output)
+    return tl_Entry_p;
+  }
+
   void
   set_thread_local_entry (entry &tl_entry)
   {

@@ -376,6 +376,7 @@ extern "C"
   extern void er_set_ignore_uninit (bool ignore);
 #endif
   extern void er_print_crash_callstack (int sig);
+  extern void er_set_crash_printer (void (*printer) (FILE * fp));
 
 #ifdef __cplusplus
 }
