@@ -326,6 +326,7 @@ set(QUERY_SOURCES
   ${QUERY_DIR}/exec/exec_test_hooks.c
   ${QUERY_DIR}/exec/qexec_ctx.c
   ${QUERY_DIR}/exec/qexec_trace.c
+  ${QUERY_DIR}/exec/row_format.c
   ${QUERY_DIR}/exec/rowset.c
   ${QUERY_DIR}/exec/rowset_expr.c
   ${QUERY_DIR}/exec/rowset_expr_arith.c

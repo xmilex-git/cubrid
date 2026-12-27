@@ -132,6 +132,10 @@ exec_item(test_exec_rowset_key_pairs_0 test_exec_rowset_key 60 "KeyPairs.Shard0:
 exec_item(test_exec_rowset_key_pairs_1 test_exec_rowset_key 60 "KeyPairs.Shard2:KeyPairs.Shard3")
 exec_item(test_exec_rowset_key_columns test_exec_rowset_key 60 "KeyColumns.*:KeyHash.*")
 
+# rows as records of bytes, and back (CBRD-28929); boots a database for the types
+exec_binary(test_exec_row_format)
+exec_item(test_exec_row_format test_exec_row_format 60 "RowFormat.*")
+
 # operators in a chain: shared columns, the outer row of an inner side, the calls and copies for a row; boots a database
 # for the types and the page buffer
 exec_binary(test_exec_chain)
