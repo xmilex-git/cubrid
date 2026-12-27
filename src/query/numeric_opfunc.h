@@ -359,6 +359,7 @@ extern int numeric_sum_acc_snapshot (const SUM_ACC * acc, DB_VALUE * result);
 
 /*
  * NUMERIC_HEADER_SIZE
+ * THE FORM BEFORE numeric_disk_write (): only the batches of the new executor (src/query/exec) still read it.
  * The numeric header is 3 bytes in size.  Shared by every reader of the disk bytes (mr_data_readval_numeric () in
  * object_primitive.c, numeric_repr_read_disk ()), which must agree on where the digits start.
  * - header[0]: Total byte size of the numeric data (header + data).
@@ -437,11 +438,37 @@ numeric_repr_write_disk (unsigned char *digits, const unsigned char *buf, int di
 }
 
 #if defined (__cplusplus)
-extern bool numeric_compare_disk_aligned (const unsigned char *num1, const unsigned char *num2, int *cmp);
+/*
+ * The stored form of a NUMERIC, one string of bytes in table, index, list file and catalog. Two values compare as
+ * their bytes do, whatever their scales, and equal values have equal bytes up to and with the end mark:
+ *
+ *   [head] ([far exponent]) [pair]... [end mark] | [zeros]
+ *
+ * - head: 0x80 is zero. Above it are the positive values, below it the negative ones. The value is
+ *	0.P1P2P3... x 100^(e + 1) with pairs of decimal digits P, P1 > 0. The head of a positive value is 0x82 + (e + 62)
+ *	for e from -62 to 61. An e below that has the head 0x81, one above it 0xFE, and e itself in the next byte (biased
+ *	by 128). The head and the far exponent of a negative value are those of the positive one with all bits turned.
+ *	0x00 and 0xFF are the head of no value.
+ * - pair: a positive value has P + 1, a negative one 101 - P. Zero pairs at the end are left out.
+ * - end mark: 0x00 behind a positive value, 0x66 behind a negative one: below and above every pair. So no value is
+ *	the beginning of another one. A zero has none.
+ * - zeros: not compared. The decimal zeros at the end of the coefficient, which 1.5 and 1.50 differ by (0 to 39). A zero
+ *	has two bytes here, its scale: the absolute value and 1 when it is negative.
+ *
+ * In the instance of a table, a list file and the catalog zero bytes follow up to a multiple of 4 (or up to the declared
+ * size, pr_numeric_declared_size ()). A key of an index has none.
+ */
+#define NUMERIC_DISK_MAX_SIZE (2 + 21 + 1 + 1)
+#define NUMERIC_DISK_ZERO (0x80)
+#define NUMERIC_DISK_FAR_LOW (0x81)
+#define NUMERIC_DISK_FAR_HIGH (0xFE)
+#define NUMERIC_DISK_NEAR_BIAS (0x82 + 62)
+#define NUMERIC_DISK_FAR_BIAS (128)
+#define NUMERIC_DISK_END_NEGATIVE (0x66)
 
-/* 8 disk bytes as a number, the greatest byte first */
+/* 8 bytes as a number, the greatest byte first */
 STATIC_INLINE uint64_t
-numeric_repr_get_be64 (const unsigned char *bytes)
+numeric_disk_get_be64 (const unsigned char *bytes)
 {
   uint64_t word;
 
@@ -449,58 +476,200 @@ numeric_repr_get_be64 (const unsigned char *bytes)
   return __builtin_bswap64 (word);
 }
 
-/*
- * numeric_compare_disk () - compare two disk values as numeric_db_value_compare () compares the values
- *   return: false when it does not decide (a coefficient of 17 bytes, or scales that are too far apart); compare the
- *	     values then
- *   num1(in), num2(in): disk values, header included
- *   cmp(out): -1, 0 or 1
- *
- * Note: values of one size and one scale, which is nearly every pair of a column, compare by words of the
- *	 coefficient. The digits in the header are not used for the order. No byte behind a value is read.
- */
-STATIC_INLINE bool
-numeric_compare_disk (const unsigned char *num1, const unsigned char *num2, int *cmp)
+/* 0x80 in each byte of the word that is zero, exact for every byte */
+STATIC_INLINE uint64_t
+numeric_disk_zero_bytes (uint64_t word)
 {
-  const bool is_negative = (num1[0] & NUMERIC_VALUE_SIGN_BIT_MASK) != 0;
-  const int size = num1[0] & 0x7F;
-  uint64_t word1, word2;
+  const uint64_t low7 = 0x7F7F7F7F7F7F7F7FULL;
 
-  if (num1[0] != num2[0] || num1[2] != num2[2] || ((num1[1] ^ num2[1]) & NUMERIC_HEADER_SCALE_SIGN_BIT_MASK) != 0)
+  return ~(((word & low7) + low7) | word | low7);
+}
+
+/* whether a read of a few words at the address stays in its memory page, which the value begins in */
+STATIC_INLINE bool
+numeric_disk_may_read_words (const unsigned char *disk)
+{
+  return ((uintptr_t) disk & 4095) <= 4096 - 32;
+}
+
+/*
+ * numeric_disk_compared_size () - the bytes of a stored value that are compared, the end mark included
+ */
+STATIC_INLINE int
+numeric_disk_compared_size (const unsigned char *disk)
+{
+  const unsigned char end = disk[0] < NUMERIC_DISK_ZERO ? NUMERIC_DISK_END_NEGATIVE : 0;
+  int i;
+
+  if (disk[0] == NUMERIC_DISK_ZERO)
     {
-      return numeric_compare_disk_aligned (num1, num2, cmp);
+      return 1;
     }
 
-  if (size < 8)
+  /* a far exponent can have the byte of the end mark */
+  i = (disk[0] == NUMERIC_DISK_FAR_LOW || disk[0] == NUMERIC_DISK_FAR_HIGH
+       || disk[0] == (unsigned char) ~NUMERIC_DISK_FAR_LOW
+       || disk[0] == (unsigned char) ~NUMERIC_DISK_FAR_HIGH) ? 3 : 2;
+  if (numeric_disk_may_read_words (disk))
     {
-      word1 = num1[NUMERIC_HEADER_SIZE];
-      word2 = num2[NUMERIC_HEADER_SIZE];
-    }
-  else
-    {
-      /* the coefficient bytes among the first 8, without the header */
-      const uint64_t mask = ~(uint64_t) 0 >> (NUMERIC_HEADER_SIZE * 8);
+      const uint64_t ends = end * 0x0101010101010101ULL;
 
-      word1 = numeric_repr_get_be64 (num1) & mask;
-      word2 = numeric_repr_get_be64 (num2) & mask;
-      if (word1 == word2 && size > 8)
+      for (;; i += 8)
 	{
-	  /* sizes 12, 16 and 20: the next 8 bytes, or the last 8 when there are fewer */
-	  const int next = size < 16 ? size - 8 : 8;
+	  const uint64_t found = numeric_disk_zero_bytes (numeric_disk_get_be64 (disk + i) ^ ends);
 
-	  word1 = numeric_repr_get_be64 (num1 + next);
-	  word2 = numeric_repr_get_be64 (num2 + next);
-	  if (word1 == word2 && size > 16)
+	  if (found != 0)
 	    {
-	      word1 = numeric_repr_get_be64 (num1 + size - 8);
-	      word2 = numeric_repr_get_be64 (num2 + size - 8);
+	      return i + __builtin_clzll (found) / 8 + 1;
+	    }
+	  if (i > NUMERIC_DISK_MAX_SIZE)
+	    {
+	      assert (false);
+	      return NUMERIC_DISK_MAX_SIZE;
 	    }
 	}
     }
+  while (disk[i] != end && i < NUMERIC_DISK_MAX_SIZE - 1)
+    {
+      i++;
+    }
+  return i + 1;
+}
 
-  *cmp = (word1 == word2) ? 0 : ((word1 < word2) != is_negative) ? -1 : 1;
+/* the size of a stored value, without the zero bytes that can follow */
+STATIC_INLINE int
+numeric_disk_size (const unsigned char *disk)
+{
+  return disk[0] == NUMERIC_DISK_ZERO ? 3 : numeric_disk_compared_size (disk) + 1;
+}
+
+/*
+ * numeric_disk_compare () - compare two stored values
+ *   return: -1, 0 or 1
+ */
+STATIC_INLINE int
+numeric_disk_compare (const unsigned char *disk1, const unsigned char *disk2)
+{
+  if (disk1[0] != disk2[0])
+    {
+      return disk1[0] < disk2[0] ? -1 : 1;
+    }
+  if (disk1[0] == NUMERIC_DISK_ZERO)
+    {
+      return 0;
+    }
+  if (numeric_disk_may_read_words (disk1) && numeric_disk_may_read_words (disk2))
+    {
+      const uint64_t ends = disk1[0] < NUMERIC_DISK_ZERO ? NUMERIC_DISK_END_NEGATIVE * 0x0101010101010101ULL : 0;
+      const bool is_far = disk1[0] == NUMERIC_DISK_FAR_LOW || disk1[0] == NUMERIC_DISK_FAR_HIGH
+	|| disk1[0] == (unsigned char) ~NUMERIC_DISK_FAR_LOW || disk1[0] == (unsigned char) ~NUMERIC_DISK_FAR_HIGH;
+      int i = 1;
+
+      if (is_far)
+	{
+	  if (disk1[1] != disk2[1])
+	    {
+	      return disk1[1] < disk2[1] ? -1 : 1;
+	    }
+	  i = 2;
+	}
+      for (; i <= NUMERIC_DISK_MAX_SIZE; i += 8)
+	{
+	  const uint64_t word1 = numeric_disk_get_be64 (disk1 + i), word2 = numeric_disk_get_be64 (disk2 + i);
+	  const uint64_t differ = word1 ^ word2, end = numeric_disk_zero_bytes (word1 ^ ends);
+
+	  /* the first byte that differs decides, unless both values end before it */
+	  if (differ != 0 && __builtin_clzll (differ) / 8 <= (end != 0 ? __builtin_clzll (end) / 8 : 8))
+	    {
+	      return word1 < word2 ? -1 : 1;
+	    }
+	  if (end != 0)
+	    {
+	      return 0;
+	    }
+	}
+      assert (false);
+      return 0;
+    }
+  else
+    {
+      const int size1 = numeric_disk_compared_size (disk1), size2 = numeric_disk_compared_size (disk2);
+      const int cmp = memcmp (disk1, disk2, size1 < size2 ? size1 : size2);
+
+      return (cmp > 0) - (cmp < 0);
+    }
+}
+
+/* 8 pairs, the greatest in the highest byte, as a number below 10^16 */
+STATIC_INLINE uint64_t
+numeric_disk_join_pairs (uint64_t pairs)
+{
+  pairs = ((pairs >> 8) & 0x00FF00FF00FF00FFULL) * 100 + (pairs & 0x00FF00FF00FF00FFULL);
+  pairs = ((pairs >> 16) & 0x0000FFFF0000FFFFULL) * 10000 + (pairs & 0x0000FFFF0000FFFFULL);
+  return (pairs >> 32) * 100000000 + (pairs & 0xFFFFFFFFULL);
+}
+
+/*
+ * numeric_disk_read_u64 () - a stored value of at most 8 pairs, for the loops over rows
+ *   return: false for any other value; numeric_disk_read_u128 () reads it then
+ *   coefficient(out): below 10^19
+ */
+STATIC_INLINE bool
+numeric_disk_read_u64 (const unsigned char *disk, uint64_t * coefficient, int *scale, bool * is_negative)
+{
+  static const uint64_t pow10[4] = { 1, 10, 100, 1000 };
+  const uint64_t ones = 0x0101010101010101ULL;
+  const bool negative = disk[0] < NUMERIC_DISK_ZERO;
+  const unsigned char head = negative ? (unsigned char) ~disk[0] : disk[0];
+  uint64_t word, end, number;
+  int count, zeros, unused;
+
+  if (disk[0] == NUMERIC_DISK_ZERO)
+    {
+      *coefficient = 0;
+      *scale = disk[2] ? -(int) disk[1] : (int) disk[1];
+      *is_negative = false;
+      return true;
+    }
+  /* no far exponent, and 8 pairs with their end mark in the page */
+  if (head <= NUMERIC_DISK_FAR_LOW || head >= NUMERIC_DISK_FAR_HIGH || !numeric_disk_may_read_words (disk))
+    {
+      return false;
+    }
+  word = numeric_disk_get_be64 (disk + 1);
+  end = numeric_disk_zero_bytes (word ^ (negative ? NUMERIC_DISK_END_NEGATIVE * ones : 0));
+  if (end != 0)
+    {
+      count = __builtin_clzll (end) / 8;
+    }
+  else if (disk[9] == (negative ? NUMERIC_DISK_END_NEGATIVE : 0))
+    {
+      count = 8;
+    }
+  else
+    {
+      return false;
+    }
+
+  unused = 64 - 8 * count;
+  word >>= unused;
+  number = numeric_disk_join_pairs (negative ? (ones >> unused) * 101 - word : word - (ones >> unused));
+  zeros = disk[count + 2] - (number % 10 == 0);
+  if (zeros > 3 || (zeros == 3 && count == 8))
+    {
+      return false;
+    }
+  *coefficient = zeros < 0 ? number / 10 : number * pow10[zeros];
+  *scale = 2 * (count - 1 - ((int) head - NUMERIC_DISK_NEAR_BIAS)) + zeros;
+  *is_negative = negative;
   return true;
 }
+
+extern int numeric_disk_write (unsigned char *disk, const unsigned char *coefficient, int scale, bool is_negative);
+extern bool numeric_disk_read_u128 (const unsigned char *disk, uint128_t * coefficient, int *scale, bool * is_negative,
+				    int *digits);
+extern bool numeric_disk_read (const unsigned char *disk, unsigned char *coefficient, int *scale, bool * is_negative,
+			       int *digits);
 
 /*
  * numeric_hash_mod () - reduce a value mod NUMERIC_HASH_PRIME

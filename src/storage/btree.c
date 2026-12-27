@@ -384,7 +384,7 @@ struct btree_search_key_helper
  * type that compares as it is - a key of the index's own domain, or a bound whose comparison is the type's cmpval
  * without a conversion - orders as its value does, which the search compares with the image's.
  * The key of a NUMERIC index is the disk form of the value, whose size differs from key to key: the search key is kept
- * in that form too (numeric_compare_disk ()).
+ * in that form too (numeric_disk_compare ()).
  */
 typedef struct btree_image_search_key BTREE_IMAGE_SEARCH_KEY;
 struct btree_image_search_key
@@ -394,7 +394,7 @@ struct btree_image_search_key
 				 * search reads the keys as DB_VALUEs */
   bool is_desc;			/* a descending index: its order is the values' reversed */
   bool is_numeric;		/* compare numeric, not value; size is the least size of a disk value */
-  unsigned char numeric[NUMERIC_HEADER_SIZE + DB_NUMERIC_BUF_SIZE];	/* the search key in its disk form */
+  unsigned char numeric[DB_ALIGN (NUMERIC_DISK_MAX_SIZE, INT_ALIGNMENT)];	/* the search key in its disk form */
 };
 
 /* BTREE_REC_SATISFIES_SNAPSHOT_HELPER -
@@ -5355,7 +5355,7 @@ btree_image_search_key_init (const BTID_INT * btid, const TP_DOMAIN * node_key_t
 	    return 0;
 	  }
 	search_key->is_numeric = true;
-	search_key->size = numeric_repr_disk_size_by_precision (1);
+	search_key->size = 3;	/* a zero */
       }
       break;
     default:
@@ -5381,16 +5381,9 @@ btree_image_search_key_compare (const BTREE_IMAGE_SEARCH_KEY * search_key, const
 
   if (search_key->is_numeric)
     {
-      int cmp;
+      const int cmp = numeric_disk_compare (search_key->numeric, (const unsigned char *) image);
 
-      if (numeric_compare_disk (search_key->numeric, (const unsigned char *) image, &cmp))
-	{
-	  c = (cmp < 0) ? DB_LT : (cmp > 0) ? DB_GT : DB_EQ;
-	}
-      else
-	{
-	  c = tp_Numeric.index_cmpdisk ((void *) search_key->numeric, (void *) image, &tp_Numeric_domain, 1, 1, NULL);
-	}
+      c = (cmp < 0) ? DB_LT : (cmp > 0) ? DB_GT : DB_EQ;
       if (search_key->is_desc)
 	{
 	  c = ((c == DB_GT) ? DB_LT : (c == DB_LT) ? DB_GT : c);

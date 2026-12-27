@@ -3682,62 +3682,316 @@ numeric_raw_compare (const NUMERIC_VIEW * a, const NUMERIC_VIEW * b)
   return numeric_compare_views (a, b);
 }
 
+/* the coefficient as 100^8-digit groups */
+#define NUMERIC_DISK_GROUP (10000000000000000ULL)	/* 10^16, 8 pairs */
+
+/* c / 10^16 with the remainder; a call of the compiler's 128-bit division costs more */
+STATIC_INLINE uint64_t
+numeric_disk_split_group (uint128_t * c)
+{
+  uint64_t high = (uint64_t) (*c >> 64), quotient_high = 0, quotient, rest;
+
+  if (high == 0)
+    {
+      quotient = (uint64_t) *c / NUMERIC_DISK_GROUP;
+      rest = (uint64_t) *c - quotient * NUMERIC_DISK_GROUP;
+      *c = quotient;
+      return rest;
+    }
+  if (high >= NUMERIC_DISK_GROUP)
+    {
+      quotient_high = high / NUMERIC_DISK_GROUP;
+      high %= NUMERIC_DISK_GROUP;
+    }
+#if defined (__x86_64__)
+__asm__ ("divq %4": "=a" (quotient), "=d" (rest): "0" ((uint64_t) * c), "1" (high), "r" (NUMERIC_DISK_GROUP):"cc");
+#else
+  {
+    const uint128_t part = ((uint128_t) high << 64) | (uint64_t) *c;
+
+    quotient = (uint64_t) (part / NUMERIC_DISK_GROUP);
+    rest = (uint64_t) (part % NUMERIC_DISK_GROUP);
+  }
+#endif
+  *c = ((uint128_t) quotient_high << 64) | quotient;
+  return rest;
+}
+
+/* 8 pairs of a number below 10^16, the greatest first */
+STATIC_INLINE void
+numeric_disk_put_pairs (unsigned char *pairs, uint64_t group)
+{
+  const uint32_t high = (uint32_t) (group / 100000000), low = (uint32_t) (group % 100000000);
+  const uint32_t quads[4] = { high / 10000, high % 10000, low / 10000, low % 10000 };
+  int i;
+
+  for (i = 0; i < 4; i++)
+    {
+      pairs[2 * i] = (unsigned char) (quads[i] / 100);
+      pairs[2 * i + 1] = (unsigned char) (quads[i] % 100);
+    }
+}
+
 /*
- * numeric_compare_disk_aligned () - numeric_compare_disk () for values of different signs, sizes or scales
- *   return: false when it does not decide, or when a size is none of a disk value
- *   num1(in), num2(in): disk values, header included
- *   cmp(out): -1, 0 or 1
+ * numeric_disk_write () - the stored form of a value
+ *   return: its size
+ *   disk(out): room for NUMERIC_DISK_MAX_SIZE bytes
+ *   coefficient(in): DB_NUMERIC_BUF_SIZE bytes, big endian
+ *   scale(in), is_negative(in): of the value
+ */
+int
+numeric_disk_write (unsigned char *disk, const unsigned char *coefficient, int scale, bool is_negative)
+{
+  unsigned char pairs[8 * 3];
+  uint128_t c = ((uint128_t) numeric_disk_get_be64 (coefficient + 1) << 64) | numeric_disk_get_be64 (coefficient + 9);
+  const int odd = scale & 1;	/* a scale of whole pairs: one more decimal zero at the end */
+  int first = 0, last = 8 * 3 - 1, exponent, size = 0, i;
+  uint64_t group;
+
+  if (c == 0 && coefficient[0] == 0)
+    {
+      disk[0] = NUMERIC_DISK_ZERO;
+      disk[1] = (unsigned char) (scale < 0 ? -scale : scale);
+      disk[2] = scale < 0;
+      return 3;
+    }
+
+  if (coefficient[0] != 0)
+    {
+      /* above 2^128: 10^16 out of 136 bits, by the remainder of the upper 72 bits */
+      uint128_t high = ((uint128_t) coefficient[0] << 64) | (uint64_t) (c >> 64);
+      const uint64_t rest = (uint64_t) (high % NUMERIC_DISK_GROUP);
+      const uint128_t low = ((uint128_t) rest << 64) | (uint64_t) c;
+
+      group = (uint64_t) (low % NUMERIC_DISK_GROUP);
+      c = ((high / NUMERIC_DISK_GROUP) << 64) | (uint64_t) (low / NUMERIC_DISK_GROUP);
+    }
+  else
+    {
+      group = numeric_disk_split_group (&c);
+    }
+  if (odd)
+    {
+      /* times 10, group by group */
+      const uint64_t middle = numeric_disk_split_group (&c), carry = group / (NUMERIC_DISK_GROUP / 10);
+      const uint64_t middle_carry = middle / (NUMERIC_DISK_GROUP / 10);
+
+      numeric_disk_put_pairs (pairs + 16, (group % (NUMERIC_DISK_GROUP / 10)) * 10);
+      numeric_disk_put_pairs (pairs + 8, (middle % (NUMERIC_DISK_GROUP / 10)) * 10 + carry);
+      numeric_disk_put_pairs (pairs, (uint64_t) c * 10 + middle_carry);
+    }
+  else
+    {
+      numeric_disk_put_pairs (pairs + 16, group);
+      if (c == 0)
+	{
+	  memset (pairs, 0, 16);
+	}
+      else
+	{
+	  group = numeric_disk_split_group (&c);
+	  numeric_disk_put_pairs (pairs + 8, group);
+	  numeric_disk_put_pairs (pairs, (uint64_t) c);
+	}
+    }
+
+  while (pairs[first] == 0)
+    {
+      first++;
+    }
+  while (pairs[last] == 0)
+    {
+      last--;
+    }
+
+  /* whole pairs behind the point: (scale + odd) / 2, exact for a negative scale too */
+  exponent = 8 * 3 - 1 - first - (scale + odd) / 2;
+  if (exponent >= -62 && exponent <= 61)
+    {
+      disk[size++] = (unsigned char) (NUMERIC_DISK_NEAR_BIAS + exponent);
+    }
+  else
+    {
+      disk[size++] = exponent < 0 ? NUMERIC_DISK_FAR_LOW : NUMERIC_DISK_FAR_HIGH;
+      disk[size++] = (unsigned char) (NUMERIC_DISK_FAR_BIAS + exponent);
+    }
+  if (is_negative)
+    {
+      for (i = 0; i < size; i++)
+	{
+	  disk[i] = (unsigned char) ~disk[i];
+	}
+      for (i = first; i <= last; i++)
+	{
+	  disk[size++] = (unsigned char) (101 - pairs[i]);
+	}
+      disk[size++] = NUMERIC_DISK_END_NEGATIVE;
+    }
+  else
+    {
+      for (i = first; i <= last; i++)
+	{
+	  disk[size++] = (unsigned char) (pairs[i] + 1);
+	}
+      disk[size++] = 0;
+    }
+  disk[size++] = (unsigned char) (2 * (8 * 3 - 1 - last) + (pairs[last] % 10 == 0) - odd);
+  assert (size <= NUMERIC_DISK_MAX_SIZE);
+  return size;
+}
+
+/*
+ * numeric_disk_read_parts () - the pairs of a stored value as a number, and what stands behind them
+ *   return: the count of pairs, 0 for zero
+ *   number(out): the number of the pairs, wrong when it does not fit 128 bits
+ *   zeros(out): decimal zeros that belong behind the number; -1: its last digit, a zero, goes
+ */
+STATIC_INLINE int
+numeric_disk_read_parts (const unsigned char *disk, uint128_t * number, int *zeros, int *scale, bool * is_negative)
+{
+  const uint64_t ones = 0x0101010101010101ULL;
+  const bool negative = disk[0] < NUMERIC_DISK_ZERO;
+  const unsigned char turn = negative ? 0xFF : 0;
+  const unsigned char head = disk[0] ^ turn;
+  int exponent, count, pair_scale, zeros_at_end, from = 1;
+  uint128_t value;
+
+  *is_negative = negative;
+  if (head == NUMERIC_DISK_ZERO)
+    {
+      *number = 0;
+      *zeros = 0;
+      *scale = disk[2] ? -(int) disk[1] : (int) disk[1];
+      return 0;
+    }
+
+  if (head == NUMERIC_DISK_FAR_LOW || head == NUMERIC_DISK_FAR_HIGH)
+    {
+      exponent = (int) (unsigned char) (disk[1] ^ turn) - NUMERIC_DISK_FAR_BIAS;
+      from = 2;
+    }
+  else
+    {
+      exponent = (int) head - NUMERIC_DISK_NEAR_BIAS;
+    }
+  count = numeric_disk_compared_size (disk) - 1 - from;
+  if (count <= 8 && numeric_disk_may_read_words (disk))
+    {
+      uint64_t word = numeric_disk_get_be64 (disk + from) >> (64 - 8 * count);
+      const uint64_t used = ones >> (64 - 8 * count);
+
+      word = negative ? used * 101 - word : word - used;
+      value = numeric_disk_join_pairs (word);
+    }
+  else
+    {
+      int i;
+
+      value = 0;
+      for (i = 0; i < count; i++)
+	{
+	  const int pair = negative ? 101 - disk[from + i] : disk[from + i] - 1;
+
+	  value = value * 100 + pair;
+	}
+    }
+
+  /* the zeros are counted from the last decimal digit that is not zero */
+  zeros_at_end = disk[from + count + 1];
+  {
+    const int last = negative ? 101 - disk[from + count - 1] : disk[from + count - 1] - 1;
+
+    pair_scale = 2 * (count - 1 - exponent);
+    *zeros = zeros_at_end - (last % 10 == 0);
+  }
+  *scale = pair_scale + *zeros;
+  *number = value;
+  return count;
+}
+
+/*
+ * numeric_disk_read_u128 () - a stored value whose coefficient fits 128 bits
+ *   return: false when it does not fit
+ *   digits(out): the decimal digits of the coefficient, 1 for zero
  */
 bool
-numeric_compare_disk_aligned (const unsigned char *num1, const unsigned char *num2, int *cmp)
+numeric_disk_read_u128 (const unsigned char *disk, uint128_t * coefficient, int *scale, bool * is_negative, int *digits)
 {
-  const bool is_negative = (num1[0] & NUMERIC_VALUE_SIGN_BIT_MASK) != 0;
-  unsigned char buf1[DB_NUMERIC_BUF_SIZE], buf2[DB_NUMERIC_BUF_SIZE];
-  uint128_t c1, c2;
-  int scale1, scale2, scale_diff;
+  int zeros;
+  uint128_t number;
+  const int count = numeric_disk_read_parts (disk, &number, &zeros, scale, is_negative);
+  int first;
 
-  if (is_negative != ((num2[0] & NUMERIC_VALUE_SIGN_BIT_MASK) != 0))
+  if (count == 0)
     {
-      *cmp = is_negative ? -1 : 1;
+      *coefficient = 0;
+      *digits = 1;
       return true;
     }
-  if (!numeric_repr_read_disk (buf1, num1 + NUMERIC_HEADER_SIZE, num1[0] & 0x7F)
-      || !numeric_repr_read_disk (buf2, num2 + NUMERIC_HEADER_SIZE, num2[0] & 0x7F))
+
+  first = disk[0] >= NUMERIC_DISK_ZERO ? disk[(disk[0] == NUMERIC_DISK_FAR_LOW || disk[0] == NUMERIC_DISK_FAR_HIGH) ? 2 : 1] - 1
+    : 101 - disk[(disk[0] == (unsigned char) ~NUMERIC_DISK_FAR_LOW || disk[0] == (unsigned char) ~NUMERIC_DISK_FAR_HIGH) ? 2 : 1];
+  *digits = 2 * count - (first < 10) + zeros;
+  if (*digits - MIN (zeros, 0) > 38)
+    {
+      return false;		/* the number of the pairs, or the coefficient, can pass 2^128 with 39 digits */
+    }
+  *coefficient = zeros > 0 ? number * numeric_pow10_u128.value[zeros] : zeros < 0 ? number / 10 : number;
+  return true;
+}
+
+/*
+ * numeric_disk_read () - a stored value as the coefficient of a DB_VALUE
+ *   return: false when the bytes are none of a value
+ *   coefficient(out): DB_NUMERIC_BUF_SIZE bytes, big endian
+ */
+bool
+numeric_disk_read (const unsigned char *disk, unsigned char *coefficient, int *scale, bool * is_negative, int *digits)
+{
+  uint128_t c;
+  uint64_t word;
+
+  if (numeric_disk_read_u128 (disk, &c, scale, is_negative, digits))
+    {
+      coefficient[0] = 0;
+      word = __builtin_bswap64 ((uint64_t) (c >> 64));
+      memcpy (coefficient + 1, &word, sizeof (word));
+      word = __builtin_bswap64 ((uint64_t) c);
+      memcpy (coefficient + 9, &word, sizeof (word));
+      return true;
+    }
+  if (*digits > DB_MAX_NUMERIC_PRECISION)
     {
       return false;
     }
 
-  scale1 = (num1[1] & NUMERIC_HEADER_SCALE_SIGN_BIT_MASK) ? -(int) num1[2] : (int) num1[2];
-  scale2 = (num2[1] & NUMERIC_HEADER_SCALE_SIGN_BIT_MASK) ? -(int) num2[2] : (int) num2[2];
-  scale_diff = scale2 - scale1;
-  if (scale_diff == 0)
-    {
-      *cmp = numeric_operation_compare (buf1, buf2, DB_NUMERIC_BUF_SIZE);
-    }
-  else
-    {
-      if (buf1[0] != 0 || buf2[0] != 0 || scale_diff > NUMERIC_POW10_U128_MAX || -scale_diff > NUMERIC_POW10_U128_MAX)
-	{
-	  return false;
-	}
+  /* 39 and 40 digits: digit by digit into the bytes */
+  {
+    const bool negative = *is_negative;
+    const int from = (disk[0] == NUMERIC_DISK_FAR_LOW || disk[0] == NUMERIC_DISK_FAR_HIGH
+		      || disk[0] == (unsigned char) ~NUMERIC_DISK_FAR_LOW
+		      || disk[0] == (unsigned char) ~NUMERIC_DISK_FAR_HIGH) ? 2 : 1;
+    const int size = numeric_disk_compared_size (disk) - 1;
+    int left = *digits, i, j;
 
-      /* both coefficients fit a u128: scale up the one of the smaller scale; past 2^128 it is the larger */
-      c1 = ((uint128_t) numeric_repr_get_be64 (buf1 + 1) << 64) | numeric_repr_get_be64 (buf1 + 9);
-      c2 = ((uint128_t) numeric_repr_get_be64 (buf2 + 1) << 64) | numeric_repr_get_be64 (buf2 + 9);
-      if (scale_diff > 0)
-	{
-	  *cmp = __builtin_mul_overflow (c1, numeric_pow10_u128.value[scale_diff], &c1) ? 1 : (c1 > c2) - (c1 < c2);
-	}
-      else
-	{
-	  *cmp = __builtin_mul_overflow (c2, numeric_pow10_u128.value[-scale_diff], &c2) ? -1 : (c1 > c2) - (c1 < c2);
-	}
-    }
+    memset (coefficient, 0, DB_NUMERIC_BUF_SIZE);
+    for (i = from; left > 0; i++)
+      {
+	const int pair = i >= size ? 0 : negative ? 101 - disk[i] : disk[i] - 1;
+	const int take = (i == from && pair < 10) ? 1 : left == 1 ? 1 : 2;
+	int carry = (left == 1 && !(i == from && pair < 10)) ? pair / 10 : pair;
+	const int base = take == 1 ? 10 : 100;
 
-  if (is_negative)
-    {
-      *cmp = -*cmp;
-    }
+	for (j = DB_NUMERIC_BUF_SIZE - 1; j >= 0; j--)
+	  {
+	    const int part = coefficient[j] * base + carry;
+
+	    coefficient[j] = (unsigned char) part;
+	    carry = part >> 8;
+	  }
+	left -= take;
+      }
+  }
   return true;
 }
 
@@ -4717,42 +4971,14 @@ numeric_agg_expr_from_dbv_to_scale (const DB_VALUE * dbv, int scale, NUMERIC_AGG
 bool
 numeric_agg_expr_from_disk (const unsigned char *disk, int avail, NUMERIC_AGG_EXPR_VAL * out)
 {
-  int size, nbytes, i, scale;
-  bool is_negative, is_negative_scale;
-  uint128_t coefficient = 0;
+  uint128_t coefficient;
+  int scale, digits;
+  bool is_negative;
 
-  if (disk == NULL || (avail >= 0 && avail < NUMERIC_HEADER_SIZE))
+  if (disk == NULL || (avail >= 0 && (avail < 3 || numeric_disk_size (disk) > avail))
+      || !numeric_disk_read_u128 (disk, &coefficient, &scale, &is_negative, &digits))
     {
       return false;
-    }
-  size = (disk[0] & 0x7F);
-  if (size < NUMERIC_HEADER_SIZE || (avail >= 0 && size > avail))
-    {
-      return false;
-    }
-  nbytes = size - NUMERIC_HEADER_SIZE;
-  if (nbytes > DB_NUMERIC_BUF_SIZE)
-    {
-      return false;
-    }
-  is_negative = (disk[0] & NUMERIC_VALUE_SIGN_BIT_MASK) != 0;
-  is_negative_scale = (disk[1] & NUMERIC_HEADER_SCALE_SIGN_BIT_MASK) != 0;
-  scale = is_negative_scale ? -((int) disk[2]) : (int) disk[2];
-
-  /* the magnitude is big-endian; a 17-byte payload whose top byte is set exceeds uint128 */
-  disk += NUMERIC_HEADER_SIZE;
-  if (nbytes == DB_NUMERIC_BUF_SIZE)
-    {
-      if (disk[0] != 0)
-	{
-	  return false;
-	}
-      disk++;
-      nbytes--;
-    }
-  for (i = 0; i < nbytes; i++)
-    {
-      coefficient = (coefficient << 8) | (uint128_t) disk[i];
     }
   numeric_agg_expr_make (out, coefficient, scale, is_negative);
   return true;

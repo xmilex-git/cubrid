@@ -3301,8 +3301,7 @@ qfile_print_list (THREAD_ENTRY * thread_p, QFILE_LIST_ID * list_id_p)
  *   - integers, DATE, TIME, TIMESTAMP, DATETIME, ENUM: big-endian, the sign bit flipped for a signed type
  *   - FLOAT, DOUBLE, MONETARY: the IEEE bits with the sign rules (MR_CMP_FLOATING: -0.0 equals 0.0, a NaN equals a
  *     NaN and is above everything)
- *   - NUMERIC: sign, decimal exponent and the coefficient scaled to 40 digits, so values of different scales compare
- *     by value
+ *   - NUMERIC: the stored bytes up to the end mark (numeric_disk_write ())
  *   - strings: lang_sort_key_put () of the collation, when it has one
  * A key whose sort_f has no such encoding (BIT, JSON, SET, a UCA collation, ...) ends the normalized key: nk_nkeys is
  * the number of keys before it, and two records whose normalized keys are equal compare with sort_f.
@@ -3314,13 +3313,6 @@ qfile_print_list (THREAD_ENTRY * thread_p, QFILE_LIST_ID * list_id_p)
 #define QFILE_SORT_NK_NULL_FIRST        0x00
 #define QFILE_SORT_NK_VALUE             0x01
 #define QFILE_SORT_NK_NULL_LAST         0x02
-
-/* NUMERIC: the decimal exponent is stored with this bias, so it is positive and compares as unsigned */
-#define QFILE_SORT_NK_NUMERIC_EXP_BIAS  0x8000
-/* NUMERIC: the most decimal digits one multiplication by a power of ten in 64 bits scales the coefficient by */
-#define QFILE_SORT_NK_POW10_U64_MAX     19
-/* NUMERIC: the precision bits of the second header byte (the high bit is the sign of the scale) */
-#define QFILE_SORT_NK_NUMERIC_PREC_MASK 0x7F
 
 enum
 {
@@ -3485,91 +3477,6 @@ qfile_sort_nk_limit (SORTKEY_INFO * key_info_p, int nkeys)
     }
 }
 
-/* NUMERIC: the powers of ten one multiplication scales by, and 10^39 and 10^40 as 3 limbs (most significant first),
- * the bounds of a coefficient scaled to 40 digits */
-struct qfile_sort_nk_pow10
-{
-  UINT64 u64[QFILE_SORT_NK_POW10_U64_MAX + 1];
-  UINT64 lo[3];			/* 10^(DB_MAX_NUMERIC_PRECISION - 1) */
-  UINT64 hi[3];			/* 10^DB_MAX_NUMERIC_PRECISION */
-
-    qfile_sort_nk_pow10 ()
-  {
-    int d;
-
-      u64[0] = 1;
-    for (d = 1; d <= QFILE_SORT_NK_POW10_U64_MAX; d++)
-      {
-	u64[d] = u64[d - 1] * 10;
-      }
-    lo[0] = 0;
-    lo[1] = 0;
-    lo[2] = 1;
-    for (d = DB_MAX_NUMERIC_PRECISION - 1; d > 0; d -= MIN (d, QFILE_SORT_NK_POW10_U64_MAX))
-      {
-	mul3 (lo, u64[MIN (d, QFILE_SORT_NK_POW10_U64_MAX)]);
-      }
-    hi[0] = lo[0];
-    hi[1] = lo[1];
-    hi[2] = lo[2];
-    mul3 (hi, 10);
-  }
-
-  static void mul3 (UINT64 * a, UINT64 m)
-  {
-    unsigned __int128 t;
-    UINT64 carry;
-
-    t = (unsigned __int128) a[2] * m;
-    a[2] = (UINT64) t;
-    carry = (UINT64) (t >> 64);
-    t = (unsigned __int128) a[1] * m + carry;
-    a[1] = (UINT64) t;
-    carry = (UINT64) (t >> 64);
-    a[0] = a[0] * m + carry;
-  }
-};
-
-static const qfile_sort_nk_pow10 &
-qfile_sort_nk_pow10_table (void)
-{
-  static const qfile_sort_nk_pow10 table;
-
-  return table;
-}
-
-static inline bool
-qfile_sort_nk_lt3 (const UINT64 * a, const UINT64 * b)
-{
-  return (a[0] != b[0]) ? (a[0] < b[0]) : (a[1] != b[1]) ? (a[1] < b[1]) : (a[2] < b[2]);
-}
-
-static inline UINT64
-qfile_sort_nk_get_be64 (const unsigned char *p)
-{
-  UINT64 v = 0;
-  int i;
-
-  for (i = 0; i < 8; i++)
-    {
-      v = (v << 8) | p[i];
-    }
-  return v;
-}
-
-/* scale a coefficient of nd digits to DB_MAX_NUMERIC_PRECISION digits */
-static inline void
-qfile_sort_nk_scale_numeric (const qfile_sort_nk_pow10 & p10, UINT64 * c, int nd)
-{
-  int k, step;
-
-  for (k = DB_MAX_NUMERIC_PRECISION - nd; k > 0; k -= step)
-    {
-      step = MIN (k, QFILE_SORT_NK_POW10_U64_MAX);
-      qfile_sort_nk_pow10::mul3 (c, p10.u64[step]);
-    }
-}
-
 /* nbytes of v, big-endian; none is written past cap */
 #define QFILE_SORT_NK_PUT_BE(dest, pos, cap, v, nbytes) \
   do \
@@ -3587,80 +3494,16 @@ qfile_sort_nk_scale_numeric (const qfile_sort_nk_pow10 & p10, UINT64 * c, int nd
     } \
   while (0)
 
-/*
- * qfile_sort_nk_put_numeric () - a NUMERIC disk value: sign byte (negative first), then the decimal exponent e (the
- *   value is c * 10^(e - 40) with c of exactly 40 digits) as 2 bytes and c as 17 bytes, inverted when negative.
- *   numeric_db_value_compare () orders by the sign first (a negative zero too) and then by the value.
- */
+/* a NUMERIC: its stored bytes order the values as they lie */
 static int
 qfile_sort_nk_put_numeric (const char *data, unsigned char *dest, int pos, int cap)
 {
-  const unsigned char *h = (const unsigned char *) data;
-  const qfile_sort_nk_pow10 & p10 = qfile_sort_nk_pow10_table ();
-  unsigned char buf[DB_NUMERIC_BUF_SIZE];
-  UINT64 c[3];
-  bool neg = (h[0] & NUMERIC_VALUE_SIGN_BIT_MASK) != 0;
-  int scale = (h[1] & NUMERIC_HEADER_SCALE_SIGN_BIT_MASK) ? -(int) h[2] : (int) h[2];
-  int start, nd, e, i;
+  const int size = numeric_disk_compared_size ((const unsigned char *) data);
+  int i;
 
-  QFILE_SORT_NK_PUT (dest, pos, cap, neg ? 0x00 : 0x01);
-  start = pos;
-  if (pos >= cap)
+  for (i = 0; i < size; i++)
     {
-      /* none of the rest is wanted: e, then c */
-      return pos + 2 + 1 + 8 + 8;
-    }
-
-  if (!numeric_repr_read_disk (buf, h + NUMERIC_HEADER_SIZE, h[0] & 0x7F))
-    {
-      assert (false);
-      memset (buf, 0, sizeof (buf));
-    }
-  c[0] = buf[0];
-  c[1] = qfile_sort_nk_get_be64 (buf + 1);
-  c[2] = qfile_sort_nk_get_be64 (buf + 9);
-
-  if (c[0] == 0 && c[1] == 0 && c[2] == 0)
-    {
-      /* zero: below every value of its sign */
-      e = 0;
-    }
-  else
-    {
-      /* the header carries the digits of the value (mr_data_writeval_numeric) */
-      UINT64 c0[3] = { c[0], c[1], c[2] };
-
-      nd = h[1] & QFILE_SORT_NK_NUMERIC_PREC_MASK;
-      if (nd < 1 || nd > DB_MAX_NUMERIC_PRECISION)
-	{
-	  nd = DB_MAX_NUMERIC_PRECISION;
-	}
-      qfile_sort_nk_scale_numeric (p10, c, nd);
-      if (qfile_sort_nk_lt3 (c, p10.lo) || !qfile_sort_nk_lt3 (c, p10.hi))
-	{
-	  /* the header digits do not match the coefficient: count them */
-	  assert (false);
-	  nd = numeric_get_precision_digits (buf);
-	  c[0] = c0[0];
-	  c[1] = c0[1];
-	  c[2] = c0[2];
-	  qfile_sort_nk_scale_numeric (p10, c, nd);
-	}
-      e = nd - scale + QFILE_SORT_NK_NUMERIC_EXP_BIAS;
-      assert (e > 0 && e <= 0xFFFF);
-    }
-
-  QFILE_SORT_NK_PUT_BE (dest, pos, cap, (unsigned int) e, 2);
-  QFILE_SORT_NK_PUT (dest, pos, cap, c[0] & 0xFF);
-  QFILE_SORT_NK_PUT_BE (dest, pos, cap, c[1], 8);
-  QFILE_SORT_NK_PUT_BE (dest, pos, cap, c[2], 8);
-
-  if (neg)
-    {
-      for (i = start; i < MIN (pos, cap); i++)
-	{
-	  dest[i] = ~dest[i];
-	}
+      QFILE_SORT_NK_PUT (dest, pos, cap, ((const unsigned char *) data)[i]);
     }
   return pos;
 }
