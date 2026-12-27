@@ -22,6 +22,7 @@
 #include "xasl_plan_blob.h"
 
 #include <assert.h>
+#include <float.h>
 #include <limits.h>
 #include <string.h>
 
@@ -65,6 +66,7 @@ static int xasl_plan_check_rowset (const XASL_PLAN_BLOB * plan, uint32_t desc_of
 static int xasl_plan_check_shared_cols (const XASL_PLAN_BLOB * plan, const ROW_SOURCE * node);
 static int xasl_plan_check_domains (const XASL_PLAN_BLOB * plan);
 static int xasl_plan_check_meta (const XASL_PLAN_BLOB * plan);
+static bool xasl_plan_text_ok (const XASL_PLAN_BLOB * plan, uint32_t off);
 static bool xasl_plan_bridge_spec_ok (const XASL_PLAN_BLOB * plan, const RS_LEGACY_BRIDGE_SPEC * spec);
 static uint32_t xasl_plan_meta_put (XASL_PLAN_BLOB * plan, uint32_t * at, const void *src, int cnt, size_t elem_size);
 
@@ -319,6 +321,14 @@ xasl_plan_check_domains (const XASL_PLAN_BLOB * plan)
   return NO_ERROR;
 }
 
+/* a text at off: none, or one that ends in the plan */
+static bool
+xasl_plan_text_ok (const XASL_PLAN_BLOB * plan, uint32_t off)
+{
+  return off == XASL_PLAN_NULL_OFF
+    || (xasl_plan_in_range (plan, off, 1) && memchr ((const char *) plan + off, '\0', plan->total_bytes - off) != NULL);
+}
+
 /* the bridge's stream lies in the plan, or it has none */
 static bool
 xasl_plan_bridge_spec_ok (const XASL_PLAN_BLOB * plan, const RS_LEGACY_BRIDGE_SPEC * spec)
@@ -542,6 +552,14 @@ xasl_plan_validate (const XASL_PLAN_BLOB * plan, size_t byte_len)
 	  && !xasl_plan_bridge_spec_ok (plan, (const RS_LEGACY_BRIDGE_SPEC *) ((const char *) plan + node->spec_off)))
 	{
 	  return xasl_plan_corrupt ("the bridge's stream out of range");
+	}
+      if (node->est_rows != 0 && !(node->est_rows >= 1 && node->est_rows <= FLT_MAX))
+	{
+	  return xasl_plan_corrupt ("an estimate that is no number of rows");	/* also for a NaN */
+	}
+      if (!xasl_plan_text_ok (plan, node->access_off) || !xasl_plan_text_ok (plan, node->filter_off))
+	{
+	  return xasl_plan_corrupt ("the text of a condition does not end in the plan");
 	}
       if (node->state_slot.seg_byte_idx != state_seg_byte_idx || node->state_slot.byte_offset % XASL_PLAN_ALIGN != 0
 	  || node->state_slot.byte_offset < state_end

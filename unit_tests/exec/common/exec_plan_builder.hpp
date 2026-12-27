@@ -35,6 +35,7 @@
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
+#include <string>
 #include <vector>
 
 #include "error_manager.h"
@@ -134,7 +135,18 @@ namespace exec_test
     std::vector<plan_node> children;
     std::vector<char> spec;	// the type's spec_size bytes, or empty
     out_shape out;
+    double est_rows = 0;	// what xasl_blob_builder_explain () gets
+    std::string access = "";
+    std::string filter = "";
   };
+
+  inline plan_node explained (plan_node n, double est_rows, std::string access = "", std::string filter = "")
+  {
+    n.est_rows = est_rows;
+    n.access = std::move (access);
+    n.filter = std::move (filter);
+    return n;
+  }
 
   inline plan_node node (uint32_t type, std::vector<plan_node> children = {}, std::vector<char> spec = {},
 			 out_shape out = {})
@@ -214,6 +226,7 @@ namespace exec_test
 	spec = &bridge;
       }
     const uint32_t off = xasl_blob_builder_node (&builder, parent_off, src.type, spec, desc);
+    xasl_blob_builder_explain (&builder, off, src.est_rows, src.access.c_str (), src.filter.c_str ());
     node_off.push_back (off);
     for (const plan_node &child : src.children)
       {

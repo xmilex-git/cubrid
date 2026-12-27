@@ -46,6 +46,9 @@
 struct rowset_expr_prog;
 struct tp_domain;
 
+#define XASL_BLOB_MAX_TEXT_LEN     4000U	/* bytes of the text of one condition */
+#define XASL_BLOB_MAX_TEXTS_BYTES  65536U	/* ... of all of a plan */
+
 /* a domain the plan names, and where its bytes are */
 typedef struct xasl_blob_domain
 {
@@ -64,6 +67,7 @@ typedef struct xasl_blob_builder
   uint32_t last_node_off;	/* the node added last */
   uint32_t state_bytes;		/* the size of the state segment */
   uint32_t rowset_bytes;	/* the size of the rowset segment, 0 for none */
+  uint32_t text_bytes;		/* the texts of conditions so far */
   XASL_BLOB_DOMAIN *domains;
   uint32_t domain_cnt;
   uint32_t domain_cap;
@@ -76,6 +80,8 @@ extern void xasl_blob_builder_init (XASL_BLOB_BUILDER * builder);
 extern uint32_t xasl_blob_builder_put (XASL_BLOB_BUILDER * builder, const void *bytes, size_t len);
 extern uint32_t xasl_blob_builder_node (XASL_BLOB_BUILDER * builder, uint32_t parent_off, uint32_t type,
 					const void *spec, const ROWSET_DESC * out);
+extern void xasl_blob_builder_explain (XASL_BLOB_BUILDER * builder, uint32_t node_off, double est_rows,
+				       const char *access, const char *filter);
 extern uint32_t xasl_blob_builder_domain (XASL_BLOB_BUILDER * builder, struct tp_domain *domain);
 extern uint32_t xasl_blob_builder_expr (XASL_BLOB_BUILDER * builder, const struct rowset_expr_prog *prog);
 extern int xasl_blob_builder_finish (XASL_BLOB_BUILDER * builder, const XASL_PLAN_META_SRC * meta,

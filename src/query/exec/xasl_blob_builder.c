@@ -22,11 +22,14 @@
 #include "xasl_blob_builder.h"
 
 #include <assert.h>
+#include <float.h>
 #include <limits.h>
 #include <stdlib.h>
 #include <string.h>
 
 #include "error_manager.h"
+#include "intl_support.h"
+#include "language_support.h"
 #include "object_domain.h"
 #include "object_primitive.h"
 #include "object_representation.h"
@@ -38,6 +41,7 @@
 #define XASL_BLOB_MIN_CAP       1024U
 #define XASL_BLOB_MIN_DOMAINS   16U
 #define XASL_BLOB_MIN_EXPRS     8U
+#define XASL_BLOB_CUT_MARK      "..."
 
 /* the state segment starts at a cache line, as a rowset segment does */
 #define XASL_BLOB_STATE_SEG_ALIGN  ROWSET_ARRAY_ALIGN
@@ -208,6 +212,9 @@ xasl_blob_builder_node (XASL_BLOB_BUILDER * builder, uint32_t parent_off, uint32
   node->state_slot.seg_byte_idx = 0;	/* segment 0 holds the states, segment 1 the rowsets */
   node->state_slot.byte_offset = builder->state_bytes;
   node->out_desc_off = out_off;
+  node->est_rows = 0;
+  node->access_off = XASL_PLAN_NULL_OFF;
+  node->filter_off = XASL_PLAN_NULL_OFF;
   builder->state_bytes += DB_ALIGN (state_size, XASL_PLAN_ALIGN);
   if (out != NULL)
     {
@@ -233,6 +240,76 @@ xasl_blob_builder_node (XASL_BLOB_BUILDER * builder, uint32_t parent_off, uint32
     }
   builder->last_node_off = node_off;
   return node_off;
+}
+
+/* the text of a condition, cut to what a text and the plan have room for; the cut is at a character and shows as "..." */
+static uint32_t
+xasl_blob_builder_text (XASL_BLOB_BUILDER * builder, const char *text)
+{
+  const uint32_t left = XASL_BLOB_MAX_TEXTS_BYTES - builder->text_bytes;
+  const size_t max_len = MIN (XASL_BLOB_MAX_TEXT_LEN, left);
+  size_t len = text != NULL ? strlen (text) : 0, cut = 0;
+  int char_size;
+  uint32_t off;
+
+  if (len == 0 || max_len < sizeof (XASL_BLOB_CUT_MARK))
+    {
+      return XASL_PLAN_NULL_OFF;	/* no text, or no room in the plan for a sign of one */
+    }
+  if (len > max_len)
+    {
+      while (true)
+	{
+	  (void) intl_next_char ((const unsigned char *) text + cut, LANG_SYS_CODESET, &char_size);
+	  if (cut + char_size > max_len - strlen (XASL_BLOB_CUT_MARK))
+	    {
+	      break;
+	    }
+	  cut += char_size;
+	}
+      len = cut + strlen (XASL_BLOB_CUT_MARK);
+    }
+  off = xasl_blob_builder_reserve (builder, len + 1);	/* zeroed: the text is ended */
+  if (off != XASL_PLAN_NULL_OFF)
+    {
+      memcpy (builder->buf + off, text, cut > 0 ? cut : len);
+      if (cut > 0)
+	{
+	  memcpy (builder->buf + off + cut, XASL_BLOB_CUT_MARK, strlen (XASL_BLOB_CUT_MARK));
+	}
+      builder->text_bytes += (uint32_t) len;
+    }
+  return off;
+}
+
+/*
+ * xasl_blob_builder_explain () - what a trace shows of a node beside what it counts
+ *   builder(in/out):
+ *   node_off(in): a node added before
+ *   est_rows(in): the rows the optimizer expects of one open; 0 or less when it says nothing
+ *   access(in): the text of the condition the node finds its rows by, NULL for none
+ *   filter(in): ... of the condition it checks them with
+ *
+ * The plan stays in the plan cache for every session, so a text has no value of a host variable: it is printed with
+ * parser->print_db_value NULL, which gives "?:0". A text is cut at XASL_BLOB_MAX_TEXT_LEN bytes, and those of a plan take
+ * XASL_BLOB_MAX_TEXTS_BYTES together: the nodes that come after that have none.
+ */
+void
+xasl_blob_builder_explain (XASL_BLOB_BUILDER * builder, uint32_t node_off, double est_rows, const char *access,
+			   const char *filter)
+{
+  const uint32_t access_off = xasl_blob_builder_text (builder, access);
+  const uint32_t filter_off = xasl_blob_builder_text (builder, filter);
+  ROW_SOURCE *node;
+
+  if (builder->error != NO_ERROR)
+    {
+      return;
+    }
+  node = xasl_blob_builder_at (builder, node_off);
+  node->est_rows = est_rows > 0 ? (float) MIN (MAX (est_rows, 1.0), (double) FLT_MAX) : 0;
+  node->access_off = access_off;
+  node->filter_off = filter_off;
 }
 
 /*

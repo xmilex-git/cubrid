@@ -33,6 +33,7 @@
  *   column of a child's rowset of the same cap, of the same type and outside of its own deferred region. A child lies
  *   below its parent, so the way to the owner of a column only goes down and ends;
  * - every domain of the domain table lies in the plan;
+ * - an estimate is 0 or a number from 1 on, and the text of a condition ends in the plan;
  * - the programs of the nodes' expressions keep to rowset_expr_plan.h;
  * - the plan's XASL_PLAN_META and its arrays lie in the plan, every lock is a LOCK, every tcard is a page count or
  *   one of the two marks the XASL generator writes, and every result column names a domain of the table.
@@ -52,7 +53,7 @@
 struct xasl_stmt_info;
 
 #define XASL_PLAN_BLOB_MAGIC     0x58504C42U	/* "XPLB" */
-#define XASL_PLAN_BLOB_VERSION   1U
+#define XASL_PLAN_BLOB_VERSION   2U
 #define XASL_PLAN_NULL_OFF       0xFFFFFFFFU
 #define XASL_PLAN_ALIGN          8U
 
@@ -100,7 +101,10 @@ typedef struct row_source
   uint32_t spec_off;		/* the type's spec, as large as xasl_plan_rs_size () says; XASL_PLAN_NULL_OFF for none */
   SEG_SLOT_REF state_slot;	/* the node's ROW_SOURCE_STATE */
   uint32_t out_desc_off;	/* the ROWSET_DESC of the rows it returns, XASL_PLAN_NULL_OFF for none */
-  uint32_t reserved;		/* 0; keeps a node a multiple of XASL_PLAN_ALIGN */
+  float est_rows;		/* the rows the optimizer expects of one open, at least 1; 0: it says nothing */
+  uint32_t access_off;		/* the text of the condition the node finds its rows by, ended by a NUL, for who reads a trace
+				 * or a dump; XASL_PLAN_NULL_OFF for none */
+  uint32_t filter_off;		/* ... of the condition it checks the rows with */
 } ROW_SOURCE;
 
 /* the spec of RS_LEGACY_XASL_BRIDGE */

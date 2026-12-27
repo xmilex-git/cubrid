@@ -31,6 +31,8 @@
 #include "exec_mock_rs.hpp"
 #include "exec_plan_builder.hpp"
 
+#include <cfloat>
+#include <cmath>
 #include <string>
 
 #include "error_manager.h"
@@ -38,6 +40,7 @@
 #include "lock_table.h"
 #include "qexec_ctx.h"
 #include "xasl.h"
+#include "language_support.h"
 #include "xasl_plan_blob.h"
 #include "xasl_stream.hpp"
 
@@ -763,6 +766,54 @@ namespace
   }
 }
 
+TEST (PlanBlob, RejectsBadEstimatesAndTexts)
+{
+  const auto make = []
+  {
+    return build_plan (explained (values (1), 12.5, "[t].[a]=1", "[t].[b]=2"));
+  };
+  plan_blob plan = make ();
+  EXPECT_TRUE (accepted (plan));
+  for (float estimate :
+       {
+	       0.0f, 1.0f, 3e38f
+       })
+    {
+      plan.node (0)->est_rows = estimate;
+      plan.reseal ();
+      EXPECT_TRUE (accepted (plan)) << estimate;
+    }
+  for (float estimate :
+       {
+	       -1.0f, 0.5f, NAN, INFINITY, -INFINITY
+	       })
+    {
+      plan.node (0)->est_rows = estimate;
+      EXPECT_TRUE (rejected (plan, "an estimate that is no number of rows")) << estimate;
+    }
+
+  const char *const reason = "the text of a condition does not end in the plan";
+  for (uint32_t ROW_SOURCE::*off :
+       {
+	       &ROW_SOURCE::access_off, &ROW_SOURCE::filter_off
+       })
+    {
+      plan = make ();
+      plan.node (0)->*off = plan.head ()->total_bytes;
+      EXPECT_TRUE (rejected (plan, reason));
+      plan.node (0)->*off = 8;	// in the header
+      EXPECT_TRUE (rejected (plan, reason));
+      plan = make ();
+      plan.node (0)->*off += 1;
+      EXPECT_TRUE (rejected (plan, reason));
+      // no NUL up to the end of the plan
+      plan = make ();
+      plan.node (0)->*off = plan.head ()->total_bytes - 8;
+      std::memset (plan.data () + plan.head ()->total_bytes - 8, 'x', 8);
+      EXPECT_TRUE (rejected (plan, reason));
+    }
+}
+
 TEST (PlanBlob, RejectsBrokenDomains)
 {
   plan_blob plan = domain_plan ();
@@ -818,6 +869,76 @@ TEST (PlanBlob, RejectsABridgeStreamOutOfRange)
   // neither: the bridge has nothing to run
   bridge_spec_of (plan)->stream_size = 0;
   EXPECT_TRUE (rejected (plan, "the bridge's stream out of range"));
+}
+
+namespace
+{
+  // the text at off, "" for none
+  std::string text_at (plan_blob &plan, uint32_t off)
+  {
+    return off == XASL_PLAN_NULL_OFF ? "" : plan.data () + off;
+  }
+}
+
+TEST (PlanBuilder, KeepsTheEstimateAndTheTexts)
+{
+  plan_blob plan = build_plan (explained (capture ({ explained (values (1), 0.2, "", "f"), values (1) }), 1e300, "a",
+					  ""));
+  EXPECT_EQ (plan.node (0)->est_rows, FLT_MAX);
+  EXPECT_EQ (text_at (plan, plan.node (0)->access_off), "a");
+  EXPECT_EQ (plan.node (0)->filter_off, XASL_PLAN_NULL_OFF);
+  EXPECT_EQ (plan.node (1)->est_rows, 1.0f);	// at least a row
+  EXPECT_EQ (plan.node (1)->access_off, XASL_PLAN_NULL_OFF);
+  EXPECT_EQ (text_at (plan, plan.node (1)->filter_off), "f");
+  EXPECT_EQ (plan.node (2)->est_rows, 0.0f);	// none
+  EXPECT_TRUE (accepted (plan));
+}
+
+TEST (PlanBuilder, CutsALongTextAtACharacter)
+{
+  const std::string fits (XASL_BLOB_MAX_TEXT_LEN, 'x');
+  plan_blob plan = build_plan (explained (values (1), 0, fits, fits + "y"));
+  EXPECT_EQ (text_at (plan, plan.node (0)->access_off), fits);
+  EXPECT_EQ (text_at (plan, plan.node (0)->filter_off), std::string (XASL_BLOB_MAX_TEXT_LEN - 3, 'x') + "...");
+
+  // three bytes a character, from each of the three offsets
+  for (size_t before = 0; before < 3; before++)
+    {
+      std::string korean (before, 'x');
+      while (korean.size () <= XASL_BLOB_MAX_TEXT_LEN)
+	{
+	  korean += "\xea\xb0\x80";
+	}
+      plan = build_plan (explained (values (1), 0, korean, ""));
+      const std::string text = text_at (plan, plan.node (0)->access_off);
+      const size_t kept = text.size () - 3;
+      EXPECT_EQ (text.substr (kept), "...");
+      EXPECT_EQ (text.substr (0, kept), korean.substr (0, kept));
+      EXPECT_EQ ((kept - before) % 3, 0u);
+      EXPECT_GT (text.size (), XASL_BLOB_MAX_TEXT_LEN - 3);
+      EXPECT_LE (text.size (), XASL_BLOB_MAX_TEXT_LEN);
+    }
+}
+
+TEST (PlanBuilder, TheTextsOfAPlanHaveALimitTogether)
+{
+  std::vector<plan_node> many;
+  for (int i = 0; i < 40; i++)
+    {
+      many.push_back (explained (values (1), 0, std::string (3000, 'a'), std::string (3000, 'f')));
+    }
+  plan_blob plan = build_plan (capture (std::move (many)));
+  size_t sum = 0;
+  uint32_t with_text = 0;
+  for (uint32_t i = 1; i <= 40; i++)
+    {
+      sum += text_at (plan, plan.node (i)->access_off).size () + text_at (plan, plan.node (i)->filter_off).size ();
+      with_text += plan.node (i)->access_off != XASL_PLAN_NULL_OFF;
+    }
+  EXPECT_EQ (sum, XASL_BLOB_MAX_TEXTS_BYTES);	// the last one is cut to what is left
+  EXPECT_EQ (with_text, 11u);
+  EXPECT_LT (plan.bytes, XASL_BLOB_MAX_TEXTS_BYTES + 16384);
+  EXPECT_TRUE (accepted (plan));
 }
 
 TEST (PlanBuilder, PlacesEveryStateAndRowsetWithoutOverlap)
@@ -929,6 +1050,7 @@ main (int argc, char **argv)
   // the first error of a process loads the message catalog (a server does it at boot); the counts are the validator's
   er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, ER_QPROC_CORRUPT_PLAN_BLOB, 1, "before the tests");
   er_clear ();
+  (void) lang_set_charset (INTL_CODESET_UTF8);	// a text is cut at a character; nothing boots here that sets it
   register_mocks ();
   const int result = RUN_ALL_TESTS ();
   er_final (ER_ALL_FINAL);
