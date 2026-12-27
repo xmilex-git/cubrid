@@ -328,6 +328,7 @@ set(QUERY_SOURCES
   ${QUERY_DIR}/exec/rowset_expr_session.c
   ${QUERY_DIR}/exec/rowset_expr_value.c
   ${QUERY_DIR}/exec/rowset_expr_plan.c
+  ${QUERY_DIR}/exec/rowset_fn_date.c
   ${QUERY_DIR}/exec/rowset_fn_number.c
   ${QUERY_DIR}/exec/rowset_fn_string.c
   ${QUERY_DIR}/exec/rowset_key.c

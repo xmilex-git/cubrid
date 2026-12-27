@@ -34,6 +34,7 @@
 #include "object_domain.h"
 #include "object_primitive.h"
 #include "page_buffer.h"
+#include "rowset_type.h"
 #include "runtime_memory.h"
 #include "set_object.h"
 #include "system_parameter.h"
@@ -584,6 +585,15 @@ rex_operand_domain (const XASL_PLAN_BLOB * plan, const ROWSET_EXPR_PROG * prog, 
   return operand == ROWSET_EXPR_NONE ? NULL : domains[rowset_expr_values (plan, prog)[operand].domain];
 }
 
+/* the number that the operator makes is converted only to a wider type, which a loop can make at once */
+static bool
+rex_result_widens (const ARITH_OP * op, int dst_type_id)
+{
+  const int rank = arith_decides_arith (op) ? rowset_type_rank (op->decided.arith.type) : 0;
+
+  return rank != 0 && rank < rowset_type_rank (dst_type_id);
+}
+
 /* what the unpack of a tree finds for its node (stx_build_arith_type ()), for the call of a step */
 static int
 rex_link_call (const XASL_PLAN_BLOB * plan, const ROWSET_EXPR_PROG * prog, TP_DOMAIN ** domains,
@@ -653,7 +663,9 @@ rex_link_call (const XASL_PLAN_BLOB * plan, const ROWSET_EXPR_PROG * prog, TP_DO
     }
   fetch_arith_find_result_converter (&called->op);
   if (called->op.conv[0] == NULL && called->op.conv[1] == NULL && called->op.conv[2] == NULL
-      && called->op.result_conv == NULL && step->b <= ROWSET_FN_ARGS)
+      && (called->op.result_conv == NULL
+	  || rex_result_widens (&called->op, rowset_expr_values (plan, prog)[step->dst].type_id))
+      && step->b <= ROWSET_FN_ARGS)
     {
       int types[ROWSET_FN_ARGS];
 

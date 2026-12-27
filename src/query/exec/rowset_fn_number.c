@@ -112,7 +112,7 @@ rfn_is_type (int8_t wanted, int type)
 ROWSET_FN
 rowset_fn_find (int opcode, int result, const int *types)
 {
-  static const ROWSET_FN_ENTRY *const tables[] = { rowset_fn_Numbers, rowset_fn_Strings };
+  static const ROWSET_FN_ENTRY *const tables[] = { rowset_fn_Dates, rowset_fn_Numbers, rowset_fn_Strings };
   const ROWSET_FN_ENTRY *entry;
   size_t i;
 

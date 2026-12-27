@@ -35,6 +35,7 @@
 #include <string>
 #include <vector>
 
+#include "date_opfunc.h"
 #include "db.h"
 #include "dbtype.h"
 #include "exec_test_hooks.h"
@@ -91,6 +92,55 @@ namespace
     { "b", "BIT VARYING (32)", { "aa", "bb01", "" } },
     { "js", "JSON", { "{\"a\":1,\"b\":[1,2]}", "[1,2,3]", "\"s\"", "5" } },
     { "jp", "VARCHAR (20)", { "$.a", "$.b[0]", "$[1]", "$" } },
+    // the ends of the calendar and of the integers, both sides of October 15, 1582, leap days, the ends of months, the hours
+    // that a daylight saving time leaves out and has twice. z*: with the zero date
+    {
+      "bd", "DATE", { "01/01/0001", "01/02/0001", "02/29/1500", "10/04/1582", "10/15/1582", "02/28/1900", "03/01/1900", "02/29/2000", "12/31/2023",
+	"02/29/2024", "12/30/9999", "12/31/9999"
+      }
+    },
+    { "zd", "DATE", { "00/00/0000", "01/31/2024", "10/31/1582" } },
+    {
+      "bm", "DATETIME", { "01/01/0001 00:00:00.000", "01/01/0001 00:00:00.001", "10/04/1582 23:59:59.999", "10/15/1582 00:00:00.000",
+	"02/29/2024 12:34:56.789", "12/31/9999 23:59:59.998", "12/31/9999 23:59:59.999"
+      }
+    },
+    { "zm", "DATETIME", { "00/00/0000 00:00:00.000", "01/31/2024 01:02:03.456" } },
+    {
+      "bs", "TIMESTAMP", { "01/02/1970 00:00:00", "03/10/2024 01:59:59", "03/10/2024 03:00:00", "11/03/2024 01:30:00", "01/19/2038 03:14:07",
+	"01/19/2038 12:14:07", "03/10/2024 15:59:59", "03/10/2024 16:00:00", "11/03/2024 14:59:59", "11/03/2024 15:00:00"
+      }
+    },
+    { "zs", "TIMESTAMP", { "00/00/0000 00:00:00", "01/31/2024 01:02:03" } },
+    { "bt", "TIME", { "00:00:00", "00:00:01", "12:00:00", "23:59:59" } },
+    {
+      "bz", "DATETIMETZ", { "03/10/2024 01:59:59.999 America/New_York", "03/10/2024 03:00:00 America/New_York",
+	"11/03/2024 01:30:00 America/New_York EDT", "11/03/2024 01:30:00 America/New_York EST", "01/01/2024 00:00:00 -12:00"
+      }
+    },
+    {
+      "bx", "TIMESTAMPTZ", { "03/10/2024 01:59:59 America/New_York", "03/10/2024 03:00:00 America/New_York",
+	"11/03/2024 01:30:00 America/New_York EST", "01/01/2024 00:00:00 +14:00"
+      }
+    },
+    {
+      "bw", "DATETIMELTZ", { "03/10/2024 01:59:59.999", "03/10/2024 15:59:59.999", "03/10/2024 16:00:00", "11/03/2024 14:59:59.999",
+	"11/03/2024 15:00:00", "02/29/2024 00:00:00", "12/31/9999 22:00:00 UTC"
+      }
+    },
+    { "bh", "SMALLINT", { "0", "1", "-1", "32767", "-32768" } },
+    { "bi", "INT", { "0", "1", "-1", "7", "8", "365", "366", "86400", "-86401", "719528", "3652424", "3652425", "2147483647", "-2147483648" } },
+    {
+      "bl", "BIGINT", { "0", "1", "-1", "86400000", "-86400001", "4294967295", "4294967296", "-4294967297", "315537897599999",
+	"9223372036854775807", "-9223372036854775808"
+      }
+    },
+    {
+      "bv", "VARCHAR (40)", { "", "2024-02-29", "2024-02-29 ", "2024-02-30", "00/00/0000", "0000-00-00 10:11:12", "12/31/9999", "1582-10-10",
+	"2024-01-31 23:59:59.999", "23:59:59", "10:20:30.5", "11:12:13 PM", "24:00:00", "2024-02-29x", "02/29",
+	"20240229", "20240229x", "20240229 x", "20240229101112"
+      }
+    },
   };
 
   // the values of each column; from malloc (), for a statement clears the heap of the thread at its end
@@ -159,6 +209,13 @@ namespace
       }
     return rows;
   }
+
+  // a function or an operator of one or two columns of borders, for all pairs of their values
+  struct border
+  {
+    const char *expression;
+    const char *a, *b;
+  };
 
   class Functions : public ::testing::Test
   {
@@ -275,6 +332,55 @@ namespace
 	  }
       }
 
+      static size_t column_at (const char *name)
+      {
+	size_t c = 0;
+	while (std::strcmp (columns[c].name, name) != 0)
+	  {
+	    c++;
+	  }
+	return c;
+      }
+
+      // each pair of values is the second row of a batch whose first row is NULL everywhere, so that no error hides another row
+      static void all_pairs (const border &one)
+      {
+	const std::string sql = std::string ("SELECT ") + one.expression + " FROM rf_t";
+	SCOPED_TRACE (sql);
+	row_path path ("rf_t", sql);
+	ASSERT_TRUE (path.ok ()) << er_msg ();
+	expr_rows program (path, "rf_t", 1024);
+	ASSERT_TRUE (program.native () && program.ok ());
+	s_native++;
+	std::vector<value_row> rows (2, value_row (columns.size ()));
+	for (value_row &row : rows)
+	  {
+	    for (size_t c = 0; c < columns.size (); c++)
+	      {
+		db_value_domain_init (&row[c], TP_DOMAIN_TYPE (domains[c]), domains[c]->precision, domains[c]->scale);
+	      }
+	  }
+	const size_t a = column_at (one.a), b = column_at (one.b != nullptr ? one.b : one.a);
+	const int before = failures ();
+	for (size_t i = 0; i < pools[a].size () && failures () == before; i++)
+	  {
+	    rows[1][a] = pools[a][i];
+	    rows[1][a].need_clear = false;
+	    // the last one is a NULL
+	    for (size_t k = 0; k <= (one.b != nullptr ? pools[b].size () : 0); k++)
+	      {
+		if (one.b != nullptr)
+		  {
+		    rows[1][b] = k < pools[b].size () ? pools[b][k] : rows[0][b];
+		    rows[1][b].need_clear = false;
+		  }
+		compare (program.run (rows), path.run (rows), std::string (columns[a].texts[i]) + ", "
+			 + (one.b == nullptr ? "-" : k < pools[b].size () ? columns[b].texts[k] : "NULL"));
+	      }
+	  }
+	program.release ();
+      }
+
       static inline int s_native = 0, s_refused = 0, s_folded = 0, s_errors = 0;
       static inline long s_values = 0;
   };
@@ -372,6 +478,53 @@ namespace
     "FROM_TZ (dm, '+09:00')", "NEW_TIME (dm, 'UTC', '+09:00')", "TZ_OFFSET ('+09:00')", "UTC_DATE () - dt", "SYSDATE", "SYSDATETIME",
     "SYSTIMESTAMP", "UTC_TIME ()", "SYSTIME",
   };
+  const border borders[] =
+  {
+#define OF_DATES(f) { f " (bd)", "bd", nullptr }, { f " (zd)", "zd", nullptr }, { f " (bm)", "bm", nullptr }, { f " (zm)", "zm", nullptr }, \
+    { f " (bs)", "bs", nullptr }, { f " (zs)", "zs", nullptr }, { f " (bz)", "bz", nullptr }, { f " (bx)", "bx", nullptr }, \
+    { f " (bw)", "bw", nullptr }, { f " (tl)", "tl", nullptr }, { f " (bv)", "bv", nullptr }
+#define OF_TIMES(f) { f " (bt)", "bt", nullptr }, { f " (bm)", "bm", nullptr }, { f " (zm)", "zm", nullptr }, { f " (bs)", "bs", nullptr }, \
+    { f " (zs)", "zs", nullptr }, { f " (bz)", "bz", nullptr }, { f " (bx)", "bx", nullptr }, { f " (bw)", "bw", nullptr }, { f " (bv)", "bv", nullptr }
+#define WITH_NUMBERS(date) { date " + bh", date, "bh" }, { date " + bi", date, "bi" }, { date " + bl", date, "bl" }, { "bi + " date, date, "bi" }, \
+    { date " - bh", date, "bh" }, { date " - bi", date, "bi" }, { date " - bl", date, "bl" }, { date " + 1", date, nullptr }, \
+    { date " - 2147483647", date, nullptr }, { "1 + " date, date, nullptr }
+#define DIFFERENCE(a, b) { a " - " b, a, b }
+    OF_DATES ("YEAR"), OF_DATES ("MONTH"), OF_DATES ("DAY"), OF_DATES ("QUARTER"), OF_DATES ("WEEKDAY"), OF_DATES ("DAYOFWEEK"),
+    OF_DATES ("DAYOFYEAR"), OF_DATES ("TO_DAYS"), OF_DATES ("LAST_DAY"), OF_DATES ("DATE"), OF_DATES ("WEEK"),
+    OF_TIMES ("HOUR"), OF_TIMES ("MINUTE"), OF_TIMES ("SECOND"), OF_TIMES ("TIME"),
+#define EXTRACT_OF(a) { "EXTRACT (YEAR FROM " a ")", a, nullptr }, { "EXTRACT (MONTH FROM " a ")", a, nullptr }, \
+    { "EXTRACT (DAY FROM " a ")", a, nullptr }
+#define EXTRACT_TIME_OF(a) { "EXTRACT (HOUR FROM " a ")", a, nullptr }, { "EXTRACT (MINUTE FROM " a ")", a, nullptr }, \
+    { "EXTRACT (SECOND FROM " a ")", a, nullptr }
+#define EXTRACT_MS_OF(a) { "EXTRACT (MILLISECOND FROM " a ")", a, nullptr }
+    EXTRACT_OF ("bd"), EXTRACT_OF ("zd"), EXTRACT_OF ("bm"), EXTRACT_OF ("zm"), EXTRACT_OF ("bs"), EXTRACT_OF ("zs"), EXTRACT_OF ("bz"),
+    EXTRACT_OF ("bx"), EXTRACT_OF ("bw"), EXTRACT_OF ("tl"), EXTRACT_OF ("bv"), EXTRACT_TIME_OF ("bt"), EXTRACT_TIME_OF ("bm"), EXTRACT_TIME_OF ("bs"),
+    EXTRACT_TIME_OF ("zs"), EXTRACT_TIME_OF ("bz"), EXTRACT_TIME_OF ("bx"), EXTRACT_TIME_OF ("bw"), EXTRACT_TIME_OF ("bv"), EXTRACT_MS_OF ("bm"),
+    EXTRACT_MS_OF ("bz"), EXTRACT_MS_OF ("bw"), EXTRACT_MS_OF ("bv"),
+#undef EXTRACT_OF
+#undef EXTRACT_TIME_OF
+#undef EXTRACT_MS_OF
+    { "CASE WHEN bt + bi = TIME'00:00:00' THEN 1 ELSE 2 END", "bt", "bi" }, { "CASE WHEN bt - bi = TIME'00:00:00' THEN 1 ELSE 2 END", "bt", "bi" },
+    { "WEEK (bd, bi)", "bd", "bi" }, { "WEEK (zm, bi)", "zm", "bi" }, { "WEEK (bd, i)", "bd", "i" }, { "WEEK (bv, i)", "bv", "i" },
+    { "WEEK (bd, 0)", "bd", nullptr }, { "WEEK (bd, 1)", "bd", nullptr }, { "WEEK (bd, 2)", "bd", nullptr }, { "WEEK (bd, 3)", "bd", nullptr },
+    { "WEEK (bd, 4)", "bd", nullptr }, { "WEEK (bd, 5)", "bd", nullptr }, { "WEEK (bd, 6)", "bd", nullptr }, { "WEEK (bd, 7)", "bd", nullptr },
+    { "FROM_DAYS (bi)", "bi", nullptr }, { "FROM_DAYS (bh)", "bh", nullptr }, { "FROM_DAYS (bl)", "bl", nullptr },
+    { "DATEDIFF (bd, bd)", "bd", nullptr }, { "DATEDIFF (bd, zd)", "bd", "zd" }, { "DATEDIFF (zd, bd)", "zd", "bd" },
+    { "DATEDIFF (bd, bm)", "bd", "bm" }, { "DATEDIFF (bm, zm)", "bm", "zm" }, { "DATEDIFF (zm, bm)", "zm", "bm" }, { "DATEDIFF (bv, bd)", "bv", "bd" },
+    { "DATEDIFF (zd, bv)", "zd", "bv" }, { "DATEDIFF (bd, DATE'2024-02-29')", "bd", nullptr },
+    WITH_NUMBERS ("bd"), WITH_NUMBERS ("zd"), WITH_NUMBERS ("bm"), WITH_NUMBERS ("zm"), WITH_NUMBERS ("bs"), WITH_NUMBERS ("zs"),
+    WITH_NUMBERS ("bt"), WITH_NUMBERS ("bz"), WITH_NUMBERS ("bx"), WITH_NUMBERS ("bw"), WITH_NUMBERS ("tl"),
+    DIFFERENCE ("bd", "zd"), DIFFERENCE ("bd", "dt"), DIFFERENCE ("dt", "bd"), DIFFERENCE ("bm", "zm"), DIFFERENCE ("bm", "dm"), DIFFERENCE ("dm", "bm"),
+    DIFFERENCE ("bs", "zs"), DIFFERENCE ("bs", "ts"), DIFFERENCE ("ts", "bs"), DIFFERENCE ("bt", "tm"), DIFFERENCE ("tm", "bt"),
+    DIFFERENCE ("bm", "bd"), DIFFERENCE ("bd", "bm"), DIFFERENCE ("bm", "bs"), DIFFERENCE ("bs", "bm"), DIFFERENCE ("bd", "bs"), DIFFERENCE ("bz", "bm"),
+    DIFFERENCE ("bm", "bz"), DIFFERENCE ("bx", "bs"), DIFFERENCE ("bw", "bm"), DIFFERENCE ("bm", "bw"),
+    { "bd + 1.5", "bd", nullptr }, { "bd + d", "bd", "d" },
+#undef OF_DATES
+#undef OF_TIMES
+#undef WITH_NUMBERS
+#undef DIFFERENCE
+  };
+
   const char *const others[] =
   {
     "JSON_EXTRACT (js, '$.a')", "JSON_EXTRACT (js, jp)", "JSON_VALID (v)", "JSON_TYPE (js)", "JSON_LENGTH (js)", "JSON_DEPTH (js)", "JSON_QUOTE (v)",
@@ -409,6 +562,82 @@ TEST_F (Functions, Strings)
 TEST_F (Functions, Dates)
 {
   EVERYWHERE (dates);
+}
+
+// each day from January 1 of year 1 to December 31, 9999, counted here one after the other
+TEST_F (Functions, EveryDayOfTheCalendar)
+{
+  const int days[] = { 31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31 };
+  DB_DATE date = DB_DATE_MIN, last = 0;
+  int month = 1, day = 1, year = 1, m, d, y;
+  for (; year <= 9999; date++)
+    {
+      const bool leap = year % 4 == 0 && (year < 1582 || year % 100 != 0 || year % 400 == 0);
+      const int in_month = days[month - 1] + (month == 2 && leap);
+      db_date_split (date, &m, &d, &y);
+      ASSERT_TRUE (m == month && d == day && y == year) << date << ": " << m << "/" << d << "/" << y;
+      julian_decode ((int) date, &m, &d, &y, nullptr);
+      ASSERT_TRUE (m == month && d == day && y == year) << date;
+      ASSERT_EQ (julian_encode (month, day, year), (int) date);
+      if (day == 1)
+	{
+	  last = db_date_last_day (date);
+	}
+      ASSERT_EQ (db_date_last_day (date), last) << date;
+      if (date > DB_DATE_GREGORIAN)
+	{
+	  ASSERT_EQ (db_date_day_of_week (date), (db_date_day_of_week (date - 1) + 1) % 7) << date;
+	  ASSERT_EQ (db_date_to_days (date), db_date_to_days (date - 1) + 1) << date;
+	}
+      if (day == in_month)
+	{
+	  ASSERT_EQ (last, date);
+	  day = 0;
+	  month++;
+	}
+      if (month > 12)
+	{
+	  month = 1;
+	  year++;
+	}
+      day = year == 1582 && month == 10 && day == 4 ? 15 : day + 1;
+    }
+  EXPECT_EQ (date - 1, (DB_DATE) DB_DATE_MAX);
+  EXPECT_EQ (db_date_day_of_week (julian_encode (1, 1, 2024)), 1);	// a Monday
+  EXPECT_EQ (db_date_to_days (julian_encode (10, 7, 2007)), 733321);	// the example of the manual
+  EXPECT_EQ (db_date_from_days (733321), (DB_DATE) julian_encode (10, 7, 2007));
+}
+
+TEST_F (Functions, DatesAtTheBorders)
+{
+  for (const border &one : borders)
+    {
+      all_pairs (one);
+    }
+}
+
+TEST_F (Functions, DatesAtTheBordersWithNullForAnError)
+{
+  const with_parameter null (PRM_ID_RETURN_NULL_ON_FUNCTION_ERRORS, true);
+  for (const border &one : borders)
+    {
+      all_pairs (one);
+    }
+}
+
+// the values above are of Seoul: 15:59:59 and 16:00:00 there are both sides of the hour that New York leaves out in March
+TEST_F (Functions, DatesInAZoneWithSummerTime)
+{
+  ASSERT_EQ (run_sql ("SET TIME ZONE 'America/New_York'").error, NO_ERROR) << er_msg ();
+  for (const border &one : borders)
+    {
+      const std::string column = one.a;
+      if (column == "bs" || column == "zs" || column == "bw" || column == "bx" || column == "bz" || column == "bm")
+	{
+	  all_pairs (one);
+	}
+    }
+  EXPECT_EQ (run_sql ("SET TIME ZONE 'Asia/Seoul'").error, NO_ERROR) << er_msg ();
 }
 
 TEST_F (Functions, Others)
@@ -475,6 +704,12 @@ TEST_F (Functions, TheLoopsMakeNoDbValue)
     "n + w", "n - i", "u * n", "w / j", "n + 1.5", "l - u", "CASE WHEN n > w THEN 1 ELSE 2 END", "CASE WHEN n > j THEN 1 ELSE 2 END", "CASE WHEN n <=> u THEN 1 ELSE 2 END",
     "FLOOR (h)", "FLOOR (i)", "FLOOR (l)", "FLOOR (f)", "FLOOR (d)", "CEIL (h)", "CEIL (i)", "CEIL (l)", "CEIL (f)", "CEIL (d)",
     "UPPER (v)", "LOWER (v)", "UPPER (c)", "SUBSTR (v, 2)", "SUBSTR (v, 2, 3)", "SUBSTR (v, j, i)", "SUBSTRING (v, 2, 3)",
+    "EXTRACT (YEAR FROM dt)", "EXTRACT (MONTH FROM dm)", "EXTRACT (HOUR FROM tm)", "EXTRACT (MILLISECOND FROM dm)", "EXTRACT (DAY FROM sd)",
+    "EXTRACT (DAY FROM ts)", "YEAR (dt)", "YEAR (dm)", "YEAR (ts)", "YEAR (tl)", "YEAR (tz)", "YEAR (sz)", "YEAR (bw)", "YEAR (sd)", "MONTH (dt)", "MONTH (dm)", "DAY (dt)",
+    "DAY (ts)", "QUARTER (dt)", "QUARTER (sd)", "WEEKDAY (dt)", "DAYOFWEEK (dm)", "DAYOFYEAR (dt)", "TO_DAYS (dt)", "TO_DAYS (dm)", "FROM_DAYS (i)",
+    "LAST_DAY (dt)", "WEEK (dt)", "WEEK (dt, 1)", "HOUR (tm)", "MINUTE (tm)", "SECOND (tm)", "HOUR (sd)", "DATE (sd)", "TIME (tm)", "TIME (dm)",
+    "TIME (ts)", "TIME (sd)", "DATEDIFF (dt, dt)", "DATEDIFF (dt, DATE'2020-01-31')", "dt + 1", "1 + dt", "dt + i", "dt + h", "dt + l", "dt - 1",
+    "dt - dt", "dm + 1000", "dm - i", "dm - dm", "ts + 5", "ts - 5", "ts - ts", "tm + 10", "tm - 10", "tm - tm",
   };
   for (const char *expression : raw)
     {

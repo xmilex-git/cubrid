@@ -30,6 +30,7 @@
 #include "system.h"
 #include "tz_support.h"
 #include "db_date.h"
+#include "date_opfunc.h"
 
 #include <assert.h>
 
@@ -208,6 +209,12 @@ julian_decode (int jul, int *monthp, int *dayp, int *yearp, int *weekp)
   int ja, jalpha, jb, jc, jd, je;
   int day, month, year;
 
+  if (jul >= DB_DATE_MIN && jul <= DB_DATE_MAX)
+    {
+      db_date_split ((DB_DATE) jul, &month, &day, &year);
+      goto end;
+    }
+
   if (jul >= IGREG2)
     {
       /* correction if Gregorian conversion occurred */
@@ -247,6 +254,7 @@ julian_decode (int jul, int *monthp, int *dayp, int *yearp, int *weekp)
 	}
     }
 
+end:
   if (monthp != NULL)
     {
       *monthp = month;

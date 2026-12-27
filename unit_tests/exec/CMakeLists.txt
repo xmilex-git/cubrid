@@ -261,7 +261,11 @@ exec_item(test_exec_rowset_functions_numbers test_exec_rowset_functions 60 "Func
 exec_item(test_exec_rowset_functions_choices test_exec_rowset_functions 60 "Functions.Choices:Functions.Elt*")
 exec_item(test_exec_rowset_functions_casts test_exec_rowset_functions 60 "Functions.Casts")
 exec_item(test_exec_rowset_functions_strings test_exec_rowset_functions 60 "Functions.Strings*:Functions.Locate*")
-exec_item(test_exec_rowset_functions_dates test_exec_rowset_functions 60 "Functions.Dates")
+exec_item(test_exec_rowset_functions_dates test_exec_rowset_functions 60 "Functions.Dates:Functions.EveryDay*")
+exec_item(test_exec_rowset_functions_date_borders test_exec_rowset_functions 60 "Functions.DatesAtTheBorders")
+exec_item(test_exec_rowset_functions_date_borders_null test_exec_rowset_functions 60
+  "Functions.DatesAtTheBordersWithNullForAnError")
+exec_item(test_exec_rowset_functions_date_zone test_exec_rowset_functions 60 "Functions.DatesInAZone*")
 exec_item(test_exec_rowset_functions_others test_exec_rowset_functions 60 "Functions.Others")
 exec_item(test_exec_rowset_functions_null_for_an_error test_exec_rowset_functions 60 "Functions.NullForAnError")
 exec_item(test_exec_rowset_functions_raw test_exec_rowset_functions 60 "Functions.NumbersOfABatch*:Functions.TheLoops*")

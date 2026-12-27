@@ -371,7 +371,6 @@ extern int db_date_format (const DB_VALUE * date_value, const DB_VALUE * format,
 extern int db_date_dbval (DB_VALUE * result, const DB_VALUE * date_value, const TP_DOMAIN * domain);
 extern int db_time_dbval (DB_VALUE * result, const DB_VALUE * datetime_value, const TP_DOMAIN * domain);
 extern int count_leap_years_up_to (int year);
-extern int count_nonleap_years_up_to (int year);
 extern int db_date_diff (const DB_VALUE * date_value1, const DB_VALUE * date_value2, DB_VALUE * result);
 extern int db_from_unixtime (const DB_VALUE * src_date, const DB_VALUE * format, const DB_VALUE * date_lang,
 			     DB_VALUE * result, const TP_DOMAIN * domain);
@@ -454,6 +453,9 @@ extern void qstr_trim_trailing (const unsigned char *trim_charset_ptr, int trim_
 				INTL_CODESET codeset, int *trail_trimmed_length, int *trail_trimmed_size,
 				bool skip_spaces);
 extern int db_get_date_format (const DB_VALUE * format_str, TIMESTAMP_FORMAT * format);
+extern int db_date_no_value (DB_VALUE * result, int error);
+extern int db_get_local_datetime (const DB_VALUE * src_date, DB_DATETIME * local, const char **endp);
+extern int db_get_local_time (const DB_VALUE * src_date, DB_DATETIME * local);
 extern int db_get_time_from_dbvalue (const DB_VALUE * src_date, int *hour, int *minute, int *second, int *millisecond);
 extern int db_get_datetime_from_dbvalue (const DB_VALUE * src_date, int *year, int *month, int *day, int *hour,
 					 int *minute, int *second, int *millisecond, const char **endp);
@@ -462,6 +464,7 @@ extern int db_string_index_prefix (const DB_VALUE * string1, const DB_VALUE * st
 				   DB_VALUE * prefix_index);
 extern int db_string_to_base64 (DB_VALUE const *val, DB_VALUE * result);
 extern int db_string_from_base64 (DB_VALUE const *val, DB_VALUE * result);
+extern int db_string_extract (MISC_OPERAND part, const char *text, int size, int *value);
 extern int db_string_extract_dbval (const MISC_OPERAND extr_operand, DB_VALUE * dbval_p, DB_VALUE * result_p,
 				    TP_DOMAIN * domain_p);
 #endif /* _STRING_OPFUNC_H_ */

@@ -70,6 +70,7 @@ typedef struct rowset_fn_entry
   ROWSET_FN fn;			/* NULL ends a table */
 } ROWSET_FN_ENTRY;
 
+extern const ROWSET_FN_ENTRY rowset_fn_Dates[];
 extern const ROWSET_FN_ENTRY rowset_fn_Numbers[];
 extern const ROWSET_FN_ENTRY rowset_fn_Strings[];
 

@@ -49,6 +49,7 @@
 #include "memory_hash.h"
 #include "numeric_opfunc.h"
 #include "tz_support.h"
+#include "date_opfunc.h"
 #include "db_date.h"
 #include "dbtype.h"
 #include "query_dump.h"
@@ -112,39 +113,11 @@ static double qdata_coerce_numeric_to_double (DB_VALUE * numeric_val_p);
 static void qdata_coerce_dbval_to_numeric (DB_VALUE * dbval_p, DB_VALUE * result_p);
 static int qdata_add_numeric_to_monetary (DB_VALUE * numeric_val_p, DB_VALUE * monetary_val_p, DB_VALUE * result_p);
 static int qdata_add_monetary (double d1, double d2, DB_CURRENCY type, DB_VALUE * result_p);
-static int qdata_add_bigint_to_time (DB_VALUE * time_val_p, DB_BIGINT add_time, DB_VALUE * result_p);
-static int qdata_add_short_to_utime_asymmetry (DB_VALUE * utime_val_p, short s, unsigned int *utime,
-					       DB_VALUE * result_p, TP_DOMAIN * domain_p);
-static int qdata_add_int_to_utime_asymmetry (DB_VALUE * utime_val_p, int i, unsigned int *utime, DB_VALUE * result_p,
-					     TP_DOMAIN * domain_p);
-static int qdata_add_short_to_utime (DB_VALUE * utime_val_p, short s, DB_VALUE * result_p, TP_DOMAIN * domain_p);
-static int qdata_add_int_to_utime (DB_VALUE * utime_val_p, int i, DB_VALUE * result_p, TP_DOMAIN * domain_p);
-static int qdata_add_bigint_to_utime (DB_VALUE * utime_val_p, DB_BIGINT bi, DB_VALUE * result_p, TP_DOMAIN * domain_p);
-static int qdata_add_short_to_timestamptz (DB_VALUE * ts_tz_val_p, short s, DB_VALUE * result_p, TP_DOMAIN * domain_p);
-static int qdata_add_int_to_timestamptz (DB_VALUE * ts_tz_val_p, int i, DB_VALUE * result_p, TP_DOMAIN * domain_p);
-static int qdata_add_bigint_to_timestamptz (DB_VALUE * ts_tz_val_p, DB_BIGINT bi, DB_VALUE * result_p,
-					    TP_DOMAIN * domain_p);
-static int qdata_add_short_to_datetime (DB_VALUE * datetime_val_p, short s, DB_VALUE * result_p, TP_DOMAIN * domain_p);
-static int qdata_add_int_to_datetime (DB_VALUE * datetime_val_p, int i, DB_VALUE * result_p, TP_DOMAIN * domain_p);
-static int qdata_add_bigint_to_datetime (DB_VALUE * datetime_val_p, DB_BIGINT bi, DB_VALUE * result_p,
-					 TP_DOMAIN * domain_p);
-static int qdata_add_short_to_date (DB_VALUE * date_val_p, short s, DB_VALUE * result_p, TP_DOMAIN * domain_p);
-static int qdata_add_int_to_date (DB_VALUE * date_val_p, int i, DB_VALUE * result_p, TP_DOMAIN * domain_p);
-static int qdata_add_bigint_to_date (DB_VALUE * date_val_p, DB_BIGINT i, DB_VALUE * result_p, TP_DOMAIN * domain_p);
 
 static int qdata_add_chars_to_dbval (DB_VALUE * dbval1_p, DB_VALUE * dbval2_p, DB_VALUE * result_p,
 				     QSTR_KEPT_BUFFER * kept);
 static int qdata_add_sequence_to_dbval (DB_VALUE * seq_val_p, DB_VALUE * dbval_p, DB_VALUE * result_p,
 					TP_DOMAIN * domain_p, DB_TYPE planned, TP_VALUE_CONVERTER result_conv);
-static int qdata_add_time_to_dbval (DB_VALUE * time_val_p, DB_VALUE * dbval_p, DB_VALUE * result_p);
-static int qdata_add_utime_to_dbval (DB_VALUE * utime_val_p, DB_VALUE * dbval_p, DB_VALUE * result_p,
-				     TP_DOMAIN * domain_p);
-static int qdata_add_timestamptz_to_dbval (DB_VALUE * ts_tz_val_p, DB_VALUE * dbval_p, DB_VALUE * result_p);
-static int qdata_add_datetime_to_dbval (DB_VALUE * datetime_val_p, DB_VALUE * dbval_p, DB_VALUE * result_p,
-					TP_DOMAIN * domain_p);
-static int qdata_add_datetimetz_to_dbval (DB_VALUE * datetimetz_val_p, DB_VALUE * dbval_p, DB_VALUE * result_p);
-static int qdata_add_date_to_dbval (DB_VALUE * date_val_p, DB_VALUE * dbval_p, DB_VALUE * result_p,
-				    TP_DOMAIN * domain_p);
 static int qdata_add_datetime_value (DB_VALUE * dbval1_p, DB_VALUE * dbval2_p, DB_VALUE * result_p,
 				     TP_DOMAIN * domain_p);
 static int qdata_coerce_result_to_domain (DB_VALUE * result_p, TP_DOMAIN * domain_p, DB_TYPE planned,
@@ -160,14 +133,7 @@ static int qdata_subtract_double (double d1, double d2, DB_VALUE * result_p);
 static int qdata_subtract_monetary (double d1, double d2, DB_CURRENCY currency, DB_VALUE * result_p);
 static int qdata_subtract_time (DB_TIME u1, DB_TIME u2, DB_VALUE * result_p);
 static int qdata_subtract_utime (DB_UTIME u1, DB_UTIME u2, DB_VALUE * result_p);
-static int qdata_subtract_utime_to_short_asymmetry (DB_VALUE * utime_val_p, short s, unsigned int *utime,
-						    DB_VALUE * result_p, TP_DOMAIN * domain_p);
-static int qdata_subtract_utime_to_int_asymmetry (DB_VALUE * utime_val_p, int i, unsigned int *utime,
-						  DB_VALUE * result_p, TP_DOMAIN * domain_p);
-static int qdata_subtract_datetime_to_int (DB_DATETIME * dt1, DB_BIGINT i2, DB_VALUE * result_p);
 static int qdata_subtract_datetime (DB_DATETIME * dt1, DB_DATETIME * dt2, DB_VALUE * result_p);
-static int qdata_subtract_datetime_to_int_asymmetry (DB_VALUE * datetime_val_p, DB_BIGINT i, DB_DATETIME * datetime,
-						     DB_VALUE * result_p, TP_DOMAIN * domain_p);
 static int qdata_subtract_number_to_datetime (DB_VALUE * number_p, DB_VALUE * datetime_p, DB_VALUE * result_p);
 static int qdata_subtract_sequence_to_dbval (DB_VALUE * seq_val_p, DB_VALUE * dbval_p, DB_VALUE * result_p,
 					     TP_DOMAIN * domain_p);
@@ -1139,821 +1105,6 @@ qdata_add_monetary (double d1, double d2, DB_CURRENCY type, DB_VALUE * result_p)
   return NO_ERROR;
 }
 
-#if defined (ENABLE_UNUSED_FUNCTION)
-static int
-qdata_add_int_to_time (DB_VALUE * time_val_p, unsigned int add_time, DB_VALUE * result_p)
-{
-  unsigned int result, utime;
-  DB_TIME *time;
-  int hour, minute, second;
-
-  time = db_get_time (time_val_p);
-  utime = (unsigned int) *time % SECONDS_OF_ONE_DAY;
-
-  result = (utime + add_time) % SECONDS_OF_ONE_DAY;
-
-  db_time_decode (&result, &hour, &minute, &second);
-
-  if (prm_get_integer_value (PRM_ID_COMPAT_MODE) != COMPAT_MYSQL)
-    {
-      db_make_time (result_p, hour, minute, second);
-    }
-  else
-    {
-      DB_TYPE type = DB_VALUE_DOMAIN_TYPE (result_p);
-
-      switch (type)
-	{
-	case DB_TYPE_INTEGER:
-	  db_make_int (result_p, (hour * 100 + minute) * 100 + second);
-	  break;
-
-	case DB_TYPE_SHORT:
-	  db_make_short (result_p, (hour * 100 + minute) * 100 + second);
-	  break;
-
-	default:
-	  db_make_time (result_p, hour, minute, second);
-	  break;
-	}
-    }
-
-  return NO_ERROR;
-}
-#endif
-
-static int
-qdata_add_bigint_to_time (DB_VALUE * time_val_p, DB_BIGINT add_time, DB_VALUE * result_p)
-{
-  DB_TIME utime, result;
-  int hour, minute, second;
-  int error = NO_ERROR;
-
-  utime = *(db_get_time (time_val_p)) % SECONDS_OF_ONE_DAY;
-  add_time = add_time % SECONDS_OF_ONE_DAY;
-  if (add_time < 0)
-    {
-      return qdata_subtract_time (utime, (DB_TIME) (-add_time), result_p);
-    }
-
-  result = (utime + add_time) % SECONDS_OF_ONE_DAY;
-  db_time_decode (&result, &hour, &minute, &second);
-
-  if (prm_get_integer_value (PRM_ID_COMPAT_MODE) != COMPAT_MYSQL)
-    {
-      error = db_make_time (result_p, hour, minute, second);
-    }
-  else
-    {
-      DB_TYPE type = DB_VALUE_DOMAIN_TYPE (result_p);
-
-      switch (type)
-	{
-	case DB_TYPE_BIGINT:
-	  error = db_make_bigint (result_p, (hour * 100 + minute) * 100 + second);
-	  break;
-
-	case DB_TYPE_INTEGER:
-	  error = db_make_int (result_p, (hour * 100 + minute) * 100 + second);
-	  break;
-
-	default:
-	  error = db_make_time (result_p, hour, minute, second);
-	  break;
-	}
-    }
-
-  return error;
-}
-
-static int
-qdata_add_short_to_utime_asymmetry (DB_VALUE * utime_val_p, short s, unsigned int *utime, DB_VALUE * result_p,
-				    TP_DOMAIN * domain_p)
-{
-  DB_VALUE tmp;
-
-  if (s == DB_INT16_MIN)	/* check for asymmetry */
-    {
-      if (*utime <= 1)
-	{
-	  er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, ER_QPROC_TIME_UNDERFLOW, 0);
-	  return ER_QPROC_TIME_UNDERFLOW;
-	}
-
-      (*utime)--;
-      s++;
-    }
-
-  db_make_short (&tmp, -(s));
-  return qdata_subtract_datetime_value (utime_val_p, &tmp, result_p, domain_p);
-}
-
-static int
-qdata_add_int_to_utime_asymmetry (DB_VALUE * utime_val_p, int i, unsigned int *utime, DB_VALUE * result_p,
-				  TP_DOMAIN * domain_p)
-{
-  DB_VALUE tmp;
-
-  if (i == DB_INT32_MIN)	/* check for asymmetry */
-    {
-      if (*utime <= 1)
-	{
-	  er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, ER_QPROC_TIME_UNDERFLOW, 0);
-	  return ER_QPROC_TIME_UNDERFLOW;
-	}
-
-      (*utime)--;
-      i++;
-    }
-
-  db_make_int (&tmp, -i);
-  return qdata_subtract_datetime_value (utime_val_p, &tmp, result_p, domain_p);
-}
-
-static int
-qdata_add_bigint_to_utime_asymmetry (DB_VALUE * utime_val_p, DB_BIGINT bi, unsigned int *utime, DB_VALUE * result_p,
-				     TP_DOMAIN * domain_p)
-{
-  DB_VALUE tmp;
-
-  if (bi == DB_BIGINT_MIN)	/* check for asymmetry */
-    {
-      if (*utime <= 1)
-	{
-	  er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, ER_QPROC_TIME_UNDERFLOW, 0);
-	  return ER_QPROC_TIME_UNDERFLOW;
-	}
-
-      (*utime)--;
-      bi++;
-    }
-
-  db_make_bigint (&tmp, -bi);
-  return qdata_subtract_datetime_value (utime_val_p, &tmp, result_p, domain_p);
-}
-
-static int
-qdata_add_short_to_utime (DB_VALUE * utime_val_p, short s, DB_VALUE * result_p, TP_DOMAIN * domain_p)
-{
-  DB_UTIME *utime;
-  DB_UTIME utmp, u1, u2;
-  DB_DATE date;
-  DB_TIME time;
-  DB_TYPE type;
-  DB_BIGINT bigint = 0;
-  int d, m, y, h, mi, sec;
-
-  utime = db_get_timestamp (utime_val_p);
-
-  if (s < 0)
-    {
-      return qdata_add_short_to_utime_asymmetry (utime_val_p, s, utime, result_p, domain_p);
-    }
-
-  u1 = s;
-  u2 = *utime;
-  utmp = u1 + u2;
-
-  if (OR_CHECK_UNS_ADD_OVERFLOW (u1, u2, utmp) || INT_MAX < utmp)
-    {
-      er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, ER_QPROC_OVERFLOW_ADDITION, 0);
-      return ER_QPROC_OVERFLOW_ADDITION;
-    }
-
-  if (prm_get_integer_value (PRM_ID_COMPAT_MODE) != COMPAT_MYSQL)
-    {
-      db_make_timestamp (result_p, utmp);
-    }
-  else
-    {
-      type = DB_VALUE_DOMAIN_TYPE (result_p);
-
-      switch (type)
-	{
-	case DB_TYPE_BIGINT:
-	  (void) db_timestamp_decode_ses (&utmp, &date, &time);
-	  db_date_decode (&date, &m, &d, &y);
-	  db_time_decode (&time, &h, &mi, &sec);
-	  bigint = (y * 100 + m) * 100 + d;
-	  bigint = ((bigint * 100 + h) * 100 + mi) * 100 + sec;
-	  db_make_bigint (result_p, bigint);
-	  break;
-
-	default:
-	  db_make_timestamp (result_p, utmp);
-	  break;
-	}
-    }
-
-  return NO_ERROR;
-}
-
-static int
-qdata_add_int_to_utime (DB_VALUE * utime_val_p, int i, DB_VALUE * result_p, TP_DOMAIN * domain_p)
-{
-  DB_UTIME *utime;
-  DB_UTIME utmp, u1, u2;
-  DB_DATE date;
-  DB_TIME time;
-  DB_TYPE type;
-  DB_BIGINT bigint;
-  int d, m, y, h, mi, s;
-
-  utime = db_get_timestamp (utime_val_p);
-
-  if (i < 0)
-    {
-      return qdata_add_int_to_utime_asymmetry (utime_val_p, i, utime, result_p, domain_p);
-    }
-
-  u1 = i;
-  u2 = *utime;
-  utmp = u1 + u2;
-
-  if (OR_CHECK_UNS_ADD_OVERFLOW (u1, u2, utmp) || INT_MAX < utmp)
-    {
-      er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, ER_QPROC_OVERFLOW_ADDITION, 0);
-      return ER_QPROC_OVERFLOW_ADDITION;
-    }
-
-  if (prm_get_integer_value (PRM_ID_COMPAT_MODE) != COMPAT_MYSQL)
-    {
-      db_make_timestamp (result_p, utmp);
-    }
-  else
-    {
-      type = DB_VALUE_DOMAIN_TYPE (result_p);
-
-      switch (type)
-	{
-	case DB_TYPE_BIGINT:
-	  (void) db_timestamp_decode_ses (&utmp, &date, &time);
-	  db_date_decode (&date, &m, &d, &y);
-	  db_time_decode (&time, &h, &mi, &s);
-	  bigint = (y * 100 + m) * 100 + d;
-	  bigint = ((bigint * 100 + h) * 100 + mi) * 100 + s;
-	  db_make_bigint (result_p, bigint);
-	  break;
-
-	default:
-	  db_make_timestamp (result_p, utmp);
-	  break;
-	}
-    }
-
-  return NO_ERROR;
-}
-
-static int
-qdata_add_bigint_to_utime (DB_VALUE * utime_val_p, DB_BIGINT bi, DB_VALUE * result_p, TP_DOMAIN * domain_p)
-{
-  DB_UTIME *utime;
-  DB_BIGINT utmp, u1, u2;
-  DB_DATE date;
-  DB_TIME time;
-  DB_TYPE type;
-  DB_BIGINT bigint;
-  int d, m, y, h, mi, s;
-
-  utime = db_get_timestamp (utime_val_p);
-
-  if (bi < 0)
-    {
-      return qdata_add_bigint_to_utime_asymmetry (utime_val_p, bi, utime, result_p, domain_p);
-    }
-
-  u1 = bi;
-  u2 = *utime;
-  /* u1 and u2 are DB_BIGINT, so this addition is signed. The sum used to be formed
-   * with a plain + and then inspected with OR_CHECK_UNS_ADD_OVERFLOW, an unsigned
-   * wraparound test: forming it is itself the overflow, which is undefined, and the
-   * compiler may drop the test along with it. The builtin decides beforehand. */
-  if (OR_ADD_OVERFLOW (u1, u2, &utmp) || INT_MAX < utmp)
-    {
-      er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, ER_QPROC_OVERFLOW_ADDITION, 0);
-      return ER_QPROC_OVERFLOW_ADDITION;
-    }
-  if (prm_get_integer_value (PRM_ID_COMPAT_MODE) != COMPAT_MYSQL)
-    {
-      db_make_timestamp (result_p, (unsigned int) utmp);	/* truncate to 4bytes time_t */
-    }
-  else
-    {
-      type = DB_VALUE_DOMAIN_TYPE (result_p);
-
-      switch (type)
-	{
-	case DB_TYPE_BIGINT:
-	  {
-	    DB_TIMESTAMP timestamp = (DB_TIMESTAMP) utmp;
-	    (void) db_timestamp_decode_ses (&timestamp, &date, &time);
-	    db_date_decode (&date, &m, &d, &y);
-	    db_time_decode (&time, &h, &mi, &s);
-	    bigint = (y * 100 + m) * 100 + d;
-	    bigint = ((bigint * 100 + h) * 100 + mi) * 100 + s;
-	    db_make_bigint (result_p, bigint);
-	  }
-	  break;
-
-	default:
-	  db_make_timestamp (result_p, (unsigned int) utmp);
-	  break;
-	}
-    }
-
-  return NO_ERROR;
-}
-
-static int
-qdata_add_short_to_timestamptz (DB_VALUE * ts_tz_val_p, short s, DB_VALUE * result_p, TP_DOMAIN * domain_p)
-{
-  int err = NO_ERROR;
-  DB_TIMESTAMPTZ *ts_tz_p;
-  DB_TIMESTAMPTZ ts_tz_res, ts_tz_fixed;
-  DB_UTIME utime;
-  DB_UTIME utmp, u1, u2;
-  DB_DATE date;
-  DB_TIME time;
-  DB_TYPE type;
-  DB_BIGINT bigint = 0;
-  int d, m, y, h, mi, sec;
-  DB_VALUE tmp_utime_val, tmp_utime_val_res;
-
-  ts_tz_p = db_get_timestamptz (ts_tz_val_p);
-  utime = ts_tz_p->timestamp;
-
-  if (s < 0)
-    {
-      db_make_timestamp (&tmp_utime_val, utime);
-      err =
-	qdata_add_short_to_utime_asymmetry (&tmp_utime_val, s, &utime, &tmp_utime_val_res,
-					    tp_domain_resolve_default (DB_TYPE_TIMESTAMP));
-      if (err != NO_ERROR)
-	{
-	  goto exit;
-	}
-
-      assert (DB_VALUE_TYPE (&tmp_utime_val_res) == DB_TYPE_TIMESTAMP);
-      utmp = *db_get_timestamp (&tmp_utime_val_res);
-
-      goto return_timestamp_tz;
-    }
-
-  u1 = s;
-  u2 = utime;
-  utmp = u1 + u2;
-
-  if (OR_CHECK_UNS_ADD_OVERFLOW (u1, u2, utmp) || INT_MAX < utmp)
-    {
-      err = ER_QPROC_OVERFLOW_ADDITION;
-      er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, err, 0);
-      goto exit;
-    }
-
-  if (prm_get_integer_value (PRM_ID_COMPAT_MODE) != COMPAT_MYSQL)
-    {
-      goto return_timestamp_tz;
-    }
-  else
-    {
-      type = DB_VALUE_DOMAIN_TYPE (result_p);
-
-      switch (type)
-	{
-	case DB_TYPE_BIGINT:
-	  ts_tz_res.timestamp = utmp;
-	  ts_tz_res.tz_id = ts_tz_p->tz_id;
-	  err = tz_timestamptz_fix_zone (&ts_tz_res, &ts_tz_fixed);
-	  if (err != NO_ERROR)
-	    {
-	      goto exit;
-	    }
-	  err = db_timestamp_decode_w_tz_id (&ts_tz_fixed.timestamp, &ts_tz_fixed.tz_id, &date, &time);
-	  if (err != NO_ERROR)
-	    {
-	      goto exit;
-	    }
-	  db_date_decode (&date, &m, &d, &y);
-	  db_time_decode (&time, &h, &mi, &sec);
-	  bigint = (y * 100 + m) * 100 + d;
-	  bigint = ((bigint * 100 + h) * 100 + mi) * 100 + sec;
-	  db_make_bigint (result_p, bigint);
-	  break;
-
-	default:
-	  break;
-	}
-    }
-
-return_timestamp_tz:
-  ts_tz_res.timestamp = utmp;
-  ts_tz_res.tz_id = ts_tz_p->tz_id;
-
-  err = tz_timestamptz_fix_zone (&ts_tz_res, &ts_tz_fixed);
-  if (err != NO_ERROR)
-    {
-      return err;
-    }
-  db_make_timestamptz (result_p, &ts_tz_fixed);
-
-exit:
-  return err;
-}
-
-static int
-qdata_add_int_to_timestamptz (DB_VALUE * ts_tz_val_p, int i, DB_VALUE * result_p, TP_DOMAIN * domain_p)
-{
-  int err = NO_ERROR;
-  DB_TIMESTAMPTZ *ts_tz_p;
-  DB_TIMESTAMPTZ ts_tz_res, ts_tz_fixed;
-  DB_UTIME utime;
-  DB_UTIME utmp, u1, u2;
-  DB_DATE date;
-  DB_TIME time;
-  DB_TYPE type;
-  DB_BIGINT bigint = 0;
-  int d, m, y, h, mi, sec;
-  DB_VALUE tmp_utime_val, tmp_utime_val_res;
-
-  ts_tz_p = db_get_timestamptz (ts_tz_val_p);
-  utime = ts_tz_p->timestamp;
-
-  if (i < 0)
-    {
-      db_make_timestamp (&tmp_utime_val, utime);
-      err =
-	qdata_add_int_to_utime_asymmetry (&tmp_utime_val, i, &utime, &tmp_utime_val_res,
-					  tp_domain_resolve_default (DB_TYPE_TIMESTAMP));
-      if (err != NO_ERROR)
-	{
-	  goto exit;
-	}
-
-      assert (DB_VALUE_TYPE (&tmp_utime_val_res) == DB_TYPE_TIMESTAMP);
-      utmp = *db_get_timestamp (&tmp_utime_val_res);
-
-      goto return_timestamp_tz;
-    }
-
-  u1 = i;
-  u2 = utime;
-  utmp = u1 + u2;
-
-  if (OR_CHECK_UNS_ADD_OVERFLOW (u1, u2, utmp) || INT_MAX < utmp)
-    {
-      err = ER_QPROC_OVERFLOW_ADDITION;
-      er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, err, 0);
-      goto exit;
-    }
-
-  if (prm_get_integer_value (PRM_ID_COMPAT_MODE) != COMPAT_MYSQL)
-    {
-      goto return_timestamp_tz;
-    }
-  else
-    {
-      type = DB_VALUE_DOMAIN_TYPE (result_p);
-
-      switch (type)
-	{
-	case DB_TYPE_BIGINT:
-	  ts_tz_res.timestamp = utmp;
-	  ts_tz_res.tz_id = ts_tz_p->tz_id;
-	  err = tz_timestamptz_fix_zone (&ts_tz_res, &ts_tz_fixed);
-	  if (err != NO_ERROR)
-	    {
-	      goto exit;
-	    }
-	  err = db_timestamp_decode_w_tz_id (&ts_tz_fixed.timestamp, &ts_tz_fixed.tz_id, &date, &time);
-	  if (err != NO_ERROR)
-	    {
-	      goto exit;
-	    }
-	  db_date_decode (&date, &m, &d, &y);
-	  db_time_decode (&time, &h, &mi, &sec);
-	  bigint = (y * 100 + m) * 100 + d;
-	  bigint = ((bigint * 100 + h) * 100 + mi) * 100 + sec;
-	  db_make_bigint (result_p, bigint);
-	  break;
-
-	default:
-	  break;
-	}
-    }
-
-return_timestamp_tz:
-  ts_tz_res.timestamp = utmp;
-  ts_tz_res.tz_id = ts_tz_p->tz_id;
-
-  err = tz_timestamptz_fix_zone (&ts_tz_res, &ts_tz_fixed);
-  if (err != NO_ERROR)
-    {
-      return err;
-    }
-  db_make_timestamptz (result_p, &ts_tz_fixed);
-
-exit:
-  return err;
-}
-
-static int
-qdata_add_bigint_to_timestamptz (DB_VALUE * ts_tz_val_p, DB_BIGINT bi, DB_VALUE * result_p, TP_DOMAIN * domain_p)
-{
-  int err = NO_ERROR;
-  DB_TIMESTAMPTZ *ts_tz_p;
-  DB_TIMESTAMPTZ ts_tz_res, ts_tz_fixed;
-  DB_UTIME utime;
-  DB_DATE date;
-  DB_TIME time;
-  DB_TYPE type;
-  DB_BIGINT u1, u2, utmp, bigint = 0;
-  int d, m, y, h, mi, sec;
-  DB_VALUE tmp_utime_val, tmp_utime_val_res;
-
-  ts_tz_p = db_get_timestamptz (ts_tz_val_p);
-  utime = ts_tz_p->timestamp;
-
-  if (bi < 0)
-    {
-      db_make_timestamp (&tmp_utime_val, utime);
-      err =
-	qdata_add_bigint_to_utime_asymmetry (&tmp_utime_val, bi, &utime, &tmp_utime_val_res,
-					     tp_domain_resolve_default (DB_TYPE_TIMESTAMP));
-      if (err != NO_ERROR)
-	{
-	  goto exit;
-	}
-
-      assert (DB_VALUE_TYPE (&tmp_utime_val_res) == DB_TYPE_TIMESTAMP);
-      utmp = *db_get_timestamp (&tmp_utime_val_res);
-
-      goto return_timestamp_tz;
-    }
-
-  u1 = bi;
-  u2 = utime;
-  /* u1 and u2 are DB_BIGINT, so this addition is signed. The sum used to be formed
-   * with a plain + and then inspected with OR_CHECK_UNS_ADD_OVERFLOW, an unsigned
-   * wraparound test: forming it is itself the overflow, which is undefined, and the
-   * compiler may drop the test along with it. The builtin decides beforehand. */
-  if (OR_ADD_OVERFLOW (u1, u2, &utmp) || INT_MAX < utmp)
-    {
-      err = ER_QPROC_OVERFLOW_ADDITION;
-      er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, err, 0);
-      goto exit;
-    }
-
-  if (prm_get_integer_value (PRM_ID_COMPAT_MODE) != COMPAT_MYSQL)
-    {
-      goto return_timestamp_tz;
-    }
-  else
-    {
-      type = DB_VALUE_DOMAIN_TYPE (result_p);
-
-      switch (type)
-	{
-	case DB_TYPE_BIGINT:
-	  utime = (DB_UTIME) utmp;
-	  ts_tz_res.timestamp = utime;
-	  ts_tz_res.tz_id = ts_tz_p->tz_id;
-	  err = tz_timestamptz_fix_zone (&ts_tz_res, &ts_tz_fixed);
-	  if (err != NO_ERROR)
-	    {
-	      goto exit;
-	    }
-	  err = db_timestamp_decode_w_tz_id (&ts_tz_fixed.timestamp, &ts_tz_fixed.tz_id, &date, &time);
-	  if (err != NO_ERROR)
-	    {
-	      goto exit;
-	    }
-	  db_date_decode (&date, &m, &d, &y);
-	  db_time_decode (&time, &h, &mi, &sec);
-	  bigint = (y * 100 + m) * 100 + d;
-	  bigint = ((bigint * 100 + h) * 100 + mi) * 100 + sec;
-	  db_make_bigint (result_p, bigint);
-	  break;
-
-	default:
-	  break;
-	}
-    }
-
-return_timestamp_tz:
-  utime = (DB_UTIME) utmp;
-  ts_tz_res.timestamp = utime;
-  ts_tz_res.tz_id = ts_tz_p->tz_id;
-
-  err = tz_timestamptz_fix_zone (&ts_tz_res, &ts_tz_fixed);
-  if (err != NO_ERROR)
-    {
-      return err;
-    }
-  db_make_timestamptz (result_p, &ts_tz_fixed);
-
-exit:
-  return err;
-}
-
-static int
-qdata_add_short_to_datetime (DB_VALUE * datetime_val_p, short s, DB_VALUE * result_p, TP_DOMAIN * domain_p)
-{
-  DB_DATETIME *datetime;
-  DB_DATETIME tmp;
-  int error = NO_ERROR;
-
-  datetime = db_get_datetime (datetime_val_p);
-
-  error = db_add_int_to_datetime (datetime, s, &tmp);
-  if (error == NO_ERROR)
-    {
-      db_make_datetime (result_p, &tmp);
-    }
-  return error;
-}
-
-static int
-qdata_add_int_to_datetime (DB_VALUE * datetime_val_p, int i, DB_VALUE * result_p, TP_DOMAIN * domain_p)
-{
-  DB_DATETIME *datetime;
-  DB_DATETIME tmp;
-  int error = NO_ERROR;
-
-  datetime = db_get_datetime (datetime_val_p);
-
-  error = db_add_int_to_datetime (datetime, i, &tmp);
-  if (error == NO_ERROR)
-    {
-      db_make_datetime (result_p, &tmp);
-    }
-  return error;
-}
-
-static int
-qdata_add_bigint_to_datetime (DB_VALUE * datetime_val_p, DB_BIGINT bi, DB_VALUE * result_p, TP_DOMAIN * domain_p)
-{
-  DB_DATETIME *datetime;
-  DB_DATETIME tmp;
-  int error = NO_ERROR;
-
-  datetime = db_get_datetime (datetime_val_p);
-
-  error = db_add_int_to_datetime (datetime, bi, &tmp);
-  if (error == NO_ERROR)
-    {
-      db_make_datetime (result_p, &tmp);
-    }
-  return error;
-}
-
-static int
-qdata_add_short_to_date (DB_VALUE * date_val_p, short s, DB_VALUE * result_p, TP_DOMAIN * domain_p)
-{
-  DB_DATE *date;
-  unsigned int utmp, u1, u2;
-  int day, month, year;
-
-  date = db_get_date (date_val_p);
-  if (s < 0)
-    {
-      return qdata_add_short_to_utime_asymmetry (date_val_p, s, date, result_p, domain_p);
-    }
-
-  u1 = (unsigned int) s;
-  u2 = (unsigned int) *date;
-  utmp = u1 + u2;
-
-  if (OR_CHECK_UNS_ADD_OVERFLOW (u1, u2, utmp) || utmp > DB_DATE_MAX)
-    {
-      er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, ER_QPROC_OVERFLOW_ADDITION, 0);
-      return ER_QPROC_OVERFLOW_ADDITION;
-    }
-
-  db_date_decode (&utmp, &month, &day, &year);
-
-  if (prm_get_integer_value (PRM_ID_COMPAT_MODE) != COMPAT_MYSQL)
-    {
-      db_make_date (result_p, month, day, year);
-    }
-  else
-    {
-      DB_TYPE type = DB_VALUE_DOMAIN_TYPE (result_p);
-
-      switch (type)
-	{
-	case DB_TYPE_SHORT:
-	  db_make_short (result_p, (year * 100 + month) * 100 + day);
-	  break;
-
-	default:
-	  db_make_date (result_p, month, day, year);
-	  break;
-	}
-    }
-
-  return NO_ERROR;
-}
-
-static int
-qdata_add_int_to_date (DB_VALUE * date_val_p, int i, DB_VALUE * result_p, TP_DOMAIN * domain_p)
-{
-  DB_DATE *date;
-  unsigned int utmp, u1, u2;
-  int day, month, year;
-
-  date = db_get_date (date_val_p);
-
-  if (i < 0)
-    {
-      return qdata_add_int_to_utime_asymmetry (date_val_p, i, date, result_p, domain_p);
-    }
-
-  u1 = (unsigned int) i;
-  u2 = (unsigned int) *date;
-  utmp = u1 + u2;
-
-  if (OR_CHECK_UNS_ADD_OVERFLOW (u1, u2, utmp) || utmp > DB_DATE_MAX)
-    {
-      er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, ER_QPROC_OVERFLOW_ADDITION, 0);
-      return ER_QPROC_OVERFLOW_ADDITION;
-    }
-
-  db_date_decode (&utmp, &month, &day, &year);
-  if (prm_get_integer_value (PRM_ID_COMPAT_MODE) != COMPAT_MYSQL)
-    {
-      db_make_date (result_p, month, day, year);
-    }
-  else
-    {
-      DB_TYPE type = DB_VALUE_DOMAIN_TYPE (result_p);
-
-      switch (type)
-	{
-	case DB_TYPE_INTEGER:
-	  db_make_int (result_p, (year * 100 + month) * 100 + day);
-	  break;
-
-	default:
-	  db_make_date (result_p, month, day, year);
-	  break;
-	}
-    }
-
-  return NO_ERROR;
-}
-
-static int
-qdata_add_bigint_to_date (DB_VALUE * date_val_p, DB_BIGINT bi, DB_VALUE * result_p, TP_DOMAIN * domain_p)
-{
-  DB_DATE *date;
-  DB_BIGINT utmp, u1, u2;
-  DB_DATE tmp_date;
-  int day, month, year;
-
-  date = db_get_date (date_val_p);
-
-  if (bi < 0)
-    {
-      return qdata_add_bigint_to_utime_asymmetry (date_val_p, bi, date, result_p, domain_p);
-    }
-
-  u1 = bi;
-  u2 = *date;
-  /* u1 and u2 are DB_BIGINT, so this addition is signed. The sum used to be formed
-   * with a plain + and then inspected with OR_CHECK_UNS_ADD_OVERFLOW, an unsigned
-   * wraparound test: forming it is itself the overflow, which is undefined, and the
-   * compiler may drop the test along with it. The builtin decides beforehand. */
-  if (OR_ADD_OVERFLOW (u1, u2, &utmp) || utmp > DB_DATE_MAX)
-    {
-      er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, ER_QPROC_OVERFLOW_ADDITION, 0);
-      return ER_QPROC_OVERFLOW_ADDITION;
-    }
-
-  tmp_date = (DB_DATE) utmp;
-  db_date_decode (&tmp_date, &month, &day, &year);
-  if (prm_get_integer_value (PRM_ID_COMPAT_MODE) == COMPAT_MYSQL)
-    {
-      db_make_date (result_p, month, day, year);
-    }
-  else
-    {
-      DB_TYPE type = DB_VALUE_DOMAIN_TYPE (result_p);
-
-      switch (type)
-	{
-	case DB_TYPE_BIGINT:
-	  db_make_bigint (result_p, (year * 100 + month) * 100 + day);
-	  break;
-
-	default:
-	  db_make_date (result_p, month, day, year);
-	  break;
-	}
-    }
-
-  return NO_ERROR;
-}
-
 static int
 qdata_add_chars_to_dbval (DB_VALUE * dbval1_p, DB_VALUE * dbval2_p, DB_VALUE * result_p, QSTR_KEPT_BUFFER * kept)
 {
@@ -2040,162 +1191,6 @@ qdata_add_sequence_to_dbval (DB_VALUE * seq_val_p, DB_VALUE * dbval_p, DB_VALUE 
 
       pr_clear_value (result_p);
       set_make_collection (result_p, set_tmp);
-    }
-
-  return NO_ERROR;
-}
-
-static int
-qdata_add_time_to_dbval (DB_VALUE * time_val_p, DB_VALUE * dbval_p, DB_VALUE * result_p)
-{
-  DB_TYPE type;
-
-  type = DB_VALUE_DOMAIN_TYPE (dbval_p);
-
-  switch (type)
-    {
-    case DB_TYPE_SHORT:
-      return qdata_add_bigint_to_time (time_val_p, (DB_BIGINT) db_get_short (dbval_p), result_p);
-
-    case DB_TYPE_INTEGER:
-      return qdata_add_bigint_to_time (time_val_p, (DB_BIGINT) db_get_int (dbval_p), result_p);
-
-    case DB_TYPE_BIGINT:
-      return qdata_add_bigint_to_time (time_val_p, db_get_bigint (dbval_p), result_p);
-
-    default:
-      break;
-    }
-
-  return NO_ERROR;
-}
-
-static int
-qdata_add_utime_to_dbval (DB_VALUE * utime_val_p, DB_VALUE * dbval_p, DB_VALUE * result_p, TP_DOMAIN * domain_p)
-{
-  DB_TYPE type;
-
-  type = DB_VALUE_DOMAIN_TYPE (dbval_p);
-
-  switch (type)
-    {
-    case DB_TYPE_SHORT:
-      return qdata_add_short_to_utime (utime_val_p, db_get_short (dbval_p), result_p, domain_p);
-
-    case DB_TYPE_INTEGER:
-      return qdata_add_int_to_utime (utime_val_p, db_get_int (dbval_p), result_p, domain_p);
-
-    case DB_TYPE_BIGINT:
-      return qdata_add_bigint_to_utime (utime_val_p, db_get_bigint (dbval_p), result_p, domain_p);
-
-    default:
-      break;
-    }
-
-  return NO_ERROR;
-}
-
-static int
-qdata_add_timestamptz_to_dbval (DB_VALUE * ts_tz_val_p, DB_VALUE * dbval_p, DB_VALUE * result_p)
-{
-  DB_TYPE type;
-  TP_DOMAIN *domain_p;
-
-  type = DB_VALUE_DOMAIN_TYPE (dbval_p);
-
-  domain_p = tp_domain_resolve_default (DB_TYPE_TIMESTAMPTZ);
-
-  switch (type)
-    {
-    case DB_TYPE_SHORT:
-      return qdata_add_short_to_timestamptz (ts_tz_val_p, db_get_short (dbval_p), result_p, domain_p);
-
-    case DB_TYPE_INTEGER:
-      return qdata_add_int_to_timestamptz (ts_tz_val_p, db_get_int (dbval_p), result_p, domain_p);
-
-    case DB_TYPE_BIGINT:
-      return qdata_add_bigint_to_timestamptz (ts_tz_val_p, db_get_bigint (dbval_p), result_p, domain_p);
-
-    default:
-      break;
-    }
-
-  return NO_ERROR;
-}
-
-static int
-qdata_add_datetime_to_dbval (DB_VALUE * datetime_val_p, DB_VALUE * dbval_p, DB_VALUE * result_p, TP_DOMAIN * domain_p)
-{
-  DB_TYPE type;
-
-  type = DB_VALUE_DOMAIN_TYPE (dbval_p);
-
-  switch (type)
-    {
-    case DB_TYPE_SHORT:
-      return qdata_add_short_to_datetime (datetime_val_p, db_get_short (dbval_p), result_p, domain_p);
-
-    case DB_TYPE_INTEGER:
-      return qdata_add_int_to_datetime (datetime_val_p, db_get_int (dbval_p), result_p, domain_p);
-
-    case DB_TYPE_BIGINT:
-      return qdata_add_bigint_to_datetime (datetime_val_p, db_get_bigint (dbval_p), result_p, domain_p);
-
-    default:
-      break;
-    }
-
-  return NO_ERROR;
-}
-
-static int
-qdata_add_datetimetz_to_dbval (DB_VALUE * datetimetz_val_p, DB_VALUE * dbval_p, DB_VALUE * result_p)
-{
-  int error = NO_ERROR;
-  DB_VALUE dt_val, dt_val_res;
-  DB_DATETIMETZ *dt_tz_p = db_get_datetimetz (datetimetz_val_p);
-  DB_DATETIMETZ dt_tz_res, dt_tz_fixed;
-
-  db_make_datetime (&dt_val, &dt_tz_p->datetime);
-  error = qdata_add_datetime_to_dbval (&dt_val, dbval_p, &dt_val_res, tp_domain_resolve_default (DB_TYPE_DATETIME));
-  if (error != NO_ERROR)
-    {
-      return error;
-    }
-
-  dt_tz_res.datetime = *db_get_datetime (&dt_val_res);
-  dt_tz_res.tz_id = dt_tz_p->tz_id;
-
-  error = tz_datetimetz_fix_zone (&dt_tz_res, &dt_tz_fixed);
-  if (error != NO_ERROR)
-    {
-      return error;
-    }
-
-  db_make_datetimetz (result_p, &dt_tz_fixed);
-  return NO_ERROR;
-}
-
-static int
-qdata_add_date_to_dbval (DB_VALUE * date_val_p, DB_VALUE * dbval_p, DB_VALUE * result_p, TP_DOMAIN * domain_p)
-{
-  DB_TYPE type;
-
-  type = DB_VALUE_DOMAIN_TYPE (dbval_p);
-
-  switch (type)
-    {
-    case DB_TYPE_SHORT:
-      return qdata_add_short_to_date (date_val_p, db_get_short (dbval_p), result_p, domain_p);
-
-    case DB_TYPE_INTEGER:
-      return qdata_add_int_to_date (date_val_p, db_get_int (dbval_p), result_p, domain_p);
-
-    case DB_TYPE_BIGINT:
-      return qdata_add_bigint_to_date (date_val_p, db_get_bigint (dbval_p), result_p, domain_p);
-
-    default:
-      break;
     }
 
   return NO_ERROR;
@@ -2358,6 +1353,63 @@ qdata_coerce_arith_operands (OPERATOR_TYPE opcode, const TP_VALUE_CONVERTER * co
   return error;
 }
 
+static bool
+qdata_number_as_bigint (DB_VALUE * value, DB_BIGINT * bi)
+{
+  switch (DB_VALUE_DOMAIN_TYPE (value))
+    {
+    case DB_TYPE_SHORT:
+      *bi = db_get_short (value);
+      return true;
+    case DB_TYPE_INTEGER:
+      *bi = db_get_int (value);
+      return true;
+    case DB_TYPE_BIGINT:
+      *bi = db_get_bigint (value);
+      return true;
+    default:
+      return false;
+    }
+}
+
+/* the error of a core of date_opfunc.h, set */
+static int
+qdata_date_error (int error)
+{
+  if (error != NO_ERROR)
+    {
+      er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, error, 0);
+    }
+  return error;
+}
+
+/* a time in UTC that was computed, with the zone it came from: its offset can be another one now */
+static int
+qdata_make_timestamptz (DB_VALUE * result_p, DB_UTIME utime, TZ_ID tz_id)
+{
+  DB_TIMESTAMPTZ ts_tz = { utime, tz_id }, ts_tz_fixed;
+  const int error = tz_timestamptz_fix_zone (&ts_tz, &ts_tz_fixed);
+
+  if (error == NO_ERROR)
+    {
+      db_make_timestamptz (result_p, &ts_tz_fixed);
+    }
+  return error;
+}
+
+static int
+qdata_make_datetimetz (DB_VALUE * result_p, const DB_DATETIME * datetime, TZ_ID tz_id)
+{
+  DB_DATETIMETZ dt_tz = { *datetime, tz_id }, dt_tz_fixed;
+  const int error = tz_datetimetz_fix_zone (&dt_tz, &dt_tz_fixed);
+
+  if (error == NO_ERROR)
+    {
+      db_make_datetimetz (result_p, &dt_tz_fixed);
+    }
+  return error;
+}
+
 /*
  * qdata_add_datetime_value () - a date or time plus a number (DOMAIN_ARITH_DATE): the date and time additions by the
  *   date's type, a number first operand swapped behind the date
@@ -2367,6 +1419,11 @@ static int
 qdata_add_datetime_value (DB_VALUE * dbval1_p, DB_VALUE * dbval2_p, DB_VALUE * result_p, TP_DOMAIN * domain_p)
 {
   int error = NO_ERROR;
+  DB_BIGINT number = 0;
+  DB_DATETIME datetime;
+  DB_UTIME utime;
+  DB_DATE date;
+  DB_TIME time;
 
   if (TP_IS_NUMERIC_TYPE (DB_VALUE_DOMAIN_TYPE (dbval1_p)))
     {
@@ -2375,79 +1432,71 @@ qdata_add_datetime_value (DB_VALUE * dbval1_p, DB_VALUE * dbval2_p, DB_VALUE * r
       dbval1_p = dbval2_p;
       dbval2_p = temp;
     }
+  if (!qdata_number_as_bigint (dbval2_p, &number))
+    {
+      return NO_ERROR;
+    }
 
-  switch (DB_VALUE_DOMAIN_TYPE (dbval1_p))
+  const DB_TYPE type = DB_VALUE_DOMAIN_TYPE (dbval1_p), number_type = DB_VALUE_DOMAIN_TYPE (dbval2_p);
+
+  if ((type == DB_TYPE_TIMESTAMPLTZ || type == DB_TYPE_TIMESTAMPTZ)
+      && ((number_type == DB_TYPE_SHORT && number == DB_INT16_MIN)
+	  || (number_type == DB_TYPE_INTEGER && number == DB_INT32_MIN)))
+    {
+      number++;			/* the smallest number of the type counts as the one above it when there is a zone */
+    }
+
+  switch (type)
     {
     case DB_TYPE_TIME:
-      error = qdata_add_time_to_dbval (dbval1_p, dbval2_p, result_p);
-      break;
+      (void) db_time_add_seconds (*db_get_time (dbval1_p), number, &time);
+      return db_value_put_encoded_time (result_p, &time);
 
     case DB_TYPE_TIMESTAMP:
-      error = qdata_add_utime_to_dbval (dbval1_p, dbval2_p, result_p, domain_p);
-      break;
+      error = qdata_date_error (db_timestamp_add_seconds (*db_get_timestamp (dbval1_p), number, &utime));
+      return error != NO_ERROR ? error : db_make_timestamp (result_p, utime);
 
     case DB_TYPE_TIMESTAMPLTZ:
       {
-	DB_TIMESTAMPTZ ts_tz, *ts_tz_p;
-	DB_VALUE ts_tz_val, tmp_val_res;
+	TZ_ID tz_id;
+	DB_VALUE with_zone;
 
-	ts_tz.timestamp = *db_get_timestamp (dbval1_p);
-
-	error = tz_create_session_tzid_for_timestamp (&ts_tz.timestamp, &ts_tz.tz_id);
-	if (error != NO_ERROR)
+	error = tz_create_session_tzid_for_timestamp (db_get_timestamp (dbval1_p), &tz_id);
+	if (error == NO_ERROR)
 	  {
-	    break;
+	    error = qdata_date_error (db_timestamp_add_seconds (*db_get_timestamp (dbval1_p), number, &utime));
 	  }
-
-	db_make_timestamptz (&ts_tz_val, &ts_tz);
-
-	error = qdata_add_timestamptz_to_dbval (&ts_tz_val, dbval2_p, &tmp_val_res);
-	if (error != NO_ERROR)
+	if (error == NO_ERROR)
 	  {
-	    break;
+	    error = qdata_make_timestamptz (&with_zone, utime, tz_id);
 	  }
-	if (DB_VALUE_TYPE (&tmp_val_res) == DB_TYPE_TIMESTAMPTZ)
-	  {
-	    ts_tz_p = db_get_timestamptz (&tmp_val_res);
-	    db_make_timestampltz (result_p, ts_tz_p->timestamp);
-	  }
-	else
-	  {
-	    assert (DB_VALUE_TYPE (&tmp_val_res) == DB_TYPE_BIGINT);
-	    pr_clone_value (&tmp_val_res, result_p);
-	  }
-	break;
+	return error != NO_ERROR ? error : db_make_timestampltz (result_p, db_get_timestamptz (&with_zone)->timestamp);
       }
 
     case DB_TYPE_TIMESTAMPTZ:
-      error = qdata_add_timestamptz_to_dbval (dbval1_p, dbval2_p, result_p);
-      break;
+      error = qdata_date_error (db_timestamp_add_seconds (db_get_timestamptz (dbval1_p)->timestamp, number, &utime));
+      return error != NO_ERROR ? error : qdata_make_timestamptz (result_p, utime, db_get_timestamptz (dbval1_p)->tz_id);
 
     case DB_TYPE_DATETIME:
     case DB_TYPE_DATETIMELTZ:
-      /* we are adding only numbers, safe to handle DATETIMELTZ as DATETIME */
-      error = qdata_add_datetime_to_dbval (dbval1_p, dbval2_p, result_p, domain_p);
-      if (error == NO_ERROR && DB_VALUE_DOMAIN_TYPE (dbval1_p) == DB_TYPE_DATETIMELTZ)
-	{
-	  db_make_datetimeltz (result_p, db_get_datetime (result_p));
-	}
-      break;
+      error = qdata_date_error (db_datetime_add_ms (*db_get_datetime (dbval1_p), number, &datetime));
+      return error != NO_ERROR ? error : DB_VALUE_DOMAIN_TYPE (dbval1_p) == DB_TYPE_DATETIME
+	? db_make_datetime (result_p, &datetime) : db_make_datetimeltz (result_p, &datetime);
 
     case DB_TYPE_DATETIMETZ:
-      error = qdata_add_datetimetz_to_dbval (dbval1_p, dbval2_p, result_p);
-      break;
+      error = qdata_date_error (db_datetime_add_ms (db_get_datetimetz (dbval1_p)->datetime, number, &datetime));
+      return error != NO_ERROR ? error
+	: qdata_make_datetimetz (result_p, &datetime, db_get_datetimetz (dbval1_p)->tz_id);
 
     case DB_TYPE_DATE:
-      error = qdata_add_date_to_dbval (dbval1_p, dbval2_p, result_p, domain_p);
-      break;
+      error = qdata_date_error (db_date_add_days (*db_get_date (dbval1_p), number, &date));
+      return error != NO_ERROR ? error : db_value_put_encoded_date (result_p, &date);
 
     default:
       /* the rule names a date or time operand */
       assert (false);
-      break;
+      return NO_ERROR;
     }
-
-  return error;
 }
 
 /*
@@ -3125,97 +2174,6 @@ qdata_subtract_utime (DB_UTIME u1, DB_UTIME u2, DB_VALUE * result_p)
 }
 
 static int
-qdata_subtract_utime_to_short_asymmetry (DB_VALUE * utime_val_p, short s, unsigned int *utime, DB_VALUE * result_p,
-					 TP_DOMAIN * domain_p)
-{
-  DB_VALUE tmp;
-  int error = NO_ERROR;
-
-  if (s == DB_INT16_MIN)	/* check for asymmetry. */
-    {
-      if (*utime == DB_UINT32_MAX)
-	{
-	  er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, ER_QPROC_OVERFLOW_ADDITION, 0);
-	  return ER_QPROC_OVERFLOW_ADDITION;
-	}
-
-      (*utime)++;
-      s++;
-    }
-
-  db_make_short (&tmp, -(s));
-  error = qdata_add_datetime_value (utime_val_p, &tmp, result_p, domain_p);
-
-  return error;
-}
-
-static int
-qdata_subtract_utime_to_int_asymmetry (DB_VALUE * utime_val_p, int i, unsigned int *utime, DB_VALUE * result_p,
-				       TP_DOMAIN * domain_p)
-{
-  DB_VALUE tmp;
-  int error = NO_ERROR;
-
-  if (i == DB_INT32_MIN)	/* check for asymmetry. */
-    {
-      if (*utime == DB_UINT32_MAX)
-	{
-	  er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, ER_QPROC_OVERFLOW_ADDITION, 0);
-	  return ER_QPROC_OVERFLOW_ADDITION;
-	}
-
-      (*utime)++;
-      i++;
-    }
-
-  db_make_int (&tmp, -(i));
-  error = qdata_add_datetime_value (utime_val_p, &tmp, result_p, domain_p);
-
-  return error;
-}
-
-static int
-qdata_subtract_utime_to_bigint_asymmetry (DB_VALUE * utime_val_p, DB_BIGINT bi, unsigned int *utime,
-					  DB_VALUE * result_p, TP_DOMAIN * domain_p)
-{
-  DB_VALUE tmp;
-  int error = NO_ERROR;
-
-  if (bi == DB_BIGINT_MIN)	/* check for asymmetry. */
-    {
-      if (*utime == DB_UINT32_MAX)
-	{
-	  er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, ER_QPROC_OVERFLOW_ADDITION, 0);
-	  return ER_QPROC_OVERFLOW_ADDITION;
-	}
-
-      (*utime)++;
-      bi++;
-    }
-
-  db_make_bigint (&tmp, -(bi));
-  error = qdata_add_datetime_value (utime_val_p, &tmp, result_p, domain_p);
-
-  return error;
-}
-
-static int
-qdata_subtract_datetime_to_int (DB_DATETIME * dt1, DB_BIGINT i2, DB_VALUE * result_p)
-{
-  DB_DATETIME datetime_tmp;
-  int error;
-
-  error = db_subtract_int_from_datetime (dt1, i2, &datetime_tmp);
-  if (error != NO_ERROR)
-    {
-      return error;
-    }
-
-  db_make_datetime (result_p, &datetime_tmp);
-  return NO_ERROR;
-}
-
-static int
 qdata_subtract_datetime (DB_DATETIME * dt1, DB_DATETIME * dt2, DB_VALUE * result_p)
 {
   DB_BIGINT u1, u2, tmp;
@@ -3231,31 +2189,6 @@ qdata_subtract_datetime (DB_DATETIME * dt1, DB_DATETIME * dt2, DB_VALUE * result
 
   db_make_bigint (result_p, tmp);
   return NO_ERROR;
-}
-
-static int
-qdata_subtract_datetime_to_int_asymmetry (DB_VALUE * datetime_val_p, DB_BIGINT i, DB_DATETIME * datetime,
-					  DB_VALUE * result_p, TP_DOMAIN * domain_p)
-{
-  DB_VALUE tmp;
-  int error = NO_ERROR;
-
-  if (i == DB_BIGINT_MIN)	/* check for asymmetry. */
-    {
-      if (datetime->time == 0)
-	{
-	  datetime->date--;
-	  datetime->time = MILLISECONDS_OF_ONE_DAY;
-	}
-
-      datetime->time--;
-      i++;
-    }
-
-  db_make_bigint (&tmp, -(i));
-  error = qdata_add_datetime_value (datetime_val_p, &tmp, result_p, domain_p);
-
-  return error;
 }
 
 static int
@@ -3293,7 +2226,8 @@ qdata_subtract_time_to_dbval (DB_VALUE * time_val_p, DB_VALUE * dbval_p, DB_VALU
 {
   DB_TYPE type;
   DB_TIME *timeval, *timeval1;
-  int subval;
+  DB_BIGINT number = 0;
+  DB_TIME time;
   int err = NO_ERROR;
 
   timeval = db_get_time (time_val_p);
@@ -3302,28 +2236,11 @@ qdata_subtract_time_to_dbval (DB_VALUE * time_val_p, DB_VALUE * dbval_p, DB_VALU
   switch (type)
     {
     case DB_TYPE_SHORT:
-      subval = (int) db_get_short (dbval_p);
-      if (subval < 0)
-	{
-	  return qdata_add_bigint_to_time (time_val_p, (DB_BIGINT) (-subval), result_p);
-	}
-      return qdata_subtract_time ((DB_TIME) (*timeval % SECONDS_OF_ONE_DAY), (DB_TIME) subval, result_p);
-
     case DB_TYPE_INTEGER:
-      subval = (int) (db_get_int (dbval_p) % SECONDS_OF_ONE_DAY);
-      if (subval < 0)
-	{
-	  return qdata_add_bigint_to_time (time_val_p, (DB_BIGINT) (-subval), result_p);
-	}
-      return qdata_subtract_time ((DB_TIME) (*timeval % SECONDS_OF_ONE_DAY), (DB_TIME) subval, result_p);
-
     case DB_TYPE_BIGINT:
-      subval = (int) (db_get_bigint (dbval_p) % SECONDS_OF_ONE_DAY);
-      if (subval < 0)
-	{
-	  return qdata_add_bigint_to_time (time_val_p, (DB_BIGINT) (-subval), result_p);
-	}
-      return qdata_subtract_time ((DB_TIME) (*timeval % SECONDS_OF_ONE_DAY), (DB_TIME) subval, result_p);
+      (void) qdata_number_as_bigint (dbval_p, &number);
+      (void) db_time_subtract_seconds (*timeval, number, &time);
+      return db_value_put_encoded_time (result_p, &time);
 
     case DB_TYPE_TIME:
       timeval1 = db_get_time (dbval_p);
@@ -3346,10 +2263,9 @@ qdata_subtract_utime_to_dbval (DB_VALUE * utime_val_p, DB_VALUE * dbval_p, DB_VA
   DB_DATETIME *datetime;
   DB_DATETIME tmp_datetime;
   DB_DATETIMETZ datetime_tz_1;
-  unsigned int u1;
-  short s2;
-  int i2;
-  DB_BIGINT bi2;
+  DB_BIGINT number = 0;
+  DB_UTIME result;
+  int error;
 
   utime = db_get_timestamp (utime_val_p);
   type = DB_VALUE_DOMAIN_TYPE (dbval_p);
@@ -3357,37 +2273,11 @@ qdata_subtract_utime_to_dbval (DB_VALUE * utime_val_p, DB_VALUE * dbval_p, DB_VA
   switch (type)
     {
     case DB_TYPE_SHORT:
-      u1 = (unsigned int) *utime;
-      s2 = db_get_short (dbval_p);
-      if (s2 < 0)
-	{
-	  /* We're really adding.  */
-	  return qdata_subtract_utime_to_short_asymmetry (utime_val_p, s2, utime, result_p, domain_p);
-	}
-
-      return qdata_subtract_utime (*utime, (DB_UTIME) s2, result_p);
-
     case DB_TYPE_INTEGER:
-      u1 = (unsigned int) *utime;
-      i2 = db_get_int (dbval_p);
-      if (i2 < 0)
-	{
-	  /* We're really adding.  */
-	  return qdata_subtract_utime_to_int_asymmetry (utime_val_p, i2, utime, result_p, domain_p);
-	}
-
-      return qdata_subtract_utime (*utime, (DB_UTIME) i2, result_p);
-
     case DB_TYPE_BIGINT:
-      u1 = (unsigned int) *utime;
-      bi2 = db_get_bigint (dbval_p);
-      if (bi2 < 0)
-	{
-	  /* We're really adding. */
-	  return qdata_subtract_utime_to_bigint_asymmetry (utime_val_p, bi2, utime, result_p, domain_p);
-	}
-
-      return qdata_subtract_utime (*utime, (DB_UTIME) bi2, result_p);
+      (void) qdata_number_as_bigint (dbval_p, &number);
+      error = qdata_date_error (db_timestamp_subtract_seconds (*utime, number, &result));
+      return error != NO_ERROR ? error : db_make_timestamp (result_p, result);
 
     case DB_TYPE_TIMESTAMP:
     case DB_TYPE_TIMESTAMPLTZ:
@@ -3483,19 +2373,14 @@ qdata_subtract_timestamptz_to_dbval (DB_VALUE * ts_tz_val_p, DB_VALUE * dbval_p,
   int err = NO_ERROR;
   DB_TYPE type;
   DB_UTIME *utime1 = NULL, *utime2 = NULL;
-  DB_TIMESTAMPTZ *ts_tz1_p = NULL, *ts_tz2_p = NULL, ts_tz_res, ts_tz_res_fixed;
+  DB_TIMESTAMPTZ *ts_tz1_p = NULL, *ts_tz2_p = NULL;
   DB_DATETIME *datetime = NULL;
   DB_DATETIME tmp_datetime;
   DB_DATETIMETZ datetime_tz_1;
   DB_DATE date;
   DB_TIME time;
-  unsigned int u1;
-  short s2;
-  int i2;
-  DB_BIGINT bi2;
-
-  DB_VALUE tmp_val_res;
-  tmp_val_res.data.utime = 0;
+  DB_BIGINT number = 0;
+  DB_UTIME utime;
 
   ts_tz1_p = db_get_timestamptz (ts_tz_val_p);
   utime1 = &ts_tz1_p->timestamp;
@@ -3504,40 +2389,11 @@ qdata_subtract_timestamptz_to_dbval (DB_VALUE * ts_tz_val_p, DB_VALUE * dbval_p,
   switch (type)
     {
     case DB_TYPE_SHORT:
-      u1 = (unsigned int) *utime1;
-      s2 = db_get_short (dbval_p);
-      if (s2 < 0)
-	{
-	  /* We're really adding.  */
-	  return qdata_subtract_utime_to_short_asymmetry (ts_tz_val_p, s2, utime1, result_p, domain_p);
-	}
-
-      err = qdata_subtract_utime (*utime1, (DB_UTIME) s2, &tmp_val_res);
-      break;
-
     case DB_TYPE_INTEGER:
-      u1 = (unsigned int) *utime1;
-      i2 = db_get_int (dbval_p);
-      if (i2 < 0)
-	{
-	  /* We're really adding.  */
-	  return qdata_subtract_utime_to_int_asymmetry (ts_tz_val_p, i2, utime1, result_p, domain_p);
-	}
-
-      err = qdata_subtract_utime (*utime1, (DB_UTIME) i2, &tmp_val_res);
-      break;
-
     case DB_TYPE_BIGINT:
-      u1 = (unsigned int) *utime1;
-      bi2 = db_get_bigint (dbval_p);
-      if (bi2 < 0)
-	{
-	  /* We're really adding. */
-	  return qdata_subtract_utime_to_bigint_asymmetry (ts_tz_val_p, bi2, utime1, result_p, domain_p);
-	}
-
-      err = qdata_subtract_utime (*utime1, (DB_UTIME) bi2, &tmp_val_res);
-      break;
+      (void) qdata_number_as_bigint (dbval_p, &number);
+      err = qdata_date_error (db_timestamp_subtract_seconds (*utime1, number, &utime));
+      return err != NO_ERROR ? err : qdata_make_timestamptz (result_p, utime, ts_tz1_p->tz_id);
 
     case DB_TYPE_TIMESTAMP:
     case DB_TYPE_TIMESTAMPLTZ:
@@ -3591,20 +2447,6 @@ qdata_subtract_timestamptz_to_dbval (DB_VALUE * ts_tz_val_p, DB_VALUE * dbval_p,
       break;
     }
 
-  if (err == NO_ERROR)
-    {
-      assert (DB_VALUE_TYPE (&tmp_val_res) == DB_TYPE_TIMESTAMP);
-      /* create TIMESTAMPTZ from result UTIME by adjusting TZ_ID */
-      ts_tz_res.timestamp = *db_get_timestamp (&tmp_val_res);
-      ts_tz_res.tz_id = ts_tz1_p->tz_id;
-      err = tz_timestamptz_fix_zone (&ts_tz_res, &ts_tz_res_fixed);
-      if (err != NO_ERROR)
-	{
-	  return err;
-	}
-
-      db_make_timestamptz (result_p, &ts_tz_res_fixed);
-    }
   return err;
 }
 
@@ -3621,43 +2463,16 @@ qdata_subtract_datetime_to_dbval (DB_VALUE * datetime_val_p, DB_VALUE * dbval_p,
   switch (type)
     {
     case DB_TYPE_SHORT:
-      {
-	short s2;
-	s2 = db_get_short (dbval_p);
-	if (s2 < 0)
-	  {
-	    /* We're really adding.  */
-	    return qdata_subtract_datetime_to_int_asymmetry (datetime_val_p, s2, datetime1_p, result_p, domain_p);
-	  }
-
-	return qdata_subtract_datetime_to_int (datetime1_p, s2, result_p);
-      }
-
     case DB_TYPE_INTEGER:
-      {
-	int i2;
-	i2 = db_get_int (dbval_p);
-	if (i2 < 0)
-	  {
-	    /* We're really adding.  */
-	    return qdata_subtract_datetime_to_int_asymmetry (datetime_val_p, i2, datetime1_p, result_p, domain_p);
-	  }
-
-	return qdata_subtract_datetime_to_int (datetime1_p, i2, result_p);
-      }
-
     case DB_TYPE_BIGINT:
       {
-	DB_BIGINT bi2;
+	DB_BIGINT number = 0;
+	DB_DATETIME result;
+	int err;
 
-	bi2 = db_get_bigint (dbval_p);
-	if (bi2 < 0)
-	  {
-	    /* We're really adding.  */
-	    return qdata_subtract_datetime_to_int_asymmetry (datetime_val_p, bi2, datetime1_p, result_p, domain_p);
-	  }
-
-	return qdata_subtract_datetime_to_int (datetime1_p, bi2, result_p);
+	(void) qdata_number_as_bigint (dbval_p, &number);
+	err = qdata_date_error (db_datetime_subtract_ms (*datetime1_p, number, &result));
+	return err != NO_ERROR ? err : db_make_datetime (result_p, &result);
       }
 
     case DB_TYPE_TIMESTAMP:
@@ -3793,30 +2608,12 @@ qdata_subtract_datetimetz_to_dbval (DB_VALUE * dt_tz_val_p, DB_VALUE * dbval_p, 
     case DB_TYPE_INTEGER:
     case DB_TYPE_BIGINT:
       {
-	DB_VALUE dt_val, dt_val_res;
-	DB_DATETIMETZ dt_tz, dt_tz_fixed;
+	DB_BIGINT number = 0;
+	DB_DATETIME result;
 
-	db_make_datetime (&dt_val, datetime1_p);
-
-	err =
-	  qdata_subtract_datetime_to_dbval (&dt_val, dbval_p, &dt_val_res,
-					    tp_domain_resolve_default (DB_TYPE_DATETIME));
-	if (err != NO_ERROR)
-	  {
-	    break;
-	  }
-
-	dt_tz.datetime = *db_get_datetime (&dt_val_res);
-	dt_tz.tz_id = dt_tz1_p->tz_id;
-
-	err = tz_datetimetz_fix_zone (&dt_tz, &dt_tz_fixed);
-	if (err != NO_ERROR)
-	  {
-	    break;
-	  }
-
-	db_make_datetimetz (result_p, &dt_tz_fixed);
-	break;
+	(void) qdata_number_as_bigint (dbval_p, &number);
+	err = qdata_date_error (db_datetime_subtract_ms (*datetime1_p, number, &result));
+	return err != NO_ERROR ? err : qdata_make_datetimetz (result_p, &result, dt_tz1_p->tz_id);
       }
 
     case DB_TYPE_TIMESTAMP:
@@ -3925,11 +2722,9 @@ qdata_subtract_date_to_dbval (DB_VALUE * date_val_p, DB_VALUE * dbval_p, DB_VALU
 {
   DB_TYPE type;
   DB_DATE *date, *date1;
-  unsigned int u1, u2, utmp;
-  short s2;
-  int i2;
-  DB_BIGINT bi1, bi2, bitmp;
-  int day, month, year;
+  DB_BIGINT number = 0;
+  DB_DATE result;
+  int error;
 
   date = db_get_date (date_val_p);
   type = DB_VALUE_DOMAIN_TYPE (dbval_p);
@@ -3937,69 +2732,11 @@ qdata_subtract_date_to_dbval (DB_VALUE * date_val_p, DB_VALUE * dbval_p, DB_VALU
   switch (type)
     {
     case DB_TYPE_SHORT:
-      u1 = (unsigned int) *date;
-      s2 = db_get_short (dbval_p);
-
-      if (s2 < 0)
-	{
-	  /* We're really adding.  */
-	  return qdata_subtract_utime_to_short_asymmetry (date_val_p, s2, date, result_p, domain_p);
-	}
-
-      u2 = (unsigned int) s2;
-      utmp = u1 - u2;
-      if (OR_CHECK_UNS_SUB_UNDERFLOW (u1, u2, utmp) || utmp < DB_DATE_MIN)
-	{
-	  er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, ER_QPROC_DATE_UNDERFLOW, 0);
-	  return ER_QPROC_DATE_UNDERFLOW;
-	}
-
-      db_date_decode (&utmp, &month, &day, &year);
-      db_make_date (result_p, month, day, year);
-      break;
-
-    case DB_TYPE_BIGINT:
-      bi1 = (DB_BIGINT) * date;
-      bi2 = db_get_bigint (dbval_p);
-
-      if (bi2 < 0)
-	{
-	  /* We're really adding.  */
-	  return qdata_subtract_utime_to_bigint_asymmetry (date_val_p, bi2, date, result_p, domain_p);
-	}
-
-      if (OR_SUB_OVERFLOW (bi1, bi2, &bitmp) || OR_CHECK_UINT_OVERFLOW (bitmp) || bitmp < DB_DATE_MIN)
-	{
-	  er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, ER_QPROC_DATE_UNDERFLOW, 0);
-	  return ER_FAILED;
-	}
-
-      utmp = (unsigned int) bitmp;
-      db_date_decode (&utmp, &month, &day, &year);
-      db_make_date (result_p, month, day, year);
-      break;
-
     case DB_TYPE_INTEGER:
-      u1 = (unsigned int) *date;
-      i2 = db_get_int (dbval_p);
-
-      if (i2 < 0)
-	{
-	  /* We're really adding.  */
-	  return qdata_subtract_utime_to_int_asymmetry (date_val_p, i2, date, result_p, domain_p);
-	}
-
-      u2 = (unsigned int) i2;
-      utmp = u1 - u2;
-      if (OR_CHECK_UNS_SUB_UNDERFLOW (u1, u2, utmp) || utmp < DB_DATE_MIN)
-	{
-	  er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, ER_QPROC_DATE_UNDERFLOW, 0);
-	  return ER_QPROC_DATE_UNDERFLOW;
-	}
-
-      db_date_decode (&utmp, &month, &day, &year);
-      db_make_date (result_p, month, day, year);
-      break;
+    case DB_TYPE_BIGINT:
+      (void) qdata_number_as_bigint (dbval_p, &number);
+      error = qdata_date_error (db_date_subtract_days (*date, number, &result));
+      return error != NO_ERROR ? error : db_value_put_encoded_date (result_p, &result);
 
     case DB_TYPE_DATE:
       date1 = db_get_date (dbval_p);
@@ -4513,25 +3250,6 @@ qdata_number_as_int (DB_VALUE * value, int *i)
       return true;
     case DB_TYPE_INTEGER:
       *i = db_get_int (value);
-      return true;
-    default:
-      return false;
-    }
-}
-
-static bool
-qdata_number_as_bigint (DB_VALUE * value, DB_BIGINT * bi)
-{
-  switch (DB_VALUE_DOMAIN_TYPE (value))
-    {
-    case DB_TYPE_SHORT:
-      *bi = db_get_short (value);
-      return true;
-    case DB_TYPE_INTEGER:
-      *bi = db_get_int (value);
-      return true;
-    case DB_TYPE_BIGINT:
-      *bi = db_get_bigint (value);
       return true;
     default:
       return false;
@@ -5312,37 +4030,21 @@ qdata_strcat_dbval (DB_VALUE * dbval1_p, DB_VALUE * dbval2_p, DB_VALUE * result_
       break;
 
     case DB_TYPE_TIME:
-      error = qdata_add_time_to_dbval (dbval1_p, dbval2_p, result_p);
-      break;
-
     case DB_TYPE_TIMESTAMP:
     case DB_TYPE_TIMESTAMPLTZ:
-      error = qdata_add_utime_to_dbval (dbval1_p, dbval2_p, result_p, domain_p);
-      if (error == NO_ERROR && type1 == DB_TYPE_TIMESTAMPLTZ)
-	{
-	  db_make_timestampltz (result_p, *db_get_timestamp (result_p));
-	}
-      break;
-
     case DB_TYPE_TIMESTAMPTZ:
-      error = qdata_add_timestamptz_to_dbval (dbval1_p, dbval2_p, result_p);
-      break;
-
     case DB_TYPE_DATETIME:
     case DB_TYPE_DATETIMELTZ:
-      error = qdata_add_datetime_to_dbval (dbval1_p, dbval2_p, result_p, domain_p);
-      if (error != NO_ERROR && type1 == DB_TYPE_DATETIMELTZ)
-	{
-	  db_make_datetimeltz (result_p, db_get_datetime (result_p));
-	}
-      break;
-
     case DB_TYPE_DATETIMETZ:
-      error = qdata_add_datetimetz_to_dbval (dbval1_p, dbval2_p, result_p);
-      break;
-
     case DB_TYPE_DATE:
-      error = qdata_add_date_to_dbval (dbval1_p, dbval2_p, result_p, domain_p);
+      error = qdata_add_datetime_value (dbval1_p, dbval2_p, result_p, domain_p);
+      if (error == NO_ERROR && type1 == DB_TYPE_DATETIMELTZ && !DB_IS_NULL (result_p))
+	{
+	  /* the string is that of a DATETIME */
+	  const DB_DATETIME datetime = *db_get_datetime (result_p);
+
+	  db_make_datetime (result_p, &datetime);
+	}
       break;
 
     default:
