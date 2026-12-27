@@ -2802,6 +2802,16 @@ numeric_view_dbv (const DB_VALUE * dbv, NUMERIC_VIEW * view)
   view->is_negative = numeric_is_negative (dbv);
 }
 
+/* ... for a conversion, which does not read the precision */
+static inline void
+numeric_view_digits (const DB_VALUE * dbv, int scale, NUMERIC_VIEW * view)
+{
+  view->digits = db_locate_numeric (dbv);
+  view->precision = 0;
+  view->scale = scale;
+  view->is_negative = numeric_is_negative (dbv);
+}
+
 /* the value of a function over DB_VALUEs from what its core gave */
 static inline int
 numeric_raw_to_dbv (int error, const NUMERIC_RAW * raw, DB_VALUE * answer)
@@ -4263,7 +4273,7 @@ numeric_coerce_num_to_dec_str (const DB_VALUE * num_value, char *dec_str)
 {
   NUMERIC_VIEW num;
 
-  numeric_view_dbv (num_value, &num);
+  numeric_view_digits (num_value, 0, &num);
   numeric_raw_to_dec_str (&num, dec_str);
 }
 
@@ -5088,8 +5098,7 @@ numeric_coerce_num_to_double (const DB_VALUE * src, int scale, double *dest)
 {
   NUMERIC_VIEW num;
 
-  numeric_view_dbv (src, &num);
-  num.scale = scale;
+  numeric_view_digits (src, scale, &num);
   numeric_raw_to_real (&num, dest);
 }
 
@@ -7323,8 +7332,7 @@ numeric_coerce_num_to_float (const DB_VALUE * src, int scale, DB_VALUE * dest)
   float afloat;
   NUMERIC_VIEW num;
 
-  numeric_view_dbv (src, &num);
-  num.scale = scale;
+  numeric_view_digits (src, scale, &num);
   numeric_raw_to_real (&num, &afloat);
   if (OR_CHECK_FLOAT_OVERFLOW (afloat))
     {
@@ -7373,8 +7381,7 @@ numeric_coerce_num_to_int (const DB_VALUE * src, int scale, DB_VALUE * dest)
   NUMERIC_VIEW num;
   int number;
 
-  numeric_view_dbv (src, &num);
-  num.scale = scale;
+  numeric_view_digits (src, scale, &num);
   if (!numeric_raw_to_int (&num, &number))
     {
       return ER_IT_DATA_OVERFLOW;
@@ -7423,8 +7430,7 @@ numeric_coerce_num_to_short (const DB_VALUE * src, int scale, DB_VALUE * dest)
   NUMERIC_VIEW num;
   short number;
 
-  numeric_view_dbv (src, &num);
-  num.scale = scale;
+  numeric_view_digits (src, scale, &num);
   if (!numeric_raw_to_short (&num, &number))
     {
       return ER_IT_DATA_OVERFLOW;
@@ -7625,8 +7631,7 @@ numeric_coerce_num_to_float_strict (const DB_VALUE * src, int scale, DB_VALUE * 
   float afloat;
   NUMERIC_VIEW num;
 
-  numeric_view_dbv (src, &num);
-  num.scale = scale;
+  numeric_view_digits (src, scale, &num);
   numeric_raw_to_real (&num, &afloat);
   if (OR_CHECK_FLOAT_OVERFLOW (afloat))
     {
