@@ -41,6 +41,7 @@
 #include "object_primitive.h"
 #include "object_representation.h"
 #include "slotted_page.h"
+#include "query_evaluator.h"	/* PR_EVAL_FNC: the filter of a filtered index */
 #include "btree_sort.h"
 
 /* Forward declarations for filter predicate and XASL unpack types */

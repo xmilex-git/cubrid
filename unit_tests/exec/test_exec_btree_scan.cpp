@@ -23,7 +23,18 @@
  * one of 102 OIDs, so that a scan stops and goes on between two keys and inside the overflow pages of a key.
  * BtreeScanFk.*: the actions of a foreign key on many children, and the check of ALTER TABLE ... ADD FOREIGN KEY.
  * BtreeScanCheckdb.*: checkdb names the row without an index entry and the entry without a row.
+ * BtreeScanArgs.*: the two ways of a reader that filters by itself. It takes a batch of objects with their keys and filters
+ * it when the leaf is let go; or, for keys with many objects, it takes each key alone and reads the objects of the keys it
+ * wants.
  */
+
+#include "config.h"
+
+#include "btree.h"
+#include "locator_sr.h"
+#if defined (_QUERY_EVALUATOR_H_) || defined (_SCAN_MANAGER_H_) || defined (_FETCH_H_) || defined (_QUERY_EXECUTOR_H_)
+#error "the interface of the B-tree and of the locator needs no header of the row executor"
+#endif
 
 #include "exec_diff.hpp"
 #include "exec_server_env.hpp"
@@ -36,10 +47,8 @@
 #include <string>
 #include <vector>
 
-#include "btree.h"
 #include "btree_load.h"
 #include "heap_file.h"
-#include "locator_sr.h"
 #include "server_interface.h"
 #include "system_parameter.h"
 #include "thread_manager.hpp"
@@ -678,6 +687,293 @@ TEST (BtreeScanCheckdb, NamesWhatDoesNotFit)
       EXPECT_NE (messages[1].find ("|4000 entry"), std::string::npos) << messages[1];
       (void) db_abort_transaction ();
     }
+}
+
+namespace
+{
+  // a reader of the index (a, b) of a table m: what a scan with BTREE_SCAN_ARGS of its own does
+  struct reader
+  {
+    BTREE_SCAN bts;
+    BTREE_SCAN_ARGS args;
+    std::vector<std::pair<int, int>> batch;	// a and b of each object of the batch
+    int keys_seen = 0;				// calls of the key filter
+    int in_prefix = 0;				// objects of a leaf that keeps the first columns of its keys once
+    int fail_at = 0;				// it fails at this call; 0 for never
+    int stop_after = 0;				// take_object ends the scan after so many objects; 0 for never
+    bool decided = false;			// what is outside of the scan has looked at the current key
+    bool wanted = false;
+    std::pair<int, int> key;
+  };
+
+  std::pair<int, int> key_of (BTREE_SCAN *bts)
+  {
+    int ab[2];
+    for (int i = 0; i < 2; i++)
+      {
+	DB_VALUE v;
+	const bool in_prefix = bts->is_cur_key_compressed && i < bts->common_prefix_size;
+	EXPECT_EQ (pr_midxkey_get_element_nocopy (db_get_midxkey (in_prefix ? &bts->common_prefix_key : &bts->cur_key), i, &v,
+		   nullptr, nullptr), NO_ERROR);
+	ab[i] = db_get_int (&v);
+      }
+    return { ab[0], ab[1] };
+  }
+
+  int take (THREAD_ENTRY *, BTREE_SCAN *bts, OID *, bool *stop)
+  {
+    reader *r = (reader *) bts->args->owner;
+    r->batch.push_back (key_of (bts));
+    r->in_prefix += bts->is_cur_key_compressed;
+    BTS_INCREMENT_READ_OIDS (bts);
+    if (r->stop_after != 0 && bts->n_oids_read == r->stop_after)
+      {
+	bts->end_scan = true;
+	*stop = true;
+      }
+    return NO_ERROR;
+  }
+
+  int look_at_key (THREAD_ENTRY *, BTREE_SCAN *bts, bool *qualifies)
+  {
+    reader *r = (reader *) bts->args->owner;
+    r->keys_seen++;
+    r->decided = false;
+    r->key = key_of (bts);
+    *qualifies = true;
+    if (r->keys_seen == r->fail_at)
+      {
+	er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, ER_QPROC_ZERO_DIVIDE, 0);
+	return ER_QPROC_ZERO_DIVIDE;
+      }
+    return NO_ERROR;
+  }
+
+  int only_b_is_3 (THREAD_ENTRY *thread_p, BTREE_SCAN *bts, bool *qualifies)
+  {
+    const int error = look_at_key (thread_p, bts, qualifies);
+    *qualifies = ((reader *) bts->args->owner)->key.second == 3;
+    return error;
+  }
+
+  // the key goes out alone; its objects are read when what is outside wants them
+  int key_then_objects (THREAD_ENTRY *thread_p, BTREE_SCAN *bts)
+  {
+    const reader *r = (const reader *) bts->args->owner;
+    if (!r->decided)
+      {
+	bts->end_one_iteration = true;
+	return NO_ERROR;
+      }
+    if (!r->wanted)
+      {
+	bts->key_status = BTS_KEY_IS_CONSUMED;
+	return NO_ERROR;
+      }
+    return btree_range_scan_select_visible_oids (thread_p, bts);
+  }
+
+  void open (reader &r)
+  {
+    BTREE_INIT_SCAN (&r.bts);
+    btree_init_scan_args (&r.args, nullptr, nullptr);
+    r.args.owner = &r;
+    r.args.take_object = take;
+    r.args.max_objects = 256;
+    r.args.max_objects_of_key = 4096;
+  }
+
+  // the next batch; no page is held after it
+  int next (reader &r, index_info &info, BTREE_RANGE_SCAN_PROCESS_KEY_FUNC *key_func)
+  {
+    THREAD_ENTRY *thread_p = thread_get_thread_entry_info ();
+    const int held = pgbuf_get_hold_count (thread_p);
+    r.batch.clear ();
+    int error = btree_prepare_bts (thread_p, &r.bts, &info.btid, &r.args, nullptr, &info.class_oid, nullptr, nullptr, false,
+				   nullptr);
+    if (error == NO_ERROR)
+      {
+	error = btree_range_scan (thread_p, &r.bts, key_func);
+      }
+    EXPECT_EQ (pgbuf_get_hold_count (thread_p), held);
+    return error;
+  }
+
+  // 20,000 objects of 20 keys (a, b), 1,000 for each: every key has overflow pages; and one row for each key of i_few
+  void make_many (index_info &many, index_info &few)
+  {
+    (void) run_sql ("DROP TABLE IF EXISTS m");
+    run_all ({ "CREATE TABLE m (id INT, a INT, b INT)",
+	       "INSERT INTO m SELECT r, MOD (r, 2), MOD (TRUNC (r / 2, 0), 10)"
+	       " FROM (SELECT ROWNUM r FROM db_class x, db_class y, db_class z LIMIT 20000) s",
+	       "CREATE INDEX i_many ON m (a, b)", "CREATE INDEX i_few ON m (id, b)" });
+    ASSERT_NO_FATAL_FAILURE (find_index ("m", "i_many", many));
+    ASSERT_NO_FATAL_FAILURE (find_index ("m", "i_few", few));
+  }
+}
+
+TEST (BtreeScanArgs, ABatchIsFilteredAfterTheLeafIsLetGo)
+{
+  index_info many, few;
+  ASSERT_NO_FATAL_FAILURE (make_many (many, few));
+  for (index_info *info :
+       {
+	       &few, &many
+       })
+    {
+      reader r;
+      open (r);
+      size_t objects = 0, passed = 0, batches = 0, largest = 0;
+      std::pair<int, int> last (-1, -1);
+      do
+	{
+	  ASSERT_EQ (next (r, *info, btree_range_scan_select_visible_oids), NO_ERROR) << er_msg ();
+	  for (const std::pair<int, int> &key : r.batch)
+	    {
+	      EXPECT_LE (last, key);
+	      last = key;
+	      passed += key.second == 3;
+	    }
+	  objects += r.batch.size ();
+	  largest = std::max (largest, r.batch.size ());
+	  batches++;
+	}
+      while (!BTREE_END_OF_SCAN (&r.bts));
+      EXPECT_EQ (objects, 20000U);
+      EXPECT_EQ (passed, 2000U);
+      // a key with more objects than max_objects comes as a whole, one with fewer never brings a batch over it
+      EXPECT_EQ (largest, info == &few ? 256U : 1000U);
+      EXPECT_EQ (batches, info == &few ? 20000U / 256U + 1U : 20U);
+      btree_scan_clear_key (&r.bts);
+    }
+}
+
+TEST (BtreeScanArgs, AKeyIsWholeWhenItsLeafKeepsTheFirstColumnOnce)
+{
+  // the index is there when the rows come: the leaves split, and those in the middle have one value of a
+  (void) run_sql ("DROP TABLE IF EXISTS s");
+  run_all ({ "CREATE TABLE s (a INT, b INT)", "CREATE INDEX i_same ON s (a, b)",
+	     "INSERT INTO s SELECT MOD (r, 2), r FROM (SELECT ROWNUM r FROM db_class x, db_class y, db_class z LIMIT 20000) s" });
+  index_info info;
+  ASSERT_NO_FATAL_FAILURE (find_index ("s", "i_same", info));
+  reader r;
+  open (r);
+  std::pair<int, int> last (-1, -1);
+  int objects = 0;
+  do
+    {
+      ASSERT_EQ (next (r, info, btree_range_scan_select_visible_oids), NO_ERROR) << er_msg ();
+      for (const std::pair<int, int> &key : r.batch)
+	{
+	  EXPECT_LT (last, key);
+	  EXPECT_EQ (key.first, key.second % 2);
+	  last = key;
+	  objects++;
+	}
+    }
+  while (!BTREE_END_OF_SCAN (&r.bts));
+  EXPECT_EQ (objects, 20000);
+  EXPECT_GT (r.in_prefix, 10000);
+  btree_scan_clear_key (&r.bts);
+}
+
+TEST (BtreeScanArgs, AKeyIsReadInPartsAndNoObjectTwice)
+{
+  index_info many, few;
+  ASSERT_NO_FATAL_FAILURE (make_many (many, few));
+  reader r;
+  open (r);
+  r.args.max_objects_of_key = 700;	// a leaf record or an overflow page of this index has fewer objects
+  size_t objects = 0, parts = 0;
+  do
+    {
+      ASSERT_EQ (next (r, many, btree_range_scan_select_visible_oids), NO_ERROR) << er_msg ();
+      EXPECT_LE (r.batch.size (), 700U);
+      objects += r.batch.size ();
+      parts += r.bts.is_key_partially_processed;
+    }
+  while (!BTREE_END_OF_SCAN (&r.bts));
+  EXPECT_EQ (objects, 20000U);
+  EXPECT_GE (parts, 20U);
+  btree_scan_clear_key (&r.bts);
+}
+
+TEST (BtreeScanArgs, AKeyFilterKeepsTheObjectsOfTheOtherKeysUnread)
+{
+  index_info many, few;
+  ASSERT_NO_FATAL_FAILURE (make_many (many, few));
+  reader r;
+  open (r);
+  r.args.key_filter = only_b_is_3;
+  size_t objects = 0;
+  do
+    {
+      ASSERT_EQ (next (r, many, btree_range_scan_select_visible_oids), NO_ERROR) << er_msg ();
+      objects += r.batch.size ();
+    }
+  while (!BTREE_END_OF_SCAN (&r.bts));
+  EXPECT_EQ (objects, 2000U);
+  EXPECT_EQ (r.bts.n_oids_read, 2000);
+  EXPECT_EQ (r.keys_seen, 20);		// not again when the scan goes on at the same key
+  btree_scan_clear_key (&r.bts);
+}
+
+TEST (BtreeScanArgs, AKeyGoesOutAloneAndItsObjectsComeAfterTheFilter)
+{
+  index_info many, few;
+  ASSERT_NO_FATAL_FAILURE (make_many (many, few));
+  reader r;
+  open (r);
+  r.args.key_filter = look_at_key;
+  size_t objects = 0, looks = 0;
+  while (true)
+    {
+      ASSERT_EQ (next (r, many, key_then_objects), NO_ERROR) << er_msg ();
+      objects += r.batch.size ();
+      if (BTREE_END_OF_SCAN (&r.bts))
+	{
+	  break;
+	}
+      if (!r.decided)
+	{
+	  // no page is held here: a filter may wait or read a heap page
+	  EXPECT_NE (VPID_ISNULL (&r.bts.leaf_rec_info.ovfl), true);	// the key says that it has many objects
+	  r.wanted = r.key.second == 3;
+	  r.decided = true;
+	  looks++;
+	}
+    }
+  EXPECT_EQ (looks, 20U);
+  EXPECT_EQ (r.keys_seen, 20);
+  EXPECT_EQ (objects, 2000U);
+  EXPECT_EQ (r.bts.n_oids_read, 2000);
+  btree_scan_clear_key (&r.bts);
+}
+
+TEST (BtreeScanArgs, AnErrorAndAStopLetTheLeafGo)
+{
+  index_info many, few;
+  ASSERT_NO_FATAL_FAILURE (make_many (many, few));
+  reader failing;
+  open (failing);
+  failing.args.key_filter = look_at_key;
+  failing.fail_at = 100;
+  EXPECT_EQ (next (failing, few, btree_range_scan_select_visible_oids), ER_QPROC_ZERO_DIVIDE);
+  EXPECT_EQ (failing.batch.size (), 99U);
+  btree_scan_clear_key (&failing.bts);
+
+  reader stopping;
+  open (stopping);
+  stopping.stop_after = 1700;
+  size_t objects = 0;
+  do
+    {
+      ASSERT_EQ (next (stopping, many, btree_range_scan_select_visible_oids), NO_ERROR) << er_msg ();
+      objects += stopping.batch.size ();
+    }
+  while (!BTREE_END_OF_SCAN (&stopping.bts));
+  EXPECT_EQ (objects, 1700U);
+  btree_scan_clear_key (&stopping.bts);
 }
 
 int

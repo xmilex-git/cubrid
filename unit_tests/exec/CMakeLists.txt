@@ -231,3 +231,4 @@ exec_item(test_exec_btree_scan_filters test_exec_btree_scan 60 "BtreeScan.KeyFil
 exec_item(test_exec_btree_scan_kinds test_exec_btree_scan 60 "BtreeScan.Covering*:BtreeScan.KeyLimits*:BtreeScan.Skip*:BtreeScan.Groups*")
 exec_item(test_exec_btree_scan_fk test_exec_btree_scan 60 "BtreeScanFk.*")
 exec_item(test_exec_btree_scan_checkdb test_exec_btree_scan 60 "BtreeScanCheckdb.*")
+exec_item(test_exec_btree_scan_args test_exec_btree_scan 60 "BtreeScanArgs.*")

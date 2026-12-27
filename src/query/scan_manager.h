@@ -344,31 +344,6 @@ struct indx_cov
   int func_index_col_id;	/* position of the function expression in the index, if it is a function index */
 };
 
-/* multiple range optimization used on range search index scan:
- * - uses memory instead of lists to store range search results
- * - drops range search faster when key condition is not fulfilled */
-typedef struct range_opt_item RANGE_OPT_ITEM;
-struct range_opt_item
-{
-  DB_VALUE index_value;		/* index value (MIDXKEY) as it is read from B+ tree. */
-  OID inst_oid;			/* instance OID corresponding to index key */
-};
-
-typedef struct multi_range_opt MULTI_RANGE_OPT;
-struct multi_range_opt
-{
-  bool use;			/* true/false */
-  int cnt;			/* current number of entries */
-  int size;			/* expected number of entries */
-  int num_attrs;		/* number of order by attributes */
-  bool *is_desc_order;		/* sorting in descending order */
-  int *sort_att_idx;		/* index of MIDXKEY attribute on which the sort is performed */
-  QFILE_TUPLE_RECORD tplrec;	/* tuple record to dump MIDXKEYs into */
-  TP_DOMAIN **sort_col_dom;	/* sorting column domain */
-  RANGE_OPT_ITEM **top_n_items;	/* array with top n items */
-  RANGE_OPT_ITEM **buffer;	/* temporary buffer used to copy elements from top_n_items */
-};
-
 /* Index Skip Scan Operation types: Get the first valid key for the first
  * column, do a regular range search or search for the next value in the first
  * column, to use in the next regular range search.
@@ -390,23 +365,17 @@ struct index_skip_scan
   key_range *skipped_range;	/* range used for iterating the distinct values on the first index column */
 };
 
-/* GROUP BY skip aggregated during the scan (CBRD-27664): the executor's state as the index scan sees it */
-typedef struct indx_gby_skip INDX_GBY_SKIP;
-struct indx_gby_skip
+/* where the attributes of the key filter and of the covered values are in the index key, found at the first key */
+struct bts_attid_idx_info
 {
-  /* S1 (covered): the B-tree hands each selected object to visit () instead of the covering list. key_start is true
-   * for the first object of a key record; stop (out) ends the scan. */
-  int (*visit) (THREAD_ENTRY * thread_p, void *arg, bool key_start, bool * stop);
-  void *visit_arg;
-  /* K: batch positions where a key record starts, ascending; the B-tree fills them, scan_next consumes them */
-  int *key_starts;
-  int key_start_cnt;
-  int key_start_cap;
-  int key_start_next;		/* the first mark the delivered rows have not reached */
-  bool key_start;		/* set when a delivered row passed a mark; the executor clears it */
+  bool is_init;
+  int keyflt_attid_idx_arr[32];
+  int readval_attid_idx_arr[32];
+  int *keyflt_attid_idx;
+  int *readval_attid_idx;
 };
 
-/* typedef struct indx_scan_id INDX_SCAN_ID; - already defined in btree.h */
+typedef struct indx_scan_id INDX_SCAN_ID;
 struct indx_scan_id
 {
   INDX_INFO *indx_info;		/* index information */
@@ -415,6 +384,9 @@ struct indx_scan_id
   ATTR_ID *vstr_ids;		/* attr id array of variable string */
   int num_vstr;			/* num of variable string attrs */
   BTREE_SCAN bt_scan;		/* index scan info. structure */
+  BTREE_SCAN_ARGS bt_args;	/* what bt_scan reads of this scan (scan_index_set_args ()) */
+  FILTER_INFO key_filter;	/* the filter that bt_args.key_filter evaluates */
+  bts_attid_idx_info attid_idxs;	/* of key_filter */
   bool one_range;		/* a single range? */
   int curr_keyno;		/* current key number */
   int curr_oidno;		/* current oid number */
@@ -448,9 +420,6 @@ struct indx_scan_id
   INDEX_SKIP_SCAN iss;		/* index skip scan structure */
   DB_VALUE **key_info_values;	/* Used for index key info scan */
   regu_variable_list_node *key_info_regu_list;	/* regulator variable list */
-  bool check_not_vacuumed;	/* if true then during index scan, the entries will be checked if they should've been
-				 * vacuumed. Used in checkdb. */
-  DISK_ISVALID not_vacuumed_res;	/* The result of not vacuumed checking operation */
   int ahead_next;		/* first OID of the buffer whose heap page the OS was not told about; INT_MAX: none */
   int ahead_distance;		/* OIDs of the last whole read-ahead window; 0: none yet */
   int ahead_limit;		/* OIDs a read-ahead window holds at most */
@@ -493,6 +462,9 @@ struct parallel_index_scan_id
   ATTR_ID *vstr_ids;		/* attr id array of variable string */
   int num_vstr;			/* num of variable string attrs */
   BTREE_SCAN bt_scan;		/* index scan info. structure */
+  BTREE_SCAN_ARGS bt_args;	/* what bt_scan reads of this scan (scan_index_set_args ()) */
+  FILTER_INFO key_filter;	/* the filter that bt_args.key_filter evaluates */
+  bts_attid_idx_info attid_idxs;	/* of key_filter */
   bool one_range;		/* a single range? */
   int curr_keyno;		/* current key number */
   int curr_oidno;		/* current oid number */
@@ -525,9 +497,6 @@ struct parallel_index_scan_id
   INDEX_SKIP_SCAN iss;		/* index skip scan structure */
   DB_VALUE **key_info_values;	/* Used for index key info scan */
   regu_variable_list_node *key_info_regu_list;	/* regulator variable list */
-  bool check_not_vacuumed;	/* if true then during index scan, the entries will be checked if they should've been
-				 * vacuumed. Used in checkdb. */
-  DISK_ISVALID not_vacuumed_res;	/* The result of not vacuumed checking operation */
   int ahead_next;		/* mirror of INDX_SCAN_ID::ahead_next */
   int ahead_distance;		/* mirror of INDX_SCAN_ID::ahead_distance */
   int ahead_limit;		/* mirror of INDX_SCAN_ID::ahead_limit */
@@ -962,8 +931,6 @@ extern SCAN_CODE scan_prev_scan (THREAD_ENTRY * thread_p, SCAN_ID * s_id);
 extern void scan_save_scan_pos (SCAN_ID * s_id, SCAN_POS * scan_pos);
 extern SCAN_CODE scan_jump_scan_pos (THREAD_ENTRY * thread_p, SCAN_ID * s_id, SCAN_POS * scan_pos);
 extern int scan_init_iss (INDX_SCAN_ID * isidp);
-extern void scan_init_index_scan (INDX_SCAN_ID * isidp, struct btree_iscan_oid_list *oid_list,
-				  MVCC_SNAPSHOT * mvcc_snapshot);
 extern int scan_initialize (void);
 extern void scan_finalize (void);
 

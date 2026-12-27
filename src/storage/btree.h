@@ -33,12 +33,14 @@
 #include "access_spec.hpp"
 #include "config.h"
 #include "disk_manager.h"
+#include "heap_file.h"
 #include "object_domain.h"
 #include "oid.h"
 #include "lock_manager.h"
 #include "log_lsa.hpp"
 #include "mvcc.h"
-#include "query_evaluator.h"
+#include "perf_monitor.h"
+#include "query_list.h"
 #include "recovery.h"
 #include "statistics.h"
 #include "storage_common.h"
@@ -129,8 +131,8 @@ struct btid_int
 				 * case, the domain of the non leaf keys will be the varying counterpart to the index
 				 * domain. */
   VFID ovfid;
-  char *copy_buf;		/* index key copy_buf pointer info; derived from INDX_SCAN_ID.copy_buf */
-  int copy_buf_len;		/* index key copy_buf length info; derived from INDX_SCAN_ID.copy_buf_len */
+  char *copy_buf;		/* index key copy_buf pointer info; derived from BTREE_SCAN_ARGS.copy_buf */
+  int copy_buf_len;		/* index key copy_buf length info; derived from BTREE_SCAN_ARGS.copy_buf_len */
   int rev_level;
   OID topclass_oid;		/* class oid for which index is created */
 };
@@ -149,9 +151,7 @@ struct btree_keyrange
   const DOMAIN_KEY_BOUND *upper_bound;
 };
 
-/* Forward definition. */
-struct indx_scan_id;
-typedef struct indx_scan_id INDX_SCAN_ID;
+typedef struct btree_scan_args BTREE_SCAN_ARGS;
 
 enum bts_key_status
 {
@@ -160,22 +160,6 @@ enum bts_key_status
   BTS_KEY_IS_CONSUMED,
 };
 typedef enum bts_key_status BTS_KEY_STATUS;
-
-struct bts_attid_idx_info
-{
-  bool is_init;
-  int keyflt_attid_idx_arr[32];
-  int readval_attid_idx_arr[32];
-  int *keyflt_attid_idx;
-  int *readval_attid_idx;
-};
-#define BTREE_INIT_SCAN_ATTID_IDXS_INFO(bts)  do {      \
-    (bts)->attid_idxs.is_init = false;                  \
-    (bts)->attid_idxs.keyflt_attid_idx_arr[0] = -1;     \
-    (bts)->attid_idxs.readval_attid_idx_arr[0] = -1;    \
-    (bts)->attid_idxs.keyflt_attid_idx = NULL;          \
-    (bts)->attid_idxs.readval_attid_idx = NULL;         \
-} while(0)
 
 /* Btree range search scan structure */
 /* TODO: Move fields used to select visible objects only from BTREE_SCAN to
@@ -249,14 +233,11 @@ struct btree_scan
   bool clear_common_prefix_key;	// 
   bool is_cur_key_compressed;	/* If false, cur_key is a complete key.
 				 * Otherwise it must be combined with common_prefix_key. */
-  bts_attid_idx_info attid_idxs;
-
   bool is_cur_key_copied;
   //---------------------------------------------------------------------------------------------
 
   BTREE_KEYRANGE key_range;	/* key range information */
-  FILTER_INFO *key_filter;	/* key filter information pointer */
-  FILTER_INFO key_filter_storage;	/* key filter information storage */
+  key_val_range *kv_range;	/* what key_range was made from, or NULL; a loose scan moves it on */
 
   bool use_desc_index;		/* use descending index */
 
@@ -310,7 +291,7 @@ struct btree_scan
   DB_BIGINT *key_limit_lower;
   DB_BIGINT *key_limit_upper;
 
-  struct indx_scan_id *index_scan_idp;
+  BTREE_SCAN_ARGS *args;	/* NULL for a scan whose key function needs nothing of it */
   bool is_btid_int_valid;
   bool is_scan_started;
   bool force_restart_from_root;
@@ -353,14 +334,13 @@ struct btree_scan
     (bts)->restart_scan = 0;                    	\
     (bts)->is_cur_key_compressed = false;               \
     (bts)->common_prefix_size = COMMON_PREFIX_UNKNOWN;  \
-    BTREE_INIT_SCAN_ATTID_IDXS_INFO((bts));             \
     btree_init_temp_key_value (&(bts)->clear_common_prefix_key, &(bts)->common_prefix_key); \
     COMMON_PREFIX_PAGE_DEBUG_INFO_RESET((bts));         \
     db_make_null (&(bts)->cur_key);			\
     (bts)->clear_cur_key = false;			\
     (bts)->is_btid_int_valid = false;			\
     (bts)->read_uncommitted = false;			\
-    (bts)->key_filter = NULL;				\
+    (bts)->kv_range = NULL;				\
     (bts)->use_desc_index = false;			\
     (bts)->read_keys = 0;				\
     (bts)->qualified_keys = 0;				\
@@ -385,7 +365,7 @@ struct btree_scan
     (bts)->oid_ptr = NULL;				\
     (bts)->key_limit_lower = NULL;			\
     (bts)->key_limit_upper = NULL;			\
-    (bts)->index_scan_idp = NULL;			\
+    (bts)->args = NULL;					\
     (bts)->is_scan_started = false;			\
     (bts)->force_restart_from_root = false;		\
     OID_SET_NULL (&(bts)->match_class_oid);		\
@@ -427,17 +407,14 @@ struct btree_scan
 
 #define BTREE_START_OF_SCAN(bts) BTREE_END_OF_SCAN(bts)
 
-#define BTS_IS_DESCENDING_SCAN(bts) \
-  ((bts)->index_scan_idp->indx_info->use_desc_index)
-
-#define BTS_SET_INDEX_SCANID(bts, index_scan_idp) \
-  ((bts)->index_scan_idp = index_scan_idp)
-#define BTS_SET_KEY_LIMIT(bts, lower, upper) \
+/* counts an object of a range scan that stays in the batch */
+#define BTS_INCREMENT_READ_OIDS(bts) \
   do \
     { \
-      (bts)->key_limit_lower = lower; \
-      (bts)->key_limit_upper = upper; \
-    } while (false)
+      (bts)->n_oids_read++; \
+      (bts)->n_oids_read_last_iteration++; \
+    } \
+  while (false)
 
 typedef struct btree_iscan_oid_list BTREE_ISCAN_OID_LIST;
 struct btree_iscan_oid_list
@@ -448,6 +425,108 @@ struct btree_iscan_oid_list
   int capacity;			/* Maximum capacity of buffer. Can be different than maximum desired OID count. */
   BTREE_ISCAN_OID_LIST *next_list;	/* Pointer to next list of OID's. */
 };				/* list of OIDs */
+
+/* multiple range optimization used on range search index scan:
+ * - uses memory instead of lists to store range search results
+ * - drops range search faster when key condition is not fulfilled */
+typedef struct range_opt_item RANGE_OPT_ITEM;
+struct range_opt_item
+{
+  DB_VALUE index_value;		/* index value (MIDXKEY) as it is read from B+ tree. */
+  OID inst_oid;			/* instance OID corresponding to index key */
+};
+
+typedef struct multi_range_opt MULTI_RANGE_OPT;
+struct multi_range_opt
+{
+  bool use;			/* true/false */
+  int cnt;			/* current number of entries */
+  int size;			/* expected number of entries */
+  int num_attrs;		/* number of order by attributes */
+  bool *is_desc_order;		/* sorting in descending order */
+  int *sort_att_idx;		/* index of MIDXKEY attribute on which the sort is performed */
+  QFILE_TUPLE_RECORD tplrec;	/* tuple record to dump MIDXKEYs into */
+  TP_DOMAIN **sort_col_dom;	/* sorting column domain */
+  RANGE_OPT_ITEM **top_n_items;	/* array with top n items */
+  RANGE_OPT_ITEM **buffer;	/* temporary buffer used to copy elements from top_n_items */
+};
+
+/* GROUP BY skip aggregated during the scan (CBRD-27664): the executor's state as the index scan sees it */
+typedef struct indx_gby_skip INDX_GBY_SKIP;
+struct indx_gby_skip
+{
+  /* S1 (covered): the B-tree hands each selected object to visit () instead of the covering list. key_start is true
+   * for the first object of a key record; stop (out) ends the scan. */
+  int (*visit) (THREAD_ENTRY * thread_p, void *arg, bool key_start, bool * stop);
+  void *visit_arg;
+  /* K: batch positions where a key record starts, ascending; the B-tree fills them, scan_next consumes them */
+  int *key_starts;
+  int key_start_cnt;
+  int key_start_cap;
+  int key_start_next;		/* the first mark the delivered rows have not reached */
+  bool key_start;		/* set when a delivered row passed a mark; the executor clears it */
+};
+
+/*
+ * What a range scan reads of whoever scans: the executor, a foreign key, checkdb. It lives as long as the scan
+ * (BTREE_SCAN.args), and its owner may change it between two calls of btree_range_scan ().
+ *
+ * The scan calls key_filter for each key of the range, once, and take_object for each object it selects, with the leaf
+ * and maybe an overflow page latched for read. So the two do not wait for a lock, run no query, fix no page of a heap or
+ * an index, and allocate no more than one key or one row needs. They leave every page as it is; the list file of a
+ * covering scan keeps its own last page, which no other thread fixes. An error they return is set, and ends the scan.
+ * They find the key in bts: cur_key, with common_prefix_key for the first columns of a compressed leaf, and
+ * leaf_rec_info.ovfl, which is set for a key whose objects go on in overflow pages.
+ *
+ * A filter that may wait or read a page runs between two calls of btree_range_scan (), when no page is held: on the keys
+ * of a batch that take_object filled, or on a key alone, before its objects are read. For the second, key_filter notes
+ * the key, and the key function ends the iteration (bts->end_one_iteration) at a key nobody has decided yet; the scan
+ * goes on at that key, and the key function passes over it (BTS_KEY_IS_CONSUMED) or reads its objects.
+ */
+typedef int BTREE_KEY_FILTER_FUNC (THREAD_ENTRY * thread_p, BTREE_SCAN * bts, bool * qualifies);
+typedef int BTREE_TAKE_OBJECT_FUNC (THREAD_ENTRY * thread_p, BTREE_SCAN * bts, OID * oid, bool * stop);
+
+struct btree_scan_args
+{
+  MVCC_SNAPSHOT *snapshot;	/* NULL: every object */
+  BTREE_KEY_FILTER_FUNC *key_filter;	/* whether the current key qualifies; NULL: every key of the range does. A scan
+					 * that goes on at the same key does not ask again. */
+  BTREE_TAKE_OBJECT_FUNC *take_object;	/* takes an object of the current key, and counts it (BTS_INCREMENT_READ_OIDS ())
+					 * when it stays in the batch; NULL: the OID goes to oid_list. To end the scan
+					 * it sets bts->end_scan and *stop; *stop alone, which is true already for the
+					 * one object of a unique key, ends the key. */
+  void *owner;			/* of the two functions */
+  BTREE_ISCAN_OID_LIST *oid_list;	/* where the OIDs go without take_object */
+  int max_objects;		/* a batch ends before the key that would bring it over this */
+  int max_objects_of_key;	/* what a batch holds at most: more objects of one key are read in parts. At least a leaf
+				 * record and an overflow page go into it. */
+  bool use_desc_index;
+  bool is_iss;			/* index skip scan: the first column may be NULL */
+  bool need_count_only;		/* the objects are counted, and nobody takes them */
+  bool check_not_vacuumed;	/* checkdb: look for objects that vacuum should have removed; the scan turns it off for an
+				 * index whose creator is not vacuumed yet */
+  DISK_ISVALID not_vacuumed_res;	/* what it found */
+  int ils_prefix_len;		/* loose scan: the columns whose distinct values are read; 0: no loose scan */
+  char *copy_buf;		/* for the keys that are read, of copy_buf_len bytes */
+  int copy_buf_len;
+  MULTI_RANGE_OPT *multi_range_opt;	/* NULL: none */
+  INDX_GBY_SKIP *gby_skip;	/* NULL: none */
+};
+
+/* the arguments of a scan that puts the OIDs it finds into oid_list, which may be NULL for a scan that reads none */
+STATIC_INLINE void
+btree_init_scan_args (BTREE_SCAN_ARGS * args, BTREE_ISCAN_OID_LIST * oid_list, MVCC_SNAPSHOT * snapshot)
+{
+  memset (args, 0, sizeof (*args));
+  args->snapshot = snapshot;
+  args->oid_list = oid_list;
+  if (oid_list != NULL)
+    {
+      args->max_objects = oid_list->max_oid_cnt;
+      args->max_objects_of_key = oid_list->capacity;
+    }
+  args->not_vacuumed_res = DISK_VALID;
+}
 
 typedef struct btree_checkscan BTREE_CHECKSCAN;
 struct btree_checkscan
@@ -885,11 +964,6 @@ extern int btree_rv_nop (THREAD_ENTRY * thread_p, LOG_RCV * recv);
 extern int btree_rv_redo_global_unique_stats_commit (THREAD_ENTRY * thread_p, LOG_RCV * recv);
 extern int btree_rv_undo_global_unique_stats_commit (THREAD_ENTRY * thread_p, LOG_RCV * recv);
 
-#include "scan_manager.h"
-
-extern int btree_keyval_search (THREAD_ENTRY * thread_p, BTID * btid, SCAN_OPERATION_TYPE scan_op_type,
-				BTREE_SCAN * BTS, key_val_range * key_val_range, OID * class_oid, FILTER_INFO * filter,
-				INDX_SCAN_ID * isidp, bool is_all_class_srch);
 extern int btree_range_scan (THREAD_ENTRY * thread_p, BTREE_SCAN * bts, BTREE_RANGE_SCAN_PROCESS_KEY_FUNC * key_func);
 extern int btree_range_scan_select_visible_oids (THREAD_ENTRY * thread_p, BTREE_SCAN * bts);
 extern int btree_attrinfo_read_dbvalues (THREAD_ENTRY * thread_p, DB_VALUE * curr_key, BTREE_SCAN * bts,
@@ -908,7 +982,7 @@ extern SCAN_CODE btree_index_next_scan (THREAD_ENTRY * thread_p, int cursor, DB_
 					void *ctx);
 
 extern SCAN_CODE btree_get_next_key_info (THREAD_ENTRY * thread_p, BTID * btid, BTREE_SCAN * bts, int num_classes,
-					  OID * class_oids_ptr, INDX_SCAN_ID * index_scan_id_p, DB_VALUE ** key_info);
+					  OID * class_oids_ptr, BTREE_SCAN_ARGS * args, DB_VALUE ** key_info);
 extern SCAN_CODE btree_get_next_node_info (THREAD_ENTRY * thread_p, BTID * btid, BTREE_NODE_SCAN * btns,
 					   DB_VALUE ** node_info);
 
@@ -968,10 +1042,9 @@ extern int btree_check_foreign_key (THREAD_ENTRY * thread_p, OID * cls_oid, HFID
 extern void btree_get_root_vpid_from_btid (THREAD_ENTRY * thread_p, BTID * btid, VPID * root_vpid);
 extern int btree_get_btid_from_file (THREAD_ENTRY * thread_p, const VFID * vfid, BTID * btid_out);
 
-extern int btree_prepare_bts (THREAD_ENTRY * thread_p, BTREE_SCAN * bts, BTID * btid, INDX_SCAN_ID * index_scan_id_p,
-			      key_val_range * key_val_range, FILTER_INFO * filter, const OID * match_class_oid,
-			      DB_BIGINT * key_limit_upper, DB_BIGINT * key_limit_lower, bool need_to_check_null,
-			      void *bts_other);
+extern int btree_prepare_bts (THREAD_ENTRY * thread_p, BTREE_SCAN * bts, BTID * btid, BTREE_SCAN_ARGS * args,
+			      key_val_range * key_val_range, const OID * match_class_oid, DB_BIGINT * key_limit_upper,
+			      DB_BIGINT * key_limit_lower, bool need_to_check_null, void *bts_other);
 
 extern void btree_mvcc_info_from_heap_mvcc_header (MVCC_REC_HEADER * mvcc_header, BTREE_MVCC_INFO * mvcc_info);
 extern void btree_mvcc_info_to_heap_mvcc_header (BTREE_MVCC_INFO * mvcc_info, MVCC_REC_HEADER * mvcc_header);
@@ -1047,7 +1120,6 @@ extern int btree_online_index_check_unique_constraint (THREAD_ENTRY * thread_p, 
 extern int btree_get_class_oid_of_unique_btid (THREAD_ENTRY * thread_p, BTID * btid, OID * class_oid);
 extern bool btree_is_btid_online_index (THREAD_ENTRY * thread_p, OID * class_oid, BTID * btid);
 
-extern void btree_range_scan_free_matched_idx (BTREE_SCAN * bts);
 
 /*
  * btree_key_pos_of_attr () - The position in the index key of an index attribute

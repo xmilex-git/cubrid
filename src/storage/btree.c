@@ -40,20 +40,16 @@
 #include "log_recovery.h"
 #include "overflow_file.h"
 #include "xserver_interface.h"
-#include "scan_manager.h"
-#include "fetch.h"
 #include "locator_sr.h"
 #include "network_interface_sr.h"	/* TODO: remove; used for xcallback_console_print */
 #include "utility.h"
 #include "transform.h"
 #include "partition_sr.h"
 #include "porting_inline.hpp"
-#include "query_executor.h"
 #include "query_opfunc.h"
 #include "object_primitive.h"
 #include "object_representation.h"
 #include "perf_monitor.h"
-#include "regu_var.hpp"
 #include "fault_injection.h"
 #include "memory_hash.h"
 #include "memory_private_allocator.hpp"
@@ -499,38 +495,19 @@ typedef int BTREE_PROCESS_KEY_FUNCTION (THREAD_ENTRY * thread_p, BTID_INT * btid
 /* BTREE_PROCESS_OBJECT_FUNCTION - see btree.h */
 
 /* Type of b-tree scans. */
-/* Covering index. */
-#define BTS_IS_INDEX_COVERED(bts) \
-  ((bts) != NULL && (bts)->index_scan_idp != NULL && SCAN_IS_INDEX_COVERED ((bts)->index_scan_idp))
 /* Multiple ranges optimization. */
-#define BTS_IS_INDEX_MRO(bts) \
-  ((bts) != NULL && (bts)->index_scan_idp != NULL && SCAN_IS_INDEX_MRO ((bts)->index_scan_idp))
+#define BTS_IS_INDEX_MRO(bts) ((bts)->args != NULL && (bts)->args->multi_range_opt != NULL)
 /* Index skip scan. */
-#define BTS_IS_INDEX_ISS(bts) \
-  ((bts) != NULL && (bts)->index_scan_idp != NULL && SCAN_IS_INDEX_ISS ((bts)->index_scan_idp))
+#define BTS_IS_INDEX_ISS(bts) ((bts)->args != NULL && (bts)->args->is_iss)
 /* Index loose scan. */
-#define BTS_IS_INDEX_ILS(bts) \
-  ((bts) != NULL && (bts)->index_scan_idp != NULL && SCAN_IS_INDEX_ILS ((bts)->index_scan_idp) \
-   && BTS_IS_INDEX_COVERED(bts))
-#define BTS_NEED_COUNT_ONLY(bts) \
-  ((bts) != NULL && (bts)->index_scan_idp != NULL && (bts)->index_scan_idp->need_count_only)
-
-/* Increment read OID counters for b-tree scan. */
-#define BTS_INCREMENT_READ_OIDS(bts) \
-  do \
-    { \
-      (bts)->n_oids_read++; \
-      (bts)->n_oids_read_last_iteration++; \
-    } \
-  while (false)
+#define BTS_IS_INDEX_ILS(bts) ((bts)->args != NULL && (bts)->args->ils_prefix_len > 0)
+#define BTS_NEED_COUNT_ONLY(bts) ((bts)->args != NULL && (bts)->args->need_count_only)
 
 /* Soft capacity of OID buffer. It is used to stop one scan iteration as a
  * general rule. There is an exception when hard capacity is applied.
  */
 #define BTS_IS_SOFT_CAPACITY_ENOUGH(bts, count) \
-  ((count) <= (BTS_IS_INDEX_COVERED (bts) \
-   ? /* Covering index: use max tuples as soft limit. */ (bts)->index_scan_idp->indx_cov.max_tuples \
-   : /* Normal scan: use max_oid_cnt as soft limit. */ (bts)->index_scan_idp->oid_list->max_oid_cnt))
+  ((count) <= (bts)->args->max_objects)
 
 /* Hard capacity is the maximum number that can fit the OID buffer. It is
  * used when the number of objects in a single key does not fit the soft
@@ -542,9 +519,7 @@ typedef int BTREE_PROCESS_KEY_FUNCTION (THREAD_ENTRY * thread_p, BTID_INT * btid
  * list file, its capacity is considered infinite.
  */
 #define BTS_IS_HARD_CAPACITY_ENOUGH(bts, count) \
-  (BTS_IS_INDEX_COVERED (bts) \
-   ? /* Covering index: no hard limit. */ true \
-   : /* Normal scan: use buffer capacity as hard limit. */ (count) <= (bts)->index_scan_idp->oid_list->capacity)
+  ((count) <= (bts)->args->max_objects_of_key)
 
 /* Save an object selected during scan into object buffer. This can only be
  * used by two types of scans:
@@ -555,15 +530,14 @@ typedef int BTREE_PROCESS_KEY_FUNCTION (THREAD_ENTRY * thread_p, BTID_INT * btid
   do \
     { \
       /* Assert this is not used in an inappropriate context. */ \
-      assert (!BTS_IS_INDEX_COVERED (bts)); \
+      assert ((bts)->args->take_object == NULL); \
       assert (!BTS_IS_INDEX_MRO (bts)); \
-      assert (!BTS_IS_INDEX_ISS (bts) || bts->index_scan_idp->iss.current_op == ISS_OP_DO_RANGE_SEARCH); \
       COPY_OID ((bts)->oid_ptr, oid); \
       (bts)->oid_ptr++; \
       BTS_INCREMENT_READ_OIDS (bts); \
-      assert ((bts)->n_oids_read_last_iteration <= (bts)->index_scan_idp->oid_list->capacity); \
-      assert (((bts)->oid_ptr - (bts)->index_scan_idp->oid_list->oidp) <= (bts)->index_scan_idp->oid_list->capacity); \
-      /* Should we also increment (bts)->index_scan_idp->oid_list.oid_cnt? */ \
+      assert ((bts)->n_oids_read_last_iteration <= (bts)->args->oid_list->capacity); \
+      assert (((bts)->oid_ptr - (bts)->args->oid_list->oidp) <= (bts)->args->oid_list->capacity); \
+      /* Should we also increment (bts)->args->oid_list->oid_cnt? */ \
     } \
   while (false)
 
@@ -1299,12 +1273,7 @@ static int btree_find_next_index_record_holding_current_helper (THREAD_ENTRY * t
 								PAGE_PTR first_page);
 static int btree_apply_key_range_and_filter (THREAD_ENTRY * thread_p, BTREE_SCAN * bts, bool is_iss,
 					     bool * key_range_satisfied, bool * key_filter_satisfied);
-static int btree_dump_curr_key (THREAD_ENTRY * thread_p, BTREE_SCAN * bts, FILTER_INFO * filter, OID * oid,
-				INDX_SCAN_ID * iscan_id);
-static int btree_read_curr_key_values (THREAD_ENTRY * thread_p, BTREE_SCAN * bts, FILTER_INFO * filter, OID * oid,
-				       INDX_SCAN_ID * iscan_id);
 static int btree_gby_skip_mark_key_start (THREAD_ENTRY * thread_p, BTREE_SCAN * bts);
-static int btree_gby_skip_visit (THREAD_ENTRY * thread_p, BTREE_SCAN * bts, OID * oid, bool * stop);
 static DISK_ISVALID btree_find_key_from_leaf (THREAD_ENTRY * thread_p, BTID_INT * btid, PAGE_PTR pg_ptr, int key_cnt,
 					      OID * oid, DB_VALUE * key, bool * clear_key);
 static DISK_ISVALID btree_find_key_from_nleaf (THREAD_ENTRY * thread_p, BTID_INT * btid, PAGE_PTR pg_ptr, int key_cnt,
@@ -1417,7 +1386,6 @@ static int btree_range_opt_check_add_index_key (THREAD_ENTRY * thread_p, BTREE_S
 static int btree_top_n_items_binary_search (RANGE_OPT_ITEM ** top_n_items, int *att_idxs, TP_DOMAIN ** domains,
 					    bool * desc_order, DB_VALUE * new_key_values, int num_keys, int first,
 					    int last, int *new_pos);
-static int btree_iss_set_key (BTREE_SCAN * bts, INDEX_SKIP_SCAN * iss);
 static int btree_insert_mvcc_delid_into_page (THREAD_ENTRY * thread_p, BTID_INT * btid, PAGE_PTR page_ptr,
 					      BTREE_NODE_TYPE node_type, DB_VALUE * key,
 					      BTREE_INSERT_HELPER * insert_helper, PGSLOTID slot_id, RECDES * rec,
@@ -1838,7 +1806,6 @@ static int btree_is_key_visible (THREAD_ENTRY * thread_p, BTID_INT * btid, PAGE_
 				 MVCC_SNAPSHOT * mvcc_snapshot, int slot_id, bool * is_visible, DB_VALUE * key_value,
 				 bool * clear_key);
 
-static void btree_range_scan_alloc_matched_idx (BTREE_SCAN * bts);
 
 static int btree_read_record_in_leafpage (THREAD_ENTRY * thread_p, PAGE_PTR pgptr, int copy_key, BTREE_SCAN * bts);
 static void btree_make_complete_key_including_prefix (BTREE_SCAN * bts, DB_VALUE * common_prefix_key,
@@ -6715,8 +6682,7 @@ btree_find_foreign_key (THREAD_ENTRY * thread_p, BTID * btid, DB_VALUE * key, OI
       /* Prepare scan. */
       BTREE_INIT_SCAN (&btree_scan);
       error_code =
-	btree_prepare_bts (thread_p, &btree_scan, btid, NULL, &kv_range, NULL, NULL, NULL, NULL, false,
-			   &find_fk_object);
+	btree_prepare_bts (thread_p, &btree_scan, btid, NULL, &kv_range, NULL, NULL, NULL, false, &find_fk_object);
       if (error_code != NO_ERROR)
 	{
 	  ASSERT_ERROR ();
@@ -20575,71 +20541,6 @@ error:
 }
 
 /*
- * btree_keyval_search () -
- *   return: the number of object identifiers in the set pointed
- *           at by oids_ptr, or -1 if an error occurs. Since there can be
- *           many object identifiers for the given key, to avoid main
- *           memory limitations, the set of object identifiers are returned
- *           iteratively. At each call, the btree_scan is modified, to
- *           remember the old search position.
- *   btid: B+tree index identifier
- *   scan_op_type(in):
- *   bts(in/out): Btree range search scan structure
- *   key(in): Key to be searched for its object identifier set
- *   class_oid(in):
- *   oids_ptr(in): Points to the already allocated storage area to store oids
- *   oids_size(in): Size of allocated area for oid set storage
- *   filter(in):
- *   isidp(in):
- *   is_all_class_srch(in):
- *
- * Note: Finds the set of object identifiers for the given key. if the key is not found, 0 count is returned.
- * Otherwise, the area pointed at by oids_ptr is filled with one group of object identifiers.
- *
- * Note: the btree_scan structure must first be initialized by using the macro BTREE_INIT_SCAN()
- *
- * Note: After the first iteration, caller can use BTREE_END_OF_SCAN() macro to understand the end of range.
- *
- * NOTE: Instead of range scan, this can be replaced with a different function to go to key directly.
- */
-int
-btree_keyval_search (THREAD_ENTRY * thread_p, BTID * btid, SCAN_OPERATION_TYPE scan_op_type, BTREE_SCAN * bts,
-		     key_val_range * kv_range, OID * class_oid, FILTER_INFO * filter, INDX_SCAN_ID * isidp,
-		     bool is_all_class_srch)
-{
-  /* this is just a GE_LE range search with the same key */
-  int rc;
-
-  /* Assert expected arguments. */
-  assert (btid != NULL);
-  assert (bts != NULL);
-  assert (isidp != NULL);
-  assert (isidp->need_count_only == false);
-  assert (kv_range != NULL);
-  /* If a class must be matched, class_oid argument must be a valid OID. */
-  assert (is_all_class_srch || (class_oid != NULL && !OID_ISNULL (class_oid)));
-
-  /* Execute range scan */
-  rc =
-    btree_prepare_bts (thread_p, bts, btid, isidp, kv_range, filter, is_all_class_srch ? class_oid : NULL, NULL,
-		       NULL, false, NULL);
-  if (rc != NO_ERROR)
-    {
-      ASSERT_ERROR ();
-      return rc;
-    }
-  rc = btree_range_scan (thread_p, bts, btree_range_scan_select_visible_oids);
-  if (rc != NO_ERROR)
-    {
-      ASSERT_ERROR ();
-      return rc;
-    }
-  assert (bts->n_oids_read_last_iteration >= 0);
-
-  return bts->n_oids_read_last_iteration;
-}
-
-/*
  * btree_coerce_key () -
  *   return: NO_ERROR or error code
  *   src_keyp(in/out):
@@ -20839,9 +20740,8 @@ btree_coerce_key (DB_VALUE * keyp, int keysize, TP_DOMAIN * btree_domainp, int k
  * thread_p (in)	   : Thread entry.
  * bts (in)		   : B-tree scan structure.
  * btid (in)		   : B-tree identifier.
- * index_scan_id_p (in)	   : Index scan info.
- * key_val_range (in)	   : Range of scan.
- * filter (in)		   : Key filter.
+ * args (in)		   : What the scan reads of its owner; NULL if its key function needs nothing of it.
+ * kv_range (in)	   : Range of scan.
  * match_class_oid (in)	   : Non-NULL value if class must be matched (unique indexes).
  * key_limit_upper (in)	   : Pointer to upper key limit. NULL if there is no upper key limit.
  * key_limit_lower (in)	   : Pointer to lower key limit. NULL if there is no lower key limit.
@@ -20849,9 +20749,9 @@ btree_coerce_key (DB_VALUE * keyp, int keysize, TP_DOMAIN * btree_domainp, int k
  * bts_other (in/out)	   : Sets the argument specific to one type of range search.
  */
 int
-btree_prepare_bts (THREAD_ENTRY * thread_p, BTREE_SCAN * bts, BTID * btid, INDX_SCAN_ID * index_scan_id_p,
-		   key_val_range * kv_range, FILTER_INFO * filter, const OID * match_class_oid,
-		   DB_BIGINT * key_limit_upper, DB_BIGINT * key_limit_lower, bool need_to_check_null, void *bts_other)
+btree_prepare_bts (THREAD_ENTRY * thread_p, BTREE_SCAN * bts, BTID * btid, BTREE_SCAN_ARGS * args,
+		   key_val_range * kv_range, const OID * match_class_oid, DB_BIGINT * key_limit_upper,
+		   DB_BIGINT * key_limit_lower, bool need_to_check_null, void *bts_other)
 {
   key_val_range inf_key_val_range;
   PAGE_PTR root_page = NULL;
@@ -20859,7 +20759,6 @@ btree_prepare_bts (THREAD_ENTRY * thread_p, BTREE_SCAN * bts, BTID * btid, INDX_
   DB_MIDXKEY *midxkey = NULL;
   DB_VALUE *swap_key = NULL;
   int i = 0;
-  static bool oracle_style_empty_string = prm_get_bool_value (PRM_ID_ORACLE_STYLE_EMPTY_STRING);
 
   /* Assert expected arguments. */
   assert (bts != NULL);
@@ -20874,6 +20773,7 @@ btree_prepare_bts (THREAD_ENTRY * thread_p, BTREE_SCAN * bts, BTID * btid, INDX_
 
   assert (VPID_ISNULL (&bts->C_vpid));
 
+  bts->kv_range = kv_range;
   if (kv_range == NULL)
     {
       /* NULL kv_range argument means a full range scan */
@@ -20896,7 +20796,7 @@ btree_prepare_bts (THREAD_ENTRY * thread_p, BTREE_SCAN * bts, BTID * btid, INDX_
 	}
       /* B-tree info successfully obtained. */
 
-      if (index_scan_id_p != NULL && index_scan_id_p->check_not_vacuumed)
+      if (args != NULL && args->check_not_vacuumed)
 	{
 	  /* Not vacuumed check can work properly only after creator MVCCID was vacuumed. Otherwise, checker may find
 	   * older MVCCID's that have been logged with creator MVCCID and it will complain (even crash in debug mode). */
@@ -20904,7 +20804,7 @@ btree_prepare_bts (THREAD_ENTRY * thread_p, BTREE_SCAN * bts, BTID * btid, INDX_
 	  if (MVCCID_IS_VALID (creator_mvccid) && !vacuum_is_mvccid_vacuumed (creator_mvccid))
 	    {
 	      /* Do not allow check for not vacuumed records. */
-	      index_scan_id_p->check_not_vacuumed = false;
+	      args->check_not_vacuumed = false;
 	    }
 	}
 
@@ -20956,23 +20856,15 @@ btree_prepare_bts (THREAD_ENTRY * thread_p, BTREE_SCAN * bts, BTID * btid, INDX_
       bts->is_btid_int_valid = true;
     }
 
-  if (index_scan_id_p)
+  if (args != NULL)
     {
-      bts->index_scan_idp = index_scan_id_p;
-      if (index_scan_id_p->indx_info != NULL)
-	{
-	  bts->use_desc_index = index_scan_id_p->indx_info->use_desc_index != 0;
-	}
-      else
-	{
-	  bts->use_desc_index = false;
-	}
-      bts->oid_ptr = bts->index_scan_idp->oid_list != NULL ? bts->index_scan_idp->oid_list->oidp : NULL;
+      bts->args = args;
+      bts->use_desc_index = args->use_desc_index;
+      bts->oid_ptr = args->oid_list != NULL ? args->oid_list->oidp : NULL;
 
-      /* set index key copy_buf info; is allocated at btree_keyval_search() or scan_open_index_scan(). */
-      /* TODO: Use index_scan_id_p->copy_buf directly. */
-      bts->btid_int.copy_buf = index_scan_id_p->copy_buf;
-      bts->btid_int.copy_buf_len = index_scan_id_p->copy_buf_len;
+      /* TODO: Use args->copy_buf directly. */
+      bts->btid_int.copy_buf = args->copy_buf;
+      bts->btid_int.copy_buf_len = args->copy_buf_len;
     }
 
   /* initialize the key range with given information */
@@ -21078,43 +20970,6 @@ btree_prepare_bts (THREAD_ENTRY * thread_p, BTREE_SCAN * bts, BTID * btid, INDX_
       std::swap (bts->key_range.lower_bound, bts->key_range.upper_bound);
     }
 
-  if (oracle_style_empty_string)
-    {
-      /* TODO: A comment explaining this would be great. */
-      int j, ids_size;
-
-      if (filter && (*(filter->num_vstr_ptr) > 0) && filter->vstr_ids != NULL)
-	{
-	  ids_size = 0;		/* init */
-	  for (i = 0; i < kv_range->num_index_term; i++)
-	    {
-	      filter->vstr_ids[i] = -1;	/* init to false */
-	      for (j = 0; j < filter->scan_attrs->num_attrs; j++)
-		{
-		  if (filter->btree_attr_ids[i] == filter->scan_attrs->attr_ids[j])
-		    {
-		      filter->vstr_ids[i] = filter->btree_attr_ids[i];
-		      ids_size = i + 1;
-		      break;
-		    }
-		}
-	    }
-
-	  /* reset num of variable string attr in key range */
-	  *(filter->num_vstr_ptr) = ids_size;
-	}
-    }
-  /* Initialize key filter */
-  if (filter)			/* Valid pointer or NULL */
-    {
-      bts->key_filter_storage = *filter;
-      bts->key_filter = &bts->key_filter_storage;
-      btree_range_scan_alloc_matched_idx (bts);
-    }
-  else
-    {
-      bts->key_filter = NULL;
-    }
   /* Reset key_range_max_value_equal */
   bts->key_range_max_value_equal = false;
 
@@ -21735,7 +21590,6 @@ btree_apply_key_range_and_filter (THREAD_ENTRY * thread_p, BTREE_SCAN * bts, boo
 				  bool * is_key_filter_satisfied)
 {
   int c;			/* comparison result */
-  DB_LOGICAL ev_res;		/* evaluation result */
   bool allow_null_in_midxkey = false;
   DB_TYPE type;
   int ret = NO_ERROR;
@@ -21888,26 +21742,16 @@ btree_apply_key_range_and_filter (THREAD_ENTRY * thread_p, BTREE_SCAN * bts, boo
        * the key filter can be applied to the current key value.
        */
       *is_key_filter_satisfied = true;
-      /* test the predicate, not the key columns it reads: a key filter can read none (eval_key_filter ()) */
-      if (bts->key_filter && bts->key_filter->scan_pred->pred_expr)
+      if (bts->args != NULL && bts->args->key_filter != NULL)
 	{
-	  if (bts->is_cur_key_compressed)
-	    {
-	      ev_res = eval_key_filter (thread_p, &bts->cur_key,
-					bts->common_prefix_size, &bts->common_prefix_key, bts->key_filter);
-	    }
-	  else
-	    {
-	      ev_res = eval_key_filter (thread_p, &bts->cur_key, -1, NULL, bts->key_filter);
-	    }
-
-	  if (ev_res != V_TRUE)
+#if !defined (NDEBUG)
+	  const int held_pages = pgbuf_get_hold_count (thread_p);
+#endif
+	  ret = bts->args->key_filter (thread_p, bts, is_key_filter_satisfied);
+	  assert (pgbuf_get_hold_count (thread_p) == held_pages);
+	  if (ret != NO_ERROR)
 	    {
 	      *is_key_filter_satisfied = false;
-	    }
-
-	  if (ev_res == V_ERROR)
-	    {
 	      goto exit_on_error;
 	    }
 	}
@@ -22066,92 +21910,6 @@ error:
 }
 
 /*
- * btree_dump_curr_key () -
- *      Dump the current key
- *
- *   bts(in): pointer to B+-tree scan structure
- *   filter(in): key filter
- *   oid(in): the current oid
- *   iscan_id(in): index scan id
- */
-static int
-btree_dump_curr_key (THREAD_ENTRY * thread_p, BTREE_SCAN * bts, FILTER_INFO * filter, OID * oid,
-		     INDX_SCAN_ID * iscan_id)
-{
-  int error;
-
-  if (bts == NULL || iscan_id == NULL || iscan_id->indx_cov.list_id == NULL || iscan_id->indx_cov.val_descr == NULL
-      || iscan_id->indx_cov.output_val_list == NULL || iscan_id->indx_cov.tplrec == NULL)
-    {
-      return ER_FAILED;
-    }
-
-  error = btree_read_curr_key_values (thread_p, bts, filter, oid, iscan_id);
-  if (error != NO_ERROR)
-    {
-      return error;
-    }
-
-  error =
-    qexec_insert_tuple_into_list (thread_p, iscan_id->indx_cov.list_id, iscan_id->indx_cov.output_val_list,
-				  iscan_id->indx_cov.val_descr, iscan_id->indx_cov.tplrec);
-  if (error != NO_ERROR)
-    {
-      return error;
-    }
-
-  return NO_ERROR;
-}
-
-/*
- * btree_read_curr_key_values () - Decode the current key of a covered scan into the scan's values
- *
- *   bts(in): pointer to B+-tree scan structure
- *   filter(in): key filter
- *   oid(in): the current oid
- *   iscan_id(in): index scan id
- */
-static int
-btree_read_curr_key_values (THREAD_ENTRY * thread_p, BTREE_SCAN * bts, FILTER_INFO * filter, OID * oid,
-			    INDX_SCAN_ID * iscan_id)
-{
-  HEAP_CACHE_ATTRINFO *attr_info;
-  REGU_VARIABLE_LIST regu_list;
-  int error;
-
-  if (iscan_id->rest_attrs.num_attrs > 0)
-    {
-      /* normal index scan or join index scan */
-      attr_info = iscan_id->rest_attrs.attr_cache;
-      regu_list = iscan_id->rest_regu_list;
-    }
-  else if (iscan_id->pred_attrs.num_attrs > 0)
-    {
-      /* rest_attrs.num_attrs == 0 if index scan term is join index scan with always-true condition. example: SELECT
-       * ... FROM X inner join Y on 1 = 1; */
-      attr_info = iscan_id->pred_attrs.attr_cache;
-      regu_list = iscan_id->scan_pred.regu_list;
-    }
-  else
-    {
-      assert_release (false);
-      attr_info = NULL;
-      regu_list = NULL;
-    }
-
-  check_validate (bts);
-  error = btree_attrinfo_read_dbvalues (thread_p, &(bts->cur_key), bts,
-					filter->btree_attr_ids, filter->btree_num_attrs, attr_info,
-					iscan_id->indx_cov.func_index_col_id, filter->matched_attid_idx_4_readval);
-  if (error != NO_ERROR)
-    {
-      return error;
-    }
-
-  return fetch_val_list (thread_p, regu_list, iscan_id->indx_cov.val_descr, NULL, oid, NULL, PEEK);
-}
-
-/*
  * btree_gby_skip_mark_key_start () - GROUP BY skip during the scan (CBRD-27664): a key record starts. S1 decodes the
  *				      key at its first selected object; K remembers the record's position in the batch.
  *
@@ -22162,7 +21920,7 @@ btree_read_curr_key_values (THREAD_ENTRY * thread_p, BTREE_SCAN * bts, FILTER_IN
 static int
 btree_gby_skip_mark_key_start (THREAD_ENTRY * thread_p, BTREE_SCAN * bts)
 {
-  INDX_GBY_SKIP *gby = bts->index_scan_idp->gby_skip;
+  INDX_GBY_SKIP *gby = bts->args->gby_skip;
   int pos = bts->n_oids_read_last_iteration;
 
   if (gby->visit != NULL)
@@ -22196,51 +21954,6 @@ btree_gby_skip_mark_key_start (THREAD_ENTRY * thread_p, BTREE_SCAN * bts)
 }
 
 /*
- * btree_gby_skip_visit () - S1 (CBRD-27664): hand a selected object of a covered GROUP BY skip scan to the executor
- *			     instead of the covering list. The key is decoded into the scan's values once per key
- *			     record. Nothing is buffered, so the iteration never fills and the range is read in one call.
- *
- * return	 : Error code.
- * thread_p (in) : Thread entry.
- * bts (in)	 : B-tree scan.
- * oid (in)	 : Selected object.
- * stop (out)	 : Set when the executor needs no more rows.
- */
-static int
-btree_gby_skip_visit (THREAD_ENTRY * thread_p, BTREE_SCAN * bts, OID * oid, bool * stop)
-{
-  INDX_GBY_SKIP *gby = bts->index_scan_idp->gby_skip;
-  bool key_start = gby->key_start;
-  bool scan_stop = false;
-  int error;
-
-  if (key_start)
-    {
-      error = btree_read_curr_key_values (thread_p, bts, bts->key_filter, oid, bts->index_scan_idp);
-      if (error != NO_ERROR)
-	{
-	  return error;
-	}
-      gby->key_start = false;
-    }
-
-  /* read, but not left in the batch: n_oids_read_last_iteration stays 0 */
-  bts->n_oids_read++;
-
-  error = gby->visit (thread_p, gby->visit_arg, key_start, &scan_stop);
-  if (error != NO_ERROR)
-    {
-      return error;
-    }
-  if (scan_stop)
-    {
-      bts->end_scan = true;
-      *stop = true;
-    }
-  return NO_ERROR;
-}
-
-/*
  * btree_get_next_key_info () - Advance to next key in b-tree and obtain information.
  *
  * return		: Scan code.
@@ -22249,14 +21962,14 @@ btree_gby_skip_visit (THREAD_ENTRY * thread_p, BTREE_SCAN * bts, OID * oid, bool
  * bts (in)		: B-tree scan.
  * num_classes (in)	: Number of class in class_oid_ptr.
  * class_oids_ptr (in)	: Class Object identifiers.
- * index_scan_id_p (in) : Index scan data.
+ * args (in)		: What the scan reads of its owner.
  * key_info (out)	: Array of value pointers to store key information.
  *
  * TODO: Handle unique on hierarchy indexes.
  */
 SCAN_CODE
 btree_get_next_key_info (THREAD_ENTRY * thread_p, BTID * btid, BTREE_SCAN * bts, int num_classes, OID * class_oids_ptr,
-			 INDX_SCAN_ID * index_scan_id_p, DB_VALUE ** key_info)
+			 BTREE_SCAN_ARGS * args, DB_VALUE ** key_info)
 {
   int error_code = NO_ERROR;
   SCAN_CODE result = S_SUCCESS;
@@ -22275,24 +21988,16 @@ btree_get_next_key_info (THREAD_ENTRY * thread_p, BTID * btid, BTREE_SCAN * bts,
 
   OID_SET_NULL (&class_oid);
 
-  /* initialize key filter */
-  bts->key_filter = NULL;
+  /* every key is read */
+  assert (args->key_filter == NULL);
 
   /* copy use desc index information in the BTS to have it available in the b-tree functions. */
-  if (index_scan_id_p->indx_info)
-    {
-      bts->use_desc_index = index_scan_id_p->indx_info->use_desc_index != 0;
-    }
-  else
-    {
-      bts->use_desc_index = 0;
-    }
+  bts->use_desc_index = args->use_desc_index;
 
   if (bts->C_vpid.pageid == NULL_PAGEID)
     {
       /* first btree_get_next_key_info call, initialize bts */
-      error_code =
-	btree_prepare_bts (thread_p, bts, btid, index_scan_id_p, NULL, NULL, &oid_Null_oid, NULL, NULL, false, NULL);
+      error_code = btree_prepare_bts (thread_p, bts, btid, args, NULL, &oid_Null_oid, NULL, NULL, false, NULL);
       if (error_code != NO_ERROR)
 	{
 	  ASSERT_ERROR ();
@@ -25580,68 +25285,6 @@ btree_top_n_items_binary_search (RANGE_OPT_ITEM ** top_n_items, int *att_idxs, T
   return NO_ERROR;
 }
 
-/*
- * btree_iss_set_key () - save the current key
- *
- *   return: error code
- *   bts(in):
- *   iss(in):
- */
-static int
-btree_iss_set_key (BTREE_SCAN * bts, INDEX_SKIP_SCAN * iss)
-{
-  regu_variable_node *key = NULL;
-  int ret = NO_ERROR;
-
-  /* check environment */
-  if (DB_VALUE_DOMAIN_TYPE (&bts->cur_key) != DB_TYPE_MIDXKEY || iss == NULL || iss->skipped_range == NULL)
-    {
-      assert_release (false);
-      er_set (ER_FATAL_ERROR_SEVERITY, ARG_FILE_LINE, ER_GENERIC_ERROR, 0);
-
-      return ER_FAILED;
-    }
-
-  /* get correct key to update value to (key1 for normal scan or key2 for reverse scan); the fetch range will have one
-   * of the keys NULLed */
-  if (iss->skipped_range->key1 == NULL)
-    {
-      key = iss->skipped_range->key2;
-    }
-  else
-    {
-      key = iss->skipped_range->key1;
-    }
-
-  /* check the key */
-  if (key == NULL || key->value.funcp == NULL || key->value.funcp->operand == NULL
-      || key->value.funcp->operand->value.type != TYPE_DBVAL)
-    {
-      assert_release (false);
-      return ER_FAILED;
-    }
-
-  /* save the found key as bound for next fetch */
-  pr_clear_value (&key->value.funcp->operand->value.value.dbval);
-  if (bts->is_cur_key_compressed)
-    {
-      check_validate (bts);
-      pr_midxkey_add_prefix (&(key->value.funcp->operand->value.value.dbval), &(bts->common_prefix_key),
-			     &(bts->cur_key), bts->common_prefix_size);
-    }
-  else
-    {
-      ret = pr_clone_value (&bts->cur_key, &key->value.funcp->operand->value.value.dbval);
-    }
-
-  if (ret != NO_ERROR)
-    {
-      return ret;
-    }
-
-  return NO_ERROR;
-}
-
 #if !defined(NDEBUG)
 static int
 btree_verify_node (THREAD_ENTRY * thread_p, BTID_INT * btid_int, PAGE_PTR page_ptr)
@@ -26092,9 +25735,9 @@ btree_ils_adjust_range (THREAD_ENTRY * thread_p, BTREE_SCAN * bts)
   /* Assert expected arguments. */
   assert (bts != NULL);
 
-  key_range = &bts->index_scan_idp->key_vals[bts->index_scan_idp->curr_keyno];
+  key_range = bts->kv_range;
   curr_key = &bts->cur_key;
-  prefix_len = bts->index_scan_idp->indx_info->ils_prefix_len;
+  prefix_len = bts->args->ils_prefix_len;
   use_desc_index = bts->use_desc_index;
   part_key_desc = BTREE_IS_PART_KEY_DESC (&bts->btid_int);
 
@@ -31387,113 +31030,6 @@ btree_range_scan_descending_fix_prev_leaf (THREAD_ENTRY * thread_p, BTREE_SCAN *
   return ER_FAILED;
 }
 
-void
-btree_range_scan_alloc_matched_idx (BTREE_SCAN * bts)
-{
-  int cnt = 0;
-
-  assert (bts);
-  assert (bts->key_filter != NULL);
-
-  if (bts->attid_idxs.is_init)
-    {
-      bts->key_filter->matched_attid_idx_4_keyflt = bts->attid_idxs.keyflt_attid_idx;
-      bts->key_filter->matched_attid_idx_4_readval = bts->attid_idxs.readval_attid_idx;
-      return;
-    }
-
-  assert (bts->attid_idxs.keyflt_attid_idx == NULL);
-  assert (bts->attid_idxs.readval_attid_idx == NULL);
-
-  bts->attid_idxs.is_init = true;
-
-  if (bts->key_filter->scan_attrs && bts->key_filter->scan_attrs->num_attrs > 0)
-    {
-      cnt = bts->key_filter->scan_attrs->num_attrs;
-      if (cnt <
-	  (int) (sizeof (bts->attid_idxs.keyflt_attid_idx_arr) / sizeof (bts->attid_idxs.keyflt_attid_idx_arr[0])))
-	{
-	  bts->attid_idxs.keyflt_attid_idx = bts->attid_idxs.keyflt_attid_idx_arr;
-	  bts->attid_idxs.keyflt_attid_idx[0] = -1;
-	}
-      else
-	{
-	  bts->attid_idxs.keyflt_attid_idx = (int *) malloc (cnt * sizeof (int));
-	  if (bts->attid_idxs.keyflt_attid_idx)
-	    {
-	      bts->attid_idxs.keyflt_attid_idx[0] = -1;
-	    }
-	}
-    }
-
-  bts->key_filter->matched_attid_idx_4_keyflt = bts->attid_idxs.keyflt_attid_idx;
-
-  /*
-   * Please refer to the btree_dump_curr_key() function for the processing logic below. 
-   */
-  if (bts->index_scan_idp->rest_attrs.num_attrs > 0)
-    {
-      /* normal index scan or join index scan */
-      cnt = bts->index_scan_idp->rest_attrs.attr_cache->num_values;
-    }
-  else if (bts->index_scan_idp->pred_attrs.num_attrs > 0)
-    {
-      /* rest_attrs.num_attrs == 0 if index scan term is join index scan with always-true condition. example: SELECT
-       * ... FROM X inner join Y on 1 = 1; */
-      cnt = bts->index_scan_idp->pred_attrs.attr_cache->num_values;
-    }
-  else
-    {
-      bts->key_filter->matched_attid_idx_4_readval = NULL;
-      return;
-    }
-
-  if (cnt > 0)
-    {
-      if (cnt <
-	  (int) (sizeof (bts->attid_idxs.readval_attid_idx_arr) / sizeof (bts->attid_idxs.readval_attid_idx_arr[0])))
-	{
-	  bts->attid_idxs.readval_attid_idx = bts->attid_idxs.readval_attid_idx_arr;
-	  bts->attid_idxs.readval_attid_idx[0] = -1;
-	}
-      else
-	{
-	  bts->attid_idxs.readval_attid_idx = (int *) malloc (cnt * sizeof (int));
-	  if (bts->attid_idxs.readval_attid_idx)
-	    {
-	      bts->attid_idxs.readval_attid_idx[0] = -1;
-	    }
-	}
-    }
-
-  bts->key_filter->matched_attid_idx_4_readval = bts->attid_idxs.readval_attid_idx;
-}
-
-void
-btree_range_scan_free_matched_idx (BTREE_SCAN * bts)
-{
-  assert (bts);
-
-  if (bts->attid_idxs.keyflt_attid_idx)
-    {
-      if (bts->attid_idxs.keyflt_attid_idx != bts->attid_idxs.keyflt_attid_idx_arr)
-	{
-	  free (bts->attid_idxs.keyflt_attid_idx);
-	}
-      bts->attid_idxs.keyflt_attid_idx = NULL;
-    }
-
-  if (bts->attid_idxs.readval_attid_idx)
-    {
-      if (bts->attid_idxs.readval_attid_idx != bts->attid_idxs.readval_attid_idx_arr)
-	{
-	  free (bts->attid_idxs.readval_attid_idx);
-	}
-      bts->attid_idxs.readval_attid_idx = NULL;
-    }
-  bts->attid_idxs.is_init = false;
-}
-
 /*
  * btree_range_scan () - Generic function to do a range scan on b-tree. It can scan key by key starting with first
  * 			 (or last key for descending scans). For each key, it calls an internal function to process
@@ -31521,17 +31057,17 @@ btree_range_scan (THREAD_ENTRY * thread_p, BTREE_SCAN * bts, BTREE_RANGE_SCAN_PR
 
   /* Reset read counters for iteration. */
   bts->n_oids_read_last_iteration = 0;
-  if (bts->index_scan_idp != NULL && bts->index_scan_idp->gby_skip != NULL)
+  if (bts->args != NULL && bts->args->gby_skip != NULL)
     {
       /* the key record marks belong to the batch this iteration fills */
-      bts->index_scan_idp->gby_skip->key_start_cnt = 0;
-      bts->index_scan_idp->gby_skip->key_start_next = 0;
+      bts->args->gby_skip->key_start_cnt = 0;
+      bts->args->gby_skip->key_start_next = 0;
     }
 
-  if (bts->index_scan_idp != NULL && bts->index_scan_idp->oid_list != NULL)
+  if (bts->args != NULL && bts->args->oid_list != NULL)
     {
       /* Reset oid_ptr. */
-      bts->oid_ptr = bts->index_scan_idp->oid_list->oidp;
+      bts->oid_ptr = bts->args->oid_list->oidp;
     }
 
   while (!bts->end_scan && !bts->end_one_iteration)
@@ -31714,11 +31250,8 @@ exit_on_error:
  * btree_range_scan_select_visible_oids () - BTREE_RANGE_SCAN_PROCESS_KEY_FUNC
  *					     Used internally by btree_range_scan to select visible objects from key
  *					     OID's.
- *					     Handling depends on the type of scan:
- *					     1. Multiple ranges optimization.
- *					     2. Covering index.
- *					     3. Index skip scan.
- *					     4. Regular index scan.
+ *					     They go to the multiple ranges optimization, to BTREE_SCAN_ARGS.take_object or
+ *					     to the OID buffer (btree_select_visible_object_for_range_scan ()).
  *
  * return	   : Error code.
  * thread_p (in)   : Thread entry.
@@ -31752,32 +31285,9 @@ btree_range_scan_select_visible_oids (THREAD_ENTRY * thread_p, BTREE_SCAN * bts)
   assert (bts != NULL);
   assert (!VPID_ISNULL (&bts->C_vpid));
   assert (bts->C_page != NULL);
+  assert (bts->args != NULL);
   /* MRO optimization are not compatible with bts->need_count_only. */
   assert (!BTS_NEED_COUNT_ONLY (bts) || !BTS_IS_INDEX_MRO (bts));
-
-  /* Index skip scan optimization has an early out when a new key is found: */
-  if (BTS_IS_INDEX_ISS (bts)
-      && (bts->index_scan_idp->iss.current_op == ISS_OP_GET_FIRST_KEY
-	  || bts->index_scan_idp->iss.current_op == ISS_OP_SEARCH_NEXT_DISTINCT_KEY))
-    {
-      /* A new key was found. End current scan here (another range scan will be started after a range based on current
-       * key is defined. */
-      /* Set key. */
-      error_code = btree_iss_set_key (bts, &bts->index_scan_idp->iss);
-      if (error_code != NO_ERROR)
-	{
-	  return error_code;
-	}
-      /* Set oid_cnt to 1. */
-      bts->n_oids_read_last_iteration = 1;
-
-      /* End this scan here. */
-      bts->end_scan = true;
-      return NO_ERROR;
-    }
-  /* Not an early out of ISS optimization. */
-  /* Safe guard: Not an ISS or ISS current op is ISS_OP_DO_RANGE_SEARCH. */
-  assert (!BTS_IS_INDEX_ISS (bts) || bts->index_scan_idp->iss.current_op == ISS_OP_DO_RANGE_SEARCH);
 
   /* ISS and regular scans can use a buffer to store read OID's. Covering index optimization uses a list file, while
    * MRO uses a Top N structure. When OID buffer is used, it can be filled during scan. If this happens, interrupt
@@ -31915,7 +31425,7 @@ btree_range_scan_select_visible_oids (THREAD_ENTRY * thread_p, BTREE_SCAN * bts)
 
   if (!bts->is_key_partially_processed)
     {
-      if (bts->index_scan_idp != NULL && bts->index_scan_idp->gby_skip != NULL)
+      if (bts->args->gby_skip != NULL)
 	{
 	  error_code = btree_gby_skip_mark_key_start (thread_p, bts);
 	  if (error_code != NO_ERROR)
@@ -32142,9 +31652,9 @@ btree_select_visible_object_for_range_scan (THREAD_ENTRY * thread_p, BTID_INT * 
 
   /* Verify snapshot. */
   btree_mvcc_info_to_heap_mvcc_header (mvcc_info, &mvcc_header_for_snapshot);
-  snapshot = bts->index_scan_idp != NULL ? bts->index_scan_idp->scan_cache.mvcc_snapshot : NULL;
+  snapshot = bts->args->snapshot;
 
-  if (bts->index_scan_idp->check_not_vacuumed)
+  if (bts->args->check_not_vacuumed)
     {
       /* Check if object should have been vacuumed. */
       DISK_ISVALID disk_result = DISK_VALID;
@@ -32155,7 +31665,7 @@ btree_select_visible_object_for_range_scan (THREAD_ENTRY * thread_p, BTID_INT * 
       if (disk_result != DISK_VALID)
 	{
 	  /* Error or object should have been vacuumed. */
-	  bts->index_scan_idp->not_vacuumed_res = disk_result;
+	  bts->args->not_vacuumed_res = disk_result;
 	  if (disk_result == DISK_ERROR)
 	    {
 	      /* Error. */
@@ -32243,8 +31753,7 @@ btree_select_visible_object_for_range_scan (THREAD_ENTRY * thread_p, BTID_INT * 
       /* Pass current key and next pseudo OID's to handle lock release when a candidate is thrown out of TOP N
        * structure. */
       bool mro_continue = true;
-      error_code =
-	btree_range_opt_check_add_index_key (thread_p, bts, &bts->index_scan_idp->multi_range_opt, oid, &mro_continue);
+      error_code = btree_range_opt_check_add_index_key (thread_p, bts, bts->args->multi_range_opt, oid, &mro_continue);
       if (error_code != NO_ERROR)
 	{
 	  ASSERT_ERROR ();
@@ -32269,14 +31778,8 @@ btree_select_visible_object_for_range_scan (THREAD_ENTRY * thread_p, BTID_INT * 
   /* Possible scans that can reach this code: - Covering index. - ISS, if current op is ISS_OP_DO_RANGE_SEARCH. -
    * Regular index range scan. */
 
-  if (BTS_IS_INDEX_COVERED (bts))
+  if (bts->args->take_object != NULL)
     {
-      if (bts->index_scan_idp->gby_skip != NULL && bts->index_scan_idp->gby_skip->visit != NULL)
-	{
-	  /* GROUP BY skip aggregated here (S1): no covering list */
-	  assert (!BTS_IS_INDEX_ILS (bts));
-	  return btree_gby_skip_visit (thread_p, bts, oid, stop);
-	}
       if (BTS_IS_INDEX_ILS (bts))
 	{
 	  /* Index loose scan. */
@@ -32293,8 +31796,7 @@ btree_select_visible_object_for_range_scan (THREAD_ENTRY * thread_p, BTID_INT * 
 	      return error_code;
 	    }
 
-	  /* Covering index. */
-	  error_code = btree_dump_curr_key (thread_p, bts, bts->key_filter, oid, bts->index_scan_idp);
+	  error_code = bts->args->take_object (thread_p, bts, oid, stop);
 	  if (error_code != NO_ERROR)
 	    {
 	      ASSERT_ERROR ();
@@ -32306,19 +31808,10 @@ btree_select_visible_object_for_range_scan (THREAD_ENTRY * thread_p, BTID_INT * 
 	  /* Since range scan must be moved on a totally different range, it must restart by looking for the first
 	   * eligible key of the new range. Trick it to think this a new call of btree_range_scan. */
 	  bts_reset_scan (thread_p, bts);
-	}
-      else
-	{
-	  error_code = btree_dump_curr_key (thread_p, bts, bts->key_filter, oid, bts->index_scan_idp);
-	  if (error_code != NO_ERROR)
-	    {
-	      ASSERT_ERROR ();
-	      return error_code;
-	    }
+	  return NO_ERROR;
 	}
 
-      BTS_INCREMENT_READ_OIDS (bts);
-      return NO_ERROR;
+      return bts->args->take_object (thread_p, bts, oid, stop);
     }
 
   /* Possible scans that can reach this code: - ISS, if current op is ISS_OP_DO_RANGE_SEARCH. - Regular index range
@@ -32326,7 +31819,7 @@ btree_select_visible_object_for_range_scan (THREAD_ENTRY * thread_p, BTID_INT * 
   BTS_SAVE_OID_IN_BUFFER (bts, oid);
 
   assert (HEAP_ISVALID_OID (thread_p, oid) != DISK_INVALID);
-  assert (HEAP_ISVALID_OID (thread_p, bts->index_scan_idp->oid_list->oidp) != DISK_INVALID);
+  assert (HEAP_ISVALID_OID (thread_p, bts->args->oid_list->oidp) != DISK_INVALID);
 
   return NO_ERROR;
 }

@@ -53,7 +53,7 @@ rules.
 | Heap insert/update/delete or free-space search | `heap_file.c`: `heap_insert_logical()`, `heap_update_logical()`, `heap_delete_logical()`; `bestspace.cpp` |
 | Slotted page corruption | `slotted_page.c`: `spage_insert()`, `spage_update()`, `spage_delete()`, `spage_check()` |
 | Overflow record issue | `overflow_file.c`, plus `heap_ovf_*()` in `heap_file.c` |
-| Index lookup/range scan issue | `btree.c`: `btree_find_key()`, `btree_keyval_search()`, `btree_range_scan()` |
+| Index lookup/range scan issue | `btree.c`: `btree_find_key()`, `btree_prepare_bts()`, `btree_range_scan()` |
 | Index insert/delete/MVCC issue | `btree.c`: `btree_insert()`, `btree_mvcc_delete()`, `btree_physical_delete()` |
 | Bulk index build | `btree_load.c`, `btree_sort.c`, `btree_sort_merge.cpp`, `btree_sort_radix.cpp` |
 | Catalog/statistics inconsistency | `system_catalog.c`, `catalog_class.c`, `statistics_sr.c`, `statistics_cl.c` |

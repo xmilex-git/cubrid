@@ -5868,7 +5868,8 @@ locator_scan_fk_key (THREAD_ENTRY * thread_p, OR_FOREIGN_KEY * fkref, DB_VALUE *
 		     LOCATOR_RESTRICT_SNAPSHOT * rs, bool lock_class, BTREE_ISCAN_OID_LIST * oid_list,
 		     LOCATOR_KEPT_CHILDREN * into)
 {
-  INDX_SCAN_ID isid;
+  HEAP_SCANCACHE scan_cache;
+  BTREE_SCAN_ARGS scan_args;
   BTREE_SCAN bt_scan;
   KEY_VAL_RANGE range;
   HFID hfid;
@@ -5881,7 +5882,7 @@ locator_scan_fk_key (THREAD_ENTRY * thread_p, OR_FOREIGN_KEY * fkref, DB_VALUE *
 	{
 	  return error_code;
 	}
-      error_code = heap_scancache_start (thread_p, &isid.scan_cache, &hfid, &fkref->self_oid, true, NULL);
+      error_code = heap_scancache_start (thread_p, &scan_cache, &hfid, &fkref->self_oid, true, NULL);
       if (error_code != NO_ERROR)
 	{
 	  return error_code;
@@ -5889,9 +5890,9 @@ locator_scan_fk_key (THREAD_ENTRY * thread_p, OR_FOREIGN_KEY * fkref, DB_VALUE *
     }
   else
     {
-      (void) heap_scancache_quick_start (&isid.scan_cache);
+      (void) heap_scancache_quick_start (&scan_cache);
     }
-  scan_init_index_scan (&isid, oid_list, &rs->snapshot);
+  btree_init_scan_args (&scan_args, oid_list, &rs->snapshot);
   db_make_null (&range.key2);
   error_code = pr_clone_value (key, &range.key1);
   if (error_code == NO_ERROR)
@@ -5903,7 +5904,7 @@ locator_scan_fk_key (THREAD_ENTRY * thread_p, OR_FOREIGN_KEY * fkref, DB_VALUE *
       /* a NULL bound would be an open range: every child of the index */
       pr_clear_value (&range.key1);
       pr_clear_value (&range.key2);
-      (void) heap_scancache_end (thread_p, &isid.scan_cache);
+      (void) heap_scancache_end (thread_p, &scan_cache);
       return error_code;
     }
   if (DB_VALUE_TYPE (key) == DB_TYPE_MIDXKEY)
@@ -5918,7 +5919,7 @@ locator_scan_fk_key (THREAD_ENTRY * thread_p, OR_FOREIGN_KEY * fkref, DB_VALUE *
   do
     {
       error_code =
-	btree_prepare_bts (thread_p, &bt_scan, &fkref->self_btid, &isid, &range, NULL, &fkref->self_oid, NULL, NULL,
+	btree_prepare_bts (thread_p, &bt_scan, &fkref->self_btid, &scan_args, &range, &fkref->self_oid, NULL, NULL,
 			   false, NULL);
       if (error_code == NO_ERROR)
 	{
@@ -5943,7 +5944,7 @@ locator_scan_fk_key (THREAD_ENTRY * thread_p, OR_FOREIGN_KEY * fkref, DB_VALUE *
   btree_scan_clear_key (&bt_scan);
   pr_clear_value (&range.key1);
   pr_clear_value (&range.key2);
-  (void) heap_scancache_end (thread_p, &isid.scan_cache);
+  (void) heap_scancache_end (thread_p, &scan_cache);
   return error_code;
 }
 
@@ -14032,7 +14033,8 @@ locator_check_btree_entries (THREAD_ENTRY * thread_p, BTID * btid, HFID * hfid, 
   int num_heap_oids = 0;
   int oid_cnt;
   OID *oid_area = NULL;
-  INDX_SCAN_ID isid;
+  HEAP_SCANCACHE index_scan_cache;	/* holds the lock on the class while the index is read */
+  BTREE_SCAN_ARGS scan_args;
   BTREE_ISCAN_OID_LIST oid_list;
   int i;
   DB_VALUE dbvalue;
@@ -14068,7 +14070,8 @@ locator_check_btree_entries (THREAD_ENTRY * thread_p, BTID * btid, HFID * hfid, 
   tran_index = LOG_FIND_THREAD_TRAN_INDEX (thread_p);
 #endif /* SERVER_MODE */
 
-  scan_init_index_scan (&isid, NULL, mvcc_snapshot);
+  oid_list.oidp = NULL;
+  btree_init_scan_args (&scan_args, NULL, mvcc_snapshot);
 
   /* Start a scan cursor and a class attribute information */
   if (heap_scancache_start (thread_p, &scan_cache, hfid, class_oid, false, mvcc_snapshot) != NO_ERROR)
@@ -14269,41 +14272,35 @@ locator_check_btree_entries (THREAD_ENTRY * thread_p, BTID * btid, HFID * hfid, 
 
   BTREE_INIT_SCAN (&bt_scan);
 
-  isid.oid_list = &oid_list;
-  isid.oid_list->oid_cnt = 0;
-  isid.oid_list->oidp = (OID *) malloc (ISCAN_OID_BUFFER_CAPACITY);
-  if (isid.oid_list->oidp == NULL)
+  oid_list.oid_cnt = 0;
+  oid_list.oidp = (OID *) malloc (ISCAN_OID_BUFFER_CAPACITY);
+  if (oid_list.oidp == NULL)
     {
       er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, ER_OUT_OF_VIRTUAL_MEMORY, 1, (size_t) ISCAN_OID_BUFFER_SIZE);
 
       isallvalid = DISK_ERROR;
       goto error;
     }
-  isid.oid_list->capacity = ISCAN_OID_BUFFER_CAPACITY / OR_OID_SIZE;
-  isid.oid_list->max_oid_cnt = isid.oid_list->capacity;
-  isid.oid_list->next_list = NULL;
-  isid.indx_info = NULL;
+  oid_list.capacity = ISCAN_OID_BUFFER_CAPACITY / OR_OID_SIZE;
+  oid_list.max_oid_cnt = oid_list.capacity;
+  oid_list.next_list = NULL;
+  btree_init_scan_args (&scan_args, &oid_list, mvcc_snapshot);
 
   /* alloc index key copy_buf */
-  isid.copy_buf = (char *) db_private_alloc (thread_p, DBVAL_BUFSIZE);
-  if (isid.copy_buf == NULL)
+  scan_args.copy_buf = (char *) db_private_alloc (thread_p, DBVAL_BUFSIZE);
+  if (scan_args.copy_buf == NULL)
     {
       isallvalid = DISK_ERROR;
       goto error;
     }
-  isid.copy_buf_len = DBVAL_BUFSIZE;
-  memset ((void *) (&(isid.indx_cov)), 0, sizeof (INDX_COV));
-  memset ((void *) (&(isid.multi_range_opt)), 0, sizeof (MULTI_RANGE_OPT));
-
-  scan_init_iss (&isid);
-
-  if (heap_scancache_start (thread_p, &isid.scan_cache, hfid, class_oid, true, mvcc_snapshot) != NO_ERROR)
+  scan_args.copy_buf_len = DBVAL_BUFSIZE;
+  if (heap_scancache_start (thread_p, &index_scan_cache, hfid, class_oid, true, mvcc_snapshot) != NO_ERROR)
     {
       isallvalid = DISK_ERROR;
       goto error;
     }
 
-  isid.check_not_vacuumed = true;
+  scan_args.check_not_vacuumed = true;
   db_make_null (&key_val_range.key1);
   db_make_null (&key_val_range.key2);
   key_val_range.range = INF_INF;
@@ -14311,7 +14308,7 @@ locator_check_btree_entries (THREAD_ENTRY * thread_p, BTID * btid, HFID * hfid, 
   do
     {
       /* search index */
-      if (btree_prepare_bts (thread_p, &bt_scan, btid, &isid, &key_val_range, NULL, class_oid, NULL, NULL, false, NULL)
+      if (btree_prepare_bts (thread_p, &bt_scan, btid, &scan_args, &key_val_range, class_oid, NULL, NULL, false, NULL)
 	  != NO_ERROR)
 	{
 	  assert (er_errid () != NO_ERROR);
@@ -14331,7 +14328,7 @@ locator_check_btree_entries (THREAD_ENTRY * thread_p, BTID * btid, HFID * hfid, 
 	  is_btree_counted = false;
 	  break;
 	}
-      oid_area = isid.oid_list->oidp;
+      oid_area = oid_list.oidp;
       num_btree_oids += oid_cnt;
       for (i = 0; i < oid_cnt; i++)
 	{
@@ -14379,7 +14376,7 @@ locator_check_btree_entries (THREAD_ENTRY * thread_p, BTID * btid, HFID * hfid, 
     }
   while (!BTREE_END_OF_SCAN (&bt_scan));
 
-  if (heap_scancache_end (thread_p, &isid.scan_cache) != NO_ERROR)
+  if (heap_scancache_end (thread_p, &index_scan_cache) != NO_ERROR)
     {
       isallvalid = DISK_INVALID;
     }
@@ -14417,12 +14414,12 @@ locator_check_btree_entries (THREAD_ENTRY * thread_p, BTID * btid, HFID * hfid, 
       isallvalid = DISK_INVALID;
     }
 
-  if (isid.check_not_vacuumed && isid.not_vacuumed_res != DISK_VALID)
+  if (scan_args.check_not_vacuumed && scan_args.not_vacuumed_res != DISK_VALID)
     {
       er_set (ER_FATAL_ERROR_SEVERITY, ARG_FILE_LINE, ER_INDEX_FOUND_NOT_VACUUMED, 5,
 	      (btname) ? btname : "*UNKNOWN-INDEX*", (classname) ? classname : "*UNKNOWN-CLASS*", class_oid->volid,
 	      class_oid->pageid, class_oid->slotid);
-      isallvalid = isid.not_vacuumed_res;
+      isallvalid = scan_args.not_vacuumed_res;
     }
 
 end:
@@ -14432,15 +14429,15 @@ end:
       pr_clear_value (key);
     }
 
-  if (isid.oid_list != NULL && isid.oid_list->oidp != NULL)
+  if (oid_list.oidp != NULL)
     {
-      free_and_init (isid.oid_list->oidp);
+      free_and_init (oid_list.oidp);
     }
 
   /* free index key copy_buf */
-  if (isid.copy_buf)
+  if (scan_args.copy_buf)
     {
-      db_private_free_and_init (thread_p, isid.copy_buf);
+      db_private_free_and_init (thread_p, scan_args.copy_buf);
     }
 
   if (is_scancache_started && heap_scancache_end (thread_p, &scan_cache) != NO_ERROR)
@@ -14503,7 +14500,8 @@ locator_check_unique_btree_entries (THREAD_ENTRY * thread_p, BTID * btid, OID * 
   int i, j, index_id;
   HFID *hfids = NULL, *hfid = NULL;
   OID *class_oids = NULL, *class_oid = NULL;
-  INDX_SCAN_ID isid;
+  HEAP_SCANCACHE index_scan_cache;	/* holds the lock on the class while the index is read */
+  BTREE_SCAN_ARGS scan_args;
   BTREE_ISCAN_OID_LIST oid_list;
   char buf[DBVAL_BUFSIZE + MAX_ALIGNMENT], *aligned_buf;
   char *classname = NULL;
@@ -14534,7 +14532,8 @@ locator_check_unique_btree_entries (THREAD_ENTRY * thread_p, BTID * btid, OID * 
   tran_index = LOG_FIND_THREAD_TRAN_INDEX (thread_p);
 #endif /* SERVER_MODE */
 
-  scan_init_index_scan (&isid, NULL, mvcc_snapshot);
+  oid_list.oidp = NULL;
+  btree_init_scan_args (&scan_args, NULL, mvcc_snapshot);
 
   /* get all the heap files associated with this unique btree */
   if (or_get_unique_hierarchy (thread_p, classrec, attr_ids[0], btid, &class_oids, &hfids, &num_classes,
@@ -14755,31 +14754,31 @@ locator_check_unique_btree_entries (THREAD_ENTRY * thread_p, BTID * btid, OID * 
 
   BTREE_INIT_SCAN (&bt_scan);
 
-  isid.oid_list = &oid_list;
-  isid.oid_list->oid_cnt = 0;
-  isid.oid_list->oidp = (OID *) malloc (ISCAN_OID_BUFFER_CAPACITY);
-  if (isid.oid_list->oidp == NULL)
+  oid_list.oid_cnt = 0;
+  oid_list.oidp = (OID *) malloc (ISCAN_OID_BUFFER_CAPACITY);
+  if (oid_list.oidp == NULL)
     {
       er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, ER_OUT_OF_VIRTUAL_MEMORY, 1, (size_t) ISCAN_OID_BUFFER_SIZE);
       goto error;
     }
-  isid.oid_list->capacity = ISCAN_OID_BUFFER_CAPACITY / OR_OID_SIZE;
-  isid.oid_list->max_oid_cnt = isid.oid_list->capacity;
-  isid.oid_list->next_list = NULL;
+  oid_list.capacity = ISCAN_OID_BUFFER_CAPACITY / OR_OID_SIZE;
+  oid_list.max_oid_cnt = oid_list.capacity;
+  oid_list.next_list = NULL;
+  btree_init_scan_args (&scan_args, &oid_list, mvcc_snapshot);
   /* alloc index key copy_buf */
-  isid.copy_buf = (char *) db_private_alloc (thread_p, DBVAL_BUFSIZE);
-  if (isid.copy_buf == NULL)
+  scan_args.copy_buf = (char *) db_private_alloc (thread_p, DBVAL_BUFSIZE);
+  if (scan_args.copy_buf == NULL)
     {
       goto error;
     }
-  isid.copy_buf_len = DBVAL_BUFSIZE;
+  scan_args.copy_buf_len = DBVAL_BUFSIZE;
 
-  if (heap_scancache_start (thread_p, &isid.scan_cache, hfid, class_oid, true, mvcc_snapshot) != NO_ERROR)
+  if (heap_scancache_start (thread_p, &index_scan_cache, hfid, class_oid, true, mvcc_snapshot) != NO_ERROR)
     {
       goto error;
     }
 
-  isid.check_not_vacuumed = true;
+  scan_args.check_not_vacuumed = true;
   db_make_null (&key_val_range.key1);
   db_make_null (&key_val_range.key2);
   key_val_range.range = INF_INF;
@@ -14788,7 +14787,7 @@ locator_check_unique_btree_entries (THREAD_ENTRY * thread_p, BTID * btid, OID * 
   do
     {
       /* search index */
-      if (btree_prepare_bts (thread_p, &bt_scan, btid, &isid, &key_val_range, NULL, NULL, NULL, NULL, false, NULL) !=
+      if (btree_prepare_bts (thread_p, &bt_scan, btid, &scan_args, &key_val_range, NULL, NULL, NULL, false, NULL) !=
 	  NO_ERROR)
 	{
 	  assert (er_errid () != NO_ERROR);
@@ -14813,7 +14812,7 @@ locator_check_unique_btree_entries (THREAD_ENTRY * thread_p, BTID * btid, OID * 
 	  break;
 	}
 
-      oid_area = isid.oid_list->oidp;
+      oid_area = oid_list.oidp;
 
       num_btree_oids += oid_cnt;
       for (i = 0; i < oid_cnt; i++)
@@ -14867,7 +14866,7 @@ locator_check_unique_btree_entries (THREAD_ENTRY * thread_p, BTID * btid, OID * 
 	       */
 	      if (heap_get_class_oid (thread_p, &oid_area[i], &cl_oid) != S_SUCCESS)
 		{
-		  (void) heap_scancache_end (thread_p, &isid.scan_cache);
+		  (void) heap_scancache_end (thread_p, &index_scan_cache);
 		  goto error;
 		}
 
@@ -14906,14 +14905,14 @@ locator_check_unique_btree_entries (THREAD_ENTRY * thread_p, BTID * btid, OID * 
     }
   while (!BTREE_END_OF_SCAN (&bt_scan));
 
-  free_and_init (isid.oid_list->oidp);
+  free_and_init (oid_list.oidp);
   /* free index key copy_buf */
-  if (isid.copy_buf)
+  if (scan_args.copy_buf)
     {
-      db_private_free_and_init (thread_p, isid.copy_buf);
+      db_private_free_and_init (thread_p, scan_args.copy_buf);
     }
 
-  if (heap_scancache_end (thread_p, &isid.scan_cache) != NO_ERROR)
+  if (heap_scancache_end (thread_p, &index_scan_cache) != NO_ERROR)
     {
       goto error;
     }
@@ -15033,12 +15032,12 @@ locator_check_unique_btree_entries (THREAD_ENTRY * thread_p, BTID * btid, OID * 
     }
 #endif
 
-  if (isid.check_not_vacuumed && isid.not_vacuumed_res != DISK_VALID)
+  if (scan_args.check_not_vacuumed && scan_args.not_vacuumed_res != DISK_VALID)
     {
       er_set (ER_FATAL_ERROR_SEVERITY, ARG_FILE_LINE, ER_INDEX_FOUND_NOT_VACUUMED, 5,
 	      (btname) ? btname : "*UNKNOWN-INDEX*", (classname) ? classname : "*UNKNOWN-CLASS*", class_oid->volid,
 	      class_oid->pageid, class_oid->slotid);
-      isallvalid = isid.not_vacuumed_res;
+      isallvalid = scan_args.not_vacuumed_res;
     }
 
 end:
@@ -15063,15 +15062,15 @@ end:
 
 error:
 
-  if (isid.oid_list != NULL && isid.oid_list->oidp != NULL)
+  if (oid_list.oidp != NULL)
     {
-      free_and_init (isid.oid_list->oidp);
+      free_and_init (oid_list.oidp);
     }
 
   /* free index key copy_buf */
-  if (isid.copy_buf)
+  if (scan_args.copy_buf)
     {
-      db_private_free_and_init (thread_p, isid.copy_buf);
+      db_private_free_and_init (thread_p, scan_args.copy_buf);
     }
 
   if (class_oids)

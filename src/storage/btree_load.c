@@ -6790,7 +6790,6 @@ btree_load_check_fk (THREAD_ENTRY * thread_p, const LOAD_ARGS * load_args, const
   VPID vpid;
   int ret = NO_ERROR, i;
   PAGE_PTR curr_fk_pageptr = NULL, old_page = NULL;
-  INDX_SCAN_ID pk_isid;
   BTREE_SCAN pk_bt_scan;
   INT16 fk_slot_id = -1;
   bool found = false, pk_has_slot_visible = false, fk_has_visible = false;
@@ -6818,7 +6817,6 @@ btree_load_check_fk (THREAD_ENTRY * thread_p, const LOAD_ARGS * load_args, const
   mvcc_snapshot_dirty.snapshot_fnc = mvcc_satisfies_dirty;
 
   /* Initialize index scan on primary key btid. */
-  scan_init_index_scan (&pk_isid, NULL, NULL);
   BTREE_INIT_SCAN (&pk_bt_scan);
 
   /* Lock the primary key class. */
@@ -6838,8 +6836,8 @@ btree_load_check_fk (THREAD_ENTRY * thread_p, const LOAD_ARGS * load_args, const
     }
 
   /* Primary key index search prepare */
-  ret = btree_prepare_bts (thread_p, &pk_bt_scan, sort_args->fk_refcls_pk_btid, &pk_isid, NULL, NULL, NULL, NULL,
-			   NULL, false, NULL);
+  ret = btree_prepare_bts (thread_p, &pk_bt_scan, sort_args->fk_refcls_pk_btid, NULL, NULL, NULL, NULL, NULL, false,
+			   NULL);
   if (ret != NO_ERROR)
     {
       ASSERT_ERROR ();

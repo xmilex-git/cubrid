@@ -39,7 +39,6 @@
 #include "lock_manager.h"
 #include "oid.h"
 #include "partition_sr.h"
-#include "query_evaluator.h"
 #include "replication.h"
 #include "storage_common.h"
 #include "thread_compat.hpp"

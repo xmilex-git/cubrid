@@ -28,7 +28,7 @@ sort support. `btree.c` is one of the largest files in the engine; use anchors i
 
 | Area | Entry Points |
 |------|--------------|
-| Lookup | `btree_find_key()`, `btree_keyval_search()`, `btree_find_min_or_max_key()` |
+| Lookup | `btree_find_key()`, `btree_find_min_or_max_key()` |
 | Range scan | `btree_prepare_bts()`, `btree_range_scan()`, `btree_range_scan_select_visible_oids()` |
 | Scan info | `btree_get_next_key_info()`, `btree_get_next_node_info()`, `btree_index_*_scan()` |
 | Insert/delete/update | `btree_insert()`, `btree_mvcc_delete()`, `btree_physical_delete()`, `btree_update()` |
@@ -72,8 +72,10 @@ scan manager opens index scan
     -> advance to next/previous leaf or overflow
 ```
 
-`btree_keyval_search()` supplies the visible-OID selection callback; `btree_range_scan()` also supports other key
-callbacks. See `btree_range_scan_start()` and `btree_range_scan()` in [btree.c](../btree.c).
+`btree_range_scan_select_visible_oids()` is the key callback that selects visible objects; `btree_range_scan()` also
+supports others. What a scan needs of its caller is in `BTREE_SCAN_ARGS` ([btree.h](../btree.h)): the snapshot, the OID
+buffer and its limits, and two function pointers, one for the key filter and one that takes an object. The B-tree calls no
+executor function by name. See `btree_range_scan_start()` and `btree_range_scan()` in [btree.c](../btree.c).
 
 Range scan bugs usually involve one of: boundary comparison, leaf/overflow advancement, MVCC visibility, OID buffer
 management, or latch release during restart/resume.
