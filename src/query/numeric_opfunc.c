@@ -936,7 +936,7 @@ static int numeric_sum_acc_add_rounded (SUM_ACC * acc, const DB_VALUE * val_dbv)
 
 /* *INDENT-OFF* */
 template <typename T>
-static void numeric_raw_to_real (const NUMERIC_VIEW *src, T *dest);
+static void numeric_raw_to_real (const unsigned char *digits, int scale, bool is_negative, T *dest);
 template <typename T>
 static T numeric_round_quotient_to_real (uint128_t coefficient, int scale, T estimate);
 /* *INDENT-ON* */
@@ -2802,16 +2802,6 @@ numeric_view_dbv (const DB_VALUE * dbv, NUMERIC_VIEW * view)
   view->is_negative = numeric_is_negative (dbv);
 }
 
-/* ... for a conversion, which does not read the precision */
-static inline void
-numeric_view_digits (const DB_VALUE * dbv, int scale, NUMERIC_VIEW * view)
-{
-  view->digits = db_locate_numeric (dbv);
-  view->precision = 0;
-  view->scale = scale;
-  view->is_negative = numeric_is_negative (dbv);
-}
-
 /* the value of a function over DB_VALUEs from what its core gave */
 static inline int
 numeric_raw_to_dbv (int error, const NUMERIC_RAW * raw, DB_VALUE * answer)
@@ -4159,7 +4149,7 @@ numeric_coerce_dec_str_to_num (const char *dec_str, DB_C_NUMERIC result, bool * 
 }
 
 static void
-numeric_raw_to_dec_str (const NUMERIC_VIEW * num, char *dec_str)
+numeric_raw_to_dec_str (const unsigned char *digits, bool is_negative, char *dec_str)
 {
   uint64_t work_word[NUMERIC_AS_WORDS] = { 0 };
   uint64_t chunk;
@@ -4167,11 +4157,11 @@ numeric_raw_to_dec_str (const NUMERIC_VIEW * num, char *dec_str)
   int i, j;
   bool all_zero = true;
 
-  assert (num);
+  assert (digits);
   assert (dec_str);
 
   /* 1. handle negative sign */
-  if (num->is_negative)
+  if (is_negative)
     {
       *dec_str++ = '-';
     }
@@ -4181,13 +4171,13 @@ numeric_raw_to_dec_str (const NUMERIC_VIEW * num, char *dec_str)
   dec_str[TWICE_NUM_MAX_PREC] = '\0';
 
   /* 3. fast exit for zero */
-  if (numeric_is_zero (num->digits))
+  if (numeric_is_zero (digits))
     {
       return;
     }
 
   /* 4. copy to local buffer for division */
-  numeric_bytes_to_words (num->digits, DB_NUMERIC_BUF_SIZE, work_word, NUMERIC_AS_WORDS, NUMERIC_AS_WORD_BYTES);
+  numeric_bytes_to_words (digits, DB_NUMERIC_BUF_SIZE, work_word, NUMERIC_AS_WORDS, NUMERIC_AS_WORD_BYTES);
 
   /* 5. successive division in 3 blocks of 16-digits
    *    17-byte buffer capacity (~40 digits) < 3 iterations (48 digits) */
@@ -4271,10 +4261,7 @@ numeric_raw_to_dec_str (const NUMERIC_VIEW * num, char *dec_str)
 void
 numeric_coerce_num_to_dec_str (const DB_VALUE * num_value, char *dec_str)
 {
-  NUMERIC_VIEW num;
-
-  numeric_view_digits (num_value, 0, &num);
-  numeric_raw_to_dec_str (&num, dec_str);
+  numeric_raw_to_dec_str (db_locate_numeric (num_value), numeric_is_negative (num_value), dec_str);
 }
 
 /*
@@ -5077,13 +5064,13 @@ numeric_sum_acc_snapshot (const SUM_ACC * acc, DB_VALUE * result)
 void
 numeric_raw_to_double (const NUMERIC_VIEW * src, double *dest)
 {
-  numeric_raw_to_real (src, dest);
+  numeric_raw_to_real (src->digits, src->scale, src->is_negative, dest);
 }
 
 void
 numeric_raw_to_float (const NUMERIC_VIEW * src, float *dest)
 {
-  numeric_raw_to_real (src, dest);
+  numeric_raw_to_real (src->digits, src->scale, src->is_negative, dest);
 }
 
 /*
@@ -5096,10 +5083,7 @@ numeric_raw_to_float (const NUMERIC_VIEW * src, float *dest)
 void
 numeric_coerce_num_to_double (const DB_VALUE * src, int scale, double *dest)
 {
-  NUMERIC_VIEW num;
-
-  numeric_view_digits (src, scale, &num);
-  numeric_raw_to_real (&num, dest);
+  numeric_raw_to_real (db_locate_numeric (src), scale, numeric_is_negative (src), dest);
 }
 
 /*
@@ -7330,10 +7314,7 @@ numeric_coerce_num_to_float (const DB_VALUE * src, int scale, DB_VALUE * dest)
   int ret = NO_ERROR;
 
   float afloat;
-  NUMERIC_VIEW num;
-
-  numeric_view_digits (src, scale, &num);
-  numeric_raw_to_real (&num, &afloat);
+  numeric_raw_to_real (db_locate_numeric (src), scale, numeric_is_negative (src), &afloat);
   if (OR_CHECK_FLOAT_OVERFLOW (afloat))
     {
       ret = ER_IT_DATA_OVERFLOW;
@@ -7361,28 +7342,34 @@ numeric_coerce_num_to_monetary (const DB_VALUE * src, int scale, DB_VALUE * dest
 }
 
 /* false: out of the range of the type */
+static inline bool
+numeric_round_to_int (double number, int *dest)
+{
+  if (OR_CHECK_INT_OVERFLOW (number))
+    {
+      return false;
+    }
+  *dest = (int) ROUND (number);
+  return true;
+}
+
 bool
 numeric_raw_to_int (const NUMERIC_VIEW * src, int *dest)
 {
   double adouble;
 
-  numeric_raw_to_real (src, &adouble);
-  if (OR_CHECK_INT_OVERFLOW (adouble))
-    {
-      return false;
-    }
-  *dest = (int) ROUND (adouble);
-  return true;
+  numeric_raw_to_real (src->digits, src->scale, src->is_negative, &adouble);
+  return numeric_round_to_int (adouble, dest);
 }
 
 int
 numeric_coerce_num_to_int (const DB_VALUE * src, int scale, DB_VALUE * dest)
 {
-  NUMERIC_VIEW num;
+  double adouble;
   int number;
 
-  numeric_view_digits (src, scale, &num);
-  if (!numeric_raw_to_int (&num, &number))
+  numeric_raw_to_real (db_locate_numeric (src), scale, numeric_is_negative (src), &adouble);
+  if (!numeric_round_to_int (adouble, &number))
     {
       return ER_IT_DATA_OVERFLOW;
     }
@@ -7410,28 +7397,34 @@ exit_on_error:
 }
 
 /* false: out of the range of the type */
+static inline bool
+numeric_round_to_short (double number, short *dest)
+{
+  if (OR_CHECK_SHORT_OVERFLOW (number))
+    {
+      return false;
+    }
+  *dest = (DB_C_SHORT) ROUND (number);
+  return true;
+}
+
 bool
 numeric_raw_to_short (const NUMERIC_VIEW * src, short *dest)
 {
   double adouble;
 
-  numeric_raw_to_real (src, &adouble);
-  if (OR_CHECK_SHORT_OVERFLOW (adouble))
-    {
-      return false;
-    }
-  *dest = (DB_C_SHORT) ROUND (adouble);
-  return true;
+  numeric_raw_to_real (src->digits, src->scale, src->is_negative, &adouble);
+  return numeric_round_to_short (adouble, dest);
 }
 
 int
 numeric_coerce_num_to_short (const DB_VALUE * src, int scale, DB_VALUE * dest)
 {
-  NUMERIC_VIEW num;
+  double adouble;
   short number;
 
-  numeric_view_digits (src, scale, &num);
-  if (!numeric_raw_to_short (&num, &number))
+  numeric_raw_to_real (db_locate_numeric (src), scale, numeric_is_negative (src), &adouble);
+  if (!numeric_round_to_short (adouble, &number))
     {
       return ER_IT_DATA_OVERFLOW;
     }
@@ -7629,10 +7622,7 @@ numeric_coerce_num_to_float_strict (const DB_VALUE * src, int scale, DB_VALUE * 
 {
 
   float afloat;
-  NUMERIC_VIEW num;
-
-  numeric_view_digits (src, scale, &num);
-  numeric_raw_to_real (&num, &afloat);
+  numeric_raw_to_real (db_locate_numeric (src), scale, numeric_is_negative (src), &afloat);
   if (OR_CHECK_FLOAT_OVERFLOW (afloat))
     {
       return ER_FAILED;
@@ -7898,8 +7888,7 @@ numeric_db_value_fixed_to_float_domain (DB_VALUE * value, const DB_DOMAIN * doma
 /*
  * numeric_raw_to_real () - the double or float nearest to a numeric value
  *   return:
- *   src(in) : DB_VALUE
- *   scale(in) : integer value of the scale
+ *   digits(in), scale(in), is_negative(in): the value, each in a register: a view in memory costs the row path more than 1 %
  *   dest(out) : ptr to the returned double or float value
  *
  * Behavior:
@@ -7934,10 +7923,8 @@ numeric_db_value_fixed_to_float_domain (DB_VALUE * value, const DB_DOMAIN * doma
 /* *INDENT-OFF* */
 template <typename T>
 static void
-numeric_raw_to_real (const NUMERIC_VIEW *src, T *dest)
+numeric_raw_to_real (const unsigned char *digits, int scale, bool is_negative, T *dest)
 {
-  const int scale = src->scale;
-
   static_assert (std::is_same<T, double>::value || std::is_same<T, float>::value, "T is a double or a float");
 
   constexpr T exact_int_limit = (T) (1ULL << std::numeric_limits<T>::digits);
@@ -7948,9 +7935,9 @@ numeric_raw_to_real (const NUMERIC_VIEW *src, T *dest)
   T magnitude;			/* the value without the sign: 12.345 for -12.345 */
   T pow10_scale;		/* 10^scale: 1000 for -12.345 */
 
-  assert (src != NULL);
+  assert (digits != NULL);
 
-  numeric_bytes_to_words (src->digits, DB_NUMERIC_BUF_SIZE, words, NUMERIC_AS_WORDS,
+  numeric_bytes_to_words (digits, DB_NUMERIC_BUF_SIZE, words, NUMERIC_AS_WORDS,
 			  NUMERIC_AS_WORD_BYTES);
 
   /* the coefficient's two low words: the whole coefficient when it is below 2^128, as every coefficient of up to 38
@@ -8024,7 +8011,7 @@ numeric_raw_to_real (const NUMERIC_VIEW *src, T *dest)
 	  size_t len;
 	  int written;
 
-	  numeric_raw_to_dec_str (src, dec_str);
+	  numeric_raw_to_dec_str (digits, is_negative, dec_str);
 	  len = strlen (dec_str);
 	  written = snprintf (dec_str + len, sizeof (dec_str) - len, "e%d", -scale);
 	  assert (written > 0 && (size_t) written < sizeof (dec_str) - len);
@@ -8062,7 +8049,7 @@ numeric_raw_to_real (const NUMERIC_VIEW *src, T *dest)
       pow10_scale = (T) numeric_Pow_of_10_dbl[scale];
       magnitude = coefficient / pow10_scale;
     }
-  *dest = (src->is_negative) ? -magnitude : magnitude;
+  *dest = is_negative ? -magnitude : magnitude;
 }
 /* *INDENT-ON* */
 
