@@ -222,6 +222,7 @@ struct btree_scan
 
   DB_VALUE cur_key;		/* current key value */
   bool clear_cur_key;		/* clear flag for current key value */
+  bool is_cur_key_unread;	/* cur_key is not made yet: btree_scan_read_cur_key () makes it from key_record */
 
   //---------------------------------------------------------------------------------------------   
 #if defined(CHECK_VERIFY_COMMON_PREFIX_PAGE_INFO)
@@ -338,6 +339,7 @@ struct btree_scan
     COMMON_PREFIX_PAGE_DEBUG_INFO_RESET((bts));         \
     db_make_null (&(bts)->cur_key);			\
     (bts)->clear_cur_key = false;			\
+    (bts)->is_cur_key_unread = false;			\
     (bts)->is_btid_int_valid = false;			\
     (bts)->read_uncommitted = false;			\
     (bts)->kv_range = NULL;				\
@@ -395,6 +397,7 @@ struct btree_scan
     pr_clear_value (&(bts)->cur_key);			\
     db_make_null (&(bts)->cur_key);			\
     (bts)->clear_cur_key = false;			\
+    (bts)->is_cur_key_unread = false;			\
     (bts)->is_scan_started = false;			\
     /* a scan stopped inside a key's overflow OIDs and rewound reads its next key from the leaf record */ \
     (bts)->is_key_partially_processed = false;		\
@@ -964,6 +967,7 @@ extern int btree_rv_nop (THREAD_ENTRY * thread_p, LOG_RCV * recv);
 extern int btree_rv_redo_global_unique_stats_commit (THREAD_ENTRY * thread_p, LOG_RCV * recv);
 extern int btree_rv_undo_global_unique_stats_commit (THREAD_ENTRY * thread_p, LOG_RCV * recv);
 
+extern int btree_scan_read_cur_key (THREAD_ENTRY * thread_p, BTREE_SCAN * bts);
 extern int btree_range_scan (THREAD_ENTRY * thread_p, BTREE_SCAN * bts, BTREE_RANGE_SCAN_PROCESS_KEY_FUNC * key_func);
 extern int btree_range_scan_select_visible_oids (THREAD_ENTRY * thread_p, BTREE_SCAN * bts);
 extern int btree_attrinfo_read_dbvalues (THREAD_ENTRY * thread_p, DB_VALUE * curr_key, BTREE_SCAN * bts,
