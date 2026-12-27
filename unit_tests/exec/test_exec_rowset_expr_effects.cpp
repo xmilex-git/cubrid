@@ -46,9 +46,11 @@
 #include "error_code.h"
 #include "fetch.h"
 #include "heap_file.h"
+#include "internal_lob_file.hpp"
 #include "page_buffer.h"
 #include "query_manager.h"
 #include "rowset_expr_emit.h"
+#include "string_opfunc.h"
 #include "xserver_interface.h"
 
 using namespace exec_test;
@@ -130,6 +132,7 @@ namespace
 	sql (std::string ("CREATE TABLE ef_t") + columns);
 	sql (std::string ("CREATE TABLE ef_filled") + columns);
 	sql ("CREATE TABLE ef_ai (id INT AUTO_INCREMENT (100, 1), v INT)");
+	sql ("CREATE TABLE ef_lob (bl BLOB, cl CLOB)");
 	sql ("CREATE SERIAL ef_s START WITH 1");
 	sql ("CREATE SERIAL ef_c START WITH 1 INCREMENT BY 2 CACHE 10");
 	sql ("CREATE SERIAL ef_few START WITH 1 MAXVALUE 40 NOCYCLE");
@@ -681,6 +684,73 @@ TEST_F (ExprEffects, AFileOnlyForARowThatIsAskedFor)
       EXPECT_EQ (db_abort_transaction (), NO_ERROR);
       EXPECT_EQ (files (), 0U);
     }
+}
+
+TEST_F (ExprEffects, AFileOfALobHasItsBytes)
+{
+  // the values of a query that is open, which own what they point at: NULL, bytes, and a LOB that its table stores apart
+  sql ("INSERT INTO ef_lob VALUES (NULL, NULL), (BIT_TO_BLOB (X'6162'), CHAR_TO_CLOB ('a longer string')),"
+       " (BIT_TO_BLOB (CAST (REPEAT ('61', 100000) AS BIT VARYING)), CHAR_TO_CLOB (REPEAT ('b', 100000)))");
+  DB_SESSION *session = db_open_buffer ("SELECT bl, cl FROM ef_lob");
+  DB_QUERY_RESULT *result = nullptr;
+  ASSERT_EQ (db_compile_statement (session), 1) << er_msg ();
+  ASSERT_EQ (db_execute_statement (session, 1, &result), 3) << er_msg ();
+  std::vector<value_row> rows;
+  while (db_query_next_tuple (result) == DB_CURSOR_SUCCESS)
+    {
+      value_row values (2);
+      for (int c = 0; c < 2; c++)
+	{
+	  ASSERT_EQ (db_query_get_tuple_value (result, c, &values[c]), NO_ERROR);
+	}
+      rows.push_back (values);
+    }
+  std::vector<value_row> borrowed = rows;
+  INTERNAL_LOB_LOCATOR locator;
+  for (value_row &values : borrowed)
+    {
+      values[0].need_clear = values[1].need_clear = false;
+    }
+  ASSERT_EQ (rows.size (), 3U);
+  EXPECT_TRUE (internal_lob_db_value_is_locator (&rows[2][0], &locator));
+  EXPECT_TRUE (internal_lob_db_value_is_locator (&rows[2][1], &locator));
+  {
+    row_path path ("ef_lob", "SELECT BLOB_TO_BFILE (bl), CLOB_TO_CFILE (cl) FROM ef_lob");
+    ASSERT_TRUE (path.ok ());
+    expr_rows program (path, "ef_lob", 64);
+    ASSERT_TRUE (program.ok ());
+    EXPECT_EQ (program.prog ()->flags, ROWSET_EXPR_ROW_ORDER);
+    std::vector<std::string> bytes;
+    feed.after_batch = [&]
+    {
+      ROWSET *const rs = program.state ()->rs;
+      for (uint32_t c = rs->col_cnt - 2U; rs->cnt > 0 && c < rs->col_cnt; c++)
+	{
+	  DB_VALUE file, back;
+	  db_make_null (&back);
+	  EXPECT_EQ (rowset_get_dbval (rs, c, 0, &file), NO_ERROR);
+	  EXPECT_EQ (DB_VALUE_DOMAIN_TYPE (&file) == DB_TYPE_BFILE ? db_bfile_to_bit (&file, nullptr, &back)
+		     : db_cfile_to_char (&file, nullptr, &back), NO_ERROR);
+	  bytes.push_back (DB_IS_NULL (&back) ? "NULL" : std::string (db_get_string (&back), db_get_string_size (&back)));
+	  pr_clear_value (&back);
+	  pr_clear_value (&file);
+	}
+    };
+    const row_outcome got = program.run (borrowed);
+    feed.after_batch = nullptr;
+    EXPECT_EQ (got.rows.size (), 3U);
+    const std::vector<std::string> want = { "NULL", "NULL", "ab", "a longer string", std::string (100000, 'a'), std::string (100000, 'b') };
+    EXPECT_TRUE (bytes == want);
+    EXPECT_EQ (path.run (borrowed).rows, got.rows);
+  }
+  for (value_row &values : rows)
+    {
+      pr_clear_value (&values[0]);
+      pr_clear_value (&values[1]);
+    }
+  (void) db_query_end (result);
+  db_close_session (session);
+  EXPECT_EQ (db_abort_transaction (), NO_ERROR);
 }
 
 using ExprFlags = ExprEffects;

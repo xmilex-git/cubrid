@@ -973,6 +973,42 @@ TEST_F (ExprRun, AnExpressionOfOuterValuesRunsOnceForAnOpen)
     }
 }
 
+TEST_F (ExprRun, TheSequenceOfASeedOutlivesTheNumberOfThePass)
+{
+  // the number of the pass goes round: a value of the pass is computed again, a generator keeps its place
+  DB_VALUE one = int_value (1);
+  emitted p (out_of ({ DB_TYPE_INTEGER, DB_TYPE_INTEGER }, 8), [&] (ROWSET_EXPR_EMIT *e)
+  {
+    const int seed = rowset_expr_emit_literal (e, &one, INT_D);
+    (void) rowset_expr_emit_to_column (e, rowset_expr_emit_read (e, REX_RAND_SEQUENCE, INT_D, seed, REX_NOTHING,
+				       REX_NOTHING, 0, false), 0, INT_D);
+    (void) rowset_expr_emit_to_column (e, rowset_expr_emit_op (e, REX_ADD, INT_D, rowset_expr_emit_outer (e, 1, 0, INT_D),
+				       seed), 1, INT_D);
+  }, { out_of ({ DB_TYPE_INTEGER }, 8) });
+  ASSERT_TRUE (p.ok ()) << p.refused ();
+  ROWSET *const outer = qexec_ctx_node_rowset (p.ctx, 1);
+  outer->cols[0]->domain = INT_D;
+  outer->cnt = 1;
+  rowset_mask_fill (outer);
+  struct drand48_data numbers;
+  srand48_r (1, &numbers);
+  for (int pass = 0; pass < 4; pass++)
+    {
+      long number = 0;
+      lrand48_r (&numbers, &number);
+      put_cell (outer->cols[0], 0, int_value (10 * pass));
+      if (pass == 2)
+	{
+	  p.x->pass = UINT32_MAX;
+	}
+      ASSERT_EQ (p.open (), NO_ERROR);
+      p.batch (1, [] (uint32_t) {});
+      ASSERT_EQ (p.run (), NO_ERROR);
+      EXPECT_EQ (p.text (0, 0), "integer " + std::to_string (number)) << pass;
+      EXPECT_EQ (p.text (1, 0), "integer " + std::to_string (10 * pass + 1)) << pass;
+    }
+}
+
 TEST_F (ExprRun, AnOperationOfConstantColumnsIsComputedOnceForABatch)
 {
   // k is one value for all rows of a batch: a + 100 / k WHERE k * k > a
