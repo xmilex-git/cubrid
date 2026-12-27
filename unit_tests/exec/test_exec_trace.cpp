@@ -191,6 +191,34 @@ TEST (Trace, AnErrorCountsACallAndNoRow)
   er_clear ();
 }
 
+namespace
+{
+  // an error comes when the batch has two rows already
+  RS_STATUS broken_next (THREAD_ENTRY *, QUERY_EXEC_CTX *, ROW_SOURCE_STATE *state, uint32_t)
+  {
+    rowset_reset (state->out);
+    state->out->cnt = 2;
+    rowset_mask_fill (state->out);
+    (void) mock_fail ();
+    return RS_ERROR;
+  }
+
+  const ROW_SOURCE_VTABLE broken_vtable = { nullptr, broken_next, nullptr, nullptr, nullptr };
+}
+
+TEST (Trace, RowsThatAnErrorLeavesInTheBatchAreNotCounted)
+{
+  exec_test_set_rs_vtable (RS_MOCK_VALUES, &broken_vtable);
+  {
+    plan_blob plan = build_plan (values (1));
+    execution run (plan, true);
+    ASSERT_EQ (run.run_pass (), RS_ERROR);
+    EXPECT_EQ (run.counts (0), "1 1 0 0");
+  }
+  er_clear ();
+  register_mocks ();
+}
+
 TEST (Trace, AnOpenThatFailsIsAStart)
 {
   plan_blob plan = build_plan (capture ({ values (1, 0, 0, 1) }));
