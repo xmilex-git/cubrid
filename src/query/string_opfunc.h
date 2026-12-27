@@ -223,6 +223,15 @@ extern int db_string_concatenate (const DB_VALUE * string1, const DB_VALUE * str
 extern bool qstr_substring_raw (MISC_OPERAND operand, bool is_mysql, const unsigned char *src, int src_size,
 				INTL_CODESET codeset, int start, bool has_length, int length,
 				const unsigned char **sub, int *sub_size);
+extern void qstr_trim_raw (MISC_OPERAND trim_operand, const unsigned char *trim_charset, int trim_charset_size,
+			   const unsigned char *src, int src_size, INTL_CODESET codeset, const unsigned char **result,
+			   int *result_size);
+extern int qstr_position_raw (const char *sub, int sub_size, const char *src, int src_size, INTL_CODESET codeset,
+			      int coll_id, int *position);
+extern int qstr_locate_raw (const char *sub, int sub_size, const char *src, int src_size, int start,
+			    INTL_CODESET codeset, int coll_id, int *position, bool * is_empty);
+extern int qstr_instr_raw (const char *src, int src_size, const char *sub, int sub_size, int start,
+			   INTL_CODESET codeset, int coll_id, int *position);
 extern int db_string_substring (const MISC_OPERAND substr_operand, const DB_VALUE * src_string,
 				const DB_VALUE * start_position, const DB_VALUE * extraction_length,
 				DB_VALUE * sub_string, QSTR_KEPT_BUFFER * kept = NULL);

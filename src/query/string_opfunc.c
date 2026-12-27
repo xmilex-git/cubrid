@@ -293,13 +293,9 @@ static int uuidv7_generate_bytes (UUID_STATE * base_state, UINT64 new_epoch_ms, 
 
 static int db_string_prefix_compare (const DB_VALUE * string1, const DB_VALUE * string2, DB_VALUE * result);
 static char db_string_escape_char (char c);
-static int qstr_trim (MISC_OPERAND tr_operand, const unsigned char *trim, int trim_length, int trim_size,
-		      const unsigned char *src_ptr, DB_TYPE src_type, int src_length, int src_size,
-		      INTL_CODESET codeset, unsigned char **res, int *res_length, int *res_size);
 static void trim_leading (const unsigned char *trim_charset_ptr, int trim_charset_size, const unsigned char *src_ptr,
-			  DB_TYPE src_type, int src_length, int src_size, INTL_CODESET codeset,
-			  unsigned char **lead_trimmed_ptr, int *lead_trimmed_length, int *lead_trimmed_size,
-			  bool skip_spaces);
+			  int src_size, INTL_CODESET codeset, const unsigned char **lead_trimmed_ptr,
+			  int *lead_trimmed_size, bool skip_spaces);
 static int qstr_pad (MISC_OPERAND pad_operand, int pad_length, const unsigned char *pad_charset_ptr,
 		     int pad_charset_length, int pad_charset_size, const unsigned char *src_ptr, DB_TYPE src_type,
 		     int src_length, int src_size, INTL_CODESET codeset, unsigned char **result,
@@ -1788,6 +1784,89 @@ exit:
 }
 
 /*
+ * qstr_position_raw () - POSITION: where a string begins in another one, in characters from 1; 0: nowhere
+ *   coll_id(in): the collation of both
+ */
+int
+qstr_position_raw (const char *sub, int sub_size, const char *src, int src_size, INTL_CODESET codeset, int coll_id,
+		   int *position)
+{
+  int sub_length, src_length;
+
+  (void) intl_char_count ((const unsigned char *) sub, sub_size, codeset, &sub_length);
+  (void) intl_char_count ((const unsigned char *) src, src_size, codeset, &src_length);
+  return qstr_position (sub, sub_size, sub_length, src, src + src_size, src + src_size, src_length, coll_id, true,
+			position);
+}
+
+/*
+ * qstr_locate_raw () - LOCATE with a start: POSITION in the string from the character start on, counted from its begin
+ *   start(in): below 1 it is 1
+ *   is_empty(out): nothing is left of the string
+ */
+int
+qstr_locate_raw (const char *sub, int sub_size, const char *src, int src_size, int start, INTL_CODESET codeset,
+		 int coll_id, int *position, bool * is_empty)
+{
+  const unsigned char *rest;
+  int rest_size, chars, error;
+
+  start = MAX (start, 1);
+  (void) intl_char_count ((const unsigned char *) src, src_size, codeset, &chars);
+  (void) qstr_substring_raw (SUBSTRING, false, (const unsigned char *) src, src_size, codeset, start, true,
+			     start > chars ? 0 : chars - start + 1, &rest, &rest_size);
+  *is_empty = rest_size == 0;
+  error = qstr_position_raw (sub, sub_size, (const char *) rest, rest_size, codeset, coll_id, position);
+  if (*position > 0)
+    {
+      *position += start - 1;
+    }
+  return error;
+}
+
+/*
+ * qstr_instr_raw () - INSTR: where a string begins in another one, in characters from 1; 0: nowhere
+ *   start(in): the character from which it is looked for. Below 0 it counts from the end and the search goes back; 0 finds nothing
+ *   coll_id(in): the collation of both
+ */
+int
+qstr_instr_raw (const char *src, int src_size, const char *sub, int sub_size, int start, INTL_CODESET codeset,
+		int coll_id, int *position)
+{
+  int src_length, sub_length, offset, error;
+
+  *position = 0;
+  (void) intl_char_count ((const unsigned char *) src, src_size, codeset, &src_length);
+  (void) intl_char_count ((const unsigned char *) sub, sub_size, codeset, &sub_length);
+  if (start > 0)
+    {
+      start--;
+      if (sub_length > src_length || start > src_length - sub_length)
+	{
+	  return NO_ERROR;
+	}
+      (void) intl_char_size ((const unsigned char *) src, start, codeset, &offset);
+      error =
+	qstr_position (sub, sub_size, sub_length, src + offset, src + src_size, src + src_size, src_length - start,
+		       coll_id, true, position);
+      *position += *position != 0 ? start : 0;
+      return error;
+    }
+  if (start == 0 || src_length + start + 1 < sub_length)
+    {
+      return NO_ERROR;
+    }
+  (void) intl_char_size ((const unsigned char *) src, src_length + start - (sub_length - 1), codeset, &offset);
+  error = qstr_position (sub, sub_size, sub_length, src + offset, src + src_size, src, src_length + start + 1, coll_id,
+			 false, position);
+  if (*position != 0)
+    {
+      *position = src_length + start + 1 - (*position - 1) - (sub_length - 1);
+    }
+  return error;
+}
+
+/*
  * db_string_instr () -
  *
  * Arguments:
@@ -1854,15 +1933,7 @@ db_string_instr (const DB_VALUE * src_string, const DB_VALUE * sub_string, const
       else
 	{
 	  int position = 0;
-	  int src_str_len;
-	  int sub_str_len;
-	  int offset = db_get_int (start_pos);
-	  INTL_CODESET codeset = (INTL_CODESET) db_get_string_codeset (src_string);
-	  const char *search_from, *src_buf, *sub_str;
 	  int coll_id;
-	  int sub_str_size = db_get_string_size (sub_string);
-	  int from_byte_offset;
-	  int src_size = db_get_string_size (src_string);
 
 	  LANG_RT_COMMON_COLL (db_get_string_collation (src_string), db_get_string_collation (sub_string), coll_id);
 	  if (coll_id == -1)
@@ -1870,77 +1941,10 @@ db_string_instr (const DB_VALUE * src_string, const DB_VALUE * sub_string, const
 	      er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, ER_QSTR_INCOMPATIBLE_COLLATIONS, 0);
 	      return ER_QSTR_INCOMPATIBLE_COLLATIONS;
 	    }
-
-	  src_str_len = db_get_string_length (src_string);
-	  sub_str_len = db_get_string_length (sub_string);
-
-	  src_buf = db_get_string (src_string);
-	  if (src_size < 0)
-	    {
-	      src_size = strlen (src_buf);
-	    }
-
-	  sub_str = db_get_string (sub_string);
-	  if (sub_str_size < 0)
-	    {
-	      sub_str_size = strlen (sub_str);
-	    }
-
-	  if (offset > 0)
-	    {
-	      offset--;
-	      if (offset + sub_str_len > src_str_len)
-		{		/* out of bound */
-		  position = 0;
-		}
-	      else
-		{
-		  search_from = src_buf;
-
-		  intl_char_size ((unsigned char *) search_from, offset, codeset, &from_byte_offset);
-		  search_from += from_byte_offset;
-
-		  intl_char_count ((unsigned char *) search_from, src_size - from_byte_offset, codeset, &src_str_len);
-
-		  /* forward search */
-		  error_status =
-		    qstr_position (sub_str, sub_str_size, sub_str_len, search_from, src_buf + src_size,
-				   src_buf + src_size, src_str_len, coll_id, true, &position);
-		  position += (position != 0) ? offset : 0;
-		}
-	    }
-	  else if (offset < 0)
-	    {
-	      if (src_str_len + offset + 1 < sub_str_len)
-		{
-		  position = 0;
-		}
-	      else
-		{
-		  int real_offset = src_str_len + offset - (sub_str_len - 1);
-
-		  search_from = src_buf;
-
-		  intl_char_size ((unsigned char *) search_from, real_offset, codeset, &from_byte_offset);
-
-		  search_from += from_byte_offset;
-
-		  /* backward search */
-		  error_status =
-		    qstr_position (sub_str, sub_str_size, sub_str_len, search_from, src_buf + src_size, src_buf,
-				   src_str_len + offset + 1, coll_id, false, &position);
-		  if (position != 0)
-		    {
-		      position = src_str_len - (-offset - 1) - (position - 1) - (sub_str_len - 1);
-		    }
-		}
-	    }
-	  else
-	    {
-	      /* offset == 0 */
-	      position = 0;
-	    }
-
+	  error_status = qstr_instr_raw (db_get_string (src_string), db_get_string_size (src_string),
+					 db_get_string (sub_string), db_get_string_size (sub_string),
+					 db_get_int (start_pos), db_get_string_codeset (src_string), coll_id,
+					 &position);
 	  if (error_status == NO_ERROR)
 	    {
 	      db_make_int (result, position);
@@ -2118,19 +2122,9 @@ db_string_position (const DB_VALUE * sub_string, const DB_VALUE * src_string, DB
 	      return ER_QSTR_INCOMPATIBLE_COLLATIONS;
 	    }
 
-	  if (src_size < 0)
-	    {
-	      src_size = strlen (src_str);
-	    }
-
-	  if (sub_size < 0)
-	    {
-	      sub_size = strlen (sub_str);
-	    }
-
-	  error_status = qstr_position (sub_str, sub_size, db_get_string_length (sub_string), src_str,
-					src_str + src_size, src_str + src_size, db_get_string_length (src_string),
-					coll_id, true, &position);
+	  error_status =
+	    qstr_position_raw (sub_str, sub_size, src_str, src_size, db_get_string_codeset (src_string), coll_id,
+			       &position);
 	}
       else
 	{
@@ -4199,10 +4193,10 @@ db_string_trim (const MISC_OPERAND tr_operand, const DB_VALUE * trim_charset, co
   int is_trim_charset_omitted = false;
 
   unsigned char *result;
-  int result_length, result_size = 0, result_domain_length;
+  const unsigned char *trimmed;
+  int result_size = 0;
 
   const unsigned char *trim_charset_ptr = NULL;
-  int trim_charset_length = 0;
   int trim_charset_size = 0;
   DB_TYPE src_type, trim_type;
 
@@ -4263,23 +4257,24 @@ db_string_trim (const MISC_OPERAND tr_operand, const DB_VALUE * trim_charset, co
   if (!is_trim_charset_omitted)
     {
       trim_charset_ptr = DB_GET_UCHAR (trim_charset);
-      trim_charset_length = db_get_string_length (trim_charset);
       trim_charset_size = db_get_string_size (trim_charset);
     }
 
-  error_status = qstr_trim (tr_operand, trim_charset_ptr, trim_charset_length, trim_charset_size,
-			    DB_GET_UCHAR (src_string), DB_VALUE_DOMAIN_TYPE (src_string),
-			    db_get_string_length (src_string), db_get_string_size (src_string),
-			    db_get_string_codeset (src_string), &result, &result_length, &result_size);
-
-  if (error_status == NO_ERROR && result != NULL)
+  qstr_trim_raw (tr_operand, trim_charset_ptr, trim_charset_size, DB_GET_UCHAR (src_string),
+		 db_get_string_size (src_string), db_get_string_codeset (src_string), &trimmed, &result_size);
+  result = (unsigned char *) db_private_alloc (NULL, (size_t) result_size + 1);
+  if (result == NULL)
     {
-      result_domain_length = MIN (DB_MAX_VARCHAR_PRECISION, DB_VALUE_PRECISION (src_string));
-      qstr_make_typed_string (DB_TYPE_VARCHAR, trimmed_string, result_domain_length, (char *) result, result_size,
-			      db_get_string_codeset (src_string), db_get_string_collation (src_string));
-      result[result_size] = 0;
-      trimmed_string->need_clear = true;
+      assert (er_errid () != NO_ERROR);
+      return er_errid ();
     }
+  memcpy (result, trimmed, result_size);
+  result[result_size] = 0;
+
+  qstr_make_typed_string (DB_TYPE_VARCHAR, trimmed_string,
+			  MIN (DB_MAX_VARCHAR_PRECISION, DB_VALUE_PRECISION (src_string)), (char *) result, result_size,
+			  db_get_string_codeset (src_string), db_get_string_collation (src_string));
+  trimmed_string->need_clear = true;
 
   return error_status;
 }
@@ -4409,66 +4404,38 @@ db_string_prefix_compare (const DB_VALUE * string1, const DB_VALUE * string2, DB
   return NO_ERROR;
 }
 
-/* qstr_trim () -
-*/
-static int
-qstr_trim (MISC_OPERAND trim_operand, const unsigned char *trim_charset, int trim_charset_length, int trim_charset_size,
-	   const unsigned char *src_ptr, DB_TYPE src_type, int src_length, int src_size, INTL_CODESET codeset,
-	   unsigned char **result, int *result_length, int *result_size)
+/*
+ * qstr_trim_raw () - the part of a string that TRIM, LTRIM or RTRIM leaves, inside of the string
+ *   trim_operand(in): LEADING, TRAILING or BOTH
+ *   trim_charset(in), trim_charset_size(in): the string that is removed again and again; without a byte: spaces
+ *   result(out), result_size(out): its bytes
+ */
+void
+qstr_trim_raw (MISC_OPERAND trim_operand, const unsigned char *trim_charset, int trim_charset_size,
+	       const unsigned char *src, int src_size, INTL_CODESET codeset, const unsigned char **result,
+	       int *result_size)
 {
-  unsigned char pad_char[2], *lead_trimmed_ptr, *trail_trimmed_ptr;
-  int lead_trimmed_length, trail_trimmed_length;
-  int lead_trimmed_size, trail_trimmed_size, pad_char_size = 0;
-  int error_status = NO_ERROR;
-  bool trim_ascii_spaces = false;
+  unsigned char pad_char[2];
+  int pad_char_size = 0, length;
+  const bool trim_ascii_spaces = trim_charset_size == 0;
 
-  /* default case */
-  intl_pad_char (codeset, pad_char, &pad_char_size);
-  if (trim_charset_length == 0)
+  if (trim_ascii_spaces)
     {
+      intl_pad_char (codeset, pad_char, &pad_char_size);
       trim_charset = pad_char;
-      trim_charset_length = 1;
       trim_charset_size = pad_char_size;
-      trim_ascii_spaces = true;
     }
-
-  /* trim from front */
-  lead_trimmed_ptr = (unsigned char *) src_ptr;
-  lead_trimmed_length = src_length;
-  lead_trimmed_size = src_size;
-
   if (trim_operand == LEADING || trim_operand == BOTH)
     {
-      trim_leading (trim_charset, trim_charset_size, src_ptr, src_type, src_length, src_size, codeset,
-		    &lead_trimmed_ptr, &lead_trimmed_length, &lead_trimmed_size, trim_ascii_spaces);
+      trim_leading (trim_charset, trim_charset_size, src, src_size, codeset, &src, &src_size, trim_ascii_spaces);
     }
-
-  trail_trimmed_ptr = lead_trimmed_ptr;
-  trail_trimmed_length = lead_trimmed_length;
-  trail_trimmed_size = lead_trimmed_size;
-
   if (trim_operand == TRAILING || trim_operand == BOTH)
     {
-      qstr_trim_trailing (trim_charset, trim_charset_size, lead_trimmed_ptr, src_type, lead_trimmed_length,
-			  lead_trimmed_size, codeset, &trail_trimmed_length, &trail_trimmed_size, trim_ascii_spaces);
+      qstr_trim_trailing (trim_charset, trim_charset_size, src, DB_TYPE_VARCHAR, 0, src_size, codeset, &length,
+			  &src_size, trim_ascii_spaces);
     }
-
-  /* setup result */
-  *result = (unsigned char *) db_private_alloc (NULL, (size_t) trail_trimmed_size + 1);
-  if (*result == NULL)
-    {
-      assert (er_errid () != NO_ERROR);
-      error_status = er_errid ();
-      return error_status;
-    }
-
-  (void) memcpy ((char *) (*result), (char *) trail_trimmed_ptr, trail_trimmed_size);
-  (*result)[trail_trimmed_size] = '\0';
-
-  *result_length = trail_trimmed_length;
-  *result_size = trail_trimmed_size;
-
-  return error_status;
+  *result = src;
+  *result_size = src_size;
 }
 
 /*
@@ -4478,10 +4445,10 @@ qstr_trim (MISC_OPERAND trim_operand, const unsigned char *trim_charset, int tri
  *       trim_charset_ptr: (in)  Single character trim string.
  *      trim_charset_size: (in)  Size of trim string.
  *         src_string_ptr: (in)  Source string to be trimmed.
- *      src_string_length: (in)  Length of source string.
+ *               src_size: (in)  Size of source string.
  *                codeset: (in)  International codeset of source string.
  *       lead_trimmed_ptr: (out) Pointer to start of trimmed string.
- *    lead_trimmed_length: (out) Length of trimmed string.
+ *      lead_trimmed_size: (out) Size of trimmed string.
  *	trim_ascii_spaces: (in)  Option to trim normal spaces also.
  *
  * Returns: nothing
@@ -4496,17 +4463,16 @@ qstr_trim (MISC_OPERAND trim_operand, const unsigned char *trim_charset, int tri
  *
  */
 static void
-trim_leading (const unsigned char *trim_charset_ptr, int trim_charset_size, const unsigned char *src_ptr,
-	      DB_TYPE src_type, int src_length, int src_size, INTL_CODESET codeset, unsigned char **lead_trimmed_ptr,
-	      int *lead_trimmed_length, int *lead_trimmed_size, bool trim_ascii_spaces)
+trim_leading (const unsigned char *trim_charset_ptr, int trim_charset_size, const unsigned char *src_ptr, int src_size,
+	      INTL_CODESET codeset, const unsigned char **lead_trimmed_ptr, int *lead_trimmed_size,
+	      bool trim_ascii_spaces)
 {
   int cur_src_char_size, cur_trim_char_size;
   unsigned char *cur_src_char_ptr, *cur_trim_char_ptr;
 
   int cmp_flag = 0;
 
-  *lead_trimmed_ptr = (unsigned char *) src_ptr;
-  *lead_trimmed_length = src_length;
+  *lead_trimmed_ptr = src_ptr;
   *lead_trimmed_size = src_size;
 
   /* iterate for source string */
@@ -4515,7 +4481,6 @@ trim_leading (const unsigned char *trim_charset_ptr, int trim_charset_size, cons
       if (trim_ascii_spaces && *cur_src_char_ptr == ' ')
 	{
 	  cur_src_char_ptr += 1;
-	  *lead_trimmed_length -= 1;
 	  *lead_trimmed_size -= 1;
 	  *lead_trimmed_ptr += 1;
 	  continue;
@@ -4543,7 +4508,6 @@ trim_leading (const unsigned char *trim_charset_ptr, int trim_charset_size, cons
 
       if (cur_trim_char_ptr >= trim_charset_ptr + trim_charset_size)
 	{			/* all string matched */
-	  *lead_trimmed_length -= trim_charset_size;
 	  *lead_trimmed_size -= trim_charset_size;
 	  *lead_trimmed_ptr += trim_charset_size;
 	}

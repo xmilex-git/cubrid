@@ -463,6 +463,10 @@ namespace
     "TRIM (v)", "TRIM (LEADING p FROM v)", "TRIM (BOTH ' ' FROM c)", "LTRIM (v)", "RTRIM (v, p)", "LTRIM (v, 'aH')", "LENGTH (v)",
     "CHAR_LENGTH (v)", "OCTET_LENGTH (c)", "BIT_LENGTH (v)", "LENGTH (i)", "REPLACE (v, p, '-')", "REPLACE (v, p)", "REPLACE (v, 'a', p)",
     "TRANSLATE (v, p, 'xy')", "INSTR (v, p)", "INSTR (v, p, 2)", "INSTR (v, 'l', -1)", "INSTRB (v, p, 1)", "POSITION (p IN v)", "LOCATE (p, v)",
+    "INSTR (v, p, j)", "INSTR (v, p, -2)", "INSTR (v, p, 2147483647)", "INSTR (v, 'a', -2147483647 - 1)", "INSTR (v, '', j)", "INSTR (v, v, i)",
+    "LOCATE (p, v, -1)", "LOCATE ('', v, j)", "LOCATE (p, c)", "LOCATE (c, v)", "POSITION (b IN b)", "POSITION (v IN c)", "TRIM (p FROM v)",
+    "TRIM (TRAILING p FROM v)", "TRIM (v FROM v)", "LTRIM (v, p)", "LTRIM (c)", "RTRIM (c)", "TRIM ('' FROM v)", "TRIM (LEADING FROM c)",
+    "CHAR_LENGTH (c)", "BIT_LENGTH (b)", "BIT_LENGTH (c)", "OCTET_LENGTH (b)", "OCTET_LENGTH (i)", "BIT_LENGTH (n)",
     "LPAD (v, 10)", "RPAD (v, 10, 'xy')", "LPAD (v, j, p)", "RPAD (v, 10 / j)", "LEFT (v, 2)", "RIGHT (v, j)",
     "LEFT (i, 1)", "REPEAT (v, 2)", "REPEAT (v, 10 / j)", "SPACE (j)", "REVERSE (v)", "MID (v, 2, 2)", "STRCMP (v, p)", "FIND_IN_SET (p, v)",
     "ASCII (v)", "CHR (j + 64)", "INSERT (v, 2, 1, p)", "MD5 (v)", "SHA1 (v)", "SHA2 (v, 256)", "TO_BASE64 (v)", "FROM_BASE64 (v)",
@@ -839,6 +843,9 @@ TEST_F (Functions, TheLoopsMakeNoDbValue)
     "TIMESTAMP (dt, tm)", "TIMESTAMP (dm, 10)", "TIMESTAMP (dm, '10:20:30')", "TIMESTAMP (dm, d)", "TIMEDIFF (tm, tm)", "TIMEDIFF (dm, dm)",
     "TIMEDIFF (ts, ts)", "TIMEDIFF (sd, sd)", "UNIX_TIMESTAMP (ts)", "UNIX_TIMESTAMP (dm)", "UNIX_TIMESTAMP (dt)", "UNIX_TIMESTAMP (tz)",
     "FROM_UNIXTIME (j)", "TIME_TO_SEC (tm)", "TIME_TO_SEC (sd)", "SEC_TO_TIME (j)",
+    "CHAR_LENGTH (v)", "CHAR_LENGTH (c)", "OCTET_LENGTH (v)", "OCTET_LENGTH (b)", "BIT_LENGTH (v)", "BIT_LENGTH (b)", "TRIM (v)",
+    "TRIM (p FROM v)", "LTRIM (v)", "LTRIM (v, p)", "RTRIM (v)", "RTRIM (v, p)", "POSITION (p IN v)", "LOCATE (p, v)", "LOCATE (p, v, j)",
+    "INSTR (v, p)", "INSTR (v, p, j)", "INSTR (v, p, -1)",
     "CAST (CAST (h AS INT) AS SMALLINT)", "CAST (CAST (h AS BIGINT) AS SMALLINT)", "CAST (CAST (h AS FLOAT) AS SMALLINT)",
     "CAST (CAST (h AS DOUBLE) AS SMALLINT)", "CAST (CAST (i AS BIGINT) AS INT)", "CAST (CAST (h AS FLOAT) AS INT)",
     "CAST (CAST (i AS DOUBLE) AS INT)", "CAST (CAST (h AS FLOAT) AS BIGINT)", "CAST (CAST (i AS DOUBLE) AS BIGINT)",
@@ -881,8 +888,6 @@ TEST_F (Functions, EltOfNull)
 }
 
 // each row has its own position under oracle_style_empty_string, also when the start lies past the string
-// shortcut: release only; run it on both builds when LOCATE computes over raw values
-#if defined (NDEBUG)
 TEST_F (Functions, LocateBehindTheEnd)
 {
   const with_parameter empty (PRM_ID_ORACLE_STYLE_EMPTY_STRING, true);
@@ -904,7 +909,6 @@ TEST_F (Functions, LocateBehindTheEnd)
   EXPECT_EQ (got.values[0][0], "integer 10");
   EXPECT_EQ (got.values[1][0], "NULL");
 }
-#endif /* NDEBUG */
 
 int
 main (int argc, char **argv)

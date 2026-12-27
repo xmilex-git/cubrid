@@ -61,28 +61,184 @@ rfn_letter_case (ROWSET_FN_CALL *call)
   const bool empty_is_null = prm_get_bool_value (PRM_ID_ORACLE_STYLE_EMPTY_STRING);
 
   return rowset_fn_each_row (call, [=] (uint32_t row) -> int
-  {
+    {
       const ROWSET_SLICE *const s = rfn_slice (from, row);
       const unsigned char *src;
       unsigned char *bytes;
       int chars, size;
 
       if (!rfn_has (from, row))
-        {
-  	rowset_fn_put_null (call->dst, row);
-  	return NO_ERROR;
-        }
+	{
+	  rowset_fn_put_null (call->dst, row);
+	  return NO_ERROR;
+	}
       src = (const unsigned char *) s->ptr;
       (void) intl_char_count (src, (int) s->len, codeset, &chars);
       size = SIZE (alphabet, src, (int) s->len, chars);
       bytes = (unsigned char *) rowset_arena_alloc (call->arena, (size_t) size);
       if (bytes == NULL)
-        {
-  	return ER_OUT_OF_VIRTUAL_MEMORY;
-        }
+	{
+	  return ER_OUT_OF_VIRTUAL_MEMORY;
+	}
       (void) CONVERT (alphabet, src, bytes, chars);
       rowset_fn_put_bytes (call->dst, row, (const char *) bytes, (uint32_t) size, empty_is_null);
       return NO_ERROR;
+    });
+}
+
+/* CHAR_LENGTH, OCTET_LENGTH and BIT_LENGTH: a number from a string, which has bits when it is a BIT */
+enum rfn_length_of
+{
+  RFN_CHARS,
+  RFN_BYTES,
+  RFN_BITS
+};
+
+template <rfn_length_of WHAT, bool IS_BITS>
+static int
+rfn_length (ROWSET_FN_CALL *call)
+{
+  const ROWSET_COL *const from = call->args[1];
+  int *const to = (int *) call->dst->data;
+  const INTL_CODESET codeset = TP_DOMAIN_CODESET (from->domain);
+
+  return rowset_fn_each_row (call, [=] (uint32_t row) -> int
+    {
+      const ROWSET_SLICE *const s = rfn_slice (from, row);
+
+      if (!rfn_has (from, row))
+	{
+	  rowset_fn_put_null (call->dst, row);
+	  return NO_ERROR;
+	}
+      if (WHAT == RFN_CHARS)
+	{
+	  (void) intl_char_count ((const unsigned char *) s->ptr, (int) s->len, codeset, &to[row]);
+	}
+      else if (WHAT == RFN_BYTES)
+	{
+	  to[row] = IS_BITS ? (int) BITS_TO_BYTES (s->len) : (int) s->len;
+	}
+      else
+	{
+	  to[row] = IS_BITS ? (int) s->len : (int) s->len * 8;
+	}
+      rowset_fn_put_value (call->dst, row);
+      return NO_ERROR;
+    });
+}
+
+/* TRIM, LTRIM, RTRIM: the result lies in the bytes of the operand. WHERE: LEADING or TRAILING, else the one of the statement */
+template <int WHERE>
+static int
+rfn_trim (ROWSET_FN_CALL *call)
+{
+  const ROWSET_COL *const from = call->args[0], *const charset = call->args[1];
+  const MISC_OPERAND where = WHERE == BOTH ? (MISC_OPERAND) call->misc : (MISC_OPERAND) WHERE;
+  const INTL_CODESET codeset = TP_DOMAIN_CODESET (from->domain);
+  const bool empty_is_null = prm_get_bool_value (PRM_ID_ORACLE_STYLE_EMPTY_STRING);
+  const bool is_mixed = charset != NULL && TP_DOMAIN_CODESET (charset->domain) != codeset;
+
+  return rowset_fn_each_row (call, [=] (uint32_t row) -> int
+    {
+      const ROWSET_SLICE *const s = rfn_slice (from, row), *c = NULL;
+      const unsigned char *left;
+      int size;
+
+      if (!rfn_has (from, row) || (charset != NULL && !rfn_has (charset, row)))
+	{
+	  rowset_fn_put_null (call->dst, row);
+	  return NO_ERROR;
+	}
+      if (__builtin_expect (is_mixed, 0))
+	{
+	  er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, ER_QSTR_INCOMPATIBLE_CODE_SETS, 0);
+	  return ER_QSTR_INCOMPATIBLE_CODE_SETS;
+	}
+      c = charset != NULL ? rfn_slice (charset, row) : NULL;
+      qstr_trim_raw (where, c != NULL ? (const unsigned char *) c->ptr : NULL, c != NULL ? (int) c->len : 0,
+		     (const unsigned char *) s->ptr, (int) s->len, codeset, &left, &size);
+      rowset_fn_put_bytes (call->dst, row, (const char *) left, (uint32_t) size, empty_is_null);
+      return NO_ERROR;
+    });
+}
+
+/* POSITION (sub IN src), LOCATE (sub, src [, start]) and INSTR (src, sub, start): find (sub, src, start, codeset, collation, &position,
+ * &is_null) says where sub begins in src */
+template <typename F>
+static inline __attribute__ ((always_inline)) int
+rfn_find (ROWSET_FN_CALL *call, const ROWSET_COL *sub, const ROWSET_COL *src, F find)
+{
+  const ROWSET_COL *const start = call->args[2];
+  const INTL_CODESET codeset = TP_DOMAIN_CODESET (src->domain);
+  int *const to = (int *) call->dst->data;
+  int coll_id, refused;
+
+  LANG_RT_COMMON_COLL (TP_DOMAIN_COLLATION (src->domain), TP_DOMAIN_COLLATION (sub->domain), coll_id);
+  refused = TP_DOMAIN_CODESET (sub->domain) != codeset ? ER_QSTR_INCOMPATIBLE_CODE_SETS
+    : coll_id == -1 ? ER_QSTR_INCOMPATIBLE_COLLATIONS : NO_ERROR;
+
+  return rowset_fn_each_row (call, [=] (uint32_t row) -> int
+    {
+      bool is_null = false;
+      int error;
+
+      if (!rfn_has (sub, row) || !rfn_has (src, row) || (start != NULL && !rfn_has (start, row)))
+	{
+	  rowset_fn_put_null (call->dst, row);
+	  return NO_ERROR;
+	}
+      if (__builtin_expect (refused != NO_ERROR, 0))
+	{
+	  er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, refused, 0);
+	  return refused;
+	}
+      error = find (rfn_slice (sub, row), rfn_slice (src, row),
+		    start != NULL ? ((const int *) start->data)[rowset_cell (start, row)] : 1, codeset, coll_id, &to[row], &is_null);
+      if (is_null)
+	{
+	  rowset_fn_put_null (call->dst, row);
+	}
+      else
+	{
+	  rowset_fn_put_value (call->dst, row);
+	}
+      return error;
+    });
+}
+
+static int
+rfn_position (ROWSET_FN_CALL *call)
+{
+  return rfn_find (call, call->args[0], call->args[1],
+    [] (const ROWSET_SLICE *sub, const ROWSET_SLICE *src, int, INTL_CODESET codeset, int coll_id, int *position, bool *)
+    {
+      return qstr_position_raw (sub->ptr, (int) sub->len, src->ptr, (int) src->len, codeset, coll_id, position);
+    });
+}
+
+static int
+rfn_locate (ROWSET_FN_CALL *call)
+{
+  const bool empty_is_null = prm_get_bool_value (PRM_ID_ORACLE_STYLE_EMPTY_STRING);
+
+  return rfn_find (call, call->args[0], call->args[1],
+    [=] (const ROWSET_SLICE *sub, const ROWSET_SLICE *src, int start, INTL_CODESET codeset, int coll_id, int *position, bool *is_null)
+    {
+      const int error = qstr_locate_raw (sub->ptr, (int) sub->len, src->ptr, (int) src->len, start, codeset, coll_id, position, is_null);
+
+      *is_null = *is_null && empty_is_null;
+      return error;
+    });
+}
+
+static int
+rfn_instr (ROWSET_FN_CALL *call)
+{
+  return rfn_find (call, call->args[1], call->args[0],
+    [] (const ROWSET_SLICE *sub, const ROWSET_SLICE *src, int start, INTL_CODESET codeset, int coll_id, int *position, bool *)
+    {
+      return qstr_instr_raw (src->ptr, (int) src->len, sub->ptr, (int) sub->len, start, codeset, coll_id, position);
     });
 }
 /* *INDENT-ON* */
@@ -122,6 +278,23 @@ const ROWSET_FN_ENTRY rowset_fn_Strings[] =
 {
   { T_UPPER, RFN_STRING, { RFN_ABSENT, RFN_STRING, RFN_ABSENT }, rfn_letter_case<intl_upper_string_size, intl_upper_string> },
   { T_LOWER, RFN_STRING, { RFN_ABSENT, RFN_STRING, RFN_ABSENT }, rfn_letter_case<intl_lower_string_size, intl_lower_string> },
+  { T_CHAR_LENGTH, DB_TYPE_INTEGER, { RFN_ABSENT, RFN_STRING, RFN_ABSENT }, rfn_length<RFN_CHARS, false> },
+  { T_OCTET_LENGTH, DB_TYPE_INTEGER, { RFN_ABSENT, RFN_STRING, RFN_ABSENT }, rfn_length<RFN_BYTES, false> },
+  { T_OCTET_LENGTH, DB_TYPE_INTEGER, { RFN_ABSENT, DB_TYPE_BIT, RFN_ABSENT }, rfn_length<RFN_BYTES, true> },
+  { T_OCTET_LENGTH, DB_TYPE_INTEGER, { RFN_ABSENT, DB_TYPE_VARBIT, RFN_ABSENT }, rfn_length<RFN_BYTES, true> },
+  { T_BIT_LENGTH, DB_TYPE_INTEGER, { RFN_ABSENT, RFN_STRING, RFN_ABSENT }, rfn_length<RFN_BITS, false> },
+  { T_BIT_LENGTH, DB_TYPE_INTEGER, { RFN_ABSENT, DB_TYPE_BIT, RFN_ABSENT }, rfn_length<RFN_BITS, true> },
+  { T_BIT_LENGTH, DB_TYPE_INTEGER, { RFN_ABSENT, DB_TYPE_VARBIT, RFN_ABSENT }, rfn_length<RFN_BITS, true> },
+  { T_TRIM, RFN_STRING, { RFN_STRING, RFN_ABSENT, RFN_ABSENT }, rfn_trim<BOTH> },
+  { T_TRIM, RFN_STRING, { RFN_STRING, RFN_STRING, RFN_ABSENT }, rfn_trim<BOTH> },
+  { T_LTRIM, RFN_STRING, { RFN_STRING, RFN_ABSENT, RFN_ABSENT }, rfn_trim<LEADING> },
+  { T_LTRIM, RFN_STRING, { RFN_STRING, RFN_STRING, RFN_ABSENT }, rfn_trim<LEADING> },
+  { T_RTRIM, RFN_STRING, { RFN_STRING, RFN_ABSENT, RFN_ABSENT }, rfn_trim<TRAILING> },
+  { T_RTRIM, RFN_STRING, { RFN_STRING, RFN_STRING, RFN_ABSENT }, rfn_trim<TRAILING> },
+  { T_POSITION, DB_TYPE_INTEGER, { RFN_STRING, RFN_STRING, RFN_ABSENT }, rfn_position },
+  { T_LOCATE, DB_TYPE_INTEGER, { RFN_STRING, RFN_STRING, RFN_ABSENT }, rfn_position },
+  { T_LOCATE, DB_TYPE_INTEGER, { RFN_STRING, RFN_STRING, DB_TYPE_INTEGER }, rfn_locate },
+  { T_INSTR, DB_TYPE_INTEGER, { RFN_STRING, RFN_STRING, DB_TYPE_INTEGER }, rfn_instr },
   { T_SUBSTRING, RFN_STRING, { RFN_STRING, DB_TYPE_INTEGER, RFN_ABSENT }, rfn_substring },
   { T_SUBSTRING, RFN_STRING, { RFN_STRING, DB_TYPE_INTEGER, DB_TYPE_INTEGER }, rfn_substring },
   { 0, RFN_ABSENT, { RFN_ABSENT, RFN_ABSENT, RFN_ABSENT }, NULL }
