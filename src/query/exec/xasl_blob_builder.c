@@ -320,7 +320,7 @@ xasl_blob_builder_explain (XASL_BLOB_BUILDER * builder, uint32_t node_off, doubl
  *		 written once however often it is named
  */
 uint32_t
-xasl_blob_builder_domain (XASL_BLOB_BUILDER * builder, struct tp_domain * domain)
+xasl_blob_builder_domain (XASL_BLOB_BUILDER * builder, struct tp_domain *domain)
 {
   /* the server knows an object by its OID, as a stream says it (OR_PACK_DOMAIN_OBJECT_TO_OID) */
   TP_DOMAIN *packed = TP_DOMAIN_TYPE (domain) == DB_TYPE_OBJECT ? &tp_Oid_domain : domain;
