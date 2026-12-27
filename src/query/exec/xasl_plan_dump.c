@@ -235,121 +235,6 @@ dump_rowset (const PLAN_DUMP * d, const char *title, uint32_t desc_off)
   fprintf (d->fp, " )\n");
 }
 
-/* the name of a step's operation, NULL for one that has none here: the number is printed */
-static const char *
-dump_op_name (uint32_t op)
-{
-  switch (op)
-    {
-    case REX_FILTER_PART:
-      return "FILTER_PART";
-    case REX_FILTER_LAST:
-      return "FILTER_LAST";
-    case REX_ROWS_NOT_FALSE:
-      return "ROWS_NOT_FALSE";
-    case REX_ROWS_NOT_TRUE:
-      return "ROWS_NOT_TRUE";
-    case REX_ROWS_TRUE:
-      return "ROWS_TRUE";
-    case REX_ROWS_ALL:
-      return "ROWS_ALL";
-    case REX_ROWS_AGAIN:
-      return "ROWS_AGAIN";
-    case REX_ROWS_NULL:
-      return "ROWS_NULL";
-    case REX_ROWS_ELEMENTS:
-      return "ROWS_ELEMENTS";
-    case REX_ROWS_NOT_NULL:
-      return "ROWS_NOT_NULL";
-    case REX_AND:
-      return "AND";
-    case REX_OR:
-      return "OR";
-    case REX_NOT:
-      return "NOT";
-    case REX_XOR:
-      return "XOR";
-    case REX_IS:
-      return "IS";
-    case REX_IS_NULL:
-      return "IS_NULL";
-    case REX_IS_NULL_OBJECT:
-      return "IS_NULL_OBJECT";
-    case REX_EXISTS:
-      return "EXISTS";
-    case REX_SUBSET:
-      return "SUBSET";
-    case REX_SOME:
-      return "SOME";
-    case REX_LIKE:
-      return "LIKE";
-    case REX_RLIKE:
-      return "RLIKE";
-    case REX_EQ:
-      return "EQ";
-    case REX_NE:
-      return "NE";
-    case REX_LT:
-      return "LT";
-    case REX_LE:
-      return "LE";
-    case REX_NULLSAFE_EQ:
-      return "NULLSAFE_EQ";
-    case REX_COMPARE:
-      return "COMPARE";
-    case REX_NAME_ERROR:
-      return "NAME_ERROR";
-    case REX_LOAD:
-      return "LOAD";
-    case REX_SET_NULL:
-      return "SET_NULL";
-    case REX_COPY:
-      return "COPY";
-    case REX_WIDEN:
-      return "WIDEN";
-    case REX_ADD:
-      return "ADD";
-    case REX_SUB:
-      return "SUB";
-    case REX_MUL:
-      return "MUL";
-    case REX_DIV:
-      return "DIV";
-    case REX_BOOLEAN:
-      return "BOOLEAN";
-    case REX_CAST:
-      return "CAST";
-    case REX_COLLECTION:
-      return "COLLECTION";
-    case REX_CALL:
-      return "CALL";
-    case REX_NEXT_VALUE:
-      return "NEXT_VALUE";
-    case REX_CURRENT_VALUE:
-      return "CURRENT_VALUE";
-    case REX_SET_VARIABLE:
-      return "SET_VARIABLE";
-    case REX_GET_VARIABLE:
-      return "GET_VARIABLE";
-    case REX_ROW_COUNT:
-      return "ROW_COUNT";
-    case REX_LAST_INSERT_ID:
-      return "LAST_INSERT_ID";
-    case REX_RAND_ONCE:
-      return "RAND_ONCE";
-    case REX_RAND:
-      return "RAND";
-    case REX_RAND_SEQUENCE:
-      return "RAND_SEQUENCE";
-    case REX_SYS_GUID:
-      return "SYS_GUID";
-    case REX_MAKE_FILE:
-      return "MAKE_FILE";
-    default:
-      return NULL;
-    }
-}
-
 static void
 dump_values (const PLAN_DUMP * d, const ROWSET_EXPR_PROG * prog)
 {
@@ -421,7 +306,7 @@ dump_steps (const PLAN_DUMP * d, const ROWSET_EXPR_PROG * prog)
     }
   for (i = 0; i < prog->step_cnt; i++, step++)
     {
-      name = dump_op_name (step->op);
+      name = step->op > REX_INVALID && step->op < REX_OP_MAX ? rowset_expr_step_facts (step->op)->name : NULL;
       fprintf (d->fp, "      step %u%s: ", i, i < prog->start_cnt ? " (start)" : "");
       if (name != NULL)
 	{

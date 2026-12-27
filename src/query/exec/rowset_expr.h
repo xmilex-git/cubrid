@@ -126,6 +126,13 @@ typedef struct rowset_expr_state ROWSET_EXPR_STATE;
 typedef int (*ROWSET_EXPR_FN) (ROWSET_EXPR_STATE * x, const ROWSET_EXPR_STEP * step, const ROWSET_MASK * rows);
 typedef int (*ROWSET_EXPR_ROW_FN) (ROWSET_EXPR_STATE * x, const ROWSET_EXPR_STEP * step);
 
+/* what runs a step: for a batch and for one row alone. Never NULL */
+typedef struct rowset_expr_loops
+{
+  ROWSET_EXPR_FN batch;
+  ROWSET_EXPR_ROW_FN row;
+} ROWSET_EXPR_LOOPS;
+
 /* how REX_SOME compares a value with the elements of a collection */
 typedef struct rowset_expr_elements
 {
@@ -240,8 +247,8 @@ extern DB_COLLECTION *rowset_expr_collection_init (char *base, DB_TYPE type, str
 extern void rowset_expr_collection_sort (DB_COLLECTION * collection);
 
 extern int rowset_expr_call_batch (ROWSET_EXPR_STATE * x, const ROWSET_EXPR_STEP * step, const ROWSET_MASK * rows);
-extern ROWSET_EXPR_FN rowset_expr_fn (const ROWSET_EXPR_VALUE * values, const ROWSET_EXPR_STEP * step);
-extern ROWSET_EXPR_ROW_FN rowset_expr_row_fn (const ROWSET_EXPR_VALUE * values, const ROWSET_EXPR_STEP * step);
+extern ROWSET_EXPR_LOOPS rowset_expr_loops (const ROWSET_EXPR_VALUE * values, const ROWSET_EXPR_STEP * step);
+extern int rowset_expr_row_by_batch (ROWSET_EXPR_STATE * x, const ROWSET_EXPR_STEP * step);
 
 /* the rows of word w of a mask that are before row end */
 static inline uint64_t

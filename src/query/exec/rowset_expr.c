@@ -50,7 +50,6 @@ static const ROWSET_MASK rex_One_row = { 1, {1} };
 static int rex_once (ROWSET_EXPR_STATE * x, const ROWSET_EXPR_STEP * step, const ROWSET_MASK * rows);
 static int rex_once_row (ROWSET_EXPR_STATE * x, const ROWSET_EXPR_STEP * step);
 static int rex_one_cell (ROWSET_EXPR_STATE * x, const ROWSET_EXPR_STEP * step, const ROWSET_MASK * rows);
-static int rex_row_by_batch (ROWSET_EXPR_STATE * x, const ROWSET_EXPR_STEP * step);
 static int rex_run_one (ROWSET_EXPR_STATE * x, const ROWSET_EXPR_STEP * step, uint32_t row);
 static bool rex_is_changing (const XASL_PLAN_BLOB * plan, const ROWSET_EXPR_PROG * prog, uint32_t value);
 static size_t rex_link_prog_size (const XASL_PLAN_BLOB * plan, const ROWSET_EXPR_PROG * prog);
@@ -78,11 +77,16 @@ static int rex_check_depth (ROWSET_EXPR_STATE * x, const ROWSET_EXPR_STEP * step
  * steps that do not run for each row
  ******************************************************************************/
 
-static ROWSET_EXPR_FN
-rex_batch_form (const ROWSET_EXPR_LINK * link, const ROWSET_EXPR_VALUE * values, const ROWSET_EXPR_STEP * step)
+static ROWSET_EXPR_LOOPS
+rex_loops_of (const ROWSET_EXPR_LINK * link, const ROWSET_EXPR_VALUE * values, const ROWSET_EXPR_STEP * step)
 {
-  return step->op == REX_CALL && link->calls[step->aux].batch != NULL ? rowset_expr_call_batch
-    : rowset_expr_fn (values, step);
+  ROWSET_EXPR_LOOPS loops = rowset_expr_loops (values, step);
+
+  if (step->op == REX_CALL && link->calls[step->aux].batch != NULL)
+    {
+      loops.batch = rowset_expr_call_batch;
+    }
+  return loops;
 }
 
 /* run a step on cell 0, for the row that needs it */
@@ -94,7 +98,7 @@ rex_run_one (ROWSET_EXPR_STATE * x, const ROWSET_EXPR_STEP * step, uint32_t row)
 
   x->cnt = 1;
   x->row_of_once = row;
-  error = rex_batch_form (x->link, x->values, step) (x, step, &rex_One_row);
+  error = rex_loops_of (x->link, x->values, step).batch (x, step, &rex_One_row);
   x->row_of_once = ROWSET_EXPR_NO_ROW;
   x->cnt = cnt;
   return error;
@@ -162,8 +166,9 @@ rex_one_cell (ROWSET_EXPR_STATE * x, const ROWSET_EXPR_STEP * step, const ROWSET
   return rows->active_cnt == 0 ? NO_ERROR : rex_run_one (x, step, rex_first_row (rows));
 }
 
-static int
-rex_row_by_batch (ROWSET_EXPR_STATE * x, const ROWSET_EXPR_STEP * step)
+/* the loop for one row of a step that has none of its own */
+int
+rowset_expr_row_by_batch (ROWSET_EXPR_STATE * x, const ROWSET_EXPR_STEP * step)
 {
   const uint32_t error_cnt = x->error_cnt;
   const int error = x->link->fns[step - x->steps] (x, step, &rex_One_row);
@@ -551,7 +556,7 @@ rex_sort_literals (const XASL_PLAN_BLOB * plan, const ROWSET_EXPR_PROG * prog, c
   const ROWSET_EXPR_VALUE *values = rowset_expr_values (plan, prog);
   const uint16_t *operands = rowset_expr_operands (plan, prog);
   const uint16_t names[2] = { step->a, step->b };
-  const bool names_operands = step->op == REX_COLLECTION || step->op == REX_CALL;
+  const bool names_operands = (rowset_expr_step_facts (step->op)->facts & REX_STEP_OPERANDS) != 0;
   const uint16_t *read = names_operands ? operands + step->a : names;
   const uint32_t cnt = names_operands ? step->b
     : (step->op == REX_COMPARE || step->op == REX_SUBSET) ? 2 : step->op == REX_SOME ? 1 : 0;
@@ -724,7 +729,8 @@ rex_link_prog (const XASL_PLAN_BLOB * plan, const ROWSET_EXPR_PROG * prog, TP_DO
   for (i = 0; i < prog->step_cnt; i++)
     {
       const ROWSET_EXPR_STEP *step = &steps[i];
-      const bool one_step = step->op >= REX_WIDEN && step->op != REX_BOOLEAN;	/* its dst can be a constant */
+      const uint32_t facts = rowset_expr_step_facts (step->op)->facts;
+      ROWSET_EXPR_LOOPS loops;
 
       if (step->op == REX_COMPARE)
 	{
@@ -751,13 +757,10 @@ rex_link_prog (const XASL_PLAN_BLOB * plan, const ROWSET_EXPR_PROG * prog, TP_DO
 	    }
 	}
       rex_sort_literals (plan, prog, step, link->literals);
-      fns[i] = rex_batch_form (link, values, step);
-      row_fns[i] = rowset_expr_row_fn (values, step);
-      if (row_fns[i] == NULL)
-	{
-	  row_fns[i] = rex_row_by_batch;
-	}
-      if (one_step && !rex_is_changing (plan, prog, step->dst))
+      loops = rex_loops_of (link, values, step);
+      fns[i] = loops.batch;
+      row_fns[i] = loops.row;
+      if ((facts & REX_STEP_CONSTANT) && !rex_is_changing (plan, prog, step->dst))
 	{
 	  if (values[step->dst].kind == REX_TEMP)
 	    {

@@ -53,6 +53,7 @@
 #include <stdint.h>
 
 #include "rowset.h"
+#include "rowset_expr_steps.h"
 #include "xasl_plan_blob.h"
 
 #define ROWSET_EXPR_MAX_STEPS    2048U
@@ -112,78 +113,23 @@ typedef struct rowset_expr_element
 
 #define ROWSET_EXPR_MAX_NESTING  8U	/* collections in a collection */
 
-typedef enum rowset_expr_op
+/* what the fields dst, a, b and aux of a step name */
+typedef enum rex_operand
 {
-  REX_INVALID = 0,
-
-  /* the rows; each jumps when no row is left */
-  REX_FILTER_PART,		/* mask 0 loses the rows that are FALSE in a; dst is UNKNOWN in a or, but for the first, was so */
-  REX_FILTER_LAST,		/* mask 0 keeps the rows that are TRUE in a and not UNKNOWN in b (or b is NONE) */
-  REX_ROWS_NOT_FALSE,		/* mask dst: the rows for the right side of AND */
-  REX_ROWS_NOT_TRUE,		/* ... of OR, and for ELSE */
-  REX_ROWS_TRUE,		/* ... for THEN */
-  REX_ROWS_ALL,			/* ... for the left side of XOR: all; the bits a keep them */
-  REX_ROWS_AGAIN,		/* ... for its right side: those of the bits a, but for the ones behind the kept error */
-  REX_ROWS_NULL,		/* ... for the operand of NVL that a row takes when the value a is NULL */
-  REX_ROWS_ELEMENTS,		/* ... for the value b that is compared with the elements of the collection a, if it has some */
-  REX_ROWS_NOT_NULL,		/* ... for the right operand b of an operator whose left one is the value a */
-
-  /* conditions: into the bits dst */
-  REX_AND,			/* dst and a, into dst */
-  REX_OR,
-  REX_NOT,			/* not a */
-  REX_XOR,			/* dst and a, into dst; the end of the two blocks */
-  REX_IS,			/* a is the DB_LOGICAL aux: never UNKNOWN */
-  REX_IS_NULL,			/* of the value a */
-  REX_IS_NULL_OBJECT,		/* ... an object, which is NULL too when it was deleted */
-  REX_EXISTS,			/* the collection a has an element */
-  REX_SUBSET,			/* the collection a is a part of b, or the reverse: the REL_OP aux, R_SUBSET to R_SUPERSETEQ */
-  REX_SOME,			/* the value a compared with the elements of the collection b, by the comparison aux: TRUE for one
-				 * of them */
-  REX_LIKE,			/* the string a matches the pattern b, by the comparison aux */
-  REX_RLIKE,			/* the string a matches the regular expression b, compiled as number aux of the state */
-  REX_EQ,			/* a = b, two values of type_id */
-  REX_NE,
-  REX_LT,
-  REX_LE,
-  REX_NULLSAFE_EQ,		/* two NULLs are equal, and no result is UNKNOWN */
-  REX_COMPARE,			/* by the comparison aux, for values of any types */
-
-  REX_NAME_ERROR,		/* what follows is the operand of a date or time function: an error in it becomes the error
-				 * -aux, up to the same step with aux 0. Both are in one block */
-
-  /* values: into the value dst */
-  REX_LOAD,			/* the owner of the column a decodes it */
-  REX_SET_NULL,			/* every row is NULL */
-  REX_COPY,			/* a, of the same type */
-  REX_WIDEN,			/* a number of type_id as one of the wider type of dst */
-  REX_ADD,			/* two numbers of type_id */
-  REX_SUB,
-  REX_MUL,
-  REX_DIV,
-  REX_BOOLEAN,			/* the bits a as an INTEGER: 1, 0 or NULL */
-  REX_CAST,			/* the value a in the domain of dst, by the call aux */
-  REX_COLLECTION,		/* a collection of b values, which the operands from number a on name */
-  REX_CALL,			/* the call aux of b values, named as those of a collection; ROWSET_EXPR_NONE for one that the
-				 * operator has and the statement does not give */
-
-  /* values that are not made from the operands alone: what a program with one of them says is in rowset_expr_step_flags () */
-  REX_NEXT_VALUE,		/* the serial a (an OID), its cached_num b: aux values are drawn, the last one is given */
-  REX_CURRENT_VALUE,		/* ... its value of the moment */
-  REX_SET_VARIABLE,		/* the session variable of the name a gets the value b, which is given */
-  REX_GET_VARIABLE,		/* the session variable of the name a, in the type of dst */
-  REX_ROW_COUNT,		/* of the session's last statement */
-  REX_LAST_INSERT_ID,
-  REX_RAND_ONCE,		/* RAND () and DRAND () without a seed: a constant of the execution */
-  REX_RAND,			/* a number of the thread's generator; with a seed a, the first one of that seed */
-  REX_RAND_SEQUENCE,		/* the next number of the generator aux, which the first seed a starts */
-  REX_SYS_GUID,
-  REX_MAKE_FILE,		/* the bytes of a in a new file outside of the database: BFILE or CFILE */
-#if defined (CUBRID_UNIT_TEST_ENABLED)
-  REX_TEST,			/* unit_tests/exec: dst from a, by a function of the test */
-#endif
-  REX_OP_MAX
-} ROWSET_EXPR_OP;
+  REX_NO = 0,			/* nothing: 0 */
+  REX_BITS,
+  REX_BITS_OR_NONE,
+  REX_MASK,
+  REX_VALUE,
+  REX_VALUE_OR_NONE,
+  REX_COMPARISON,
+  REX_GENERATOR,
+  REX_REGEX,
+  REX_CODE,			/* a REL_OP, a DB_LOGICAL or an error */
+  REX_OPERANDS,			/* a place in the operands, or how many */
+  REX_CALLED,			/* a ROWSET_EXPR_CALL */
+  REX_ANY			/* a number of a test */
+} REX_OPERAND;
 
 #define REX_FLAG_FIRST        0x1	/* REX_FILTER_PART: dst has nothing yet */
 #define REX_FLAG_NULL_IS_RAND 0x2	/* REX_RAND, REX_RAND_SEQUENCE: with a NULL seed the value of REX_RAND_ONCE, else one of
@@ -192,6 +138,85 @@ typedef enum rowset_expr_op
 #define REX_FLAG_SORTED       0x8	/* REX_COLLECTION: it is compared as a whole, which sorts a SET and a MULTISET */
 #define REX_FLAG_CONCAT       0x10	/* REX_ROWS_NOT_NULL, REX_CALL: of a concatenation, whose right operand counts after a NULL
 					 * too under oracle_style_empty_string */
+
+/*
+ * what each step does (rowset_expr_steps.h has its row). "..." goes on from the line above
+ *
+ * the rows; each jumps when no row is left:
+ *   REX_FILTER_PART       mask 0 loses the rows that are FALSE in a; dst is UNKNOWN in a or, but for the first,
+ *                         was so
+ *   REX_FILTER_LAST       mask 0 keeps the rows that are TRUE in a and not UNKNOWN in b (or b is NONE)
+ *   REX_ROWS_NOT_FALSE    mask dst: the rows for the right side of AND
+ *   REX_ROWS_NOT_TRUE     ... of OR, and for ELSE
+ *   REX_ROWS_TRUE         ... for THEN
+ *   REX_ROWS_ALL          ... for the left side of XOR: all; the bits a keep them
+ *   REX_ROWS_AGAIN        ... for its right side: those of the bits a, but for the ones behind the kept error
+ *   REX_ROWS_NULL         ... for the operand of NVL that a row takes when the value a is NULL
+ *   REX_ROWS_ELEMENTS     ... for the value b that is compared with the elements of the collection a, if it has
+ *                         some
+ *   REX_ROWS_NOT_NULL     ... for the right operand b of an operator whose left one is the value a
+ *
+ * conditions: into the bits dst:
+ *   REX_AND               dst and a, into dst
+ *   REX_OR
+ *   REX_NOT               not a
+ *   REX_XOR               dst and a, into dst; the end of the two blocks
+ *   REX_IS                a is the DB_LOGICAL aux: never UNKNOWN
+ *   REX_IS_NULL           of the value a
+ *   REX_IS_NULL_OBJECT    ... an object, which is NULL too when it was deleted
+ *   REX_EXISTS            the collection a has an element
+ *   REX_SUBSET            the collection a is a part of b, or the reverse: the REL_OP aux, R_SUBSET to
+ *                         R_SUPERSETEQ
+ *   REX_SOME              the value a compared with the elements of the collection b, by the comparison aux: TRUE
+ *                         for one of them
+ *   REX_LIKE              the string a matches the pattern b, by the comparison aux
+ *   REX_RLIKE             the string a matches the regular expression b, compiled as number aux of the state
+ *   REX_EQ                a = b, two values of type_id
+ *   REX_NE
+ *   REX_LT
+ *   REX_LE
+ *   REX_NULLSAFE_EQ       two NULLs are equal, and no result is UNKNOWN
+ *   REX_COMPARE           by the comparison aux, for values of any types
+ *   REX_NAME_ERROR        what follows is the operand of a date or time function: an error in it becomes the error
+ *                         -aux, up to the same step with aux 0. Both are in one block
+ *
+ * values: into the value dst:
+ *   REX_LOAD              the owner of the column a decodes it
+ *   REX_SET_NULL          every row is NULL
+ *   REX_COPY              a, of the same type
+ *   REX_WIDEN             a number of type_id as one of the wider type of dst
+ *   REX_ADD               two numbers of type_id
+ *   REX_SUB
+ *   REX_MUL
+ *   REX_DIV
+ *   REX_BOOLEAN           the bits a as an INTEGER: 1, 0 or NULL
+ *   REX_CAST              the value a in the domain of dst, by the call aux
+ *   REX_COLLECTION        a collection of b values, which the operands from number a on name
+ *   REX_CALL              the call aux of b values, named as those of a collection; ROWSET_EXPR_NONE for one that
+ *                         the operator has and the statement does not give
+ *
+ * values that are not made from the operands alone; their effects are in the row:
+ *   REX_NEXT_VALUE        the serial a (an OID), its cached_num b: aux values are drawn, the last one is given
+ *   REX_CURRENT_VALUE     ... its value of the moment
+ *   REX_SET_VARIABLE      the session variable of the name a gets the value b, which is given
+ *   REX_GET_VARIABLE      the session variable of the name a, in the type of dst
+ *   REX_ROW_COUNT         of the session's last statement
+ *   REX_LAST_INSERT_ID
+ *   REX_RAND_ONCE         RAND () and DRAND () without a seed: a constant of the execution
+ *   REX_RAND              a number of the thread's generator; with a seed a, the first one of that seed
+ *   REX_RAND_SEQUENCE     the next number of the generator aux, which the first seed a starts
+ *   REX_SYS_GUID
+ *   REX_MAKE_FILE         the bytes of a in a new file outside of the database: BFILE or CFILE
+ */
+typedef enum rowset_expr_op
+{
+#define X(name, dst, a, b, aux, flags, facts, effects, check, loops) REX_##name,
+  ROWSET_EXPR_STEPS (X)
+#undef X
+  REX_OP_MAX
+} ROWSET_EXPR_OP;
+
+struct rex_step_types;
 
 typedef struct rowset_expr_step
 {
@@ -353,6 +378,21 @@ extern bool rowset_expr_literal_type (int type_id);
 extern bool rowset_expr_makes_file (int from, int to);
 extern bool rowset_expr_type_is_fixed_once (int type_id);
 extern bool rowset_expr_call_is_pure (const ROWSET_EXPR_CALL * call);
+/* the row of a step, as the check of a plan, the emitter and the dump read it */
+typedef struct rowset_expr_step_facts
+{
+  const char *name;
+  uint8_t dst;			/* REX_OPERAND */
+  uint8_t a;
+  uint8_t b;
+  uint8_t aux;
+  uint8_t flags;		/* the REX_FLAG_* it may have */
+  uint8_t effects;		/* ROWSET_EXPR_* */
+  uint16_t facts;		/* REX_STEP_* */
+    bool (*check) (const struct rex_step_types * types);	/* the types of its values fit it */
+} ROWSET_EXPR_STEP_FACTS;
+
+extern const ROWSET_EXPR_STEP_FACTS *rowset_expr_step_facts (uint32_t op);
 extern uint32_t rowset_expr_step_flags (const ROWSET_EXPR_STEP * step, uint32_t dst_kind,
 					const ROWSET_EXPR_CALL * call);
 extern int rowset_expr_validate (const XASL_PLAN_BLOB * plan);

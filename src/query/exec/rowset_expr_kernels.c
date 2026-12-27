@@ -2071,260 +2071,167 @@ rex_test (ROWSET_EXPR_STATE * x, const ROWSET_EXPR_STEP * step, const ROWSET_MAS
 #endif
 
 /******************************************************************************
- * the functions of a step
+ * the loops of a step
  ******************************************************************************/
 
-#define REX_FORMS(name) if (row != NULL) { *row = name##_row; } return name
-#define REX_FORMS2(name, row_name) if (row != NULL) { *row = row_name; } return name
-
-#define REX_COMPARE_CASES(suffix) \
-  switch (op) \
-    { \
-    case REX_EQ: \
-    case REX_NULLSAFE_EQ: \
-      REX_FORMS (rex_eq_##suffix); \
-    case REX_NE: \
-      REX_FORMS (rex_ne_##suffix); \
-    case REX_LT: \
-      REX_FORMS (rex_lt_##suffix); \
-    default: \
-      REX_FORMS (rex_le_##suffix); \
-    }
-
-#define REX_ARITH_CASES(suffix) \
-  switch (op) \
-    { \
-    case REX_ADD: \
-      REX_FORMS (rex_add_##suffix); \
-    case REX_SUB: \
-      REX_FORMS (rex_sub_##suffix); \
-    case REX_MUL: \
-      REX_FORMS (rex_mul_##suffix); \
-    default: \
-      REX_FORMS (rex_div_##suffix); \
-    }
-
-static ROWSET_EXPR_FN
-rex_compare_forms (uint32_t op, int type_id, ROWSET_EXPR_ROW_FN * row)
+/* a step that has one way to run */
+template < ROWSET_EXPR_FN BATCH, ROWSET_EXPR_ROW_FN ROW > static ROWSET_EXPR_LOOPS
+rex_loops_fixed (int, int)
 {
-  switch (type_id)
-    {
-    case ROWSET_TYPE_NUMBERS:
-      return rex_numbers_compare;
-    case DB_TYPE_SHORT:
-      REX_COMPARE_CASES (short);
-    case DB_TYPE_INTEGER:
-      REX_COMPARE_CASES (int);
-    case DB_TYPE_BIGINT:
-      REX_COMPARE_CASES (bigint);
-    case DB_TYPE_FLOAT:
-      REX_COMPARE_CASES (float);
-    case DB_TYPE_DOUBLE:
-      REX_COMPARE_CASES (double);
-    case DB_TYPE_DATE:
-    case DB_TYPE_TIME:
-    case DB_TYPE_TIMESTAMP:
-    case DB_TYPE_TIMESTAMPLTZ:
-      REX_COMPARE_CASES (seconds);
-    case DB_TYPE_DATETIME:
-    case DB_TYPE_DATETIMELTZ:
-      REX_COMPARE_CASES (datetime);
-    case DB_TYPE_TIMESTAMPTZ:
-      REX_COMPARE_CASES (timestamptz);
-    case DB_TYPE_DATETIMETZ:
-      REX_COMPARE_CASES (datetimetz);
-    default:
-      return NULL;
-    }
+  return
+  {
+  BATCH, ROW};
 }
 
-static ROWSET_EXPR_FN
-rex_arith_forms (uint32_t op, int type_id, ROWSET_EXPR_ROW_FN * row)
-{
-  switch (type_id)
-    {
-    case ROWSET_TYPE_NUMBERS:
-      return rex_numbers_compute;
-    case DB_TYPE_SHORT:
-      REX_ARITH_CASES (short);
-    case DB_TYPE_INTEGER:
-      REX_ARITH_CASES (int);
-    case DB_TYPE_BIGINT:
-      REX_ARITH_CASES (bigint);
-    case DB_TYPE_FLOAT:
-      REX_ARITH_CASES (float);
-    case DB_TYPE_DOUBLE:
-      REX_ARITH_CASES (double);
-    default:
-      return NULL;
-    }
+#define REX_COMPARE_LOOPS(op) \
+static ROWSET_EXPR_LOOPS \
+rex_loops_##op (int type_id, int) \
+{ \
+  switch (type_id) \
+    { \
+    case ROWSET_TYPE_NUMBERS: \
+      return { rex_numbers_compare, rowset_expr_row_by_batch }; \
+    case DB_TYPE_SHORT: \
+      return { rex_##op##_short, rex_##op##_short_row }; \
+    case DB_TYPE_INTEGER: \
+      return { rex_##op##_int, rex_##op##_int_row }; \
+    case DB_TYPE_BIGINT: \
+      return { rex_##op##_bigint, rex_##op##_bigint_row }; \
+    case DB_TYPE_FLOAT: \
+      return { rex_##op##_float, rex_##op##_float_row }; \
+    case DB_TYPE_DOUBLE: \
+      return { rex_##op##_double, rex_##op##_double_row }; \
+    case DB_TYPE_DATETIME: \
+    case DB_TYPE_DATETIMELTZ: \
+      return { rex_##op##_datetime, rex_##op##_datetime_row }; \
+    case DB_TYPE_TIMESTAMPTZ: \
+      return { rex_##op##_timestamptz, rex_##op##_timestamptz_row }; \
+    case DB_TYPE_DATETIMETZ: \
+      return { rex_##op##_datetimetz, rex_##op##_datetimetz_row }; \
+    default: \
+      return { rex_##op##_seconds, rex_##op##_seconds_row }; \
+    } \
 }
 
-static ROWSET_EXPR_FN
-rex_widen_forms (int from, int to, ROWSET_EXPR_ROW_FN * row)
+#define REX_ARITH_LOOPS(op) \
+static ROWSET_EXPR_LOOPS \
+rex_loops_##op (int type_id, int) \
+{ \
+  switch (type_id) \
+    { \
+    case ROWSET_TYPE_NUMBERS: \
+      return { rex_numbers_compute, rowset_expr_row_by_batch }; \
+    case DB_TYPE_SHORT: \
+      return { rex_##op##_short, rex_##op##_short_row }; \
+    case DB_TYPE_INTEGER: \
+      return { rex_##op##_int, rex_##op##_int_row }; \
+    case DB_TYPE_BIGINT: \
+      return { rex_##op##_bigint, rex_##op##_bigint_row }; \
+    case DB_TYPE_FLOAT: \
+      return { rex_##op##_float, rex_##op##_float_row }; \
+    default: \
+      return { rex_##op##_double, rex_##op##_double_row }; \
+    } \
+}
+
+REX_COMPARE_LOOPS (eq)
+REX_COMPARE_LOOPS (ne)
+REX_COMPARE_LOOPS (lt)
+REX_COMPARE_LOOPS (le) REX_ARITH_LOOPS (add) REX_ARITH_LOOPS (sub) REX_ARITH_LOOPS (mul) REX_ARITH_LOOPS (div)
+     static
+       ROWSET_EXPR_LOOPS
+     rex_loops_widen (int from, int to)
 {
   if (to == ROWSET_TYPE_NUMBERS)
     {
-      return rex_numbers_load;
+      return
+      {
+      rex_numbers_load, rowset_expr_row_by_batch};
     }
   switch (from)
     {
     case ROWSET_TYPE_NUMBERS:
-      return rex_numbers_store;
+      return
+      {
+      rex_numbers_store, rowset_expr_row_by_batch};
     case DB_TYPE_SHORT:
       switch (to)
 	{
 	case DB_TYPE_INTEGER:
-	  REX_FORMS (rex_widen_short_int);
+	  return
+	  {
+	  rex_widen_short_int, rex_widen_short_int_row};
 	case DB_TYPE_BIGINT:
-	  REX_FORMS (rex_widen_short_bigint);
+	  return
+	  {
+	  rex_widen_short_bigint, rex_widen_short_bigint_row};
 	case DB_TYPE_FLOAT:
-	  REX_FORMS (rex_widen_short_float);
+	  return
+	  {
+	  rex_widen_short_float, rex_widen_short_float_row};
 	default:
-	  REX_FORMS (rex_widen_short_double);
+	  return
+	  {
+	  rex_widen_short_double, rex_widen_short_double_row};
 	}
     case DB_TYPE_INTEGER:
       switch (to)
 	{
 	case DB_TYPE_BIGINT:
-	  REX_FORMS (rex_widen_int_bigint);
+	  return
+	  {
+	  rex_widen_int_bigint, rex_widen_int_bigint_row};
 	case DB_TYPE_FLOAT:
-	  REX_FORMS (rex_widen_int_float);
+	  return
+	  {
+	  rex_widen_int_float, rex_widen_int_float_row};
 	default:
-	  REX_FORMS (rex_widen_int_double);
+	  return
+	  {
+	  rex_widen_int_double, rex_widen_int_double_row};
 	}
     case DB_TYPE_BIGINT:
       if (to == DB_TYPE_FLOAT)
 	{
-	  REX_FORMS (rex_widen_bigint_float);
+	  return
+	  {
+	  rex_widen_bigint_float, rex_widen_bigint_float_row};
 	}
-      REX_FORMS (rex_widen_bigint_double);
+      return
+      {
+      rex_widen_bigint_double, rex_widen_bigint_double_row};
     default:
-      REX_FORMS (rex_widen_float_double);
+      return
+      {
+      rex_widen_float_double, rex_widen_float_double_row};
     }
 }
 
-/* the functions of a step rowset_expr_validate () accepted; row is not written for a step without a row form */
-static ROWSET_EXPR_FN
-rex_forms (const ROWSET_EXPR_VALUE * values, const ROWSET_EXPR_STEP * step, ROWSET_EXPR_ROW_FN * row)
+static int
+rowset_expr_no_step (ROWSET_EXPR_STATE *, const ROWSET_EXPR_STEP *, const ROWSET_MASK *)
 {
-  switch (step->op)
-    {
-    case REX_FILTER_PART:
-      REX_FORMS2 (rex_filter_part, rex_row_filter_part);
-    case REX_FILTER_LAST:
-      REX_FORMS2 (rex_filter_last, rex_row_filter_last);
-    case REX_ROWS_NOT_FALSE:
-      REX_FORMS2 (rex_rows_not_false, rex_row_not_false);
-    case REX_ROWS_NOT_TRUE:
-      REX_FORMS2 (rex_rows_not_true, rex_row_not_true);
-    case REX_ROWS_TRUE:
-      REX_FORMS2 (rex_rows_true, rex_row_true);
-    case REX_ROWS_ALL:
-      REX_FORMS2 (rex_rows_all, rex_row_all);
-    case REX_ROWS_AGAIN:
-      REX_FORMS2 (rex_rows_again, rex_row_again);
-    case REX_ROWS_NULL:
-      REX_FORMS2 (rex_rows_null, rex_row_null);
-    case REX_ROWS_ELEMENTS:
-      REX_FORMS2 (rex_rows_elements, rex_row_elements);
-    case REX_ROWS_NOT_NULL:
-      REX_FORMS2 (rex_rows_not_null, rex_row_not_null);
-    case REX_AND:
-      REX_FORMS2 (rex_and, rex_row_and);
-    case REX_OR:
-      REX_FORMS2 (rex_or, rex_row_or);
-    case REX_NOT:
-      REX_FORMS2 (rex_not, rex_row_not);
-    case REX_IS_NULL:
-      REX_FORMS2 (rex_is_null, rex_row_is_null);
-    case REX_XOR:
-      REX_FORMS2 (rex_xor, rex_row_xor);
-    case REX_IS:
-      return rex_is;
-    case REX_IS_NULL_OBJECT:
-      REX_FORMS (rex_is_null_object);
-    case REX_EXISTS:
-      REX_FORMS (rex_exists);
-    case REX_SUBSET:
-      REX_FORMS (rex_subset);
-    case REX_SOME:
-      REX_FORMS (rex_some);
-    case REX_LIKE:
-      return rex_like;
-    case REX_RLIKE:
-      REX_FORMS (rex_rlike);
-    case REX_EQ:
-    case REX_NE:
-    case REX_LT:
-    case REX_LE:
-    case REX_NULLSAFE_EQ:
-      return rex_compare_forms (step->op, step->type_id, row);
-    case REX_COMPARE:
-      REX_FORMS2 (rex_compare, rex_row_compare);
-    case REX_NAME_ERROR:
-      REX_FORMS (rex_name_error);
-    case REX_LOAD:
-      return rex_load;
-    case REX_SET_NULL:
-      return rex_set_null;
-    case REX_COPY:
-      return rex_copy;
-    case REX_WIDEN:
-      return rex_widen_forms (step->type_id, values[step->dst].type_id, row);
-    case REX_ADD:
-    case REX_SUB:
-    case REX_MUL:
-    case REX_DIV:
-      return rex_arith_forms (step->op, step->type_id, row);
-    case REX_BOOLEAN:
-      REX_FORMS2 (rex_boolean, rex_row_boolean);
-    case REX_CAST:
-      return rex_cast;
-    case REX_COLLECTION:
-      return rex_collection;
-    case REX_CALL:
-      return rex_call;
-    case REX_NEXT_VALUE:
-    case REX_CURRENT_VALUE:
-      return rex_serial;
-    case REX_SET_VARIABLE:
-      return rex_set_variable;
-    case REX_GET_VARIABLE:
-      return rex_get_variable;
-    case REX_ROW_COUNT:
-    case REX_LAST_INSERT_ID:
-      return rex_session;
-    case REX_RAND_ONCE:
-    case REX_RAND:
-    case REX_RAND_SEQUENCE:
-      return rex_rand;
-    case REX_SYS_GUID:
-      return rex_sys_guid;
-    case REX_MAKE_FILE:
-      return rex_make_file;
-#if defined (CUBRID_UNIT_TEST_ENABLED)
-    case REX_TEST:
-      return rex_test;
-#endif
-    default:
-      assert (false);
-      return NULL;
-    }
+  assert (false);
+  return ROWSET_EXPR_FAILED;
 }
 
-ROWSET_EXPR_FN
-rowset_expr_fn (const ROWSET_EXPR_VALUE * values, const ROWSET_EXPR_STEP * step)
-{
-  return rex_forms (values, step, NULL);
-}
+typedef ROWSET_EXPR_LOOPS (*REX_LOOPS_FN) (int type_id, int dst_type_id);
 
-/* NULL for a step without a row form */
-ROWSET_EXPR_ROW_FN
-rowset_expr_row_fn (const ROWSET_EXPR_VALUE * values, const ROWSET_EXPR_STEP * step)
-{
-  ROWSET_EXPR_ROW_FN row = NULL;
+/* by ROWSET_EXPR_OP */
+static const REX_LOOPS_FN rex_Loops[] = {
+#define REX_LOOPS(batch, row) rex_loops_fixed<batch, row>
+#define X(name, dst, a, b, aux, flags, facts, effects, check, loops) loops,
+  ROWSET_EXPR_STEPS (X)
+#undef X
+#undef REX_LOOPS
+};
 
-  (void) rex_forms (values, step, &row);
-  return row;
+static_assert (sizeof (rex_Loops) / sizeof (rex_Loops[0]) == REX_OP_MAX, "each step has loops");
+
+/* what runs a step that rowset_expr_validate () accepted */
+ROWSET_EXPR_LOOPS
+rowset_expr_loops (const ROWSET_EXPR_VALUE * values, const ROWSET_EXPR_STEP * step)
+{
+  const bool makes_value = rowset_expr_step_facts (step->op)->dst == REX_VALUE;
+
+  return rex_Loops[step->op] (step->type_id, makes_value ? values[step->dst].type_id : 0);
 }

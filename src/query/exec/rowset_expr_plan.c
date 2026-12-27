@@ -38,93 +38,17 @@
 // XXX: SHOULD BE THE LAST INCLUDE HEADER
 #include "memory_wrapper.hpp"
 
-/* what a step's dst, a and b name */
-typedef enum rex_operand
+/* the values of a step whose fields are in range, as the check of its row reads them */
+typedef struct rex_step_types
 {
-  REX_NO = 0,			/* nothing: 0 */
-  REX_BITS,
-  REX_BITS_OR_NONE,
-  REX_MASK,
-  REX_VALUE,
-  REX_VALUE_OR_NONE,
-  REX_COMPARISON,
-  REX_GENERATOR,
-  REX_REGEX,
-  REX_CODE,			/* a REL_OP or a DB_LOGICAL */
-  REX_OPERANDS,			/* a place in the operands, or how many */
-  REX_CALLED,			/* a ROWSET_EXPR_CALL */
-  REX_ANY			/* a number of a test */
-} REX_OPERAND;
-
-typedef struct rex_op_shape
-{
-  uint8_t dst;			/* REX_OPERAND */
-  uint8_t a;
-  uint8_t b;
-  uint8_t aux;
-} REX_OP_SHAPE;
-
-/* by ROWSET_EXPR_OP */
-static const REX_OP_SHAPE rex_Shapes[] = {
-  {REX_NO, REX_NO, REX_NO, REX_NO},	/* REX_INVALID */
-  {REX_BITS, REX_BITS, REX_NO, REX_NO},	/* REX_FILTER_PART */
-  {REX_NO, REX_BITS, REX_BITS_OR_NONE, REX_NO},	/* REX_FILTER_LAST */
-  {REX_MASK, REX_BITS, REX_NO, REX_NO},	/* REX_ROWS_NOT_FALSE */
-  {REX_MASK, REX_BITS, REX_NO, REX_NO},	/* REX_ROWS_NOT_TRUE */
-  {REX_MASK, REX_BITS, REX_NO, REX_NO},	/* REX_ROWS_TRUE */
-  {REX_MASK, REX_BITS, REX_NO, REX_NO},	/* REX_ROWS_ALL */
-  {REX_MASK, REX_BITS, REX_NO, REX_NO},	/* REX_ROWS_AGAIN */
-  {REX_MASK, REX_VALUE, REX_NO, REX_NO},	/* REX_ROWS_NULL */
-  {REX_MASK, REX_VALUE, REX_VALUE_OR_NONE, REX_NO},	/* REX_ROWS_ELEMENTS */
-  {REX_MASK, REX_VALUE, REX_VALUE_OR_NONE, REX_NO},	/* REX_ROWS_NOT_NULL */
-  {REX_BITS, REX_BITS, REX_NO, REX_NO},	/* REX_AND */
-  {REX_BITS, REX_BITS, REX_NO, REX_NO},	/* REX_OR */
-  {REX_BITS, REX_BITS, REX_NO, REX_NO},	/* REX_NOT */
-  {REX_BITS, REX_BITS, REX_NO, REX_NO},	/* REX_XOR */
-  {REX_BITS, REX_BITS, REX_NO, REX_CODE},	/* REX_IS */
-  {REX_BITS, REX_VALUE, REX_NO, REX_NO},	/* REX_IS_NULL */
-  {REX_BITS, REX_VALUE, REX_NO, REX_NO},	/* REX_IS_NULL_OBJECT */
-  {REX_BITS, REX_VALUE, REX_NO, REX_NO},	/* REX_EXISTS */
-  {REX_BITS, REX_VALUE, REX_VALUE, REX_CODE},	/* REX_SUBSET */
-  {REX_BITS, REX_VALUE, REX_VALUE, REX_COMPARISON},	/* REX_SOME */
-  {REX_BITS, REX_VALUE, REX_VALUE, REX_COMPARISON},	/* REX_LIKE */
-  {REX_BITS, REX_VALUE, REX_VALUE, REX_REGEX},	/* REX_RLIKE */
-  {REX_BITS, REX_VALUE, REX_VALUE, REX_NO},	/* REX_EQ */
-  {REX_BITS, REX_VALUE, REX_VALUE, REX_NO},	/* REX_NE */
-  {REX_BITS, REX_VALUE, REX_VALUE, REX_NO},	/* REX_LT */
-  {REX_BITS, REX_VALUE, REX_VALUE, REX_NO},	/* REX_LE */
-  {REX_BITS, REX_VALUE, REX_VALUE, REX_NO},	/* REX_NULLSAFE_EQ */
-  {REX_BITS, REX_VALUE, REX_VALUE, REX_COMPARISON},	/* REX_COMPARE */
-  {REX_NO, REX_NO, REX_NO, REX_CODE},	/* REX_NAME_ERROR */
-  {REX_NO, REX_VALUE, REX_NO, REX_NO},	/* REX_LOAD */
-  {REX_VALUE, REX_NO, REX_NO, REX_NO},	/* REX_SET_NULL */
-  {REX_VALUE, REX_VALUE, REX_NO, REX_NO},	/* REX_COPY */
-  {REX_VALUE, REX_VALUE, REX_NO, REX_NO},	/* REX_WIDEN */
-  {REX_VALUE, REX_VALUE, REX_VALUE, REX_NO},	/* REX_ADD */
-  {REX_VALUE, REX_VALUE, REX_VALUE, REX_NO},	/* REX_SUB */
-  {REX_VALUE, REX_VALUE, REX_VALUE, REX_NO},	/* REX_MUL */
-  {REX_VALUE, REX_VALUE, REX_VALUE, REX_NO},	/* REX_DIV */
-  {REX_VALUE, REX_BITS, REX_NO, REX_NO},	/* REX_BOOLEAN */
-  {REX_VALUE, REX_VALUE, REX_NO, REX_CALLED},	/* REX_CAST */
-  {REX_VALUE, REX_OPERANDS, REX_OPERANDS, REX_NO},	/* REX_COLLECTION */
-  {REX_VALUE, REX_OPERANDS, REX_OPERANDS, REX_CALLED},	/* REX_CALL */
-  {REX_VALUE, REX_VALUE, REX_VALUE, REX_VALUE},	/* REX_NEXT_VALUE */
-  {REX_VALUE, REX_VALUE, REX_VALUE, REX_NO},	/* REX_CURRENT_VALUE */
-  {REX_VALUE, REX_VALUE, REX_VALUE, REX_NO},	/* REX_SET_VARIABLE */
-  {REX_VALUE, REX_VALUE, REX_NO, REX_NO},	/* REX_GET_VARIABLE */
-  {REX_VALUE, REX_NO, REX_NO, REX_NO},	/* REX_ROW_COUNT */
-  {REX_VALUE, REX_NO, REX_NO, REX_NO},	/* REX_LAST_INSERT_ID */
-  {REX_VALUE, REX_NO, REX_NO, REX_NO},	/* REX_RAND_ONCE */
-  {REX_VALUE, REX_VALUE_OR_NONE, REX_NO, REX_NO},	/* REX_RAND */
-  {REX_VALUE, REX_VALUE, REX_NO, REX_GENERATOR},	/* REX_RAND_SEQUENCE */
-  {REX_VALUE, REX_NO, REX_NO, REX_NO},	/* REX_SYS_GUID */
-  {REX_VALUE, REX_VALUE, REX_NO, REX_NO},	/* REX_MAKE_FILE */
-#if defined (CUBRID_UNIT_TEST_ENABLED)
-  {REX_VALUE, REX_VALUE, REX_NO, REX_ANY},	/* REX_TEST */
-#endif
-};
-
-static_assert (sizeof (rex_Shapes) / sizeof (rex_Shapes[0]) == REX_OP_MAX, "each op has a shape");
+  const struct rex_check *c;
+  const ROWSET_EXPR_STEP *step;
+  const ROWSET_EXPR_VALUE *dst;	/* these three: NULL when the field names no value */
+  const ROWSET_EXPR_VALUE *a;
+  const ROWSET_EXPR_VALUE *b;
+  const ROWSET_EXPR_COMPARE *compare;	/* that of aux, or NULL */
+  const ROWSET_EXPR_CALL *call;	/* ... */
+} REX_STEP_TYPES;
 
 /* what the walk over the steps of a program knows: which values, bits and masks are computed at the step it is at. A block
  * forgets at its end what was computed in it */
@@ -254,6 +178,30 @@ rowset_expr_call_is_pure (const ROWSET_EXPR_CALL * call)
   return call->kind != REX_CALL_OPERATOR || fetch_opcode_caches ((OPERATOR_TYPE) call->code);
 }
 
+/* the effects of an operator or a function, which its body has */
+static uint32_t
+rex_call_effects (const ROWSET_EXPR_CALL * call)
+{
+  if (call->kind == REX_CALL_FUNCTION)
+    {
+      return call->code == F_CLASS_OF ? ROWSET_EXPR_NO_PAGE : 0;
+    }
+  switch (call->code)
+    {
+    case T_CURRENT_VALUE_BY_OID:
+      return ROWSET_EXPR_ROW_ORDER | ROWSET_EXPR_NO_PAGE;
+    case T_EXEC_STATS:
+    case T_TRACE_STATS:
+      return ROWSET_EXPR_ROW_ORDER | ROWSET_EXPR_SESSION;
+    case T_SLEEP:
+      return ROWSET_EXPR_ROW_ORDER;
+    case T_UUID:
+      return call->misc == REX_UUID_RANDOM ? 0 : ROWSET_EXPR_ROW_ORDER;
+    default:
+      return regu_opcode_may_wait ((OPERATOR_TYPE) call->code) ? ROWSET_EXPR_NO_PAGE : 0;
+    }
+}
+
 /*
  * rowset_expr_step_flags () - what a step does beside computing its value
  *   return: ROWSET_EXPR_*
@@ -270,48 +218,21 @@ rowset_expr_call_is_pure (const ROWSET_EXPR_CALL * call)
 uint32_t
 rowset_expr_step_flags (const ROWSET_EXPR_STEP * step, uint32_t dst_kind, const ROWSET_EXPR_CALL * call)
 {
-  switch (step->op)
-    {
-    case REX_IS_NULL_OBJECT:
-      return ROWSET_EXPR_NO_PAGE;
-    case REX_NEXT_VALUE:
-    case REX_CURRENT_VALUE:
-      return ROWSET_EXPR_ROW_ORDER | ROWSET_EXPR_NO_PAGE;
-    case REX_SET_VARIABLE:
-      return ROWSET_EXPR_ROW_ORDER | ROWSET_EXPR_SESSION;
-    case REX_GET_VARIABLE:
-    case REX_ROW_COUNT:
-    case REX_LAST_INSERT_ID:
-      return dst_kind == REX_ONCE ? ROWSET_EXPR_SESSION : ROWSET_EXPR_ROW_ORDER | ROWSET_EXPR_SESSION;
-    case REX_RAND_SEQUENCE:
-    case REX_MAKE_FILE:
-      return ROWSET_EXPR_ROW_ORDER;
-    case REX_CALL:
-      if (call->kind == REX_CALL_FUNCTION)
-	{
-	  return call->code == F_CLASS_OF ? ROWSET_EXPR_NO_PAGE : 0;
-	}
-      switch (call->code)
-	{
-	case T_CURRENT_VALUE_BY_OID:
-	  return ROWSET_EXPR_ROW_ORDER | ROWSET_EXPR_NO_PAGE;
-	case T_EXEC_STATS:
-	case T_TRACE_STATS:
-	  return ROWSET_EXPR_ROW_ORDER | ROWSET_EXPR_SESSION;
-	case T_SLEEP:
-	  return ROWSET_EXPR_ROW_ORDER;
-	case T_UUID:
-	  return call->misc == REX_UUID_RANDOM ? 0 : ROWSET_EXPR_ROW_ORDER;
-	default:
-	  return regu_opcode_may_wait ((OPERATOR_TYPE) call->code) ? ROWSET_EXPR_NO_PAGE : 0;
-	}
+  const ROWSET_EXPR_STEP_FACTS *const facts = rowset_expr_step_facts (step->op);
+
 #if defined (CUBRID_UNIT_TEST_ENABLED)
-    case REX_TEST:
+  if (step->op == REX_TEST)
+    {
       return step->flags;
-#endif
-    default:
-      return 0;
     }
+#endif
+  if (step->op == REX_CALL)
+    {
+      return rex_call_effects (call);
+    }
+  /* read one time for the execution, it has one moment, whatever the rows do */
+  return (facts->facts & REX_STEP_STATEMENT) && dst_kind == REX_ONCE ? facts->effects & ~ROWSET_EXPR_ROW_ORDER
+    : facts->effects;
 }
 
 static const ROWSET_DESC *
@@ -708,38 +629,236 @@ rex_source_ok (const ROWSET_EXPR_VALUE * value, const ROWSET_EXPR_COMPARE * comp
     || (TP_IS_CHAR_TYPE (value->type_id) && TP_IS_CHAR_TYPE (source));
 }
 
-/* the steps that read or make an RCOL_FMT_NUMBERS column; those that look at its NULLs alone are among them */
+/******************************************************************************
+ * the checks that the rows of the steps name
+ ******************************************************************************/
+
 static bool
-rex_takes_numbers (uint32_t op)
+rex_check_any (const REX_STEP_TYPES * t)
 {
-  return op == REX_WIDEN || (op >= REX_ADD && op <= REX_DIV) || op == REX_EQ || op == REX_NE || op == REX_LT
-    || op == REX_LE || op == REX_NULLSAFE_EQ || op == REX_ROWS_NOT_NULL;
+  (void) t;
+  return true;
+}
+
+static bool
+rex_check_compared (const REX_STEP_TYPES * t)
+{
+  return rowset_expr_type_has_kernels (t->step->type_id) && t->a->type_id == t->step->type_id
+    && t->b->type_id == t->step->type_id;
+}
+
+static bool
+rex_check_arith (const REX_STEP_TYPES * t)
+{
+  return rowset_expr_type_is_number (t->step->type_id) && t->a->type_id == t->step->type_id
+    && t->b->type_id == t->step->type_id && t->dst->type_id == t->step->type_id;
+}
+
+static bool
+rex_check_widen (const REX_STEP_TYPES * t)
+{
+  /* numbers are made and stored for row 0 alone, or for each row, as their source has them */
+  return t->a->type_id == t->step->type_id && rowset_expr_widens (t->step->type_id, t->dst->type_id)
+    && ((t->a->type_id != ROWSET_TYPE_NUMBERS && t->dst->type_id != ROWSET_TYPE_NUMBERS)
+	|| rex_is_const (t->a, t->c) == rex_is_const (t->dst, t->c));
+}
+
+static bool
+rex_check_copy (const REX_STEP_TYPES * t)
+{
+  return t->a->type_id == t->dst->type_id;
+}
+
+static bool
+rex_check_integer (const REX_STEP_TYPES * t)
+{
+  return t->dst->type_id == DB_TYPE_INTEGER;
+}
+
+static bool
+rex_check_numeric (const REX_STEP_TYPES * t)
+{
+  return t->dst->type_id == DB_TYPE_NUMERIC;
+}
+
+static bool
+rex_check_varchar (const REX_STEP_TYPES * t)
+{
+  return t->dst->type_id == DB_TYPE_VARCHAR;
+}
+
+static bool
+rex_check_load (const REX_STEP_TYPES * t)
+{
+  return t->a->deferred;
+}
+
+static bool
+rex_check_decided (const REX_STEP_TYPES * t)
+{
+  return rex_source_ok (t->a, t->compare, 0) && rex_source_ok (t->b, t->compare, 1);
+}
+
+static bool
+rex_check_like (const REX_STEP_TYPES * t)
+{
+  const ROWSET_EXPR_VALUE *escape;
+
+  if (t->compare->escape == ROWSET_EXPR_NONE)
+    {
+      return true;
+    }
+  if (t->compare->escape >= t->c->prog->value_cnt)
+    {
+      return false;
+    }
+  escape = &t->c->values[t->compare->escape];
+  return TP_IS_CHAR_TYPE (escape->type_id) && rex_has_bytes (t->c, t->compare->escape)
+    && (escape->kind == REX_LITERAL || escape->kind == REX_BIND);
+}
+
+static bool
+rex_check_is (const REX_STEP_TYPES * t)
+{
+  return t->step->aux <= V_UNKNOWN;
+}
+
+static bool
+rex_check_set_a (const REX_STEP_TYPES * t)
+{
+  return TP_IS_SET_TYPE (t->a->type_id);
+}
+
+static bool
+rex_check_set_b (const REX_STEP_TYPES * t)
+{
+  return TP_IS_SET_TYPE (t->b->type_id);
+}
+
+static bool
+rex_check_set_dst (const REX_STEP_TYPES * t)
+{
+  return TP_IS_SET_TYPE (t->dst->type_id);
+}
+
+static bool
+rex_check_object (const REX_STEP_TYPES * t)
+{
+  return t->a->type_id == DB_TYPE_OID;
+}
+
+static bool
+rex_check_subset (const REX_STEP_TYPES * t)
+{
+  return t->step->aux >= R_SUBSET && t->step->aux <= R_SUPERSETEQ;
+}
+
+static bool
+rex_check_cast (const REX_STEP_TYPES * t)
+{
+  return t->call->kind >= REX_CALL_CAST;
+}
+
+static bool
+rex_check_called (const REX_STEP_TYPES * t)
+{
+  return t->call->kind < REX_CALL_CAST
+    && (t->call->kind == REX_CALL_FUNCTION || (t->step->b <= 4 && t->call->code != T_WIDTH_BUCKET) || t->step->b == 4)
+    && (t->call->lazy & ~(uint32_t) ((1ULL << MIN (t->step->b, 8)) - 2)) == 0;
+}
+
+static bool
+rex_check_name_error (const REX_STEP_TYPES * t)
+{
+  return (t->step->aux == 0) == (t->c->name_block != 0);
+}
+
+static bool
+rex_check_serial (const REX_STEP_TYPES * t)
+{
+  return t->dst->type_id == DB_TYPE_NUMERIC && rex_is_literal (t->c, t->a, DB_TYPE_OID)
+    && rex_is_literal (t->c, t->b, DB_TYPE_INTEGER);
+}
+
+static bool
+rex_check_next_value (const REX_STEP_TYPES * t)
+{
+  return rex_check_serial (t) && t->c->values[t->step->aux].type_id == DB_TYPE_INTEGER;
+}
+
+static bool
+rex_check_get_variable (const REX_STEP_TYPES * t)
+{
+  return rex_is_name (t->c, t->a);
+}
+
+static bool
+rex_check_set_variable (const REX_STEP_TYPES * t)
+{
+  return rex_is_name (t->c, t->a) && t->b->type_id == t->dst->type_id;
+}
+
+static bool
+rex_check_rand (const REX_STEP_TYPES * t)
+{
+  return (t->dst->type_id == DB_TYPE_INTEGER || t->dst->type_id == DB_TYPE_DOUBLE)
+    && (t->step->a == ROWSET_EXPR_NONE || t->c->values[t->step->a].type_id == DB_TYPE_INTEGER);
+}
+
+static bool
+rex_check_rand_once (const REX_STEP_TYPES * t)
+{
+  return (t->dst->type_id == DB_TYPE_INTEGER || t->dst->type_id == DB_TYPE_DOUBLE) && t->dst->kind == REX_ONCE;
+}
+
+static bool
+rex_check_file (const REX_STEP_TYPES * t)
+{
+  return rowset_expr_makes_file (t->a->type_id, t->dst->type_id);
+}
+
+/* by ROWSET_EXPR_OP */
+static const ROWSET_EXPR_STEP_FACTS rex_Steps[] = {
+#define X(name, dst, a, b, aux, flags, facts, effects, check, loops) \
+  {#name, REX_##dst, REX_##a, REX_##b, REX_##aux, flags, effects, facts, check},
+  ROWSET_EXPR_STEPS (X)
+#undef X
+};
+
+static_assert (sizeof (rex_Steps) / sizeof (rex_Steps[0]) == REX_OP_MAX, "each step has a row");
+
+const ROWSET_EXPR_STEP_FACTS *
+rowset_expr_step_facts (uint32_t op)
+{
+  assert (op < REX_OP_MAX);
+  return &rex_Steps[op];
 }
 
 /* the types and the kinds of the values of a step whose operands are in range */
 static int
 rex_check_types (const REX_CHECK * c, const ROWSET_EXPR_STEP * step)
 {
-  const REX_OP_SHAPE shape = rex_Shapes[step->op];
-  const ROWSET_EXPR_VALUE *dst = shape.dst == REX_VALUE ? &c->values[step->dst] : NULL;
-  const ROWSET_EXPR_VALUE *a = shape.a == REX_VALUE ? &c->values[step->a] : NULL;
-  const ROWSET_EXPR_VALUE *b = shape.b == REX_VALUE ? &c->values[step->b] : NULL;
+  const ROWSET_EXPR_STEP_FACTS *const facts = rowset_expr_step_facts (step->op);
+  const ROWSET_EXPR_VALUE *dst = facts->dst == REX_VALUE ? &c->values[step->dst] : NULL;
+  const ROWSET_EXPR_VALUE *a = facts->a == REX_VALUE ? &c->values[step->a] : NULL;
+  const ROWSET_EXPR_VALUE *b = facts->b == REX_VALUE ? &c->values[step->b] : NULL;
   const ROWSET_EXPR_COMPARE *compare =
-    shape.aux == REX_COMPARISON ? &rowset_expr_compares (c->plan, c->prog)[step->aux] : NULL;
+    facts->aux == REX_COMPARISON ? &rowset_expr_compares (c->plan, c->prog)[step->aux] : NULL;
   const uint16_t *operands = rowset_expr_operands (c->plan, c->prog);
-  const ROWSET_EXPR_CALL *call = shape.aux == REX_CALLED ? &rowset_expr_calls (c->plan, c->prog)[step->aux] : NULL;
+  const ROWSET_EXPR_CALL *call = facts->aux == REX_CALLED ? &rowset_expr_calls (c->plan, c->prog)[step->aux] : NULL;
+  const REX_STEP_TYPES types = { c, step, dst, a, b, compare, call };
   uint16_t elem_size;
   uint32_t i;
   bool ok = true;
 
-  if (!rex_takes_numbers (step->op)
+  if (!(facts->facts & REX_STEP_NUMBERS)
       && ((dst != NULL && dst->type_id == ROWSET_TYPE_NUMBERS) || (a != NULL && a->type_id == ROWSET_TYPE_NUMBERS)
 	  || (b != NULL && b->type_id == ROWSET_TYPE_NUMBERS)
-	  || (shape.aux == REX_VALUE && c->values[step->aux].type_id == ROWSET_TYPE_NUMBERS)))
+	  || (facts->aux == REX_VALUE && c->values[step->aux].type_id == ROWSET_TYPE_NUMBERS)))
     {
       return xasl_plan_corrupt ("a step of a program reads numbers as values");
     }
-  for (i = 0; shape.a == REX_OPERANDS && i < step->b; i++)
+  for (i = 0; facts->a == REX_OPERANDS && i < step->b; i++)
     {
       if (operands[step->a + i] != ROWSET_EXPR_NONE && c->values[operands[step->a + i]].type_id == ROWSET_TYPE_NUMBERS)
 	{
@@ -750,133 +869,19 @@ rex_check_types (const REX_CHECK * c, const ROWSET_EXPR_STEP * step)
     {
       return xasl_plan_corrupt ("a comparison is not one for its step");
     }
-
-  switch (step->op)
-    {
-    case REX_EQ:
-    case REX_NE:
-    case REX_LT:
-    case REX_LE:
-    case REX_NULLSAFE_EQ:
-      ok = rowset_expr_type_has_kernels (step->type_id) && a->type_id == step->type_id && b->type_id == step->type_id;
-      break;
-    case REX_ADD:
-    case REX_SUB:
-    case REX_MUL:
-    case REX_DIV:
-      ok = rowset_expr_type_is_number (step->type_id) && a->type_id == step->type_id && b->type_id == step->type_id
-	&& dst->type_id == step->type_id;
-      break;
-    case REX_WIDEN:
-      /* numbers are made and stored for row 0 alone, or for each row, as their source has them */
-      ok = a->type_id == step->type_id && rowset_expr_widens (step->type_id, dst->type_id)
-	&& ((a->type_id != ROWSET_TYPE_NUMBERS && dst->type_id != ROWSET_TYPE_NUMBERS)
-	    || rex_is_const (a, c) == rex_is_const (dst, c));
-      break;
-    case REX_COPY:
-      ok = step->type_id == 0 && a->type_id == dst->type_id;
-      break;
-    case REX_BOOLEAN:
-      ok = step->type_id == 0 && dst->type_id == DB_TYPE_INTEGER;
-      break;
-    case REX_LOAD:
-      ok = step->type_id == 0 && a->deferred;
-      break;
-    case REX_COMPARE:
-      ok = step->type_id == 0 && rex_source_ok (a, compare, 0) && rex_source_ok (b, compare, 1);
-      break;
-    case REX_LIKE:
-      ok = step->type_id == 0 && (compare->escape == ROWSET_EXPR_NONE
-				  || (compare->escape < c->prog->value_cnt
-				      && TP_IS_CHAR_TYPE (c->values[compare->escape].type_id)
-				      && rex_has_bytes (c, compare->escape)
-				      && (c->values[compare->escape].kind == REX_LITERAL
-					  || c->values[compare->escape].kind == REX_BIND)));
-      break;
-    case REX_IS:
-      ok = step->type_id == 0 && step->aux <= V_UNKNOWN;
-      break;
-    case REX_ROWS_ELEMENTS:
-      ok = step->type_id == 0 && TP_IS_SET_TYPE (a->type_id);
-      break;
-    case REX_IS_NULL_OBJECT:
-      ok = step->type_id == 0 && a->type_id == DB_TYPE_OID;
-      break;
-    case REX_EXISTS:
-      ok = step->type_id == 0 && TP_IS_SET_TYPE (a->type_id);
-      break;
-    case REX_SUBSET:
-      ok = step->type_id == 0 && step->aux >= R_SUBSET && step->aux <= R_SUPERSETEQ;
-      break;
-    case REX_SOME:
-      ok = step->type_id == 0 && TP_IS_SET_TYPE (b->type_id);
-      break;
-    case REX_COLLECTION:
-      ok = step->type_id == 0 && TP_IS_SET_TYPE (dst->type_id);
-      break;
-    case REX_CAST:
-      ok = step->type_id == 0 && call->kind >= REX_CALL_CAST;
-      break;
-    case REX_CALL:
-      ok = step->type_id == 0 && call->kind < REX_CALL_CAST
-	&& (call->kind == REX_CALL_FUNCTION || (step->b <= 4 && call->code != T_WIDTH_BUCKET) || step->b == 4)
-	&& (call->lazy & ~(uint32_t) ((1ULL << MIN (step->b, 8)) - 2)) == 0;
-      break;
-    case REX_NAME_ERROR:
-      ok = step->type_id == 0 && (step->aux == 0) == (c->name_block != 0);
-      break;
-    case REX_NEXT_VALUE:
-      ok = step->type_id == 0 && dst->type_id == DB_TYPE_NUMERIC && rex_is_literal (c, a, DB_TYPE_OID)
-	&& rex_is_literal (c, b, DB_TYPE_INTEGER) && c->values[step->aux].type_id == DB_TYPE_INTEGER;
-      break;
-    case REX_CURRENT_VALUE:
-      ok = step->type_id == 0 && dst->type_id == DB_TYPE_NUMERIC && rex_is_literal (c, a, DB_TYPE_OID)
-	&& rex_is_literal (c, b, DB_TYPE_INTEGER);
-      break;
-    case REX_SET_VARIABLE:
-      ok = step->type_id == 0 && rex_is_name (c, a) && b->type_id == dst->type_id;
-      break;
-    case REX_GET_VARIABLE:
-      ok = step->type_id == 0 && rex_is_name (c, a);
-      break;
-    case REX_ROW_COUNT:
-      ok = step->type_id == 0 && dst->type_id == DB_TYPE_INTEGER;
-      break;
-    case REX_LAST_INSERT_ID:
-      ok = step->type_id == 0 && dst->type_id == DB_TYPE_NUMERIC;
-      break;
-    case REX_RAND_ONCE:
-      ok = step->type_id == 0 && (dst->type_id == DB_TYPE_INTEGER || dst->type_id == DB_TYPE_DOUBLE)
-	&& dst->kind == REX_ONCE;
-      break;
-    case REX_RAND:
-    case REX_RAND_SEQUENCE:
-      ok = step->type_id == 0 && (dst->type_id == DB_TYPE_INTEGER || dst->type_id == DB_TYPE_DOUBLE)
-	&& (step->a == ROWSET_EXPR_NONE || c->values[step->a].type_id == DB_TYPE_INTEGER);
-      break;
-    case REX_SYS_GUID:
-      ok = step->type_id == 0 && dst->type_id == DB_TYPE_VARCHAR;
-      break;
-    case REX_MAKE_FILE:
-      ok = step->type_id == 0 && rowset_expr_makes_file (a->type_id, dst->type_id);
-      break;
-    default:
-      ok = step->type_id == 0;
-      break;
-    }
-  if (!ok)
+  if ((!(facts->facts & REX_STEP_TYPED) && step->type_id != 0) || !facts->check (&types))
     {
       return xasl_plan_corrupt ("a step of a program has values of other types");
     }
 
   if (dst != NULL)
     {
-      const bool computes = step->op == REX_WIDEN || step->op == REX_CAST || (step->op >= REX_ADD
-									      && step->op <= REX_DIV)
-	|| (step->op == REX_COPY && rowset_col_fmt_of_type (dst->type_id, &elem_size) != RCOL_FMT_DBVAL);
-      const bool names_operands = step->op == REX_COLLECTION || (step->op == REX_CALL
-								 && rowset_expr_call_is_pure (call));
-      const bool of_statement = step->op >= REX_GET_VARIABLE && step->op <= REX_RAND_ONCE;	/* it can be read once */
+      /* a DB_VALUE that is copied keeps its bytes where they were */
+      const bool computes = (facts->facts & REX_STEP_COMPUTES)
+	&& (step->op != REX_COPY || rowset_col_fmt_of_type (dst->type_id, &elem_size) != RCOL_FMT_DBVAL);
+      const bool names_operands = (facts->facts & REX_STEP_OPERANDS) && (call == NULL
+									 || rowset_expr_call_is_pure (call));
+      const bool of_statement = (facts->facts & REX_STEP_STATEMENT) != 0;
 
       switch (dst->kind)
 	{
@@ -884,7 +889,7 @@ rex_check_types (const REX_CHECK * c, const ROWSET_EXPR_STEP * step)
 	case REX_PASS:
 	  if (names_operands)
 	    {
-	      ok = step->op == REX_COLLECTION || !TP_IS_SET_TYPE (dst->type_id);
+	      ok = call == NULL || !TP_IS_SET_TYPE (dst->type_id);
 	      for (i = 0; i < step->b && ok; i++)
 		{
 		  ok = operands[step->a + i] == ROWSET_EXPR_NONE
@@ -941,7 +946,7 @@ rex_end_blocks (REX_CHECK * c, uint32_t i)
   while (c->block_cnt > 0 && c->steps[c->block_step[c->block_cnt - 1]].jump <= i)
     {
       const ROWSET_EXPR_STEP *step = &c->steps[c->block_step[--c->block_cnt]];
-      const bool keeps_bits = step->op == REX_ROWS_ALL || step->op == REX_ROWS_AGAIN;
+      const uint32_t facts = rowset_expr_step_facts (step->op)->facts;
       const uint32_t log_cnt = c->log_cnt;
       uint32_t at;
 
@@ -954,7 +959,7 @@ rex_end_blocks (REX_CHECK * c, uint32_t i)
 	    {
 	      c->value_known[entry] = 0;
 	    }
-	  else if (keeps_bits)
+	  else if (facts & REX_STEP_BOTH_SIDES)
 	    {
 	      c->log[c->log_cnt++] = entry;
 	    }
@@ -963,7 +968,7 @@ rex_end_blocks (REX_CHECK * c, uint32_t i)
 	      c->bits_known[entry & ~REX_LOG_BITS] = 0;
 	    }
 	}
-      if ((step->op == REX_ROWS_NOT_NULL || step->op == REX_ROWS_ELEMENTS) && step->b != ROWSET_EXPR_NONE)
+      if ((facts & REX_STEP_GIVES_B) && step->b != ROWSET_EXPR_NONE)
 	{
 	  rex_know (c, c->value_known, step->b, step->b);
 	}
@@ -980,14 +985,14 @@ rex_is_same_column (const REX_CHECK * c, uint32_t v, uint32_t w)
 
 /* the column of dst gets a value: what it had before cannot be read any more, by this step neither */
 static int
-rex_take_column (REX_CHECK * c, const ROWSET_EXPR_STEP * step, REX_OP_SHAPE shape)
+rex_take_column (REX_CHECK * c, const ROWSET_EXPR_STEP * step, const ROWSET_EXPR_STEP_FACTS * facts)
 {
   const uint16_t *const operands = rowset_expr_operands (c->plan, c->prog);
   uint32_t v;
-  bool ok = !(shape.a == REX_VALUE && rex_is_same_column (c, step->a, step->dst))
-    && !(shape.b == REX_VALUE && rex_is_same_column (c, step->b, step->dst));
+  bool ok = !(facts->a == REX_VALUE && rex_is_same_column (c, step->a, step->dst))
+    && !(facts->b == REX_VALUE && rex_is_same_column (c, step->b, step->dst));
 
-  for (v = 0; shape.a == REX_OPERANDS && v < step->b; v++)
+  for (v = 0; facts->a == REX_OPERANDS && v < step->b; v++)
     {
       ok = ok && (operands[step->a + v] == ROWSET_EXPR_NONE
 		  || !rex_is_same_column (c, operands[step->a + v], step->dst));
@@ -1011,24 +1016,15 @@ rex_check_step (REX_CHECK * c, uint32_t i)
 {
   const ROWSET_EXPR_PROG *prog = c->prog;
   const ROWSET_EXPR_STEP *step = &c->steps[i];
-  const REX_OP_SHAPE shape = rex_Shapes[step->op];
-  const uint8_t kinds[4] = { shape.dst, shape.a, shape.b, shape.aux };
+  const ROWSET_EXPR_STEP_FACTS *const facts = rowset_expr_step_facts (step->op);
+  const uint8_t kinds[4] = { facts->dst, facts->a, facts->b, facts->aux };
   const uint16_t names[4] = { step->dst, step->a, step->b, step->aux };
   const uint32_t bits_unit = 2 * ROWSET_EXPR_WORDS (c->node_desc->cap);
-  const bool of_rows = step->op >= REX_FILTER_PART && step->op <= REX_ROWS_NOT_NULL;
-  const uint32_t flags = step->op == REX_FILTER_PART ? REX_FLAG_FIRST : step->op == REX_RLIKE ? REX_FLAG_CASE
-    : step->op == REX_COLLECTION ? REX_FLAG_SORTED
-    : (step->op == REX_ROWS_NOT_NULL || step->op == REX_CALL) ? REX_FLAG_CONCAT
-    : (step->op == REX_RAND || step->op == REX_RAND_SEQUENCE) ? REX_FLAG_NULL_IS_RAND
-#if defined (CUBRID_UNIT_TEST_ENABLED)
-    : step->op == REX_TEST ? UINT8_MAX
-#endif
-    : 0;
   uint32_t rows, k, limit;
   bool in_place = false;
   int error;
 
-  if (step->level == 0 || step->level > prog->max_level || (step->flags & ~flags) != 0)
+  if (step->level == 0 || step->level > prog->max_level || (step->flags & ~facts->flags) != 0)
     {
       return xasl_plan_corrupt ("a flag or the level of a step is unknown");
     }
@@ -1084,11 +1080,11 @@ rex_check_step (REX_CHECK * c, uint32_t i)
       return xasl_plan_corrupt ("a step works on rows that are not those of its block");
     }
 
-  if (of_rows)
+  if (facts->facts & REX_STEP_ROWS)
     {
       const uint32_t end = c->block_cnt > 0 ? c->steps[c->block_step[c->block_cnt - 1]].jump : prog->step_cnt;
 
-      if (step->op == REX_FILTER_PART || step->op == REX_FILTER_LAST)
+      if (facts->facts & REX_STEP_FILTER)
 	{
 	  if (c->block_cnt > 0 || step->jump != prog->step_cnt)
 	    {
@@ -1097,7 +1093,7 @@ rex_check_step (REX_CHECK * c, uint32_t i)
 	}
       else if (step->jump <= i || step->jump > end || step->dst == 0 || step->dst < rows
 	       || (step->dst == rows && step->jump != end)
-	       || ((step->op == REX_ROWS_ALL || step->op == REX_ROWS_AGAIN) && step->jump == end))
+	       || ((facts->facts & REX_STEP_BOTH_SIDES) && step->jump == end))
 	{
 	  return xasl_plan_corrupt ("a block of a program does not end in the one around it");
 	}
@@ -1125,7 +1121,7 @@ rex_check_step (REX_CHECK * c, uint32_t i)
 	  return xasl_plan_corrupt ("a step reads bits that are not computed there");
 	}
     }
-  if (shape.aux == REX_COMPARISON)
+  if (facts->aux == REX_COMPARISON)
     {
       /* the link settles it for the values of the one step that has it */
       if (c->compare_named[step->aux])
@@ -1134,7 +1130,7 @@ rex_check_step (REX_CHECK * c, uint32_t i)
 	}
       c->compare_named[step->aux] = 1;
     }
-  if (shape.aux == REX_CALLED)
+  if (facts->aux == REX_CALLED)
     {
       /* ... and its converters for the domains of these operands */
       if (c->call_named[step->aux])
@@ -1143,7 +1139,7 @@ rex_check_step (REX_CHECK * c, uint32_t i)
 	}
       c->call_named[step->aux] = 1;
     }
-  if (step->op == REX_COLLECTION || step->op == REX_CALL)
+  if (facts->facts & REX_STEP_OPERANDS)
     {
       const uint32_t lazy = step->op == REX_CALL ? rowset_expr_calls (c->plan, prog)[step->aux].lazy : 0;
 
@@ -1170,18 +1166,17 @@ rex_check_step (REX_CHECK * c, uint32_t i)
     {
       const uint16_t kept = c->steps[c->xor_open[k]].a;
 
-      if ((shape.dst == REX_BITS && step->dst == kept) || (step->op == REX_ROWS_ALL && step->a == kept))
+      if ((facts->dst == REX_BITS && step->dst == kept) || (step->op == REX_ROWS_ALL && step->a == kept))
 	{
 	  return xasl_plan_corrupt ("a step writes the bits that keep the rows of XOR");
 	}
     }
-  in_place = step->op == REX_AND || step->op == REX_OR || step->op == REX_XOR
-    || (step->op == REX_FILTER_PART && !(step->flags & REX_FLAG_FIRST));
+  in_place = (facts->facts & REX_STEP_IN_PLACE) || (step->op == REX_FILTER_PART && !(step->flags & REX_FLAG_FIRST));
   if (in_place && !c->bits_known[step->dst / bits_unit])
     {
       return xasl_plan_corrupt ("a step reads bits that are not computed there");
     }
-  if ((step->op == REX_ROWS_NOT_NULL || step->op == REX_ROWS_ELEMENTS) && step->b != ROWSET_EXPR_NONE
+  if ((facts->facts & REX_STEP_GIVES_B) && step->b != ROWSET_EXPR_NONE
       && c->values[step->b].kind != REX_TEMP && c->values[step->b].kind != REX_ONCE
       && c->values[step->b].kind != REX_PASS)
     {
@@ -1204,9 +1199,9 @@ rex_check_step (REX_CHECK * c, uint32_t i)
 	}
       c->name_block = step->aux != 0 ? c->block_cnt + 1 : 0;
     }
-  if (shape.dst == REX_VALUE || shape.dst == REX_BITS)
+  if (facts->dst == REX_VALUE || facts->dst == REX_BITS)
     {
-      c->flags |= rowset_expr_step_flags (step, shape.dst == REX_VALUE ? c->values[step->dst].kind : (int) REX_TEMP,
+      c->flags |= rowset_expr_step_flags (step, facts->dst == REX_VALUE ? c->values[step->dst].kind : (int) REX_TEMP,
 					  step->op == REX_CALL ? &rowset_expr_calls (c->plan, prog)[step->aux] : NULL);
     }
   if (step->op == REX_ROWS_ALL)
@@ -1230,21 +1225,21 @@ rex_check_step (REX_CHECK * c, uint32_t i)
       c->xor_cnt -= step->op == REX_XOR;
     }
 
-  if (of_rows && step->op >= REX_ROWS_NOT_FALSE)
+  if ((facts->facts & (REX_STEP_ROWS | REX_STEP_FILTER)) == REX_STEP_ROWS)
     {
       c->block_step[c->block_cnt] = (uint16_t) i;
       c->block_log[c->block_cnt++] = (uint16_t) c->log_cnt;
     }
-  else if (shape.dst == REX_VALUE)
+  else if (facts->dst == REX_VALUE)
     {
-      error = rex_take_column (c, step, shape);
+      error = rex_take_column (c, step, facts);
       if (error != NO_ERROR)
 	{
 	  return error;
 	}
       rex_know (c, c->value_known, step->dst, step->dst);
     }
-  else if (shape.dst == REX_BITS)
+  else if (facts->dst == REX_BITS)
     {
       rex_know (c, c->bits_known, step->dst / bits_unit, (step->dst / bits_unit) | REX_LOG_BITS);
     }
@@ -1340,7 +1335,7 @@ rex_check_prog (const XASL_PLAN_BLOB * plan, const ROWSET_EXPR_PROG * prog, cons
 	{
 	  return xasl_plan_corrupt ("unknown step of a program");
 	}
-      if (rex_Shapes[c.steps[i].op].dst == REX_VALUE && c.steps[i].dst < prog->value_cnt)
+      if (rowset_expr_step_facts (c.steps[i].op)->dst == REX_VALUE && c.steps[i].dst < prog->value_cnt)
 	{
 	  c.value_known[c.steps[i].dst] = 0;
 	}
