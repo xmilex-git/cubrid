@@ -232,6 +232,27 @@ extern int qstr_locate_raw (const char *sub, int sub_size, const char *src, int 
 			    INTL_CODESET codeset, int coll_id, int *position, bool * is_empty);
 extern int qstr_instr_raw (const char *src, int src_size, const char *sub, int sub_size, int start,
 			   INTL_CODESET codeset, int coll_id, int *position);
+
+/* what LPAD and RPAD put together (qstr_pad_plan_raw ()). It is not copied: charset can point to its own space */
+typedef struct qstr_pad_plan QSTR_PAD_PLAN;
+struct qstr_pad_plan
+{
+  const unsigned char *src;
+  const unsigned char *charset;	/* times and then its first rest_size bytes */
+  INT64 size;			/* of the result */
+  int src_size;
+  int charset_size;
+  int times;
+  int rest_size;
+  unsigned char space[2];
+};
+
+extern int qstr_pad_plan_raw (int length, const unsigned char *charset, int charset_size, const unsigned char *src,
+			      int src_size, INTL_CODESET codeset, QSTR_PAD_PLAN * plan);
+extern void qstr_pad_raw (MISC_OPERAND operand, const QSTR_PAD_PLAN * plan, unsigned char *result);
+extern int qstr_repeat_size_raw (int length, int size, int count, int *result_size, bool * is_null);
+extern void qstr_repeat_raw (const char *src, int size, int count, char *result);
+extern bool qstr_space_size_raw (int count, int *size);
 extern int db_string_substring (const MISC_OPERAND substr_operand, const DB_VALUE * src_string,
 				const DB_VALUE * start_position, const DB_VALUE * extraction_length,
 				DB_VALUE * sub_string, QSTR_KEPT_BUFFER * kept = NULL);

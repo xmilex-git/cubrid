@@ -296,10 +296,6 @@ static char db_string_escape_char (char c);
 static void trim_leading (const unsigned char *trim_charset_ptr, int trim_charset_size, const unsigned char *src_ptr,
 			  int src_size, INTL_CODESET codeset, const unsigned char **lead_trimmed_ptr,
 			  int *lead_trimmed_size, bool skip_spaces);
-static int qstr_pad (MISC_OPERAND pad_operand, int pad_length, const unsigned char *pad_charset_ptr,
-		     int pad_charset_length, int pad_charset_size, const unsigned char *src_ptr, DB_TYPE src_type,
-		     int src_length, int src_size, INTL_CODESET codeset, unsigned char **result,
-		     int *result_length, int *result_size);
 static int qstr_eval_like (const char *tar, int tar_length, const char *expr, int expr_length, const char *escape,
 			   INTL_CODESET codeset, int coll_id);
 #if defined(ENABLE_UNUSED_FUNCTION)
@@ -318,7 +314,6 @@ static bool is_string (const DB_VALUE * s);
 static bool is_char_string (const DB_VALUE * s);
 static bool is_integer (const DB_VALUE * i);
 static bool is_number (const DB_VALUE * n);
-static int qstr_grow_string (DB_VALUE * src_string, DB_VALUE * result, int new_size);
 static void qstr_retype_char_to_varchar (DB_VALUE * result, int precision, int size, int codeset, int collation);
 #if defined (ENABLE_UNUSED_FUNCTION)
 static int qstr_append (unsigned char *s1, int s1_length, int s1_precision, DB_TYPE s1_type, const unsigned char *s2,
@@ -1955,6 +1950,20 @@ db_string_instr (const DB_VALUE * src_string, const DB_VALUE * sub_string, const
   return error_status;
 }
 
+/* how many spaces SPACE (count) has; false: more than string_max_size_bytes, which is NULL with a warning */
+bool
+qstr_space_size_raw (int count, int *size)
+{
+  *size = MAX (count, 0);
+  if (*size > (int) prm_get_bigint_value (PRM_ID_STRING_MAX_SIZE_BYTES))
+    {
+      er_set (ER_NOTIFICATION_SEVERITY, ARG_FILE_LINE, ER_QPROC_STRING_SIZE_TOO_BIG, 2, (size_t) * size,
+	      (int) prm_get_bigint_value (PRM_ID_STRING_MAX_SIZE_BYTES));
+      return false;
+    }
+  return true;
+}
+
 /*
  * db_string_space () -
  *  returns a VARCHAR string consisting of a number of space characters equals
@@ -2001,15 +2010,8 @@ db_string_space (DB_VALUE const *count, DB_VALUE * result)
 	  return ER_QSTR_INVALID_DATA_TYPE;
 	}
 
-      if (len < 0)
+      if (!qstr_space_size_raw (len, &len))
 	{
-	  len = 0;
-	}
-
-      if (len > (int) prm_get_bigint_value (PRM_ID_STRING_MAX_SIZE_BYTES))
-	{
-	  er_set (ER_NOTIFICATION_SEVERITY, ARG_FILE_LINE, ER_QPROC_STRING_SIZE_TOO_BIG, 2, (size_t) len,
-		  (int) prm_get_bigint_value (PRM_ID_STRING_MAX_SIZE_BYTES));
 	  db_make_null (result);
 	  return NO_ERROR;
 	}
@@ -2018,18 +2020,7 @@ db_string_space (DB_VALUE const *count, DB_VALUE * result)
 
       if (space_string_p)
 	{
-	  if (len > 64)
-	    {
-	      /* if string is longer than 64 chars use memset to initialize it */
-	      memset (space_string_p, ' ', len);
-	    }
-	  else
-	    {
-	      int i = 0;
-
-	      while (i < len)
-		space_string_p[i++] = ' ';
-	    }
+	  memset (space_string_p, ' ', len);
 	  space_string_p[len] = '\0';
 
 	  qstr_make_typed_string (DB_TYPE_VARCHAR, result, len, space_string_p, len, LANG_COERCIBLE_CODESET,
@@ -2445,6 +2436,46 @@ db_string_quote (const DB_VALUE * str, DB_VALUE * res)
 }
 
 /*
+ * qstr_repeat_size_raw () - the bytes of a string of length characters and size bytes, count times
+ *   return: NO_ERROR or the error of a number that is out of range
+ *   is_null(out): it is longer than string_max_size_bytes: NULL with a warning
+ */
+int
+qstr_repeat_size_raw (int length, int size, int count, int *result_size, bool * is_null)
+{
+  const DB_BIGINT new_length = (DB_BIGINT) length * count, new_size = (DB_BIGINT) size *count;
+  const int max_size = (int) prm_get_bigint_value (PRM_ID_STRING_MAX_SIZE_BYTES);
+
+  *is_null = false;
+  if (OR_CHECK_INT_OVERFLOW (new_length))
+    {
+      er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, ER_PRECISION_OVERFLOW, 2, new_length, DB_INT32_MAX);
+      return ER_PRECISION_OVERFLOW;
+    }
+  if (OR_CHECK_INT_OVERFLOW (new_size))
+    {
+      er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, ER_QPROC_STRING_SIZE_TOO_BIG, 2, (size_t) new_size, max_size);
+      return ER_QPROC_STRING_SIZE_TOO_BIG;
+    }
+  if (new_size > max_size)
+    {
+      er_set (ER_NOTIFICATION_SEVERITY, ARG_FILE_LINE, ER_QPROC_STRING_SIZE_TOO_BIG, 2, (size_t) new_size, max_size);
+      *is_null = true;
+    }
+  *result_size = (int) new_size;
+  return NO_ERROR;
+}
+
+void
+qstr_repeat_raw (const char *src, int size, int count, char *result)
+{
+  for (; count > 0; count--, result += size)
+    {
+      memcpy (result, src, size);
+    }
+}
+
+/*
  * db_string_repeat
  *
  * Arguments:
@@ -2512,76 +2543,31 @@ db_string_repeat (const DB_VALUE * src_string, const DB_VALUE * count, DB_VALUE 
     }
   else
     {
-      DB_VALUE dummy;
       char *res_ptr;
-      const char *src_ptr;
-      DB_BIGINT new_length, expected_size;
+      int size;
+      bool is_null;
 
-      /* init dummy */
-      db_make_null (&dummy);
-      /* create an empy string for result */
-
-      new_length = (DB_BIGINT) src_length *count_i;
-      if (OR_CHECK_INT_OVERFLOW (new_length))
-	{
-	  er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, ER_PRECISION_OVERFLOW, 2, new_length, DB_INT32_MAX);
-	  return ER_PRECISION_OVERFLOW;
-	}
-
-      error_status =
-	db_string_make_empty_typed_string (&dummy, result_type, (int) new_length,
-					   db_get_string_codeset (src_string), db_get_string_collation (src_string));
+      error_status = qstr_repeat_size_raw (src_length, src_size, count_i, &size, &is_null);
       if (error_status != NO_ERROR)
 	{
 	  return error_status;
 	}
-
-      if (prm_get_bool_value (PRM_ID_ORACLE_STYLE_EMPTY_STRING) == true && DB_IS_NULL (&dummy)
-	  && QSTR_IS_ANY_CHAR_OR_BIT (DB_VALUE_DOMAIN_TYPE (&dummy)))
+      if (is_null)
 	{
-	  /* intermediate value : clear is_null flag */
-	  dummy.domain.general_info.is_null = 0;
-	}
-
-      expected_size = (DB_BIGINT) src_size *count_i;
-      if (OR_CHECK_INT_OVERFLOW (expected_size))
-	{
-	  er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, ER_QPROC_STRING_SIZE_TOO_BIG, 2, (size_t) expected_size,
-		  (int) prm_get_bigint_value (PRM_ID_STRING_MAX_SIZE_BYTES));
-	  pr_clear_value (&dummy);
-	  return ER_QPROC_STRING_SIZE_TOO_BIG;
-	}
-
-      error_status = qstr_grow_string (&dummy, result, (int) expected_size);
-      if (error_status < 0)
-	{
-	  pr_clear_value (&dummy);
-	  return error_status;
-	}
-      /* qstr_grow_string may return DB_NULL if size too big */
-      if (DB_IS_NULL (result))
-	{
-	  pr_clear_value (&dummy);
+	  db_make_null (result);
 	  return NO_ERROR;
 	}
-
-      pr_clear_value (&dummy);
-
-      res_ptr = CONST_CAST (char *, db_get_string (result));
-      src_ptr = db_get_string (src_string);
-
-      while (count_i--)
+      res_ptr = (char *) db_private_alloc (NULL, (size_t) size + 1);
+      if (res_ptr == NULL)
 	{
-	  memcpy (res_ptr, src_ptr, src_size);
-	  res_ptr += src_size;
+	  assert (er_errid () != NO_ERROR);
+	  return er_errid ();
 	}
-
-      /* update size of string */
-      qstr_make_typed_string (result_type, result, DB_VALUE_PRECISION (result), db_get_string (result),
-			      (int) expected_size, db_get_string_codeset (src_string),
-			      db_get_string_collation (src_string));
+      qstr_repeat_raw (db_get_string (src_string), src_size, count_i, res_ptr);
+      res_ptr[size] = '\0';
+      qstr_make_typed_string (result_type, result, src_length * count_i, res_ptr, size,
+			      db_get_string_codeset (src_string), db_get_string_collation (src_string));
       result->need_clear = true;
-
     }
 
   return error_status;
@@ -4610,10 +4596,9 @@ db_string_pad (const MISC_OPERAND pad_operand, const DB_VALUE * src_string, cons
   int total_length;
 
   unsigned char *result;
-  int result_length = 0, result_size = 0;
+  QSTR_PAD_PLAN plan;
 
   const unsigned char *pad_charset_ptr = NULL;
-  int pad_charset_length = 0;
   int pad_charset_size = 0;
   DB_TYPE src_type;
   bool is_pad_charset_omitted = false;
@@ -4664,172 +4649,111 @@ db_string_pad (const MISC_OPERAND pad_operand, const DB_VALUE * src_string, cons
   if (!is_pad_charset_omitted)
     {
       pad_charset_ptr = DB_GET_UCHAR (pad_charset);
-      pad_charset_length = db_get_string_length (pad_charset);
       pad_charset_size = db_get_string_size (pad_charset);
     }
 
-  error_status = qstr_pad (pad_operand, total_length, pad_charset_ptr, pad_charset_length, pad_charset_size,
-			   DB_GET_UCHAR (src_string), DB_VALUE_DOMAIN_TYPE (src_string),
-			   db_get_string_length (src_string), db_get_string_size (src_string),
-			   db_get_string_codeset (src_string), &result, &result_length, &result_size);
-
+  error_status = qstr_pad_plan_raw (total_length, pad_charset_ptr, pad_charset_size, DB_GET_UCHAR (src_string),
+				    db_get_string_size (src_string), db_get_string_codeset (src_string), &plan);
   if (error_status != NO_ERROR)
     {
-      assert (result == NULL);
-      ASSERT_ERROR ();
       return error_status;
     }
-
+  result = (unsigned char *) db_private_alloc (NULL, (size_t) plan.size + 1);
   if (result == NULL)
     {
-      // null result
-      return NO_ERROR;
+      assert (er_errid () != NO_ERROR);
+      return er_errid ();
     }
-
-  // check length/size
-  if (result_length > QSTR_MAX_PRECISION (DB_VALUE_DOMAIN_TYPE (src_string)))
-    {
-      er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, ER_PRECISION_OVERFLOW, 2, result_length,
-	      QSTR_MAX_PRECISION (DB_VALUE_DOMAIN_TYPE (src_string)));
-      db_private_free_and_init (NULL, result);
-      return ER_PRECISION_OVERFLOW;
-    }
-  if ((UINT64) result_size > prm_get_bigint_value (PRM_ID_STRING_MAX_SIZE_BYTES))
-    {
-      er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, ER_QPROC_STRING_SIZE_TOO_BIG, 2, (size_t) result_size,
-	      (int) prm_get_bigint_value (PRM_ID_STRING_MAX_SIZE_BYTES));
-      db_private_free_and_init (NULL, result);
-      return ER_QPROC_STRING_SIZE_TOO_BIG;
-    }
-  qstr_make_typed_string (DB_TYPE_VARCHAR, padded_string, result_length, (char *) result, result_size,
+  qstr_pad_raw (pad_operand, &plan, result);
+  result[plan.size] = 0;
+  qstr_make_typed_string (DB_TYPE_VARCHAR, padded_string, total_length, (char *) result, (int) plan.size,
 			  db_get_string_codeset (src_string), db_get_string_collation (src_string));
-  result[result_size] = 0;
   padded_string->need_clear = true;
   return NO_ERROR;
 }
 
 /*
- * qstr_pad () -
+ * qstr_pad_plan_raw () - what LPAD and RPAD put together, and its size
+ *   return: NO_ERROR or the error of a result that is too long
+ *   length(in): the characters of the result, above 0
+ *   charset(in), charset_size(in): what is put before or behind the string, again and again; without a byte: spaces
  */
-static int
-qstr_pad (MISC_OPERAND pad_operand, int pad_length, const unsigned char *pad_charset_ptr, int pad_charset_length,
-	  int pad_charset_size, const unsigned char *src_ptr, DB_TYPE src_type, int src_length, int src_size,
-	  INTL_CODESET codeset, unsigned char **result, int *result_length, int *result_size)
+int
+qstr_pad_plan_raw (int length, const unsigned char *charset, int charset_size, const unsigned char *src, int src_size,
+		   INTL_CODESET codeset, QSTR_PAD_PLAN * plan)
 {
-  unsigned char def_pad_char[2];
-  unsigned char *cur_pad_char_ptr;
-  int def_pad_char_size = 0;	/* default padding char */
-  int truncate_size, pad_size, alloc_size, cnt;
-  int length_to_be_padded;	/* length that will be really padded */
-  int remain_length_to_be_padded;	/* remained length that will be padded */
-  int pad_full_size = 0;
-  int pad_reminder_size = 0;
-  int error_status = NO_ERROR;
+  int src_length, charset_length, missing;
 
-  if (codeset == INTL_CODESET_KSC5601_EUC)
+  plan->src = src;
+  plan->times = plan->rest_size = 0;
+  (void) intl_char_count (src, src_size, codeset, &src_length);
+  if (src_length >= length)
     {
-      def_pad_char[0] = ' ';
-      def_pad_char_size = 1;
+      (void) intl_char_size (src, length, codeset, &plan->src_size);
+      plan->size = plan->src_size;
+      return NO_ERROR;
     }
-  else
+
+  plan->src_size = src_size;
+  if (charset_size == 0)
     {
-      intl_pad_char (codeset, def_pad_char, &def_pad_char_size);
+      if (codeset == INTL_CODESET_KSC5601_EUC)
+	{
+	  plan->space[0] = ' ';
+	  charset_size = 1;
+	}
+      else
+	{
+	  intl_pad_char (codeset, plan->space, &charset_size);
+	}
+      charset = plan->space;
     }
+  plan->charset = charset;
+  plan->charset_size = charset_size;
+  (void) intl_char_count (charset, charset_size, codeset, &charset_length);
+  missing = length - src_length;
+  plan->times = missing / charset_length;
+  (void) intl_char_size (charset, missing % charset_length, codeset, &plan->rest_size);
+  plan->size = (INT64) plan->times * charset_size + plan->rest_size + src_size;
 
-  if (pad_charset_length == 0)
+  if (length > DB_MAX_VARCHAR_PRECISION)
     {
-      pad_charset_ptr = def_pad_char;
-      pad_charset_length = 1;
-      pad_charset_size = def_pad_char_size;
+      er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, ER_PRECISION_OVERFLOW, 2, length, DB_MAX_VARCHAR_PRECISION);
+      return ER_PRECISION_OVERFLOW;
     }
-
-  assert (pad_charset_length > 0);
-
-  if (src_length >= pad_length)
+  if (plan->size > (INT64) prm_get_bigint_value (PRM_ID_STRING_MAX_SIZE_BYTES))
     {
-      alloc_size = src_size;
+      er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, ER_QPROC_STRING_SIZE_TOO_BIG, 2, (size_t) plan->size,
+	      (int) prm_get_bigint_value (PRM_ID_STRING_MAX_SIZE_BYTES));
+      return ER_QPROC_STRING_SIZE_TOO_BIG;
     }
-  else
+  return NO_ERROR;
+}
+
+/* the plan->size bytes of the result. operand(in): LEADING or TRAILING */
+void
+qstr_pad_raw (MISC_OPERAND operand, const QSTR_PAD_PLAN * plan, unsigned char *result)
+{
+  int i;
+
+  if (operand == TRAILING)
     {
-      pad_full_size = ((pad_length - src_length) / pad_charset_length) * pad_charset_size;
-      intl_char_size ((unsigned char *) pad_charset_ptr, (pad_length - src_length) % pad_charset_length, codeset,
-		      &pad_reminder_size);
-      alloc_size = src_size + pad_full_size + pad_reminder_size;
+      memcpy (result, plan->src, plan->src_size);
+      result += plan->src_size;
     }
-
-  *result = (unsigned char *) db_private_alloc (NULL, (size_t) alloc_size + 1);
-  if (*result == NULL)
+  for (i = 0; i < plan->times; i++, result += plan->charset_size)
     {
-      assert (er_errid () != NO_ERROR);
-      error_status = er_errid ();
-      return error_status;
+      memcpy (result, plan->charset, plan->charset_size);
     }
-
-  /*
-   * now start padding
-   */
-
-  /* if source length is greater than pad_length */
-  if (src_length >= pad_length)
+  if (plan->rest_size > 0)
     {
-      truncate_size = 0;	/* SIZE to be cut */
-      intl_char_size ((unsigned char *) src_ptr, pad_length, codeset, &truncate_size);
-      memcpy ((char *) (*result), (char *) src_ptr, truncate_size);
-
-      *result_length = pad_length;
-      *result_size = truncate_size;
-
-      return error_status;
+      memcpy (result, plan->charset, plan->rest_size);
+      result += plan->rest_size;
     }
-
-  /*
-   * Get real length to be paded
-   * if source length is greater than pad_length
-   */
-
-  length_to_be_padded = pad_length - src_length;
-
-  /* pad heading first */
-
-  cnt = 0;			/* how many times copy pad_char_set */
-  pad_size = 0;			/* SIZE of padded char */
-  remain_length_to_be_padded = 0;
-
-  for (; cnt < (length_to_be_padded / pad_charset_length); cnt++)
+  if (operand != TRAILING)
     {
-      (void) memcpy ((char *) (*result) + pad_charset_size * cnt, (char *) pad_charset_ptr, pad_charset_size);
+      memcpy (result, plan->src, plan->src_size);
     }
-  pad_size = pad_charset_size * cnt;
-  remain_length_to_be_padded = (pad_length - src_length) % pad_charset_length;
-
-  if (remain_length_to_be_padded != 0)
-    {
-      int remain_size_to_be_padded = 0;
-
-      assert (remain_length_to_be_padded > 0);
-
-      cur_pad_char_ptr = (unsigned char *) pad_charset_ptr;
-
-      intl_char_size (cur_pad_char_ptr, remain_length_to_be_padded, codeset, &remain_size_to_be_padded);
-      (void) memcpy ((char *) (*result) + pad_size, (char *) cur_pad_char_ptr, remain_size_to_be_padded);
-      cur_pad_char_ptr += remain_size_to_be_padded;
-      pad_size += remain_size_to_be_padded;
-    }
-
-  memcpy ((char *) (*result) + pad_size, src_ptr, src_size);
-
-  if (pad_operand == TRAILING)
-    {				/* switch source and padded string */
-      memmove ((char *) (*result) + src_size, (char *) (*result), pad_size);
-      memcpy ((char *) (*result), src_ptr, src_size);
-    }
-
-  pad_size += src_size;
-
-  *result_length = pad_length;
-  *result_size = pad_size;
-
-  return error_status;
 }
 
 /*
@@ -9144,95 +9068,6 @@ varbit_compare (const unsigned char *string1, int size1, const unsigned char *st
 #undef PAD
 }				/* varbit_compare() */
 
-
-/*
- * qstr_grow_string () - grows the memory buffer of string value
- *
- * Arguments:
- *            src: (IN)  String variable.
- *         result: (IN/OUT) value with new size, or DB_NULL if requested size
- *		    exceeds PRM_STRING_MAX_SIZE_BYTES system parameter
- *       new_size: (IN)  New size to be reserved for the string (in bytes).
- *
- * Returns:
- *
- * Errors:
- *	ER_QSTR_INVALID_DATA_TYPE:
- *		  <src_string> is not CHAR, VARCHAR
- *
- * Note : src buffer is not freed, caller should be aware of this;
- *	  Result DB_VALUE must already be created.
- *	  It doesn't operate on BIT strings;
- *	  if requested size is larger than PRM_STRING_MAX_SIZE_BYTES,
- *	  DB_VALUE_NULL is returned
- */
-
-static int
-qstr_grow_string (DB_VALUE * src_string, DB_VALUE * result, int new_size)
-{
-  int result_size = 0, src_length = 0, result_domain_length = 0, src_size = 0;
-  char *r = NULL;
-  int error_status = NO_ERROR;
-  DB_TYPE src_type;
-  INTL_CODESET codeset;
-
-  assert (src_string != (DB_VALUE *) NULL);
-  assert (result != (DB_VALUE *) NULL);
-
-  src_type = DB_VALUE_DOMAIN_TYPE (src_string);
-  src_length = (int) db_get_string_length (src_string);
-  result_domain_length = DB_VALUE_PRECISION (src_string);
-
-  if (!QSTR_IS_ANY_CHAR (src_type) || DB_IS_NULL (src_string))
-    {
-      return ER_QSTR_INVALID_DATA_TYPE;
-    }
-
-  codeset = db_get_string_codeset (src_string);
-
-  result_size = src_length * INTL_CODESET_MULT (codeset);
-
-  src_size = db_get_string_size (src_string);
-
-  assert (new_size >= result_size);
-  assert (new_size >= src_size);
-
-  result_size = MAX (result_size, new_size);
-  result_size = MAX (result_size, src_size);
-
-  if (result_size > (int) prm_get_bigint_value (PRM_ID_STRING_MAX_SIZE_BYTES))
-    {
-      er_set (ER_NOTIFICATION_SEVERITY, ARG_FILE_LINE, ER_QPROC_STRING_SIZE_TOO_BIG, 2, (size_t) result_size,
-	      (int) prm_get_bigint_value (PRM_ID_STRING_MAX_SIZE_BYTES));
-
-      db_make_null (result);
-      return NO_ERROR;
-    }
-  /* Allocate storage for the result string */
-  r = (char *) db_private_alloc (NULL, (size_t) result_size + 1);
-  if (r == NULL)
-    {
-      assert (er_errid () != NO_ERROR);
-      return er_errid ();
-    }
-  memset (r, 0, (size_t) result_size + 1);
-
-  if (src_size > 0)
-    {
-      memcpy (r, db_get_string (src_string), src_size);
-    }
-  qstr_make_typed_string (DB_TYPE_VARCHAR, result, result_domain_length, r, (int) MIN (result_size, src_size),
-			  codeset, db_get_string_collation (src_string));
-
-  if (prm_get_bool_value (PRM_ID_ORACLE_STYLE_EMPTY_STRING) == true && DB_IS_NULL (result)
-      && QSTR_IS_ANY_CHAR_OR_BIT (DB_VALUE_DOMAIN_TYPE (result)))
-    {
-      /* intermediate value : clear is_null flag */
-      result->domain.general_info.is_null = 0;
-    }
-  result->need_clear = true;
-  return error_status;
-}
 
 #if defined (ENABLE_UNUSED_FUNCTION)
 /*
