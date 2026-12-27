@@ -58,23 +58,30 @@ rn_load_integers (const ROWSET_SLICE *slices, T *values, int scale, const uint64
   return (RN_FIT) rowset_each_row<true> (wanted, cnt, &row, [=] (uint32_t row)
   {
     const unsigned char *const bytes = (const unsigned char *) slices[row].ptr;
-    const int up = scale - rowset_num_stored_scale (bytes);
+    rn_uint128 coefficient;
+    int own_scale, up;
+    bool is_negative;
     T value;
 
+    if (!rowset_num_stored_integer (bytes, &coefficient, &own_scale, &is_negative))
+      {
+	return RN_TOO_WIDE;
+      }
+    up = scale - own_scale;
     if (!IS_MIXED && up != 0)
       {
 	return RN_OTHER_SCALE;
       }
-    if (rowset_num_stored_digits (bytes) + up > max_digits)
+    if (up > max_digits || coefficient >= numeric_pow10_u128.value[max_digits - up])
       {
 	return RN_TOO_WIDE;
       }
-    value = (T) rowset_num_stored_coefficient (bytes);
+    value = (T) coefficient;
     if (IS_MIXED)
       {
 	value *= (T) numeric_pow10_u128.value[up];
       }
-    values[row] = rowset_num_stored_is_negative (bytes) ? -value : value;
+    values[row] = is_negative ? -value : value;
     return RN_FITS;
   });
 }
@@ -210,15 +217,22 @@ rn_load_scaled (const ROWSET_COL *col, int scale, const uint64_t *wanted, uint32
   return rowset_each_row<true> (wanted, cnt, &row, [=] (uint32_t row) -> int
   {
     const unsigned char *const bytes = (const unsigned char *) slices[row].ptr;
-    const int up = scale - rowset_num_stored_scale (bytes);
+    rn_uint128 coefficient;
+    int own_scale, up;
+    bool is_negative;
     T value;
 
-    if (up < 0 || rowset_num_stored_digits (bytes) + up > max_digits)
+    if (!rowset_num_stored_integer (bytes, &coefficient, &own_scale, &is_negative))
       {
 	return RN_TOO_WIDE;
       }
-    value = (T) rowset_num_stored_coefficient (bytes) * (T) numeric_pow10_u128.value[up];
-    values[row] = rowset_num_stored_is_negative (bytes) ? -value : value;
+    up = scale - own_scale;
+    if (up < 0 || up > max_digits || coefficient >= numeric_pow10_u128.value[max_digits - up])
+      {
+	return RN_TOO_WIDE;
+      }
+    value = (T) coefficient * (T) numeric_pow10_u128.value[up];
+    values[row] = is_negative ? -value : value;
     return RN_FITS;
   }) == RN_FITS;
 }
