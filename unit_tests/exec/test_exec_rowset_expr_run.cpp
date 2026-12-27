@@ -486,6 +486,82 @@ TEST_F (ExprRun, ADroppedRowDecodesNothingMore)
   EXPECT_EQ (p.active ().size (), passed);
 }
 
+TEST_F (ExprRun, TheRightSideOfXorDecodesTheRowOfAnError)
+{
+  // (a + INT_MAX > 1) XOR (10 / b > 1), both deferred: at row 71 the left side fails first, then the right one, which stays.
+  // Nested, the left side is an XOR of its own: the row does not leave the rowset with that one
+  const std::vector<col_def> cols =
+  {
+    {
+      INT_D, [] (int r, DB_VALUE *v)
+      {
+	db_make_int (v, r == 71 ? 1 : 0);
+      }
+    },
+    {
+      INT_D, [] (int r, DB_VALUE *v)
+      {
+	db_make_int (v, r >= 71 ? 0 : 1);
+      }
+    }
+  };
+  constexpr int ROWS = 200;
+  tuple_set tuples (cols, ROWS);	// a NULL where row + column is a multiple of 7
+  for (bool nested :
+       {
+	       false, true
+       })
+    {
+      SCOPED_TRACE (nested);
+      emitted p (out_of ({ DB_TYPE_INTEGER, DB_TYPE_INTEGER }, 256, 0, 0, 2), [&] (ROWSET_EXPR_EMIT *e)
+      {
+	DB_VALUE v[3];
+	int lit[3], unknown = REX_NOTHING;
+	const int numbers[] = { 10, 1, INT_MAX };
+	for (int k = 0; k < 3; k++)
+	  {
+	    db_make_int (&v[k], numbers[k]);
+	    lit[k] = rowset_expr_emit_literal (e, &v[k], INT_D);
+	  }
+	const int rows = rowset_expr_emit_bits (e), inner = nested ? rowset_expr_emit_bits (e) : REX_NOTHING;
+	rowset_expr_emit_begin (e, REX_ROWS_ALL, rows);
+	if (nested)
+	  {
+	    rowset_expr_emit_begin (e, REX_ROWS_ALL, inner);
+	  }
+	const int left = rowset_expr_emit_compare (e, REX_LT, lit[1], rowset_expr_emit_op (e, REX_ADD, INT_D,
+			 rowset_expr_emit_column (e, 0, true, INT_D), lit[2]));
+	rowset_expr_emit_end (e, REX_NOTHING);
+	if (nested)
+	  {
+	    rowset_expr_emit_begin (e, REX_ROWS_AGAIN, inner);
+	    const int other = rowset_expr_emit_compare (e, REX_LT, lit[1], lit[0]);
+	    rowset_expr_emit_end (e, REX_NOTHING);
+	    rowset_expr_emit_logic (e, REX_XOR, left, other);
+	    rowset_expr_emit_end (e, REX_NOTHING);
+	  }
+	rowset_expr_emit_begin (e, REX_ROWS_AGAIN, rows);
+	const int right = rowset_expr_emit_compare (e, REX_LT, lit[1], rowset_expr_emit_op (e, REX_DIV, INT_D, lit[0],
+			  rowset_expr_emit_column (e, 1, true, INT_D)));
+	rowset_expr_emit_end (e, REX_NOTHING);
+	rowset_expr_emit_logic (e, REX_XOR, left, right);
+	rowset_expr_emit_filter (e, left, &unknown, true);
+      });
+      ASSERT_TRUE (p.ok ()) << p.refused ();
+      ASSERT_EQ (p.open (), NO_ERROR);
+      const ROWSET_INPUT in { &tuples.tl, tuples.tuples.data (), ROWS, tuples.lo (), tuples.hi () };
+      ASSERT_EQ (rowset_unpack (p.x->rs, &in, 0), NO_ERROR);
+      std::memset (p.x->rs->cols[1]->data, 0x11, ROWS * sizeof (int));	// what a row that is not decoded has
+      ASSERT_EQ (p.run (), NO_ERROR);
+      EXPECT_EQ (p.x->error_cnt, 2U);	// both sides failed
+      EXPECT_EQ (p.x->error_row, 71U);
+      EXPECT_EQ (p.x->error, ER_QPROC_ZERO_DIVIDE);
+      EXPECT_FALSE (rowset_row_active (p.x->rs, 71));
+      EXPECT_EQ (rowset_expr_raise (p.x), RS_ERROR);
+      er_clear ();
+    }
+}
+
 TEST_F (ExprRun, AColumnDecodedInABlockIsDecodedAgainBehindIt)
 {
   // (a = 1 OR b = 2) AND b = 2, b deferred: when a = 1 everywhere, only the second term decodes b
@@ -1114,6 +1190,80 @@ TEST_F (ExprRun, ABatchAllocatesNothing)
       EXPECT_EQ (rowset_expr_open (thread_get_thread_entry_info (), program.ctx (), x), NO_ERROR);
       EXPECT_EQ (heap_alloc_count, before);
       EXPECT_EQ (exec_test_get_count (EXEC_TEST_COUNTER_PRIVATE_ALLOC), 0U);
+    }
+}
+
+TEST_F (ExprRun, XorEndsStraightBehindItsSides)
+{
+  // a step between them would run for the row of an error of the right side
+  for (bool between :
+       {
+	       false, true
+       })
+    {
+      emitted p (out_of ({ DB_TYPE_INTEGER }, 256), [&] (ROWSET_EXPR_EMIT *e)
+      {
+	DB_VALUE v;
+	int unknown = REX_NOTHING;
+	db_make_int (&v, 1);
+	const int one = rowset_expr_emit_literal (e, &v, INT_D), a = rowset_expr_emit_column (e, 0, false, INT_D);
+	const int rows = rowset_expr_emit_bits (e);
+	rowset_expr_emit_begin (e, REX_ROWS_ALL, rows);
+	const int left = rowset_expr_emit_compare (e, REX_LT, one, a);
+	rowset_expr_emit_end (e, REX_NOTHING);
+	rowset_expr_emit_begin (e, REX_ROWS_AGAIN, rows);
+	const int right = rowset_expr_emit_compare (e, REX_EQ, one, a);
+	rowset_expr_emit_end (e, REX_NOTHING);
+	if (between)
+	  {
+	    (void) rowset_expr_emit_compare (e, REX_LE, one, a);
+	  }
+	rowset_expr_emit_logic (e, REX_XOR, left, right);
+	rowset_expr_emit_filter (e, left, &unknown, true);
+      });
+      EXPECT_EQ (p.ok (), !between) << p.refused ();
+      er_clear ();
+    }
+}
+
+TEST_F (ExprRun, ACollectionKeepsAStringThatWasDecodedForIt)
+{
+  // a = ANY {a, b}, whose strings are read by their type into memory of their own: the element is a copy in the collection's arena
+  const std::vector<col_def> cols (2,
+  {
+    tp_domain_resolve_default (DB_TYPE_VARCHAR), [] (int r, DB_VALUE *v)
+    {
+      const std::string text = std::string (INTERNAL_LOB_MARKER_PAYLOAD_PREFIX) + ":stream-of-row-" + std::to_string (r);
+      ASSERT_EQ (db_make_internal_lob_marker_value (v, DB_TYPE_VARCHAR, text.c_str (), (int) text.size (),
+		 DB_VALUE_INTERNAL_LOB_MARKER_STREAM), NO_ERROR);
+    }
+  });
+  constexpr int ROWS = 200;
+  tuple_set tuples (cols, ROWS, [] (int r, int c)
+  {
+    return c == 0 && r % 5 == 0;
+  });
+  emitted p (out_of ({ DB_TYPE_VARCHAR, DB_TYPE_VARCHAR }, 256), [&] (ROWSET_EXPR_EMIT *e)
+  {
+    TP_DOMAIN *const text = tp_domain_resolve_default (DB_TYPE_VARCHAR);
+    int unknown = REX_NOTHING;
+    const uint16_t operands[] = { (uint16_t) rowset_expr_emit_column (e, 0, false, text), (uint16_t) rowset_expr_emit_column (e, 1, false, text) };
+    ROWSET_EXPR_COMPARE some;
+    std::memset (&some, 0, sizeof (some));
+    some.rel_op = R_EQ_SOME;
+    const int elements = rowset_expr_emit_collection (e, tp_domain_resolve_default (DB_TYPE_MULTISET), operands, 2, false);
+    rowset_expr_emit_filter (e, rowset_expr_emit_compare_by (e, &some, nullptr, operands[0], elements), &unknown, true);
+  });
+  ASSERT_TRUE (p.ok ()) << p.refused ();
+  ASSERT_EQ (p.open (), NO_ERROR);
+  const ROWSET_INPUT in { &tuples.tl, tuples.tuples.data (), ROWS, tuples.lo (), tuples.hi () };
+  ASSERT_EQ (rowset_unpack (p.x->rs, &in, 0), NO_ERROR);
+  EXPECT_NE (rowset_slice (p.x->rs->cols[1], 1)->flags & RCOL_SLICE_ENCODED, 0U);
+  ASSERT_EQ (p.run (), NO_ERROR);
+  EXPECT_EQ (p.x->error, NO_ERROR);
+  for (uint32_t r = 0; r < ROWS; r++)
+    {
+      EXPECT_EQ (rowset_row_active (p.x->rs, r), r % 5 != 0) << r;
     }
 }
 

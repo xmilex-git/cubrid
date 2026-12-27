@@ -29,11 +29,13 @@
 #include "domain_rules.h"
 #include "error_manager.h"
 #include "exec_test_hooks.h"
+#include "language_support.h"
 #include "numeric_opfunc.h"
 #include "object_domain.h"
 #include "object_primitive.h"
 #include "page_buffer.h"
 #include "runtime_memory.h"
+#include "set_object.h"
 #include "system_parameter.h"
 #include "thread_entry.hpp"
 
@@ -53,7 +55,14 @@ static int rex_run_one (ROWSET_EXPR_STATE * x, const ROWSET_EXPR_STEP * step, ui
 static bool rex_is_changing (const XASL_PLAN_BLOB * plan, const ROWSET_EXPR_PROG * prog, uint32_t value);
 static size_t rex_link_prog_size (const XASL_PLAN_BLOB * plan, const ROWSET_EXPR_PROG * prog);
 static void rex_link_compare (const ROWSET_EXPR_COMPARE * packed, TP_DOMAIN ** domains, DOMAIN_COMPARE * compare);
-static void rex_link_literal (const XASL_PLAN_BLOB * plan, const ROWSET_EXPR_VALUE * value, ROWSET_COL * col);
+static size_t rex_collections_size (const XASL_PLAN_BLOB * plan, uint32_t type_id, uint32_t ref);
+static int rex_link_value (const XASL_PLAN_BLOB * plan, TP_DOMAIN ** domains, uint32_t domain, uint32_t ref,
+			   char **free, DB_VALUE * value);
+static int rex_link_literal (const XASL_PLAN_BLOB * plan, const ROWSET_EXPR_VALUE * value, TP_DOMAIN ** domains,
+			     char **free, ROWSET_COL * col);
+static void rex_settle_rule (ROWSET_EXPR_OP op, const ROWSET_EXPR_COMPARE * packed, const DOMAIN_COMPARE * compare,
+			     const TP_DOMAIN * a, const TP_DOMAIN * b, const DB_VALUE * constant,
+			     ROWSET_EXPR_RULE * rule);
 static int rex_link_prog (const XASL_PLAN_BLOB * plan, const ROWSET_EXPR_PROG * prog, TP_DOMAIN ** domains, char *base,
 			  ROWSET_EXPR_LINK * link);
 static void rex_bind_value (const DB_VALUE * value, ROWSET_COL * col, const TP_DOMAIN * domain);
@@ -61,6 +70,8 @@ static int rex_start (ROWSET_EXPR_STATE * x);
 static void rex_settle_rules (ROWSET_EXPR_STATE * x);
 static void rex_drop_error (ROWSET_EXPR_STATE * x);
 static void rex_keep_row (ROWSET_EXPR_STATE * x, uint32_t row);
+static int rex_deep_row (ROWSET_EXPR_STATE * x, const ROWSET_EXPR_STEP * step, ROWSET_EXPR_ROW_FN fn);
+static uint32_t rex_after_failure (ROWSET_EXPR_STATE * x, uint32_t i);
 static int rex_check_depth (ROWSET_EXPR_STATE * x, const ROWSET_EXPR_STEP * step, uint32_t row);
 
 /******************************************************************************
@@ -99,16 +110,15 @@ static int
 rex_once (ROWSET_EXPR_STATE * x, const ROWSET_EXPR_STEP * step, const ROWSET_MASK * rows)
 {
   const uint32_t pass = x->values[step->dst].kind == REX_ONCE ? 1 : x->pass;
-  uint32_t row;
+  const uint32_t error_cnt = x->error_cnt;
   int error;
 
   if (x->done[step->dst] == pass || rows->active_cnt == 0)
     {
       return NO_ERROR;
     }
-  row = rex_first_row (rows);
-  error = rex_run_one (x, step, row);
-  if (error == NO_ERROR && x->error_row != row)
+  error = rex_run_one (x, step, rex_first_row (rows));
+  if (error == NO_ERROR && x->error_cnt == error_cnt)
     {
       x->done[step->dst] = pass;
     }
@@ -119,6 +129,7 @@ static int
 rex_once_row (ROWSET_EXPR_STATE * x, const ROWSET_EXPR_STEP * step)
 {
   const uint32_t pass = x->values[step->dst].kind == REX_ONCE ? 1 : x->pass;
+  const uint32_t error_cnt = x->error_cnt;
   int error;
 
   if (x->done[step->dst] == pass)
@@ -126,9 +137,9 @@ rex_once_row (ROWSET_EXPR_STATE * x, const ROWSET_EXPR_STEP * step)
       return NO_ERROR;
     }
   error = rex_run_one (x, step, 0);
-  if (error == NO_ERROR && x->error_row != ROWSET_EXPR_NO_ROW)
+  if (error == NO_ERROR && x->error_cnt != error_cnt)
     {
-      return ROWSET_EXPR_END;
+      return ROWSET_EXPR_FAILED;
     }
   if (error == NO_ERROR)
     {
@@ -147,9 +158,80 @@ rex_one_cell (ROWSET_EXPR_STATE * x, const ROWSET_EXPR_STEP * step, const ROWSET
 static int
 rex_row_by_batch (ROWSET_EXPR_STATE * x, const ROWSET_EXPR_STEP * step)
 {
+  const uint32_t error_cnt = x->error_cnt;
   const int error = x->link->fns[step - x->steps] (x, step, &rex_One_row);
 
-  return error == NO_ERROR && x->error_row != ROWSET_EXPR_NO_ROW ? ROWSET_EXPR_END : error;
+  return error == NO_ERROR && x->error_cnt != error_cnt ? ROWSET_EXPR_FAILED : error;
+}
+
+/******************************************************************************
+ * collections in memory that their owner gives
+ ******************************************************************************/
+
+size_t
+rowset_expr_collection_size (uint32_t cnt)
+{
+  return sizeof (DB_COLLECTION) + sizeof (SETOBJ) + (cnt + COL_BLOCK_SIZE - 1) / COL_BLOCK_SIZE * sizeof (DB_VALUE *)
+    + cnt * sizeof (DB_VALUE);
+}
+
+/*
+ * rowset_expr_collection_init () - an empty collection with room for cnt elements, which setobj_put_value () then puts in
+ *   base(in): rowset_expr_collection_size () bytes at ROWSET_VALUE_ALIGN
+ *
+ * The blocks of set_object.h lie one behind the other, so the elements are one array. No function that takes an element out
+ * or puts one more in may see it, for it would allocate a block or free one.
+ */
+DB_COLLECTION *
+rowset_expr_collection_init (char *base, DB_TYPE type, TP_DOMAIN * domain, uint32_t cnt)
+{
+  const uint32_t blocks = (cnt + COL_BLOCK_SIZE - 1) / COL_BLOCK_SIZE;
+  DB_COLLECTION *const collection = (DB_COLLECTION *) base;
+  SETOBJ *const set = (SETOBJ *) (collection + 1);
+  DB_VALUE *const values = (DB_VALUE *) ((DB_VALUE **) (set + 1) + blocks);
+  uint32_t i;
+
+  static_assert (sizeof (DB_COLLECTION) % ROWSET_VALUE_ALIGN == 0 && sizeof (SETOBJ) % ROWSET_VALUE_ALIGN == 0
+		 && alignof (DB_VALUE) <= ROWSET_VALUE_ALIGN, "the parts of a collection lie one behind the other");
+  memset (base, 0, sizeof (DB_COLLECTION) + sizeof (SETOBJ));
+  collection->set = set;
+  collection->ref_count = 1;
+  set->coltype = type;
+  set->domain = domain;
+  set->references = collection;
+  set->sorted = 1;
+  set->array = (DB_VALUE **) (set + 1);
+  set->arraytop = set->topblock = (int) blocks - 1;
+  set->topblockcount = cnt > 0 ? OFFSET (cnt - 1) : -1;
+  for (i = 0; i < blocks; i++)
+    {
+      set->array[i] = values + i * COL_BLOCK_SIZE;
+    }
+  return collection;
+}
+
+/* the order of col_sort (), with the NULLs behind the others */
+static int
+rex_compare_elements (const void *a, const void *b)
+{
+  const DB_VALUE *const v1 = (const DB_VALUE *) a, *const v2 = (const DB_VALUE *) b;
+
+  if (DB_IS_NULL (v1) || DB_IS_NULL (v2))
+    {
+      return (int) DB_IS_NULL (v1) - (int) DB_IS_NULL (v2);
+    }
+  return domain_compare_by_type_pair (v1, v2, 0, 1, NULL);
+}
+
+/* as setobj_sort (), which would give the collection blocks of the thread's heap */
+void
+rowset_expr_collection_sort (DB_COLLECTION * collection)
+{
+  if (!collection->set->sorted)
+    {
+      qsort (collection->set->array[0], (size_t) collection->set->size, sizeof (DB_VALUE), rex_compare_elements);
+      collection->set->sorted = 1;
+    }
 }
 
 /******************************************************************************
@@ -167,15 +249,44 @@ rex_is_changing (const XASL_PLAN_BLOB * plan, const ROWSET_EXPR_PROG * prog, uin
 	&& !(rowset_desc_cols (rowset_expr_desc (plan, prog->temps_off))[v->col].flags & RCOL_FLAG_CONST));
 }
 
+/* the bytes of a constant collection and of those in it; 0 for another literal */
+static size_t
+rex_collections_size (const XASL_PLAN_BLOB * plan, uint32_t type_id, uint32_t ref)
+{
+  const ROWSET_EXPR_LITERAL *literal = rowset_expr_literal (plan, ref);
+  const ROWSET_EXPR_ELEMENT *elements = (const ROWSET_EXPR_ELEMENT *) (literal + 1);
+  const uint32_t cnt = literal->size / sizeof (ROWSET_EXPR_ELEMENT);
+  size_t size;
+  uint32_t i;
+
+  if (!TP_IS_SET_TYPE (type_id) || literal->is_null)
+    {
+      return 0;
+    }
+  size = rowset_expr_collection_size (cnt);
+  for (i = 0; i < cnt; i++)
+    {
+      size += rex_collections_size (plan, elements[i].type_id, elements[i].ref);
+    }
+  return size;
+}
+
 static size_t
 rex_link_prog_size (const XASL_PLAN_BLOB * plan, const ROWSET_EXPR_PROG * prog)
 {
   const ROWSET_DESC *literals = rowset_expr_desc (plan, prog->literals_off);
+  const ROWSET_EXPR_VALUE *values = rowset_expr_values (plan, prog);
   size_t size = prog->step_cnt * (sizeof (ROWSET_EXPR_FN) + sizeof (ROWSET_EXPR_ROW_FN));
+  uint32_t v;
 
   size = REX_ALIGN (size, ROWSET_ARRAY_ALIGN) + prog->compare_cnt * sizeof (DOMAIN_COMPARE);
-  size = REX_ALIGN (size + prog->compare_cnt * sizeof (ROWSET_STR_CMP), ROWSET_ARRAY_ALIGN);
-  return size + (literals != NULL ? (size_t) rowset_layout (literals, NULL) : 0);
+  size = REX_ALIGN (size + prog->compare_cnt * sizeof (ROWSET_EXPR_RULE), ROWSET_ARRAY_ALIGN);
+  size += literals != NULL ? (size_t) rowset_layout (literals, NULL) : 0;
+  for (v = 0; v < prog->value_cnt; v++)
+    {
+      size += values[v].kind == REX_LITERAL ? rex_collections_size (plan, values[v].type_id, values[v].ref) : 0;
+    }
+  return size;
 }
 
 /* what rowset_expr_link () takes from the arena, at most */
@@ -224,16 +335,110 @@ rex_link_compare (const ROWSET_EXPR_COMPARE * packed, TP_DOMAIN ** domains, DOMA
   domain_compare_set_operator_functions (compare);
 }
 
-static void
-rex_link_literal (const XASL_PLAN_BLOB * plan, const ROWSET_EXPR_VALUE * value, ROWSET_COL * col)
+/*
+ * rex_link_value () - a literal as a value, which points into the plan and into the link
+ *   return: NO_ERROR, ER_QPROC_CORRUPT_PLAN_BLOB or ER_OUT_OF_VIRTUAL_MEMORY
+ *   domain(in), ref(in): its domain in the table, and where it is
+ *   free(in/out): the memory for collections (rex_collections_size ())
+ *   value(out):
+ */
+static int
+rex_link_value (const XASL_PLAN_BLOB * plan, TP_DOMAIN ** domains, uint32_t domain, uint32_t ref, char **free,
+		DB_VALUE * value)
 {
-  const ROWSET_EXPR_LITERAL *literal = (const ROWSET_EXPR_LITERAL *) ((const char *) plan + value->ref);
+  const ROWSET_EXPR_LITERAL *literal = rowset_expr_literal (plan, ref);
+  const char *const bytes = (const char *) (literal + 1);
+  const uint32_t number = literal->size >= sizeof (uint32_t) ? *(const uint32_t *) bytes : 0;
+  TP_DOMAIN *const d = domains[domain];
+  const DB_TYPE type = TP_DOMAIN_TYPE (d);
+  int error = NO_ERROR;
+
+  if (literal->is_null)
+    {
+      db_make_null (value);
+      return NO_ERROR;
+    }
+  switch (type)
+    {
+    case DB_TYPE_SET:
+    case DB_TYPE_MULTISET:
+    case DB_TYPE_SEQUENCE:
+      {
+	const ROWSET_EXPR_ELEMENT *elements = (const ROWSET_EXPR_ELEMENT *) bytes;
+	const uint32_t cnt = literal->size / sizeof (ROWSET_EXPR_ELEMENT);
+	DB_COLLECTION *const collection = rowset_expr_collection_init (*free, type, d, cnt);
+	DB_VALUE element;
+	uint32_t i;
+
+	*free += rowset_expr_collection_size (cnt);
+	for (i = 0; i < cnt; i++)
+	  {
+	    if (TP_DOMAIN_TYPE (domains[elements[i].domain]) != (DB_TYPE) elements[i].type_id)
+	      {
+		return xasl_plan_corrupt ("an element of a collection has a domain of another type");
+	      }
+	    error = rex_link_value (plan, domains, elements[i].domain, elements[i].ref, free, &element);
+	    if (error != NO_ERROR)
+	      {
+		return error;
+	      }
+	    if (TP_IS_SET_TYPE (elements[i].type_id) && !DB_IS_NULL (&element))
+	      {
+		rowset_expr_collection_sort (db_get_set (&element));
+	      }
+	    /* as or_get_set (), which leaves out an element that is not taken */
+	    if (setobj_put_value (collection->set, (int) i, &element) < 0 && er_errid () == ER_OUT_OF_VIRTUAL_MEMORY)
+	      {
+		return ER_OUT_OF_VIRTUAL_MEMORY;
+	      }
+	  }
+	set_make_collection (value, collection);
+	break;
+      }
+    case DB_TYPE_NUMERIC:
+      *value = *(const DB_VALUE *) bytes;
+      break;
+    case DB_TYPE_BIT:
+      error = db_make_bit (value, d->precision, bytes + sizeof (number), (int) number);
+      break;
+    case DB_TYPE_VARBIT:
+      error = db_make_varbit (value, d->precision, bytes + sizeof (number), (int) number);
+      break;
+    case DB_TYPE_ENUMERATION:
+      error = db_make_enumeration (value, (unsigned short) number, bytes + sizeof (number),
+				   (int) (literal->size - sizeof (number)), TP_DOMAIN_CODESET (d),
+				   TP_DOMAIN_COLLATION (d));
+      break;
+    case DB_TYPE_CHAR:
+      error = db_make_char (value, d->precision, bytes, (int) literal->size, TP_DOMAIN_CODESET (d),
+			    TP_DOMAIN_COLLATION (d));
+      break;
+    case DB_TYPE_VARCHAR:
+      error = db_make_varchar (value, d->precision, bytes, (int) literal->size, TP_DOMAIN_CODESET (d),
+			       TP_DOMAIN_COLLATION (d));
+      break;
+    default:
+      /* of a fixed size */
+      error = db_value_domain_init (value, type, d->precision, d->scale);
+      memcpy (&value->data, bytes, literal->size);
+      value->domain.general_info.is_null = 0;
+      break;
+    }
+  value->need_clear = false;
+  return error;
+}
+
+static int
+rex_link_literal (const XASL_PLAN_BLOB * plan, const ROWSET_EXPR_VALUE * value, TP_DOMAIN ** domains, char **free,
+		  ROWSET_COL * col)
+{
+  const ROWSET_EXPR_LITERAL *literal = rowset_expr_literal (plan, value->ref);
   const char *bytes = (const char *) (literal + 1);
 
   if (literal->is_null)
     {
       col->null_bits[0] = 1;
-      return;
+      return NO_ERROR;
     }
   switch (col->fmt)
     {
@@ -246,9 +451,92 @@ rex_link_literal (const XASL_PLAN_BLOB * plan, const ROWSET_EXPR_VALUE * value, 
       bytes, literal->size, literal->slice_flags};
       break;
     default:
-      assert (value->type_id == DB_TYPE_NUMERIC);
-      *(DB_VALUE *) col->data = *(const DB_VALUE *) bytes;
+      return rex_link_value (plan, domains, value->domain, value->ref, free, (DB_VALUE *) col->data);
+    }
+  return NO_ERROR;
+}
+
+/*
+ * rex_settle_rule () - how a comparison goes for values of these domains
+ *   a(in), b(in): those of the two values: for REX_SOME the value and the collection
+ *   constant(in): REX_SOME: the collection when it is a constant of the statement, else NULL
+ */
+static void
+rex_settle_rule (ROWSET_EXPR_OP op, const ROWSET_EXPR_COMPARE * packed, const DOMAIN_COMPARE * compare,
+		 const TP_DOMAIN * a, const TP_DOMAIN * b, const DB_VALUE * constant, ROWSET_EXPR_RULE * rule)
+{
+  DOMAIN_COMPARE_KEY key;
+
+  switch (op)
+    {
+    case REX_COMPARE:
+      rowset_str_cmp_settle (compare, a, b, &rule->compare);
       break;
+    case REX_LIKE:
+      rowset_str_like_settle (a, b, &rule->like);
+      break;
+    default:
+      assert (op == REX_SOME);
+      domain_compare_key_of (a, &key);
+      rule->some.row = domain_compare_key_row (&key);
+      rule->some.each = constant != NULL && rule->some.row >= 0
+	? domain_compare_row_elements (rule->some.row, db_get_set (constant)) : NULL;
+      rule->some.op = (REL_OP) (packed->rel_op - R_EQ_SOME + R_EQ);
+      break;
+    }
+}
+
+/* a comparison the compiler decided is run without a look at its values (domain_rules.h), so one that is not that of their
+ * domains would read them as what they are not */
+static int
+rex_check_decision (const TP_DOMAIN * a, const TP_DOMAIN * b, const DOMAIN_COMPARE * compare)
+{
+  const TP_DOMAIN *const domains[2] = { a, b };
+  DOMAIN_COMPARE decided;
+  bool by_type;
+  const int error = domain_decide_comparison (domains, &decided, &by_type);
+
+  if (error != NO_ERROR)
+    {
+      return error;
+    }
+  domain_compare_set_operator_functions (&decided);
+  return by_type && domain_compare_equal (&decided, compare) ? NO_ERROR
+    : xasl_plan_corrupt ("a comparison is not that of its values");
+}
+
+/* the value when it is a constant collection of the statement, else NULL */
+static DB_VALUE *
+rex_constant_collection (const ROWSET_EXPR_VALUE * values, uint32_t value, const ROWSET * literals)
+{
+  const ROWSET_EXPR_VALUE *const v = &values[value];
+
+  return v->kind != REX_LITERAL || !TP_IS_SET_TYPE (v->type_id) || (literals->cols[v->col]->null_bits[0] & 1) ? NULL
+    : (DB_VALUE *) literals->cols[v->col]->data;
+}
+
+/* a step that compares whole collections would sort them, and all threads read the literals: sort them now. Only REX_SOME
+ * takes the elements as they come */
+static void
+rex_sort_literals (const XASL_PLAN_BLOB * plan, const ROWSET_EXPR_PROG * prog, const ROWSET_EXPR_STEP * step,
+		   ROWSET * literals)
+{
+  const ROWSET_EXPR_VALUE *values = rowset_expr_values (plan, prog);
+  const uint16_t *operands = rowset_expr_operands (plan, prog);
+  const uint16_t names[2] = { step->a, step->b };
+  const uint16_t *read = step->op == REX_COLLECTION ? operands + step->a : names;
+  const uint32_t cnt = step->op == REX_COLLECTION ? step->b
+    : (step->op == REX_COMPARE || step->op == REX_SUBSET) ? 2 : step->op == REX_SOME ? 1 : 0;
+  uint32_t i;
+
+  for (i = 0; i < cnt; i++)
+    {
+      DB_VALUE *const value = rex_constant_collection (values, read[i], literals);
+
+      if (value != NULL)
+	{
+	  rowset_expr_collection_sort (db_get_set (value));
+	}
     }
 }
 
@@ -262,11 +550,12 @@ rex_link_prog (const XASL_PLAN_BLOB * plan, const ROWSET_EXPR_PROG * prog, TP_DO
   ROWSET_EXPR_FN *fns = (ROWSET_EXPR_FN *) base;
   ROWSET_EXPR_ROW_FN *row_fns = (ROWSET_EXPR_ROW_FN *) (fns + prog->step_cnt);
   DOMAIN_COMPARE *compares;
-  ROWSET_STR_CMP *rules;
+  ROWSET_EXPR_RULE *rules;
   uint32_t i;
+  int error;
 
   compares = (DOMAIN_COMPARE *) (base + REX_ALIGN ((char *) (row_fns + prog->step_cnt) - base, ROWSET_ARRAY_ALIGN));
-  rules = (ROWSET_STR_CMP *) (compares + prog->compare_cnt);
+  rules = (ROWSET_EXPR_RULE *) (compares + prog->compare_cnt);
   link->fns = fns;
   link->row_fns = row_fns;
   link->compares = compares;
@@ -284,14 +573,18 @@ rex_link_prog (const XASL_PLAN_BLOB * plan, const ROWSET_EXPR_PROG * prog, TP_DO
   if (literals != NULL)
     {
       ROWSET *rs = (ROWSET *) (base + REX_ALIGN ((char *) (rules + prog->compare_cnt) - base, ROWSET_ARRAY_ALIGN));
+      char *free = (char *) rs + rowset_layout (literals, (char *) rs);
 
-      (void) rowset_layout (literals, (char *) rs);
       for (i = 0; i < prog->value_cnt; i++)
 	{
 	  if (values[i].kind == REX_LITERAL)
 	    {
 	      rs->cols[values[i].col]->domain = domains[values[i].domain];
-	      rex_link_literal (plan, &values[i], rs->cols[values[i].col]);
+	      error = rex_link_literal (plan, &values[i], domains, &free, rs->cols[values[i].col]);
+	      if (error != NO_ERROR)
+		{
+		  return error;
+		}
 	    }
 	}
       rs->cnt = 1;
@@ -310,9 +603,21 @@ rex_link_prog (const XASL_PLAN_BLOB * plan, const ROWSET_EXPR_PROG * prog, TP_DO
 
       if (step->op == REX_COMPARE)
 	{
-	  rowset_str_cmp_settle (&compares[step->aux], domains[values[step->a].domain], domains[values[step->b].domain],
-				 &rules[step->aux]);
+	  error =
+	    rex_check_decision (domains[values[step->a].domain], domains[values[step->b].domain], &compares[step->aux]);
+	  if (error != NO_ERROR)
+	    {
+	      return error;
+	    }
 	}
+      if (step->op == REX_COMPARE || step->op == REX_LIKE || step->op == REX_SOME)
+	{
+	  rex_settle_rule ((ROWSET_EXPR_OP) step->op, &rowset_expr_compares (plan, prog)[step->aux],
+			   &compares[step->aux], domains[values[step->a].domain], domains[values[step->b].domain],
+			   step->op == REX_SOME ? rex_constant_collection (values, step->b, link->literals) : NULL,
+			   &rules[step->aux]);
+	}
+      rex_sort_literals (plan, prog, step, link->literals);
       fns[i] = rowset_expr_fn (values, step);
       row_fns[i] = rowset_expr_row_fn (values, step);
       if (row_fns[i] == NULL)
@@ -411,8 +716,8 @@ rex_state_parts (const XASL_PLAN_BLOB * plan, const ROWSET_EXPR_PROG * prog, REX
   parts->tables = REX_ALIGN (sizeof (ROWSET_EXPR_STATE), ROWSET_ARRAY_ALIGN);
   size = parts->tables + prog->rand_cnt * sizeof (struct drand48_data)
     + prog->value_cnt * (sizeof (ROWSET_COL *) + sizeof (ROWSET *) + sizeof (uint32_t))
-    + prog->mask_cnt * sizeof (ROWSET_MASK *) + prog->compare_cnt * (sizeof (ROWSET_STR_CMP *) +
-								     sizeof (ROWSET_STR_CMP));
+    + prog->mask_cnt * sizeof (ROWSET_MASK *) + prog->regex_cnt * sizeof (cub_compiled_regex *)
+    + prog->compare_cnt * (sizeof (ROWSET_EXPR_RULE *) + sizeof (ROWSET_EXPR_RULE));
   parts->bits = REX_ALIGN (size, ROWSET_ARRAY_ALIGN);
   size = parts->bits + prog->bits_cnt * 2 * sizeof (uint64_t)
     * ROWSET_EXPR_WORDS (rowset_expr_desc (plan, node->out_desc_off)->cap);
@@ -494,8 +799,9 @@ rowset_expr_layout (QUERY_EXEC_CTX * ctx, const ROWSET_EXPR_LINK * links, char *
       x->vals = (ROWSET_COL **) (x->rands + prog->rand_cnt);
       x->outer = (ROWSET **) (x->vals + prog->value_cnt);
       x->masks = (ROWSET_MASK **) (x->outer + prog->value_cnt);
-      x->rules = (const ROWSET_STR_CMP **) (x->masks + prog->mask_cnt);
-      x->own_rules = (ROWSET_STR_CMP *) (x->rules + prog->compare_cnt);
+      x->regexes = (cub_compiled_regex **) (x->masks + prog->mask_cnt);
+      x->rules = (const ROWSET_EXPR_RULE **) (x->regexes + prog->regex_cnt);
+      x->own_rules = (ROWSET_EXPR_RULE *) (x->rules + prog->compare_cnt);
       x->done = (uint32_t *) (x->own_rules + prog->compare_cnt);
       x->bits = (uint64_t *) (base + parts.bits);
       x->masks[0] = &x->rs->mask;
@@ -562,6 +868,12 @@ rowset_expr_release (ROWSET_EXPR_STATE * x)
   uint32_t v;
 
   rex_drop_error (x);
+  for (v = 0; v < x->prog->regex_cnt; v++)
+    {
+      delete x->regexes[v];
+
+      x->regexes[v] = NULL;
+    }
   if (x->fixed != NULL)
     {
       rowset_arena_reset (&x->fixed->arena);
@@ -660,13 +972,17 @@ rex_settle_rules (ROWSET_EXPR_STATE * x)
     {
       const ROWSET_EXPR_STEP *step = &x->steps[i];
 
-      if (step->op == REX_COMPARE && (x->values[step->a].kind == REX_BIND || x->values[step->b].kind == REX_BIND))
+      if ((step->op == REX_COMPARE || step->op == REX_LIKE || step->op == REX_SOME)
+	  && (x->values[step->a].kind == REX_BIND || x->values[step->b].kind == REX_BIND))
 	{
+	  const DB_VALUE *const constant = step->op == REX_SOME
+	    ? rex_constant_collection (x->values, step->b, x->link->literals) : NULL;
 	  const bool bind[2] = { x->values[step->a].kind == REX_BIND, x->values[step->b].kind == REX_BIND };
 	  const TP_DOMAIN *a = bind[0] ? x->vals[step->a]->domain : x->link->domains[x->values[step->a].domain];
 	  const TP_DOMAIN *b = bind[1] ? x->vals[step->b]->domain : x->link->domains[x->values[step->b].domain];
 
-	  rowset_str_cmp_settle (&x->link->compares[step->aux], a, b, &x->own_rules[step->aux]);
+	  rex_settle_rule ((ROWSET_EXPR_OP) step->op, &rowset_expr_compares (x->ctx->plan, x->prog)[step->aux],
+			   &x->link->compares[step->aux], a, b, constant, &x->own_rules[step->aux]);
 	  x->rules[step->aux] = &x->own_rules[step->aux];
 	}
     }
@@ -734,6 +1050,7 @@ rowset_expr_open (THREAD_ENTRY * thread_p, QUERY_EXEC_CTX * ctx, ROWSET_EXPR_STA
 
   assert (x->ctx == ctx);
   x->thread_p = thread_p;
+  x->xor_depth = 0;		/* what ended the last pass can have come in the middle of one */
   rex_drop_error (x);
   if (!x->opened)
     {
@@ -791,7 +1108,8 @@ rex_drop_error (ROWSET_EXPR_STATE * x)
   x->error = NO_ERROR;
 }
 
-/* the rows from row on leave every mask. The ones a program does not use now lose them too, which nobody sees */
+/* the rows from row on leave every mask. The ones a program does not use now lose them too, which nobody sees. In XOR the row
+ * itself stays in the rowset, for its right side can have to decode a column for it */
 static void
 rex_keep_row (ROWSET_EXPR_STATE * x, uint32_t row)
 {
@@ -800,27 +1118,30 @@ rex_keep_row (ROWSET_EXPR_STATE * x, uint32_t row)
   x->error_row = row;
   for (m = 0; m < x->prog->mask_cnt; m++)
     {
+      const uint32_t end = m == 0 && x->xor_depth > 0 ? row + 1 : row;
       ROWSET_MASK *mask = x->masks[m];
       uint32_t cnt = 0;
 
       for (w = 0; w < x->words; w++)
 	{
-	  if (w == row / 64U)
-	    {
-	      mask->active_bits[w] &= ((uint64_t) 1 << (row % 64U)) - 1;
-	    }
-	  else if (w > row / 64U)
-	    {
-	      mask->active_bits[w] = 0;
-	    }
+	  mask->active_bits[w] = rowset_expr_rows_before (mask->active_bits[w], w, end);
 	  cnt += (uint32_t) __builtin_popcountll (mask->active_bits[w]);
 	}
       mask->active_cnt = (uint16_t) cnt;
     }
 }
 
+/* the outermost XOR ended with a kept error: its row leaves the rowset now */
+void
+rowset_expr_end_xor (ROWSET_EXPR_STATE * x)
+{
+  assert (x->xor_depth == 0 && x->error_row != ROWSET_EXPR_NO_ROW);
+  rex_keep_row (x, x->error_row);
+}
+
 /*
- * rowset_expr_row_error () - a step found an error at a row: keep it instead of the kept one, which is of a later row
+ * rowset_expr_row_error () - a step found an error at a row: keep it instead of the kept one, which is of a later row or, on
+ *			      the right side of XOR, of this one
  *   return: NO_ERROR
  *   row(in): the first row of the step that fails
  *   error(in): an error without arguments, which is not set: it is when it is raised, so a statement that never gets to the
@@ -830,9 +1151,10 @@ __attribute__ ((cold))
      int rowset_expr_row_error (ROWSET_EXPR_STATE * x, uint32_t row, int error)
 {
   row = x->row_of_once != ROWSET_EXPR_NO_ROW ? x->row_of_once : row;
-  assert (row < x->error_row);
+  assert (row < x->error_row || (row == x->error_row && x->xor_depth > 0));
   rex_drop_error (x);
   x->error = error;
+  x->error_cnt++;
   rex_keep_row (x, row);
   return NO_ERROR;
 }
@@ -916,6 +1238,38 @@ static __attribute__ ((noinline))
   return rowset_expr_row_error_set (x, row);
 }
 
+/* a step for one row of such a statement */
+static __attribute__ ((noinline))
+     int rex_deep_row (ROWSET_EXPR_STATE * x, const ROWSET_EXPR_STEP * step, ROWSET_EXPR_ROW_FN fn)
+{
+  const uint32_t error_cnt = x->error_cnt;
+  const int error = rex_check_depth (x, step, 0);
+
+  return error != NO_ERROR ? error : x->error_cnt != error_cnt ? ROWSET_EXPR_FAILED : fn (x, step);
+}
+
+/* where the one row goes on after an error in step i: at the end of the side of XOR it is in, for the other side runs too and
+ * then XOR ends; else at the end of the program */
+static __attribute__ ((cold))
+     uint32_t rex_after_failure (ROWSET_EXPR_STATE * x, uint32_t i)
+{
+  uint32_t s;
+
+  for (s = i; x->xor_depth > 0 && s > x->start_cnt; s--)
+    {
+      const ROWSET_EXPR_STEP *const step = &x->steps[s - 1];
+
+      if ((step->op == REX_ROWS_ALL || step->op == REX_ROWS_AGAIN) && step->jump > i)
+	{
+	  x->xor_failed |= 1U;
+	  return step->jump;
+	}
+    }
+  x->xor_depth = 0;
+  rowset_expr_end_xor (x);
+  return x->step_cnt;
+}
+
 /*
  * rowset_expr_run () - evaluate the program for the rows active in the node's rowset
  *   return: NO_ERROR, also with a kept error (rowset_expr_status ()); else what ends the statement
@@ -954,15 +1308,7 @@ rowset_expr_run (THREAD_ENTRY * thread_p, ROWSET_EXPR_STATE * x)
 
       while (i < step_cnt)
 	{
-	  if (__builtin_expect (deep, 0))
-	    {
-	      rc = rex_check_depth (x, &steps[i], 0);
-	      if (rc != NO_ERROR || x->error_row != ROWSET_EXPR_NO_ROW)
-		{
-		  break;
-		}
-	    }
-	  rc = fns[i] (x, &steps[i]);
+	  rc = __builtin_expect (deep, 0) ? rex_deep_row (x, &steps[i], fns[i]) : fns[i] (x, &steps[i]);
 	  if (rc == NO_ERROR)
 	    {
 	      i++;
@@ -970,6 +1316,11 @@ rowset_expr_run (THREAD_ENTRY * thread_p, ROWSET_EXPR_STATE * x)
 	  else if (rc == ROWSET_EXPR_JUMP)
 	    {
 	      i = steps[i].jump;
+	      rc = NO_ERROR;
+	    }
+	  else if (rc == ROWSET_EXPR_FAILED)
+	    {
+	      i = rex_after_failure (x, i);
 	      rc = NO_ERROR;
 	    }
 	  else

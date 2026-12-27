@@ -54,7 +54,7 @@ namespace exec_test
   {
     const std::string text = plan_dump_text (plan, plan->total_bytes);
     for (const char *mark :
-	 { "<out of the plan", "<unknown", "<the links"
+	 { "<out of the plan", "<unknown", "<the links", ": operation "	// a step without a name
 	 })
       {
 	EXPECT_EQ (text.find (mark), std::string::npos) << text;

@@ -6096,9 +6096,8 @@ stx_build_comp_eval_term (THREAD_ENTRY * thread_p, char *ptr, COMP_EVAL_TERM * c
 
 /*
  * stx_constant_elements_compare () - CBRD-27583: the comparison every non-NULL element of a constant collection reads,
- *   looked up once from the elements' values: the cell of item row `row` for their one key; NULL where the right side
- *   is no constant collection, its elements have several keys or none, or one is an OID (eval_some_eval reads it as
- *   set_get_element's copy, which can change its type)
+ *   looked up once from the elements' values (domain_compare_row_elements ()); NULL where the right side is no constant
+ *   collection
  */
 static const DOMAIN_COMPARE *
 stx_constant_elements_compare (int row, REGU_VARIABLE * elemset)
@@ -6108,31 +6107,7 @@ stx_constant_elements_compare (int row, REGU_VARIABLE * elemset)
     {
       return NULL;
     }
-  COL *col;
-  if (set_get_setobj (db_get_set (&elemset->value.dbval), &col, 0) != NO_ERROR || col == NULL)
-    {
-      return NULL;
-    }
-  const DOMAIN_COMPARE *compare = NULL;
-  for (int i = 0; i < col->size; i++)
-    {
-      DB_VALUE *element;
-      if (setobj_get_element_ptr (col, i, &element) != NO_ERROR || DB_VALUE_TYPE (element) == DB_TYPE_OID)
-	{
-	  return NULL;
-	}
-      if (DB_IS_NULL (element))
-	{
-	  continue;
-	}
-      const DOMAIN_COMPARE *cell = domain_compare_row_entry (row, element);
-      if (cell == NULL || (compare != NULL && cell != compare))
-	{
-	  return NULL;
-	}
-      compare = cell;
-    }
-  return compare;
+  return domain_compare_row_elements (row, db_get_set (&elemset->value.dbval));
 }
 
 /*

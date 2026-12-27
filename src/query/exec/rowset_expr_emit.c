@@ -28,11 +28,15 @@
 #include <assert.h>
 #include <string.h>
 
+#include "db.h"
 #include "dbtype.h"
 #include "error_manager.h"
 #include "memory_alloc.h"
 #include "object_domain.h"
 #include "object_primitive.h"
+#include "oid.h"
+#include "set_object.h"
+#include "xasl_rel_op.hpp"
 
 // XXX: SHOULD BE THE LAST INCLUDE HEADER
 #include "memory_wrapper.hpp"
@@ -61,6 +65,8 @@ typedef struct rex_made
   uint16_t last_step;
 } REX_MADE;
 
+#define REX_MAX_OPERANDS 4096	/* of all collections of a program */
+
 struct rowset_expr_emit
 {
   bool failed;
@@ -77,6 +83,8 @@ struct rowset_expr_emit
   uint16_t compare_cnt;
   uint16_t mask_cnt;
   uint16_t rand_cnt;
+  uint16_t regex_cnt;
+  uint16_t operand_cnt;
   uint16_t block_cnt;
   uint16_t bits_cnt;		/* the most that were in use */
   uint64_t bits_used;		/* bit n: number n is in use */
@@ -85,6 +93,7 @@ struct rowset_expr_emit
   REX_MADE made[ROWSET_EXPR_MAX_VALUES];
   ROWSET_EXPR_COMPARE compares[ROWSET_EXPR_MAX_VALUES];
   TP_DOMAIN *compare_targets[ROWSET_EXPR_MAX_VALUES];
+  uint16_t operands[REX_MAX_OPERANDS];
   REX_REGION regions[ROWSET_EXPR_MAX_STEPS + 1];
   uint16_t blocks[ROWSET_EXPR_MAX_STEPS];	/* the mask steps of the open blocks */
 };
@@ -98,8 +107,11 @@ static int rex_new_value (ROWSET_EXPR_EMIT * e, ROWSET_EXPR_VALUE_KIND kind, TP_
 static int rex_new_bits (ROWSET_EXPR_EMIT * e);
 static uint16_t rex_bits_name (const ROWSET_EXPR_EMIT * e, int bits);
 static bool rex_same_literal (const DB_VALUE * a, const DB_VALUE * b);
+static bool rex_is_literal (const DB_VALUE * value, DB_TYPE type, uint32_t nesting);
+static ROWSET_EXPR_VALUE_KIND rex_kind_from (const ROWSET_EXPR_EMIT * e, ROWSET_EXPR_VALUE_KIND kind, int input);
 static bool rex_new_region (ROWSET_EXPR_EMIT * e, uint32_t mask);
-static uint32_t rex_write_literal (XASL_BLOB_BUILDER * builder, const REX_MADE * made);
+static uint32_t rex_write_elements (XASL_BLOB_BUILDER * builder, const DB_VALUE * value);
+static uint32_t rex_write_literal (XASL_BLOB_BUILDER * builder, const DB_VALUE * value, DB_TYPE type);
 static uint32_t rex_write_rowset (XASL_BLOB_BUILDER * builder, const uint8_t * types, const uint8_t * flags,
 				  uint32_t col_cnt, uint32_t cap);
 
@@ -381,14 +393,55 @@ rex_same_literal (const DB_VALUE * a, const DB_VALUE * b)
     && memcmp (&a->data, &b->data, elem_size) == 0;
 }
 
+/* a plan can carry the value: it is of this type, and so are the elements of a collection of theirs */
+static bool
+rex_is_literal (const DB_VALUE * value, DB_TYPE type, uint32_t nesting)
+{
+  DB_VALUE *element;
+  COL *col;
+  int i;
+
+  if (DB_IS_NULL (value))
+    {
+      return true;
+    }
+  if (DB_VALUE_DOMAIN_TYPE (value) == DB_TYPE_OBJECT && nesting > 0)
+    {
+      const OID *const oid = db_identifier (db_get_object (value));
+
+      return oid != NULL && !OID_ISNULL (oid) && !OID_ISTEMP (oid);
+    }
+  if (!rowset_expr_literal_type (type) || DB_VALUE_DOMAIN_TYPE (value) != type)
+    {
+      return false;
+    }
+  if (!TP_IS_SET_TYPE (type))
+    {
+      return true;
+    }
+  if (nesting >= ROWSET_EXPR_MAX_NESTING || set_get_setobj (db_get_set (value), &col, 0) != NO_ERROR || col == NULL)
+    {
+      return false;
+    }
+  for (i = 0; i < col->size; i++)
+    {
+      if (setobj_get_element_ptr (col, i, &element) != NO_ERROR
+	  || !rex_is_literal (element, DB_VALUE_DOMAIN_TYPE (element), nesting + 1)
+	  || (TP_IS_CHAR_TYPE (DB_VALUE_DOMAIN_TYPE (element)) && element->data.ch.info.is_max_string))
+	{
+	  return false;
+	}
+    }
+  return true;
+}
+
 /* a constant of the statement, which lives until the program is written. A NULL can be of any domain */
 int
 rowset_expr_emit_literal (ROWSET_EXPR_EMIT * e, const DB_VALUE * value, TP_DOMAIN * domain)
 {
   int v;
 
-  if (!DB_IS_NULL (value) && (!rowset_expr_literal_type (TP_DOMAIN_TYPE (domain))
-			      || DB_VALUE_DOMAIN_TYPE (value) != TP_DOMAIN_TYPE (domain)))
+  if (!rex_is_literal (value, TP_DOMAIN_TYPE (domain), 0))
     {
       return rex_fail (e);
     }
@@ -412,6 +465,25 @@ rowset_expr_emit_literal (ROWSET_EXPR_EMIT * e, const DB_VALUE * value, TP_DOMAI
  * operations
  ******************************************************************************/
 
+/* the kind of a value that is computed from constants alone, as far as kind says, and from input: once for the execution, once
+ * for an open, or for each batch */
+static ROWSET_EXPR_VALUE_KIND
+rex_kind_from (const ROWSET_EXPR_EMIT * e, ROWSET_EXPR_VALUE_KIND kind, int input)
+{
+  switch (e->made[input].value.kind)
+    {
+    case REX_LITERAL:
+    case REX_BIND:
+    case REX_ONCE:
+      return kind;
+    case REX_OUTER:
+    case REX_PASS:
+      return kind == REX_ONCE ? REX_PASS : kind;
+    default:
+      return REX_TEMP;
+    }
+}
+
 /*
  * rowset_expr_emit_op () - a value of domain from one or two values: REX_WIDEN, REX_ADD, REX_SUB, REX_MUL, REX_DIV
  *   return: its number
@@ -427,7 +499,7 @@ rowset_expr_emit_op (ROWSET_EXPR_EMIT * e, ROWSET_EXPR_OP op, TP_DOMAIN * domain
   ROWSET_EXPR_VALUE_KIND kind = REX_TEMP;
   ROWSET_EXPR_STEP *step;
   bool is_const;
-  int v, i;
+  int v;
 
   if (e->failed || a == REX_NOTHING)
     {
@@ -447,30 +519,8 @@ rowset_expr_emit_op (ROWSET_EXPR_EMIT * e, ROWSET_EXPR_OP op, TP_DOMAIN * domain
   is_const = e->made[a].is_const && (b == REX_NOTHING || e->made[b].is_const);
   if (is_const)
     {
-      const int inputs[2] = { a, b };
-
-      kind = REX_ONCE;
-      for (i = 0; i < 2; i++)
-	{
-	  if (inputs[i] == REX_NOTHING)
-	    {
-	      continue;
-	    }
-	  switch (e->made[inputs[i]].value.kind)
-	    {
-	    case REX_LITERAL:
-	    case REX_BIND:
-	    case REX_ONCE:
-	      break;
-	    case REX_OUTER:
-	    case REX_PASS:
-	      kind = kind == REX_ONCE ? REX_PASS : kind;
-	      break;
-	    default:
-	      kind = REX_TEMP;	/* for each batch */
-	      break;
-	    }
-	}
+      kind = rex_kind_from (e, REX_ONCE, a);
+      kind = b != REX_NOTHING ? rex_kind_from (e, kind, b) : kind;
     }
   v = rex_new_value (e, kind, domain);
   if (v == REX_NOTHING)
@@ -622,6 +672,50 @@ rowset_expr_emit_boolean (ROWSET_EXPR_EMIT * e, int bits, TP_DOMAIN * domain)
   return v;
 }
 
+/*
+ * rowset_expr_emit_collection () - a collection of cnt values
+ *   domain(in): of the collection, which says whether it is a SET, a MULTISET or a SEQUENCE
+ *   sorted(in): it is compared as a whole or is an element of another one; false for one whose elements are looked at one by
+ *		 one, in the order in which they come
+ * shortcut: one that occurs twice is made twice; share it when a plan shows the cost
+ */
+int
+rowset_expr_emit_collection (ROWSET_EXPR_EMIT * e, TP_DOMAIN * domain, const uint16_t * operands, int cnt, bool sorted)
+{
+  ROWSET_EXPR_VALUE_KIND kind = REX_ONCE;
+  ROWSET_EXPR_STEP *step;
+  bool is_const = true;
+  int i, v;
+
+  if (e->failed || e->operand_cnt + cnt > REX_MAX_OPERANDS)
+    {
+      return rex_fail (e);
+    }
+  for (i = 0; i < cnt; i++)
+    {
+      is_const = is_const && e->made[operands[i]].is_const;
+      kind = rex_kind_from (e, kind, operands[i]);
+    }
+  v = rex_new_value (e, is_const ? kind : REX_TEMP, domain);
+  step = v == REX_NOTHING ? NULL : rex_new_step (e, REX_COLLECTION);
+  if (step == NULL)
+    {
+      return REX_NOTHING;
+    }
+  e->made[v].is_const = is_const;
+  step->dst = (uint16_t) v;
+  step->a = e->operand_cnt;
+  step->b = (uint16_t) cnt;
+  step->flags = sorted ? REX_FLAG_SORTED : 0;
+  for (i = 0; i < cnt; i++)
+    {
+      e->operands[e->operand_cnt++] = operands[i];
+      rex_read (e, operands[i]);
+    }
+  rex_read (e, v);
+  return v;
+}
+
 #if defined (CUBRID_UNIT_TEST_ENABLED)
 int
 rowset_expr_emit_test (ROWSET_EXPR_EMIT * e, TP_DOMAIN * domain, int a, int aux, uint32_t flags)
@@ -665,7 +759,9 @@ rowset_expr_emit_to_column (ROWSET_EXPR_EMIT * e, int value, uint32_t col, TP_DO
 	  return rex_fail (e);	/* the program reads it as an input */
 	}
     }
-  if (e->made[value].value.kind == REX_TEMP && !e->made[value].is_const && e->made[value].region == e->region)
+  /* a collection is copied, for its memory is that of the batch */
+  if (e->made[value].value.kind == REX_TEMP && !e->made[value].is_const && e->made[value].region == e->region
+      && !TP_IS_SET_TYPE (e->made[value].value.type_id))
     {
       e->made[value].value.kind = REX_COLUMN;
       e->made[value].value.col = (uint16_t) col;
@@ -718,7 +814,9 @@ rowset_expr_emit_compare_by (ROWSET_EXPR_EMIT * e, const ROWSET_EXPR_COMPARE * c
       return rex_fail (e);
     }
   bits = rex_new_bits (e);
-  step = bits == REX_NOTHING ? NULL : rex_new_step (e, REX_COMPARE);
+  step = bits == REX_NOTHING ? NULL
+    : rex_new_step (e, compare->rel_op == R_LIKE ? REX_LIKE
+		    : compare->rel_op >= R_EQ_SOME && compare->rel_op <= R_LE_SOME ? REX_SOME : REX_COMPARE);
   if (step == NULL)
     {
       return REX_NOTHING;
@@ -734,11 +832,28 @@ rowset_expr_emit_compare_by (ROWSET_EXPR_EMIT * e, const ROWSET_EXPR_COMPARE * c
   return bits;
 }
 
+/* REX_LIKE of the string a, the pattern b and an escape, which is a literal or a bind value, or REX_NOTHING */
 int
-rowset_expr_emit_is_null (ROWSET_EXPR_EMIT * e, int a)
+rowset_expr_emit_like (ROWSET_EXPR_EMIT * e, int a, int b, int escape)
+{
+  ROWSET_EXPR_COMPARE compare;
+
+  memset (&compare, 0, sizeof (compare));
+  compare.rel_op = R_LIKE;
+  compare.escape = escape == REX_NOTHING ? ROWSET_EXPR_NONE : (uint16_t) escape;
+  return rowset_expr_emit_compare_by (e, &compare, NULL, a, b);
+}
+
+/*
+ * rowset_expr_emit_test_of () - bits from one or two values: REX_IS_NULL_OBJECT, REX_EXISTS, REX_SUBSET or REX_RLIKE
+ *   b(in): REX_NOTHING for a test of one value
+ *   aux(in): of REX_SUBSET its operator; a regular expression gets its number here
+ */
+int
+rowset_expr_emit_test_of (ROWSET_EXPR_EMIT * e, ROWSET_EXPR_OP op, int a, int b, int aux, uint8_t flags)
 {
   const int bits = a == REX_NOTHING ? rex_fail (e) : rex_new_bits (e);
-  ROWSET_EXPR_STEP *step = bits == REX_NOTHING ? NULL : rex_new_step (e, REX_IS_NULL);
+  ROWSET_EXPR_STEP *step = bits == REX_NOTHING ? NULL : rex_new_step (e, op);
 
   if (step == NULL)
     {
@@ -746,11 +861,44 @@ rowset_expr_emit_is_null (ROWSET_EXPR_EMIT * e, int a)
     }
   step->dst = rex_bits_name (e, bits);
   step->a = (uint16_t) a;
+  step->b = b != REX_NOTHING ? (uint16_t) b : 0;
+  step->aux = op == REX_RLIKE ? e->regex_cnt++ : (uint16_t) aux;
+  step->flags = flags;
   rex_read (e, a);
+  rex_read (e, b);
+  e->flags |= rowset_expr_step_flags (step, REX_TEMP);
   return bits;
 }
 
-/* REX_AND, REX_OR: bits gets the result with other; REX_NOT: bits is negated */
+int
+rowset_expr_emit_is_null (ROWSET_EXPR_EMIT * e, int a)
+{
+  return rowset_expr_emit_test_of (e, REX_IS_NULL, a, REX_NOTHING, 0, 0);
+}
+
+/* bits for REX_ROWS_ALL and REX_ROWS_AGAIN, to be freed when XOR is made */
+int
+rowset_expr_emit_bits (ROWSET_EXPR_EMIT * e)
+{
+  return rex_new_bits (e);
+}
+
+/* bits IS TRUE, FALSE or UNKNOWN */
+void
+rowset_expr_emit_is (ROWSET_EXPR_EMIT * e, int bits, DB_LOGICAL what)
+{
+  ROWSET_EXPR_STEP *step = bits == REX_NOTHING ? NULL : rex_new_step (e, REX_IS);
+
+  if (step == NULL)
+    {
+      (void) rex_fail (e);
+      return;
+    }
+  step->dst = step->a = rex_bits_name (e, bits);
+  step->aux = (uint16_t) what;
+}
+
+/* REX_AND, REX_OR, REX_XOR: bits gets the result with other; REX_NOT: bits is negated */
 void
 rowset_expr_emit_logic (ROWSET_EXPR_EMIT * e, ROWSET_EXPR_OP op, int bits, int other)
 {
@@ -791,7 +939,8 @@ rex_new_region (ROWSET_EXPR_EMIT * e, uint32_t mask)
 
 /*
  * rowset_expr_emit_begin () - what follows is for a part of the rows of the moment
- *   op(in): REX_ROWS_NOT_FALSE, REX_ROWS_NOT_TRUE or REX_ROWS_TRUE of the bits a, or REX_ROWS_NOT_NULL of the value a
+ *   op(in): REX_ROWS_NOT_FALSE, REX_ROWS_NOT_TRUE or REX_ROWS_TRUE of the bits a, REX_ROWS_ALL or REX_ROWS_AGAIN with the
+ *	     bits a (rowset_expr_emit_bits ()), or REX_ROWS_NOT_NULL or REX_ROWS_ELEMENTS of the value a
  *
  * A block straight in a block takes the mask of that one when the step after it does not need the larger rows any more: the
  * terms of an AND or an OR, whose blocks all end together.
@@ -800,8 +949,9 @@ void
 rowset_expr_emit_begin (ROWSET_EXPR_EMIT * e, ROWSET_EXPR_OP op, int a)
 {
   const uint32_t mask = e->regions[e->region].mask;
-  const bool same = e->block_cnt > 0 && e->steps[e->blocks[e->block_cnt - 1]].op == op && op != REX_ROWS_TRUE
-    && op != REX_ROWS_NOT_NULL && a != REX_NOTHING && e->steps[e->blocks[e->block_cnt - 1]].a == rex_bits_name (e, a);
+  const bool same = e->block_cnt > 0 && e->steps[e->blocks[e->block_cnt - 1]].op == op
+    && (op == REX_ROWS_NOT_FALSE || op == REX_ROWS_NOT_TRUE) && a != REX_NOTHING
+    && e->steps[e->blocks[e->block_cnt - 1]].a == rex_bits_name (e, a);
   ROWSET_EXPR_STEP *step;
 
   if (a == REX_NOTHING)
@@ -815,7 +965,7 @@ rowset_expr_emit_begin (ROWSET_EXPR_EMIT * e, ROWSET_EXPR_OP op, int a)
       return;
     }
   step->dst = e->regions[e->region].mask;
-  if (op == REX_ROWS_NOT_NULL)
+  if (op == REX_ROWS_NOT_NULL || op == REX_ROWS_ELEMENTS)
     {
       step->a = (uint16_t) a;
       step->b = ROWSET_EXPR_NONE;
@@ -828,7 +978,8 @@ rowset_expr_emit_begin (ROWSET_EXPR_EMIT * e, ROWSET_EXPR_OP op, int a)
   e->blocks[e->block_cnt++] = (uint16_t) (e->step_cnt - 1);
 }
 
-/* the block ends. right_operand(in): of a REX_ROWS_NOT_NULL, the value the step behind the block reads; else REX_NOTHING */
+/* the block ends. right_operand(in): of a REX_ROWS_NOT_NULL or a REX_ROWS_ELEMENTS, the value the step behind the block reads;
+ * else REX_NOTHING */
 void
 rowset_expr_emit_end (ROWSET_EXPR_EMIT * e, int right_operand)
 {
@@ -891,13 +1042,67 @@ rowset_expr_emit_filter (ROWSET_EXPR_EMIT * e, int bits, int *unknown_so_far, bo
  * into the plan
  ******************************************************************************/
 
+/* the elements of a collection, and what each of them points at before */
 static uint32_t
-rex_write_literal (XASL_BLOB_BUILDER * builder, const REX_MADE * made)
+rex_write_elements (XASL_BLOB_BUILDER * builder, const DB_VALUE * value)
 {
-  const DB_VALUE *value = &made->literal;
+  struct
+  {
+    ROWSET_EXPR_LITERAL head;
+    ROWSET_EXPR_ELEMENT elements[1];
+  } *shape;
+  SETOBJ *const set = db_get_set (value)->set;	/* rex_is_literal () read it */
+  const size_t size = sizeof (ROWSET_EXPR_LITERAL) + (size_t) set->size * sizeof (ROWSET_EXPR_ELEMENT);
+  uint32_t off;
+  int i;
+
+  shape = (decltype (shape)) db_private_alloc (NULL, size);
+  if (shape == NULL)
+    {
+      builder->error = ER_OUT_OF_VIRTUAL_MEMORY;
+      er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, ER_OUT_OF_VIRTUAL_MEMORY, 1, size);
+      return 0;
+    }
+  memset (shape, 0, size);
+  shape->head.size = (uint32_t) (size - sizeof (ROWSET_EXPR_LITERAL));
+  for (i = 0; i < set->size; i++)
+    {
+      const DB_VALUE *element = INDEX (set, i);
+      TP_DOMAIN *domain = &tp_Integer_domain;	/* of a NULL, which can be of any */
+      DB_VALUE object;
+
+      if (!DB_IS_NULL (element) && DB_VALUE_DOMAIN_TYPE (element) == DB_TYPE_OBJECT)
+	{
+	  db_make_oid (&object, db_identifier (db_get_object (element)));
+	  element = &object;
+	}
+      if (!DB_IS_NULL (element))
+	{
+	  /* an object is its OID on the server, but its value resolves to the domain of an object */
+	  domain =
+	    DB_VALUE_DOMAIN_TYPE (element) == DB_TYPE_OID ? &tp_Oid_domain : tp_domain_resolve_value (element, NULL);
+	  if (domain == NULL)
+	    {
+	      ASSERT_ERROR_AND_SET (builder->error);
+	      break;
+	    }
+	}
+      shape->elements[i].type_id = TP_DOMAIN_TYPE (domain);
+      shape->elements[i].domain = xasl_blob_builder_domain (builder, domain);
+      shape->elements[i].ref = rex_write_literal (builder, element, TP_DOMAIN_TYPE (domain));
+    }
+  off = xasl_blob_builder_put (builder, shape, size);
+  db_private_free (NULL, shape);
+  return off;
+}
+
+static uint32_t
+rex_write_literal (XASL_BLOB_BUILDER * builder, const DB_VALUE * value, DB_TYPE type)
+{
   ROWSET_EXPR_LITERAL head = { 0, 0, 0, 0 };
-  size_t size;
-  DB_VALUE number;
+  size_t size, number_size = 0;
+  DB_VALUE copy;
+  uint32_t number = 0;
   const void *bytes = NULL;
   uint16_t elem_size;
   uint32_t off;
@@ -907,9 +1112,29 @@ rex_write_literal (XASL_BLOB_BUILDER * builder, const REX_MADE * made)
     {
       head.is_null = 1;
     }
+  else if (TP_IS_SET_TYPE (type))
+    {
+      return rex_write_elements (builder, value);
+    }
+  else if (type == DB_TYPE_BIT || type == DB_TYPE_VARBIT)
+    {
+      int bits = 0;
+
+      bytes = db_get_bit (value, &bits);
+      number = (uint32_t) bits;
+      number_size = sizeof (number);
+      head.size = (uint32_t) (number_size + (bits + 7) / 8);
+    }
+  else if (type == DB_TYPE_ENUMERATION)
+    {
+      bytes = db_get_enum_string (value);
+      number = db_get_enum_short (value);
+      number_size = sizeof (number);
+      head.size = (uint32_t) (number_size + (bytes != NULL ? db_get_enum_string_size (value) : 0));
+    }
   else
     {
-      switch (rowset_col_fmt_of_type (made->value.type_id, &elem_size))
+      switch (rowset_col_fmt_of_type (type, &elem_size))
 	{
 	case RCOL_FMT_FIXED:
 	  bytes = &value->data;
@@ -925,10 +1150,10 @@ rex_write_literal (XASL_BLOB_BUILDER * builder, const REX_MADE * made)
 	  head.size = (uint32_t) db_get_string_size (value);
 	  break;
 	default:
-	  number = *value;
-	  number.need_clear = false;
-	  bytes = &number;
-	  head.size = sizeof (number);
+	  copy = *value;
+	  copy.need_clear = false;
+	  bytes = &copy;
+	  head.size = sizeof (copy);
 	  break;
 	}
     }
@@ -942,9 +1167,10 @@ rex_write_literal (XASL_BLOB_BUILDER * builder, const REX_MADE * made)
     }
   buf[size - 1] = '\0';
   memcpy (buf, &head, sizeof (head));
-  if (head.size > 0)
+  memcpy (buf + sizeof (head), &number, number_size);
+  if (head.size > number_size)
     {
-      memcpy (buf + sizeof (head), bytes, head.size);
+      memcpy (buf + sizeof (head) + number_size, bytes, head.size - number_size);
     }
   off = xasl_blob_builder_put (builder, buf, size);
   db_private_free (NULL, buf);
@@ -1083,7 +1309,7 @@ rowset_expr_emit_write (ROWSET_EXPR_EMIT * e, XASL_BLOB_BUILDER * builder, uint3
       values[v].domain = xasl_blob_builder_domain (builder, e->made[v].domain);
       if (values[v].kind == REX_LITERAL)
 	{
-	  values[v].ref = rex_write_literal (builder, &e->made[v]);
+	  values[v].ref = rex_write_literal (builder, &e->made[v].literal, (DB_TYPE) values[v].type_id);
 	}
     }
   prog.value_cnt = e->value_cnt;
@@ -1097,6 +1323,9 @@ rowset_expr_emit_write (ROWSET_EXPR_EMIT * e, XASL_BLOB_BUILDER * builder, uint3
     }
   prog.compare_cnt = e->compare_cnt;
   prog.compare_off = xasl_blob_builder_put (builder, e->compares, e->compare_cnt * sizeof (ROWSET_EXPR_COMPARE));
+  prog.operand_cnt = e->operand_cnt;
+  prog.operand_off = xasl_blob_builder_put (builder, e->operands, e->operand_cnt * sizeof (uint16_t));
+  prog.regex_cnt = e->regex_cnt;
   prog.literals_off = rex_write_rowset (builder, types[0], flags[0], cnt[0], 1);
   prog.fixed_off = rex_write_rowset (builder, types[1], flags[1], cnt[1], 1);
   prog.pass_off = rex_write_rowset (builder, types[2], flags[2], cnt[2], 1);

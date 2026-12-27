@@ -51,6 +51,14 @@ typedef struct rowset_expr_column
   uint32_t col;
 } ROWSET_EXPR_COLUMN;
 
+/* the rows that stay: the three modes of a scan (QPROC_QUALIFICATION in query_evaluator.h, which only the server has) */
+typedef enum rowset_expr_stay
+{
+  REX_STAY_TRUE = 0,		/* those that pass: QPROC_QUALIFIED */
+  REX_STAY_FALSE,		/* those for which the condition is FALSE: QPROC_NOT_QUALIFIED */
+  REX_STAY_ALL			/* all, and a column tells what it is: QPROC_QUALIFIED_OR_NOT */
+} ROWSET_EXPR_STAY;
+
 typedef struct rowset_expr_source
 {
   const PRED_EXPR *where;	/* NULL for none */
@@ -61,6 +69,8 @@ typedef struct rowset_expr_source
   const ROWSET_DESC *rowset;	/* the output rowset of the node */
     bool (*find_column) (void *arg, const REGU_VARIABLE * leaf, ROWSET_EXPR_COLUMN * column);	/* false: it has none */
   void *arg;
+  ROWSET_EXPR_STAY stay;
+  uint32_t result_col;		/* REX_STAY_ALL: the INTEGER column that gets 1, 0 or NULL for UNKNOWN */
 } ROWSET_EXPR_SOURCE;
 
 extern int rowset_expr_compile (const ROWSET_EXPR_SOURCE * source, XASL_BLOB_BUILDER * builder, bool * native,

@@ -29,6 +29,11 @@
  *   rowset_expr_emit_logic (e, REX_AND, bits, bits2)
  *   rowset_expr_emit_end (e)
  *
+ *   rows = rowset_expr_emit_bits (e)				XOR: both sides run, whatever the other one gives
+ *   rowset_expr_emit_begin (e, REX_ROWS_ALL, rows), bits = condition a, rowset_expr_emit_end (e)
+ *   rowset_expr_emit_begin (e, REX_ROWS_AGAIN, rows), bits2 = condition b, rowset_expr_emit_end (e)
+ *   rowset_expr_emit_logic (e, REX_XOR, bits, bits2)
+ *
  * An operation that was made before for at least the same rows is not made again: its value is given. That is so when the
  * block it was made in is around the block of the moment. (A CASE is made again: its value has more than one step.) What
  * rowset_expr_emit_read () makes is made again too, for each place reads or changes something of its own; but for what is
@@ -68,12 +73,18 @@ extern int rowset_expr_emit_read (ROWSET_EXPR_EMIT * e, ROWSET_EXPR_OP op, struc
 extern int rowset_expr_emit_case (ROWSET_EXPR_EMIT * e, struct tp_domain *domain);
 extern int rowset_expr_emit_copy (ROWSET_EXPR_EMIT * e, int dst, int a);
 extern int rowset_expr_emit_boolean (ROWSET_EXPR_EMIT * e, int bits, struct tp_domain *domain);
+extern int rowset_expr_emit_collection (ROWSET_EXPR_EMIT * e, struct tp_domain *domain, const uint16_t * operands,
+					int cnt, bool sorted);
 extern int rowset_expr_emit_to_column (ROWSET_EXPR_EMIT * e, int value, uint32_t col, struct tp_domain *domain);
 
 extern int rowset_expr_emit_compare (ROWSET_EXPR_EMIT * e, ROWSET_EXPR_OP op, int a, int b);
 extern int rowset_expr_emit_compare_by (ROWSET_EXPR_EMIT * e, const ROWSET_EXPR_COMPARE * compare,
 					struct tp_domain *target, int a, int b);
+extern int rowset_expr_emit_like (ROWSET_EXPR_EMIT * e, int a, int b, int escape);
+extern int rowset_expr_emit_test_of (ROWSET_EXPR_EMIT * e, ROWSET_EXPR_OP op, int a, int b, int aux, uint8_t flags);
 extern int rowset_expr_emit_is_null (ROWSET_EXPR_EMIT * e, int a);
+extern int rowset_expr_emit_bits (ROWSET_EXPR_EMIT * e);
+extern void rowset_expr_emit_is (ROWSET_EXPR_EMIT * e, int bits, DB_LOGICAL what);
 extern void rowset_expr_emit_logic (ROWSET_EXPR_EMIT * e, ROWSET_EXPR_OP op, int bits, int other);
 extern void rowset_expr_emit_free_bits (ROWSET_EXPR_EMIT * e, int bits);
 

@@ -37,6 +37,9 @@
  * - A step that finds an error at a row keeps it (rowset_expr_row_error ()). The rows from that one on leave every mask,
  *   the rowset's too; its cnt stays. The later steps go on with the rows before, and an error they find is at an earlier
  *   row, so it replaces the kept one. What stays is the first error of the row path, for the steps run in its order.
+ * - XOR computes its right side after an error of its left one too, and the last error stays. So the rows of the right side
+ *   are those up to the kept error, with its row: an error there at the same row replaces it (rowset_expr_plan.h). The
+ *   row leaves the rowset when the outermost XOR ends, for a deferred column can be decoded for it until then.
  * - The rows before it are the batch. The error is raised by the next call, or at once when no row is left
  *   (rowset_expr_status ()). The next open and the release drop it.
  * - What has to end the statement is no error of a row: a step returns it, and the batch is lost.
@@ -46,8 +49,8 @@
  *   cannot be seen: the columns' cells of a row that is not in rows are not read by anybody. At its first row with an error
  *   it calls rowset_expr_row_error () and returns NO_ERROR; its results for the rows before are complete.
  * - the row form, fn (x, step), when the batch is one row. It reads and writes cell 0 and bit 0 and looks at no mask: who
- *   reaches a step has the row. After an error it returns ROWSET_EXPR_END. A step without a row form is called in its
- *   batch form with a mask of one row.
+ *   reaches a step has the row. After an error it returns ROWSET_EXPR_FAILED: the program goes on where XOR needs it, else
+ *   it ends. A step without a row form is called in its batch form with a mask of one row.
  *
  * Beside computing. Some steps draw from a serial, change a variable, wait. The flags of a program say so
  * (rowset_expr_step_flags ()), and who runs it only reads them:
@@ -77,8 +80,14 @@
  *   materialized the column. So every form reads it as cell 0;
  * - a temporary column: in the rowset temps, until the end of rowset_expr_run (), whichever way it ends. Its DBVAL cells may
  *   own memory of the thread's private heap, so nothing of that is left between two calls.
- * fixed and pass never own a DB_VALUE: what is computed into them is of a fixed size, a NUMERIC or a string in their arena,
- * which is of the memory of the query. The text of a kept error is of it too.
+ * fixed and pass never own a DB_VALUE: what is computed into them is of a fixed size, a NUMERIC, or a string or a collection
+ * in their arena, which is of the memory of the query. The text of a kept error is of it too.
+ * - a collection of a constructor: in the arena of its rowset. Its elements point at what the operands point at. It is one
+ *   piece of memory with room for all of them, so the functions of set_object.h fill it and allocate nothing. Nobody frees
+ *   it, and nobody sorts it later: a comparison would, so it is made sorted for one;
+ * - a compiled regular expression: in the state, from the first row that needs it to the release, or to another pattern.
+ *   The library allocates it by itself, and the budget does not see it.
+ *   shortcut: some KB for most patterns, but there is no bound with cppstd; charge it when a library tells its size.
  * What an operator reads after the run is in its rowset, never in a temporary column.
  */
 
@@ -99,10 +108,27 @@ struct tp_domain;
 typedef struct rowset_expr_state ROWSET_EXPR_STATE;
 
 #define ROWSET_EXPR_JUMP   1	/* the program goes on at the step's jump */
-#define ROWSET_EXPR_END    2	/* the row form: the program ends for its row */
+#define ROWSET_EXPR_END    2	/* the row form: the program ends for its row, which left the rowset */
+#define ROWSET_EXPR_FAILED 3	/* the row form: an error is kept */
 
 typedef int (*ROWSET_EXPR_FN) (ROWSET_EXPR_STATE * x, const ROWSET_EXPR_STEP * step, const ROWSET_MASK * rows);
 typedef int (*ROWSET_EXPR_ROW_FN) (ROWSET_EXPR_STATE * x, const ROWSET_EXPR_STEP * step);
+
+/* how REX_SOME compares a value with the elements of a collection */
+typedef struct rowset_expr_elements
+{
+  const DOMAIN_COMPARE *each;	/* the comparison with every element of a constant collection; NULL: each has its own */
+  int row;			/* of the value's type in the table of comparisons (domain_compare_key_row ()) */
+  REL_OP op;
+} ROWSET_EXPR_ELEMENTS;
+
+/* what a comparison settles before the rows: one with a bind value for each execution, else the link */
+typedef union rowset_expr_rule
+{
+  ROWSET_STR_CMP compare;	/* REX_COMPARE */
+  ROWSET_STR_LIKE like;		/* REX_LIKE */
+  ROWSET_EXPR_ELEMENTS some;	/* REX_SOME */
+} ROWSET_EXPR_RULE;
 
 /* what a program names that only this process has; made with the link table of the plan, read by every execution */
 typedef struct rowset_expr_link
@@ -110,7 +136,7 @@ typedef struct rowset_expr_link
   const ROWSET_EXPR_FN *fns;	/* fns[i]: the batch form of step i */
   const ROWSET_EXPR_ROW_FN *row_fns;
   const DOMAIN_COMPARE *compares;
-  const ROWSET_STR_CMP *rules;	/* how the comparisons compare strings; one with a bind value is settled by each execution */
+  const ROWSET_EXPR_RULE *rules;	/* rules[i]: of comparison i */
   struct tp_domain **domains;	/* the plan's */
   ROWSET *literals;		/* NULL for none */
 } ROWSET_EXPR_LINK;
@@ -135,15 +161,20 @@ struct rowset_expr_state
   uint32_t max_level;
   int max_depth;		/* max_recursion_sql_depth */
   uint32_t row_of_once;		/* the row a step that runs once runs for; else ROWSET_EXPR_NO_ROW */
+  uint32_t xor_depth;		/* the XORs that have begun and not ended */
+  uint32_t xor_failed;		/* the row form: bit 0 says that a side of the innermost of them failed, bit 1 of the one
+				 * around it, and so on. The kept error does not tell: it can be of a side of an outer one */
 
   /* the kept error */
+  uint32_t error_cnt;		/* how many were kept: who looks before and after a call knows if it kept one */
   uint32_t error_row;		/* ROWSET_EXPR_NO_ROW for none */
   int error;
   int severity;			/* of an error with a text */
   char *message;		/* its text, of ctx->heap_id; NULL: the error has no arguments and was not set yet */
 
-  const ROWSET_STR_CMP **rules;	/* rules[i]: the rule of comparison i, in the link or below */
-  ROWSET_STR_CMP *own_rules;	/* those with a bind value */
+  const ROWSET_EXPR_RULE **rules;	/* rules[i]: the rule of comparison i, in the link or below */
+  ROWSET_EXPR_RULE *own_rules;	/* those with a bind value */
+  cub_compiled_regex **regexes;	/* NULL for one that is not compiled */
   uint32_t *done;		/* done[v]: a value computed once: the pass that did it (1 for the execution), 0 for not yet */
   uint32_t pass;		/* the number of the open, from 2 */
   struct drand48_data *rands;	/* the generators; done[dst] of its step tells that one has its seed */
@@ -173,9 +204,21 @@ extern RS_STATUS rowset_expr_raise (ROWSET_EXPR_STATE * x);
 
 extern int rowset_expr_row_error (ROWSET_EXPR_STATE * x, uint32_t row, int error);
 extern int rowset_expr_row_error_set (ROWSET_EXPR_STATE * x, uint32_t row);
+extern void rowset_expr_end_xor (ROWSET_EXPR_STATE * x);
+
+extern size_t rowset_expr_collection_size (uint32_t cnt);
+extern DB_COLLECTION *rowset_expr_collection_init (char *base, DB_TYPE type, struct tp_domain *domain, uint32_t cnt);
+extern void rowset_expr_collection_sort (DB_COLLECTION * collection);
 
 extern ROWSET_EXPR_FN rowset_expr_fn (const ROWSET_EXPR_VALUE * values, const ROWSET_EXPR_STEP * step);
 extern ROWSET_EXPR_ROW_FN rowset_expr_row_fn (const ROWSET_EXPR_VALUE * values, const ROWSET_EXPR_STEP * step);
+
+/* the rows of word w of a mask that are before row end */
+static inline uint64_t
+rowset_expr_rows_before (uint64_t bits, uint32_t w, uint32_t end)
+{
+  return w < end / 64U ? bits : w > end / 64U ? 0 : bits & (((uint64_t) 1 << (end % 64U)) - 1);
+}
 
 static inline bool
 rowset_expr_has_error (const ROWSET_EXPR_STATE * x)

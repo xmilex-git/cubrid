@@ -51,7 +51,14 @@ typedef struct rex_walk
   ROWSET_EXPR_EMIT *e;
 } REX_WALK;
 
+static TP_DOMAIN *rex_domain (const REGU_VARIABLE * regu);
+static bool rex_is_untyped_null (const REGU_VARIABLE * regu);
+static int rex_null (REX_WALK * w, TP_DOMAIN * domain);
+static int rex_regu_or_null (REX_WALK * w, const REGU_VARIABLE * regu, TP_DOMAIN * domain, int level);
+static bool rex_is_computed (const REGU_VARIABLE * regu);
+static const OID *rex_object (const DB_VALUE * value);
 static int rex_regu (REX_WALK * w, const REGU_VARIABLE * regu, int level);
+static int rex_collection (REX_WALK * w, const REGU_VARIABLE * regu, TP_DOMAIN * domain, int level, bool sorted);
 static int rex_leaf (REX_WALK * w, const REGU_VARIABLE * regu, TP_DOMAIN * domain);
 static int rex_arith (REX_WALK * w, const ARITH_TYPE * arith, int level);
 static int rex_case (REX_WALK * w, const ARITH_TYPE * arith, int level);
@@ -66,8 +73,68 @@ static int rex_right (REX_WALK * w, const REGU_VARIABLE * left, int left_value, 
 static bool rex_same_values (const TP_DOMAIN * from, const TP_DOMAIN * to);
 static int rex_pred (REX_WALK * w, const PRED_EXPR * pr, int level);
 static int rex_logic (REX_WALK * w, const PRED_EXPR * pr, int level);
+static int rex_xor (REX_WALK * w, const PRED_EXPR * pr, int level);
+static int rex_is (REX_WALK * w, const PRED_EXPR * pr, int level);
 static int rex_comparison (REX_WALK * w, const COMP_EVAL_TERM * term, int level);
+static int rex_subset (REX_WALK * w, const COMP_EVAL_TERM * term, int level);
+static int rex_some (REX_WALK * w, const ALSM_EVAL_TERM * term, int level);
+static bool rex_strings (REX_WALK * w, const REGU_VARIABLE * src, const REGU_VARIABLE * pattern, int level, int *a,
+			 int *b);
+static int rex_like (REX_WALK * w, const LIKE_EVAL_TERM * term, int level);
+static int rex_rlike (REX_WALK * w, const RLIKE_EVAL_TERM * term, int level);
 static void rex_where (REX_WALK * w, const PRED_EXPR * pr);
+static void rex_where_other (REX_WALK * w);
+
+/* the domain the values of an expression have on the server, where an object is its OID; NULL for none */
+static TP_DOMAIN *
+rex_domain (const REGU_VARIABLE * regu)
+{
+  return regu == NULL || regu->domain == NULL ? NULL : TP_DOMAIN_TYPE (regu->domain) == DB_TYPE_OBJECT ? &tp_Oid_domain
+    : regu->domain;
+}
+
+/* a NULL of the statement without a type: x = NULL, and x IS UNKNOWN, whose right side is NULL = 1 */
+static bool
+rex_is_untyped_null (const REGU_VARIABLE * regu)
+{
+  return regu != NULL && (regu->type == TYPE_DBVAL || regu->type == TYPE_POS_VALUE) && regu->domain != NULL
+    && TP_DOMAIN_TYPE (regu->domain) == DB_TYPE_NULL;
+}
+
+/* ... it is as good as one of the type that the operator reads */
+static int
+rex_null (REX_WALK * w, TP_DOMAIN * domain)
+{
+  DB_VALUE value;
+
+  db_make_null (&value);
+  return rowset_expr_emit_literal (w->e, &value, domain);
+}
+
+/* an operand that can be such a NULL; domain is what it is then */
+static int
+rex_regu_or_null (REX_WALK * w, const REGU_VARIABLE * regu, TP_DOMAIN * domain, int level)
+{
+  return rex_is_untyped_null (regu) ? rex_null (w, domain) : rex_regu (w, regu, level);
+}
+
+/* its value takes steps, so it can fail */
+static bool
+rex_is_computed (const REGU_VARIABLE * regu)
+{
+  return regu->type == TYPE_INARITH || regu->type == TYPE_OUTARITH || regu->type == TYPE_FUNC;
+}
+
+/* the client has an object of a statement as such, a tree that was unpacked as its OID; NULL for one that has no OID yet */
+static const OID *
+rex_object (const DB_VALUE * value)
+{
+  const OID *oid = DB_IS_NULL (value) ? NULL
+    : DB_VALUE_DOMAIN_TYPE (value) == DB_TYPE_OBJECT ? db_identifier (db_get_object (value))
+    : DB_VALUE_DOMAIN_TYPE (value) == DB_TYPE_OID ? db_get_oid (value) : NULL;
+
+  return oid == NULL || OID_ISNULL (oid) || OID_ISTEMP (oid) ? NULL : oid;
+}
 
 /* a number as one of the wider type of domain; a value of its type is itself */
 static int
@@ -94,10 +161,22 @@ static int
 rex_leaf (REX_WALK * w, const REGU_VARIABLE * regu, TP_DOMAIN * domain)
 {
   ROWSET_EXPR_COLUMN column = { false, false, 0, 0 };
+  DB_VALUE value;
 
   switch (regu->type)
     {
     case TYPE_DBVAL:
+      if (TP_DOMAIN_TYPE (domain) == DB_TYPE_OID && !DB_IS_NULL (&regu->value.dbval))
+	{
+	  const OID *const oid = rex_object (&regu->value.dbval);
+
+	  if (oid == NULL)
+	    {
+	      return REX_NOTHING;
+	    }
+	  db_make_oid (&value, oid);
+	  return rowset_expr_emit_literal (w->e, &value, domain);
+	}
       if (!DB_IS_NULL (&regu->value.dbval) && TP_IS_CHAR_TYPE (TP_DOMAIN_TYPE (domain))
 	  && db_get_string_collation (&regu->value.dbval) != TP_DOMAIN_COLLATION (domain))
 	{
@@ -135,9 +214,8 @@ rex_regu (REX_WALK * w, const REGU_VARIABLE * regu, int level)
     {
       return REX_NOTHING;
     }
-  domain = converts ? regu->original_domain : regu->domain;
-  if (domain == NULL || TP_DOMAIN_TYPE (domain) == DB_TYPE_NULL || TP_DOMAIN_TYPE (domain) == DB_TYPE_OBJECT
-      || !domain_fixes_values (domain))
+  domain = converts ? regu->original_domain : rex_domain (regu);
+  if (domain == NULL || TP_DOMAIN_TYPE (domain) == DB_TYPE_NULL || !domain_fixes_values (domain))
     {
       return REX_NOTHING;
     }
@@ -146,11 +224,53 @@ rex_regu (REX_WALK * w, const REGU_VARIABLE * regu, int level)
       value = rex_arith (w, regu->value.arithptr, level);
       rowset_expr_emit_level (w->e, level);
     }
+  else if (regu->type == TYPE_FUNC)
+    {
+      value = rex_collection (w, regu, domain, level, true);
+    }
   else
     {
       value = rex_leaf (w, regu, domain);
     }
   return converts ? rex_widen (w, value, regu->domain) : value;
+}
+
+/* SET {..}, MULTISET {..} and SEQUENCE {..}, which is also the list of IN. sorted: see rowset_expr_emit_collection () */
+static int
+rex_collection (REX_WALK * w, const REGU_VARIABLE * regu, TP_DOMAIN * domain, int level, bool sorted)
+{
+  const FUNCTION_TYPE *const func = regu->value.funcp;
+  const DB_TYPE type = func->ftype == F_SET ? DB_TYPE_SET : func->ftype == F_MULTISET ? DB_TYPE_MULTISET
+    : func->ftype == F_SEQUENCE ? DB_TYPE_SEQUENCE : DB_TYPE_NULL;
+  uint16_t operands[ROWSET_EXPR_MAX_VALUES];
+  const regu_variable_list_node *operand;
+  int cnt = 0, value;
+
+  if (!TP_IS_SET_TYPE (type) || !domain_is_decided (domain))
+    {
+      return REX_NOTHING;
+    }
+  if (TP_DOMAIN_TYPE (domain) != type)
+    {
+      /* en IN ('a', 'c') makes a SET under the domain of a MULTISET: the type matters only where the whole is compared */
+      if (sorted)
+	{
+	  return REX_NOTHING;
+	}
+      domain = tp_domain_resolve_default (type);
+    }
+  for (operand = func->operand; operand != NULL; operand = operand->next)
+    {
+      value = cnt == ROWSET_EXPR_MAX_VALUES ? REX_NOTHING
+	: rex_regu_or_null (w, &operand->value, &tp_Integer_domain, level);
+      if (value == REX_NOTHING)
+	{
+	  return REX_NOTHING;
+	}
+      operands[cnt++] = (uint16_t) value;
+    }
+  rowset_expr_emit_level (w->e, level);
+  return rowset_expr_emit_collection (w->e, domain, operands, cnt, sorted);
 }
 
 /*
@@ -167,8 +287,8 @@ static int
 rex_right (REX_WALK * w, const REGU_VARIABLE * left, int left_value, const REGU_VARIABLE * regu, TP_DOMAIN * domain,
 	   int level, int node_level, bool after_null)
 {
-  const bool computes = regu != NULL && (regu->type == TYPE_INARITH || regu->type == TYPE_OUTARITH);
-  const bool block = computes && !after_null && !(left->type == TYPE_DBVAL && !DB_IS_NULL (&left->value.dbval));
+  const bool block = regu != NULL && rex_is_computed (regu) && !after_null
+    && !(left->type == TYPE_DBVAL && !DB_IS_NULL (&left->value.dbval));
   int value;
 
   if (left_value == REX_NOTHING)
@@ -286,23 +406,17 @@ rex_constant (REX_WALK * w, const REGU_VARIABLE * regu, DB_TYPE type)
     || TP_DOMAIN_TYPE (regu->domain) != type ? REX_NOTHING : rex_leaf (w, regu, regu->domain);
 }
 
-/* NEXT_VALUE and CURRENT_VALUE. The client has the serial as an object, a tree that was unpacked as its OID */
+/* NEXT_VALUE and CURRENT_VALUE */
 static int
 rex_serial (REX_WALK * w, const ARITH_TYPE * arith, int level)
 {
-  const DB_VALUE *serial = arith->leftptr != NULL && arith->leftptr->type == TYPE_DBVAL
-    ? &arith->leftptr->value.dbval : NULL;
+  const OID *const oid = arith->leftptr != NULL && arith->leftptr->type == TYPE_DBVAL
+    ? rex_object (&arith->leftptr->value.dbval) : NULL;
   const int cached_num = rex_constant (w, arith->rightptr, DB_TYPE_INTEGER);
-  const OID *oid = NULL;
   DB_VALUE value;
   int a, how_many = REX_NOTHING;
 
-  if (serial != NULL && !DB_IS_NULL (serial))
-    {
-      oid = DB_VALUE_DOMAIN_TYPE (serial) == DB_TYPE_OBJECT ? db_identifier (db_get_object (serial))
-	: DB_VALUE_DOMAIN_TYPE (serial) == DB_TYPE_OID ? db_get_oid (serial) : NULL;
-    }
-  if (oid == NULL || OID_ISNULL (oid) || OID_ISTEMP (oid) || cached_num == REX_NOTHING)
+  if (oid == NULL || cached_num == REX_NOTHING)
     {
       return REX_NOTHING;
     }
@@ -552,11 +666,79 @@ rex_logic (REX_WALK * w, const PRED_EXPR * pr, int level)
   return bits;
 }
 
+/* XOR: both sides for every row, also after an error of the left one (rowset_expr_plan.h) */
+static int
+rex_xor (REX_WALK * w, const PRED_EXPR * pr, int level)
+{
+  const PRED_EXPR *const side[2] = { pr->pe.m_pred.lhs, pr->pe.m_pred.rhs };
+  const ROWSET_EXPR_OP rows[2] = { REX_ROWS_ALL, REX_ROWS_AGAIN };
+  const int kept = rowset_expr_emit_bits (w->e);
+  int bits[2], i;
+
+  for (i = 0; i < 2; i++)
+    {
+      rowset_expr_emit_level (w->e, level);
+      rowset_expr_emit_begin (w->e, rows[i], kept);
+      bits[i] = rex_pred (w, side[i], level + 1);
+      if (bits[i] == REX_NOTHING)
+	{
+	  return REX_NOTHING;
+	}
+      rowset_expr_emit_end (w->e, REX_NOTHING);
+    }
+  rowset_expr_emit_level (w->e, level);
+  rowset_expr_emit_logic (w->e, REX_XOR, bits[0], bits[1]);
+  rowset_expr_emit_free_bits (w->e, bits[1]);
+  rowset_expr_emit_free_bits (w->e, kept);
+  return bits[0];
+}
+
+/* IS [NOT] TRUE, FALSE and UNKNOWN: the parser makes 1 = 1, 0 = 1 and NULL = 1 of these words (pt_make_pred_term_is ()) */
+static int
+rex_is (REX_WALK * w, const PRED_EXPR * pr, int level)
+{
+  const PRED_EXPR *const rhs = pr->pe.m_pred.rhs;
+  const COMP_EVAL_TERM *const word = rhs != NULL && rhs->type == T_EVAL_TERM
+    && rhs->pe.m_eval_term.et_type == T_COMP_EVAL_TERM ? &rhs->pe.m_eval_term.et.et_comp : NULL;
+  const DB_VALUE *a, *b;
+  DB_LOGICAL what = V_UNKNOWN;
+  int bits;
+
+  if (word == NULL || word->rel_op != R_EQ || word->lhs == NULL || word->rhs == NULL || word->lhs->type != TYPE_DBVAL
+      || word->rhs->type != TYPE_DBVAL)
+    {
+      return REX_NOTHING;
+    }
+  a = &word->lhs->value.dbval;
+  b = &word->rhs->value.dbval;
+  if (!DB_IS_NULL (a) && !DB_IS_NULL (b))
+    {
+      if (DB_VALUE_DOMAIN_TYPE (a) != DB_TYPE_INTEGER || DB_VALUE_DOMAIN_TYPE (b) != DB_TYPE_INTEGER)
+	{
+	  return REX_NOTHING;
+	}
+      what = db_get_int (a) == db_get_int (b) ? V_TRUE : V_FALSE;
+    }
+  bits = rex_pred (w, pr->pe.m_pred.lhs, level + 1);
+  if (bits == REX_NOTHING)
+    {
+      return REX_NOTHING;
+    }
+  rowset_expr_emit_level (w->e, level);
+  rowset_expr_emit_is (w->e, bits, what);
+  if (pr->pe.m_pred.bool_op == B_IS_NOT)
+    {
+      rowset_expr_emit_logic (w->e, REX_NOT, bits, REX_NOTHING);
+    }
+  return bits;
+}
+
 /* a op b for two values; two numbers of different types are compared in the type the row path converts them into */
 static int
 rex_comparison (REX_WALK * w, const COMP_EVAL_TERM * term, int level)
 {
   const bool nulls_compare = term->rel_op == R_EQ_TORDER || term->rel_op == R_NULLSAFE_EQ;
+  const bool untyped[2] = { rex_is_untyped_null (term->lhs), rex_is_untyped_null (term->rhs) };
   const TP_DOMAIN *domain[2];
   TP_DOMAIN *common = NULL, *target = NULL;
   DOMAIN_COMPARE decided;
@@ -568,14 +750,14 @@ rex_comparison (REX_WALK * w, const COMP_EVAL_TERM * term, int level)
     {
       return REX_NOTHING;
     }
-  domain[0] = term->lhs->domain;
-  domain[1] = term->rhs->domain;
+  domain[0] = !untyped[0] ? rex_domain (term->lhs) : !untyped[1] ? rex_domain (term->rhs) : &tp_Integer_domain;
+  domain[1] = !untyped[1] ? rex_domain (term->rhs) : domain[0];
   if (domain_decide_comparison (domain, &decided, &by_type) != NO_ERROR)
     {
       er_clear ();		/* the row path decides it again, and has the error then */
       return REX_NOTHING;
     }
-  if (!by_type || decided.method == DOMAIN_COMPARE_VALUES || decided.method == DOMAIN_COMPARE_OBJECT)
+  if (!by_type || decided.method == DOMAIN_COMPARE_VALUES)
     {
       return REX_NOTHING;
     }
@@ -598,10 +780,11 @@ rex_comparison (REX_WALK * w, const COMP_EVAL_TERM * term, int level)
       common = typed ? common : NULL;
     }
 
-  a = rex_regu (w, term->lhs, level + 1);
+  a = rex_regu_or_null (w, term->lhs, (TP_DOMAIN *) domain[0], level + 1);
   rowset_expr_emit_level (w->e, level);
   a = common != NULL ? rex_widen (w, a, common) : a;
-  b = rex_right (w, term->lhs, a, term->rhs, common, level + 1, level, nulls_compare);
+  b = untyped[1] ? rex_null (w, (TP_DOMAIN *) domain[1])
+    : rex_right (w, term->lhs, a, term->rhs, common, level + 1, level, nulls_compare);
   if (b == REX_NOTHING)
     {
       return REX_NOTHING;
@@ -647,6 +830,170 @@ rex_comparison (REX_WALK * w, const COMP_EVAL_TERM * term, int level)
   return rowset_expr_emit_compare_by (w->e, &compare, target, a, b);
 }
 
+/* SUBSET, SUBSETEQ, SUPERSET and SUPERSETEQ. A NULL without a type comes only from a bind value */
+static int
+rex_subset (REX_WALK * w, const COMP_EVAL_TERM * term, int level)
+{
+  int a, b;
+
+  if (rex_domain (term->lhs) == NULL || rex_domain (term->rhs) == NULL
+      || !TP_IS_SET_TYPE (TP_DOMAIN_TYPE (term->lhs->domain)) || !TP_IS_SET_TYPE (TP_DOMAIN_TYPE (term->rhs->domain)))
+    {
+      return REX_NOTHING;
+    }
+  a = rex_regu (w, term->lhs, level + 1);
+  b = rex_right (w, term->lhs, a, term->rhs, NULL, level + 1, level, false);
+  return b == REX_NOTHING ? REX_NOTHING : rowset_expr_emit_test_of (w->e, REX_SUBSET, a, b, term->rel_op, 0);
+}
+
+/* a op SOME (collection), and a op ALL (collection) as NOT (a the_other_op SOME (collection)), which is how the row path
+ * evaluates it (eval_all_eval ()). The collection comes first: without an element the value is not computed */
+static int
+rex_some (REX_WALK * w, const ALSM_EVAL_TERM * term, int level)
+{
+  const REGU_VARIABLE *const elem = term->elem, *const set = term->elemset;
+  TP_DOMAIN *const domain = rex_domain (set);
+  ROWSET_EXPR_COMPARE compare;
+  REL_OP op = term->rel_op;
+  bool block;
+  int a, b, bits;
+
+  if (elem == NULL || domain == NULL || set->type == TYPE_LIST_ID)
+    {
+      return REX_NOTHING;
+    }
+  if (term->eq_flag == F_ALL)
+    {
+      switch (op)
+	{
+	case R_EQ:
+	  op = R_NE;
+	  break;
+	case R_NE:
+	  op = R_EQ;
+	  break;
+	case R_LT:
+	  op = R_GE;
+	  break;
+	case R_LE:
+	  op = R_GT;
+	  break;
+	case R_GT:
+	  op = R_LE;
+	  break;
+	case R_GE:
+	  op = R_LT;
+	  break;
+	default:
+	  return REX_NOTHING;
+	}
+    }
+  if (op < R_EQ || op > R_LE)
+    {
+      return REX_NOTHING;
+    }
+
+  if (!TP_IS_SET_TYPE (TP_DOMAIN_TYPE (domain)))
+    {
+      return REX_NOTHING;
+    }
+  else if (set->type == TYPE_FUNC && (set->flags & REX_REGU_NOT_NATIVE) == 0
+	   && (set->original_domain == NULL || set->original_domain == set->domain))
+    {
+      b = rex_collection (w, set, domain, level + 1, false);
+    }
+  else
+    {
+      b = rex_regu (w, set, level + 1);
+    }
+  if (b == REX_NOTHING)
+    {
+      return REX_NOTHING;
+    }
+  rowset_expr_emit_level (w->e, level);
+  block = rex_is_computed (elem);
+  if (block)
+    {
+      rowset_expr_emit_begin (w->e, REX_ROWS_ELEMENTS, b);
+    }
+  a = rex_regu_or_null (w, elem, &tp_Integer_domain, level + 1);
+  if (a == REX_NOTHING)
+    {
+      return REX_NOTHING;
+    }
+  rowset_expr_emit_level (w->e, level);
+  if (block)
+    {
+      rowset_expr_emit_end (w->e, a);
+    }
+  memset (&compare, 0, sizeof (compare));
+  compare.rel_op = (uint8_t) (R_EQ_SOME + (op - R_EQ));
+  bits = rowset_expr_emit_compare_by (w->e, &compare, NULL, a, b);
+  if (term->eq_flag == F_ALL && bits != REX_NOTHING)
+    {
+      rowset_expr_emit_logic (w->e, REX_NOT, bits, REX_NOTHING);
+    }
+  return bits;
+}
+
+/* a string and the pattern it is matched with, for the rows whose string is not NULL; false when one is not native */
+static bool
+rex_strings (REX_WALK * w, const REGU_VARIABLE * src, const REGU_VARIABLE * pattern, int level, int *a, int *b)
+{
+  if (src == NULL || pattern == NULL)
+    {
+      return false;
+    }
+  *a = rex_regu_or_null (w, src, &tp_String_domain, level + 1);
+  *b = rex_is_untyped_null (pattern) ? rex_null (w, &tp_String_domain)
+    : rex_right (w, src, *a, pattern, NULL, level + 1, level, false);
+  rowset_expr_emit_level (w->e, level);
+  return *a != REX_NOTHING && *b != REX_NOTHING;
+}
+
+static int
+rex_like (REX_WALK * w, const LIKE_EVAL_TERM * term, int level)
+{
+  const REGU_VARIABLE *const escape = term->esc_char;
+  int a, b, c = REX_NOTHING;
+
+  if (escape != NULL && escape->type != TYPE_DBVAL && escape->type != TYPE_POS_VALUE)
+    {
+      return REX_NOTHING;
+    }
+  if (!rex_strings (w, term->src, term->pattern, level, &a, &b))
+    {
+      return REX_NOTHING;
+    }
+  if (escape != NULL)
+    {
+      c = rex_regu_or_null (w, escape, &tp_String_domain, level + 1);
+      if (c == REX_NOTHING)
+	{
+	  return REX_NOTHING;
+	}
+    }
+  return rowset_expr_emit_like (w->e, a, b, c);
+}
+
+static int
+rex_rlike (REX_WALK * w, const RLIKE_EVAL_TERM * term, int level)
+{
+  const DB_VALUE *const is_case = term->case_sensitive != NULL && term->case_sensitive->type == TYPE_DBVAL
+    ? &term->case_sensitive->value.dbval : NULL;
+  int a, b;
+
+  if (is_case == NULL || DB_IS_NULL (is_case) || DB_VALUE_DOMAIN_TYPE (is_case) != DB_TYPE_INTEGER)
+    {
+      return REX_NOTHING;
+    }
+  if (!rex_strings (w, term->src, term->pattern, level, &a, &b))
+    {
+      return REX_NOTHING;
+    }
+  return rowset_expr_emit_test_of (w->e, REX_RLIKE, a, b, 0, db_get_int (is_case) != 0 ? REX_FLAG_CASE : 0);
+}
+
 /* the bits of a condition, as eval_pred () gives them */
 static int
 rex_pred (REX_WALK * w, const PRED_EXPR * pr, int level)
@@ -662,7 +1009,19 @@ rex_pred (REX_WALK * w, const PRED_EXPR * pr, int level)
   switch (pr->type)
     {
     case T_PRED:
-      return (pr->pe.m_pred.bool_op == B_AND || pr->pe.m_pred.bool_op == B_OR) ? rex_logic (w, pr, level) : REX_NOTHING;
+      switch (pr->pe.m_pred.bool_op)
+	{
+	case B_AND:
+	case B_OR:
+	  return rex_logic (w, pr, level);
+	case B_XOR:
+	  return rex_xor (w, pr, level);
+	case B_IS:
+	case B_IS_NOT:
+	  return rex_is (w, pr, level);
+	default:
+	  return REX_NOTHING;
+	}
 
     case T_NOT_TERM:
       bits = rex_pred (w, pr->pe.m_not_term, level + 1);
@@ -674,21 +1033,43 @@ rex_pred (REX_WALK * w, const PRED_EXPR * pr, int level)
       return bits;
 
     case T_EVAL_TERM:
-      if (pr->pe.m_eval_term.et_type != T_COMP_EVAL_TERM)
+      switch (pr->pe.m_eval_term.et_type)
 	{
+	case T_ALSM_EVAL_TERM:
+	  return rex_some (w, &pr->pe.m_eval_term.et.et_alsm, level);
+	case T_LIKE_EVAL_TERM:
+	  return rex_like (w, &pr->pe.m_eval_term.et.et_like, level);
+	case T_RLIKE_EVAL_TERM:
+	  return rex_rlike (w, &pr->pe.m_eval_term.et.et_rlike, level);
+	case T_COMP_EVAL_TERM:
+	  break;
+	default:
 	  return REX_NOTHING;
 	}
       term = &pr->pe.m_eval_term.et.et_comp;
       switch (term->rel_op)
 	{
 	case R_NULL:
-	  if (term->lhs == NULL || term->lhs->domain == NULL || TP_DOMAIN_TYPE (term->lhs->domain) == DB_TYPE_OID)
+	case R_EXISTS:
+	  if (rex_domain (term->lhs) == NULL || term->lhs->type == TYPE_LIST_ID)
 	    {
-	      return REX_NOTHING;	/* an object that was deleted is NULL too */
+	      return REX_NOTHING;
 	    }
-	  a = rex_regu (w, term->lhs, level + 1);
+	  a = rex_regu_or_null (w, term->lhs, term->rel_op == R_NULL ? &tp_Integer_domain : &tp_Set_domain, level + 1);
 	  rowset_expr_emit_level (w->e, level);
-	  return rowset_expr_emit_is_null (w->e, a);
+	  if (term->rel_op == R_NULL)
+	    {
+	      /* an object that was deleted is NULL too */
+	      return rowset_expr_emit_test_of (w->e, rowset_expr_emit_type (w->e, a) == DB_TYPE_OID ? REX_IS_NULL_OBJECT
+					       : REX_IS_NULL, a, REX_NOTHING, 0, 0);
+	    }
+	  return !TP_IS_SET_TYPE (rowset_expr_emit_type (w->e, a)) ? REX_NOTHING
+	    : rowset_expr_emit_test_of (w->e, REX_EXISTS, a, REX_NOTHING, 0, 0);
+	case R_SUBSET:
+	case R_SUBSETEQ:
+	case R_SUPERSET:
+	case R_SUPERSETEQ:
+	  return rex_subset (w, term, level);
 	case R_EQ:
 	case R_NE:
 	case R_LT:
@@ -733,6 +1114,28 @@ rex_where (REX_WALK * w, const PRED_EXPR * pr)
   while (!last && !rowset_expr_emit_failed (w->e));
 }
 
+/* the condition in the two modes in which other rows stay than those that pass */
+static void
+rex_where_other (REX_WALK * w)
+{
+  const bool all_stay = w->source->stay == REX_STAY_ALL;
+  const int bits = rex_pred (w, w->source->where, 1);
+  int unknown_so_far = REX_NOTHING;
+
+  rowset_expr_emit_level (w->e, 1);
+  if (all_stay)
+    {
+      (void) rowset_expr_emit_to_column (w->e, rowset_expr_emit_boolean (w->e, bits, &tp_Integer_domain),
+					 w->source->result_col, &tp_Integer_domain);
+    }
+  else
+    {
+      rowset_expr_emit_logic (w->e, REX_NOT, bits, REX_NOTHING);
+      rowset_expr_emit_filter (w->e, bits, &unknown_so_far, true);
+    }
+  rowset_expr_emit_free_bits (w->e, bits);
+}
+
 /*
  * rowset_expr_compile () - write the program of a node's condition and expressions into a plan
  *   return: NO_ERROR or ER_OUT_OF_VIRTUAL_MEMORY
@@ -755,9 +1158,13 @@ rowset_expr_compile (const ROWSET_EXPR_SOURCE * source, XASL_BLOB_BUILDER * buil
       ASSERT_ERROR_AND_SET (error);
       return error;
     }
-  if (source->where != NULL)
+  if (source->where != NULL && source->stay == REX_STAY_TRUE)
     {
       rex_where (&w, source->where);
+    }
+  else if (source->where != NULL)
+    {
+      rex_where_other (&w);
     }
   for (i = 0; i < source->value_cnt && !rowset_expr_emit_failed (w.e); i++)
     {

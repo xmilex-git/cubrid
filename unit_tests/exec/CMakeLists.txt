@@ -230,6 +230,14 @@ exec_binary(test_exec_rowset_expr)
 exec_item(test_exec_rowset_expr_types test_exec_rowset_expr 60 "ExprTypes.*")
 exec_item(test_exec_rowset_expr_trees test_exec_rowset_expr 60 "ExprTrees.*")
 # ... what it does not compute, what it keeps and gives back, outer values, damaged programs
+# every condition of the row path, in every place and mode (CBRD-28987)
+exec_binary(test_exec_rowset_conditions)
+exec_item(test_exec_rowset_conditions_each test_exec_rowset_conditions 60 "ConditionsEach.*")
+exec_item(test_exec_rowset_conditions_random test_exec_rowset_conditions 60 "ConditionsRandom.*")
+exec_item(test_exec_rowset_conditions_rules test_exec_rowset_conditions 60 "ConditionsRules.*")
+exec_item(test_exec_rowset_conditions_damage test_exec_rowset_conditions 60 "ConditionsDamage.*")
+
+
 exec_binary(test_exec_rowset_expr_run)
 exec_item(test_exec_rowset_expr_run test_exec_rowset_expr_run 60 "ExprRun.*")
 exec_item(test_exec_rowset_expr_damage test_exec_rowset_expr_run 60 "ExprDamage.*")

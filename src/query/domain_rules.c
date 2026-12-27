@@ -3670,6 +3670,36 @@ domain_compare_row_entry (int row, const DB_VALUE * element)
   return column >= 0 ? &pairs->pool[pairs->entry[1][row * pairs->n_keys + column]] : NULL;
 }
 
+const DOMAIN_COMPARE *
+domain_compare_row_elements (int row, DB_COLLECTION * collection)
+{
+  COL *col;
+  if (set_get_setobj (collection, &col, 0) != NO_ERROR || col == NULL)
+    {
+      return NULL;
+    }
+  const DOMAIN_COMPARE *compare = NULL;
+  for (int i = 0; i < col->size; i++)
+    {
+      DB_VALUE *element;
+      if (setobj_get_element_ptr (col, i, &element) != NO_ERROR || DB_VALUE_TYPE (element) == DB_TYPE_OID)
+	{
+	  return NULL;
+	}
+      if (DB_IS_NULL (element))
+	{
+	  continue;
+	}
+      const DOMAIN_COMPARE *cell = domain_compare_row_entry (row, element);
+      if (cell == NULL || (compare != NULL && cell != compare))
+	{
+	  return NULL;
+	}
+      compare = cell;
+    }
+  return compare;
+}
+
 DB_VALUE_COMPARE_RESULT
 domain_compare_by_type_pair (const DB_VALUE * value1, const DB_VALUE * value2, int do_coercion, int total_order,
 			     bool * can_compare)

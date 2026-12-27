@@ -178,12 +178,16 @@ ru_decode_dbval (ROWSET * rs, ROWSET_COL * col, uint32_t cell, const QFILE_COL_L
 		 int size, bool stable)
 {
   const char *bytes = ru_stable_bytes (rs, body, size, stable);
+  DB_VALUE *const value = (DB_VALUE *) col->data + cell;
+  int error;
 
   if (bytes == NULL)
     {
       return ER_OUT_OF_VIRTUAL_MEMORY;
     }
-  return qfile_col_read_body (cl, bytes, size, col->domain, (DB_VALUE *) col->data + cell, false);
+  error = qfile_col_read_body (cl, bytes, size, col->domain, value, false);
+  value->need_clear = value->need_clear || TP_IS_SET_TYPE (DB_VALUE_DOMAIN_TYPE (value));	/* rowset.h */
+  return error;
 }
 
 /* decodes column c of the tuple slot stands on into row r; a constant column only from the first row */
@@ -518,7 +522,7 @@ rowset_materialize_col (ROWSET * rs, uint32_t col)
  *   col(in): a column rowset_col_ready () accepts
  *   row(in): a row the batch filled
  *   out(out): the value, valid as long as the batch; it points into the rowset, except an encoded slice, which its
- *	       type reads into memory of its own: clear it with pr_clear_value () (nothing to free for a pointer)
+ *	       type reads into memory of its own: it has need_clear then, and the caller gives it to pr_clear_value ()
  */
 int
 rowset_get_dbval (const ROWSET * rs, uint32_t col, uint32_t row, DB_VALUE * out)

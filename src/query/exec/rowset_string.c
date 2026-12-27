@@ -65,6 +65,16 @@ rs_get_value (const ROWSET_COL * col, uint32_t row, DB_VALUE * value)
   return rowset_get_dbval (col->owner, col->pos, rowset_cell (col, row), value);
 }
 
+/* most values point into the rowset and own nothing */
+static inline void
+rs_give_back (DB_VALUE * value)
+{
+  if (value->need_clear)
+    {
+      (void) pr_clear_value (value);
+    }
+}
+
 /*
  * rowset_str_cmp_settle () - settle how the strings of two columns compare and hash
  *   compare(in): the comparison decided for the pair, in the order of the columns; the rule keeps the pointer
@@ -129,8 +139,8 @@ rs_compare_row (const ROWSET_STR_CMP * rule, REL_OP op, unsigned int wanted, con
 	  *result = (wanted & (c == DB_LT ? RS_LT : c == DB_EQ ? RS_EQ : RS_GT)) ? V_TRUE : V_FALSE;
 	}
     }
-  pr_clear_value (&value[0]);
-  pr_clear_value (&value[1]);
+  rs_give_back (&value[0]);
+  rs_give_back (&value[1]);
   return error;
 }
 
@@ -498,7 +508,7 @@ rowset_str_hash (const ROWSET_STR_CMP * rule, const ROWSET_COL * col, const ROWS
 		  db_string_put_cs_and_collation (&value, coll->codeset, coll->coll.coll_id);
 		  hash[row] = mht_valhash64 (&value);
 		}
-	      pr_clear_value (&value);
+	      rs_give_back (&value);
 	      if (error != NO_ERROR)
 		{
 		  *error_row = row;
@@ -560,7 +570,7 @@ rs_like_row (const ROWSET_COL * src, const ROWSET_COL * pattern, const ROWSET_CO
     }
   for (i = 0; i < 3; i++)
     {
-      pr_clear_value (&value[i]);
+      rs_give_back (&value[i]);
     }
   return error;
 }

@@ -450,6 +450,11 @@ DB_VALUE_COMPARE_RESULT domain_compare_in_domain (const TP_DOMAIN * domain, cons
 int domain_compare_key_row (const DOMAIN_COMPARE_KEY * key);
 const DOMAIN_COMPARE *domain_compare_row_entry (int row, const DB_VALUE * element);
 
+/* domain_compare_row_elements () - the one comparison of an item of row `row` with every element of a constant collection
+ *   that is not NULL; NULL when they have several or none, or one is an OID (eval_some_eval () reads it as
+ *   set_get_element ()'s copy, which can change its type) */
+const DOMAIN_COMPARE *domain_compare_row_elements (int row, DB_COLLECTION * collection);
+
 /*
  * domain_compare_values () - a comparison resolved before any row, on the two values it compares (the
  *   index keys; the key pair table): comparison method DIRECT, CONVERT, COLLATIONS or RANK. The NULL rule and the

@@ -248,6 +248,12 @@ dump_op_name (uint32_t op)
       return "ROWS_NOT_TRUE";
     case REX_ROWS_TRUE:
       return "ROWS_TRUE";
+    case REX_ROWS_ALL:
+      return "ROWS_ALL";
+    case REX_ROWS_AGAIN:
+      return "ROWS_AGAIN";
+    case REX_ROWS_ELEMENTS:
+      return "ROWS_ELEMENTS";
     case REX_ROWS_NOT_NULL:
       return "ROWS_NOT_NULL";
     case REX_AND:
@@ -256,8 +262,24 @@ dump_op_name (uint32_t op)
       return "OR";
     case REX_NOT:
       return "NOT";
+    case REX_XOR:
+      return "XOR";
+    case REX_IS:
+      return "IS";
     case REX_IS_NULL:
       return "IS_NULL";
+    case REX_IS_NULL_OBJECT:
+      return "IS_NULL_OBJECT";
+    case REX_EXISTS:
+      return "EXISTS";
+    case REX_SUBSET:
+      return "SUBSET";
+    case REX_SOME:
+      return "SOME";
+    case REX_LIKE:
+      return "LIKE";
+    case REX_RLIKE:
+      return "RLIKE";
     case REX_EQ:
       return "EQ";
     case REX_NE:
@@ -288,6 +310,8 @@ dump_op_name (uint32_t op)
       return "DIV";
     case REX_BOOLEAN:
       return "BOOLEAN";
+    case REX_COLLECTION:
+      return "COLLECTION";
     case REX_NEXT_VALUE:
       return "NEXT_VALUE";
     case REX_CURRENT_VALUE:

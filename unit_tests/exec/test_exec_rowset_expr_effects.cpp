@@ -328,6 +328,16 @@ TEST_F (ExprEffects, AnErrorLeavesTheSerialWhereTheRowPathDoes)
   same ("ef_s.NEXT_VALUE, ef_few.NEXT_VALUE, ef_c.NEXT_VALUE", rows, NO_ERROR, 40);
 }
 
+TEST_F (ExprEffects, TheRightSideOfXorDrawsASerialAfterAnErrorOfTheLeft)
+{
+  const std::vector<value_row> rows = rows_of (100, 70);
+  same ("a WHERE (a / b > 0) XOR (ef_s.NEXT_VALUE > 40)", rows, ER_QPROC_ZERO_DIVIDE);
+  // the serial without a value replaces the error of the left side only from the draw 41 on, before the row 70
+  same ("a WHERE (a / b > 0) XOR (ef_few.NEXT_VALUE > 5)", rows, ER_QPROC_SERIAL_RANGE_OVERFLOW);
+  same ("a WHERE (ef_s.NEXT_VALUE > 40) XOR (a / b > 0)", rows, ER_QPROC_ZERO_DIVIDE);
+  same ("a WHERE ((a / b > 0) XOR (ef_s.NEXT_VALUE > 40)) XOR (ef_c.NEXT_VALUE > 9)", rows, ER_QPROC_ZERO_DIVIDE);
+}
+
 TEST_F (ExprEffects, TheSerialIsDrawnOnceForEachRowOfTheResult)
 {
   // the condition fails at the row 70 of 100; from row 51 on it is TRUE

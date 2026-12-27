@@ -27,7 +27,9 @@
  * - RCOL_FMT_FIXED: the value as the C type a DB_VALUE holds it in, in host byte order;
  * - RCOL_FMT_SLICE: a ROWSET_SLICE pointing at the characters of a string, in the producer's input when that input
  *   outlives the batch, else in the rowset's arena;
- * - RCOL_FMT_DBVAL: a DB_VALUE, for every type no operator reads in vector form yet.
+ * - RCOL_FMT_DBVAL: a DB_VALUE, for every type no operator reads in vector form yet. For a collection need_clear says that
+ *   the cell owns it. pr_clear_value () does not look at that and gives a collection back in any case, so nobody calls it for
+ *   one without the flag.
  *
  * A batch: the producer calls rowset_reset (), fills rows [0, cnt) and marks them active (rowset_mask_fill). A filter
  * excludes rows from the mask; an excluded row is never read again. The batch stays valid until the producer's next

@@ -29,7 +29,15 @@
  *
  * How the masks go down: a mask step makes the rows of an operand from the rows of its parent, and jumps behind the
  * operand when none is left. The steps between it and its jump are its block. What a block computes is not known behind
- * it, but for the right operand a REX_ROWS_NOT_NULL step names (b): when the block is jumped over it is NULL.
+ * it, but for the operand a REX_ROWS_ELEMENTS or a REX_ROWS_NOT_NULL step names (b): when the block is jumped over it is NULL.
+ *
+ * XOR runs its right side also after an error of its left one, and the last error stays. So both sides are blocks:
+ *   REX_ROWS_ALL	all rows of the moment, which the bits a keep
+ *     the left side
+ *   REX_ROWS_AGAIN	the rows of the bits a up to the one with the error, with it
+ *     the right side
+ *   REX_XOR
+ * The bits of the two sides are known behind their blocks, the values are not: the row with the error has none.
  *
  * The client writes a program (rowset_expr_emit.h), xasl_plan_validate () checks it (rowset_expr_validate ()), and
  * rowset_expr.h runs it.
@@ -78,7 +86,9 @@ typedef struct rowset_expr_value
 } ROWSET_EXPR_VALUE;
 
 /* a literal; its size bytes follow. A type of a fixed size: the element; a string: its bytes; NUMERIC: the DB_VALUE, which
- * points at nothing. Other types have no literal but NULL. A NUL that size does not count follows a string */
+ * points at nothing; BIT and ENUM: a uint32_t, the number of the bits or the index of the element, then the bytes; a
+ * collection: its ROWSET_EXPR_ELEMENTs in their order. Other types have no literal but NULL. A NUL that size does not count
+ * follows a string */
 typedef struct rowset_expr_literal
 {
   uint32_t size;
@@ -86,6 +96,16 @@ typedef struct rowset_expr_literal
   uint8_t slice_flags;		/* RCOL_SLICE_MAX or 0 */
   uint16_t reserved;		/* 0 */
 } ROWSET_EXPR_LITERAL;
+
+/* an element of a collection: a literal of its own type */
+typedef struct rowset_expr_element
+{
+  uint32_t type_id;		/* DB_TYPE */
+  uint32_t domain;		/* its index in the plan's domain table */
+  uint32_t ref;			/* where its ROWSET_EXPR_LITERAL is */
+} ROWSET_EXPR_ELEMENT;
+
+#define ROWSET_EXPR_MAX_NESTING  8U	/* collections in a collection */
 
 typedef enum rowset_expr_op
 {
@@ -97,13 +117,25 @@ typedef enum rowset_expr_op
   REX_ROWS_NOT_FALSE,		/* mask dst: the rows for the right side of AND */
   REX_ROWS_NOT_TRUE,		/* ... of OR, and for ELSE */
   REX_ROWS_TRUE,		/* ... for THEN */
+  REX_ROWS_ALL,			/* ... for the left side of XOR: all; the bits a keep them */
+  REX_ROWS_AGAIN,		/* ... for its right side: those of the bits a, but for the ones behind the kept error */
+  REX_ROWS_ELEMENTS,		/* ... for the value b that is compared with the elements of the collection a, if it has some */
   REX_ROWS_NOT_NULL,		/* ... for the right operand b of an operator whose left one is the value a */
 
   /* conditions: into the bits dst */
   REX_AND,			/* dst and a, into dst */
   REX_OR,
   REX_NOT,			/* not a */
+  REX_XOR,			/* dst and a, into dst; the end of the two blocks */
+  REX_IS,			/* a is the DB_LOGICAL aux: never UNKNOWN */
   REX_IS_NULL,			/* of the value a */
+  REX_IS_NULL_OBJECT,		/* ... an object, which is NULL too when it was deleted */
+  REX_EXISTS,			/* the collection a has an element */
+  REX_SUBSET,			/* the collection a is a part of b, or the reverse: the REL_OP aux, R_SUBSET to R_SUPERSETEQ */
+  REX_SOME,			/* the value a compared with the elements of the collection b, by the comparison aux: TRUE for one
+				 * of them */
+  REX_LIKE,			/* the string a matches the pattern b, by the comparison aux */
+  REX_RLIKE,			/* the string a matches the regular expression b, compiled as number aux of the state */
   REX_EQ,			/* a = b, two values of type_id */
   REX_NE,
   REX_LT,
@@ -121,6 +153,7 @@ typedef enum rowset_expr_op
   REX_MUL,
   REX_DIV,
   REX_BOOLEAN,			/* the bits a as an INTEGER: 1, 0 or NULL */
+  REX_COLLECTION,		/* a collection of b values, which the operands from number a on name */
 
   /* values that are not made from the operands alone: what a program with one of them says is in rowset_expr_step_flags () */
   REX_NEXT_VALUE,		/* the serial a (an OID), its cached_num b: aux values are drawn, the last one is given */
@@ -143,6 +176,8 @@ typedef enum rowset_expr_op
 #define REX_FLAG_FIRST        0x1	/* REX_FILTER_PART: dst has nothing yet */
 #define REX_FLAG_NULL_IS_RAND 0x2	/* REX_RAND, REX_RAND_SEQUENCE: with a NULL seed the value of REX_RAND_ONCE, else one of
 					 * the thread's generator */
+#define REX_FLAG_CASE         0x4	/* REX_RLIKE: upper and lower case differ */
+#define REX_FLAG_SORTED       0x8	/* REX_COLLECTION: it is compared as a whole, which sorts a SET and a MULTISET */
 
 typedef struct rowset_expr_step
 {
@@ -154,15 +189,16 @@ typedef struct rowset_expr_step
   uint16_t dst;
   uint16_t a;
   uint16_t b;
-  uint16_t aux;			/* REX_COMPARE: its ROWSET_EXPR_COMPARE; REX_NEXT_VALUE: the value how many;
-				 * REX_RAND_SEQUENCE: its generator; else 0 */
+  uint16_t aux;			/* REX_COMPARE, REX_SOME, REX_LIKE: its ROWSET_EXPR_COMPARE; REX_NEXT_VALUE: the value how many;
+				 * REX_RAND_SEQUENCE: its generator; REX_IS, REX_SUBSET, REX_RLIKE: see there; else 0 */
   uint16_t jump;		/* a step of the rows: the step behind its block; else 0 */
 } ROWSET_EXPR_STEP;
 
-/* a comparison as the compiler decided it: the fields of DOMAIN_COMPARE that a stream carries (xts_pack_compare ()) */
+/* a comparison as the compiler decided it: the fields of DOMAIN_COMPARE that a stream carries (xts_pack_compare ()).
+ * REX_LIKE and REX_SOME have only rel_op, and the first the escape: how they compare follows from the domains (the link) */
 typedef struct rowset_expr_compare
 {
-  uint8_t rel_op;		/* REL_OP */
+  uint8_t rel_op;		/* REL_OP: R_LIKE for REX_LIKE, R_EQ_SOME to R_LE_SOME for REX_SOME */
   uint8_t method;		/* DOMAIN_COMPARE_METHOD */
   uint8_t coercion;
   uint8_t first;
@@ -172,6 +208,8 @@ typedef struct rowset_expr_compare
   int8_t rank;
   int8_t codeset_side;
   int16_t collation;
+  uint16_t escape;		/* R_LIKE: the value of the escape, ROWSET_EXPR_NONE for none; else 0 */
+  uint16_t reserved;		/* 0 */
   uint32_t target;		/* an index in the plan's domain table; 0 when converts is 0 */
 } ROWSET_EXPR_COMPARE;
 
@@ -201,8 +239,13 @@ typedef struct rowset_expr_prog
   uint16_t bits_cnt;		/* pairs of bitmaps */
   uint16_t max_level;
   uint16_t rand_cnt;		/* generators */
+  uint32_t operand_off;		/* uint16_t[operand_cnt]: the values that the REX_COLLECTION steps name */
+  uint16_t operand_cnt;
+  uint16_t regex_cnt;		/* compiled regular expressions */
   uint32_t reserved2;		/* 0; keeps a program a multiple of XASL_PLAN_ALIGN */
 } ROWSET_EXPR_PROG;
+
+static_assert (sizeof (ROWSET_EXPR_PROG) % XASL_PLAN_ALIGN == 0, "programs lie one after the other");
 
 static inline const ROWSET_EXPR_PROG *
 rowset_expr_prog (const XASL_PLAN_BLOB * plan, uint32_t index)
@@ -226,6 +269,18 @@ static inline const ROWSET_EXPR_COMPARE *
 rowset_expr_compares (const XASL_PLAN_BLOB * plan, const ROWSET_EXPR_PROG * prog)
 {
   return (const ROWSET_EXPR_COMPARE *) ((const char *) plan + prog->compare_off);
+}
+
+static inline const uint16_t *
+rowset_expr_operands (const XASL_PLAN_BLOB * plan, const ROWSET_EXPR_PROG * prog)
+{
+  return (const uint16_t *) ((const char *) plan + prog->operand_off);
+}
+
+static inline const ROWSET_EXPR_LITERAL *
+rowset_expr_literal (const XASL_PLAN_BLOB * plan, uint32_t ref)
+{
+  return (const ROWSET_EXPR_LITERAL *) ((const char *) plan + ref);
 }
 
 static inline const ROWSET_DESC *

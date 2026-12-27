@@ -156,13 +156,17 @@ namespace exec_test
   {
     public:
       // with_list false: the condition alone
-      expr_rows (row_path &path, const std::string &table, uint16_t cap, bool with_list = true, bool session_is_fixed = false)
-	: m_path (path), m_with_list (with_list), m_session_is_fixed (session_is_fixed)
+      expr_rows (row_path &path, const std::string &table, uint16_t cap, bool with_list = true, bool session_is_fixed = false,
+		 staying stay = staying::passed)
+	: m_path (path), m_with_list (with_list
+				      && stay == staying::passed), m_session_is_fixed (session_is_fixed), m_stay (stay)
       {
 	for (DB_ATTRIBUTE *attr = db_get_attributes (db_find_class (table.c_str ())); attr != nullptr;
 	     attr = db_attribute_next (attr))
 	  {
-	    m_domains.push_back (db_attribute_domain (attr));
+	    // the value of an object is its OID
+	    TP_DOMAIN *const domain = db_attribute_domain (attr);
+	    m_domains.push_back (TP_DOMAIN_TYPE (domain) == DB_TYPE_OBJECT ? &tp_Oid_domain : domain);
 	  }
 	exec_test_set_rs_vtable (RS_MOCK_VALUES, &expr_rows_vtable);
 	exec_test_set_rs_size (RS_MOCK_VALUES, sizeof (expr_rows_state), sizeof (uint64_t));
@@ -219,6 +223,8 @@ namespace exec_test
 	feed.active = active;
 	feed.domains = m_domains;
 	er_clear ();
+	m_ctx->dbvals = m_path.descr ().dbval_ptr;
+	m_ctx->dbval_cnt = m_path.descr ().dbval_cnt;
 	if (qexec_rs_open (m_thread, m_ctx, root) == NO_ERROR)
 	  {
 	    do
@@ -273,7 +279,10 @@ namespace exec_test
 	    DB_VALUE value;
 	    EXPECT_EQ (rowset_get_dbval (rs, (uint32_t) c, row, &value), NO_ERROR);
 	    texts.push_back (item_text (&value));
-	    pr_clear_value (&value);
+	    if (value.need_clear)
+	      {
+		pr_clear_value (&value);
+	      }
 	  }
 	out.values.push_back (texts);
       }
@@ -306,10 +315,16 @@ namespace exec_test
 	    types.push_back (TP_DOMAIN_TYPE (item->domain));
 	    values.push_back (item);
 	  }
+	if (m_stay == staying::all)
+	  {
+	    types.push_back (DB_TYPE_INTEGER);
+	  }
 	std::vector<uint64_t> desc = rowset_desc_words (out_of (types, cap));
 	const ROWSET_DESC *rowset = reinterpret_cast<const ROWSET_DESC *> (desc.data ());
 	const ROWSET_EXPR_SOURCE source = { m_path.where (), values.data (), value_cols.data (), (int) values.size (),
-					    m_session_is_fixed, rowset, find_column, this
+					    m_session_is_fixed, rowset, find_column, this,
+					    m_stay == staying::passed ? REX_STAY_TRUE : m_stay == staying::failed ? REX_STAY_FALSE
+					    : REX_STAY_ALL, (uint32_t) types.size () - 1
 					  };
 	XASL_BLOB_BUILDER builder;
 	uint64_t spec = 0;
@@ -335,6 +350,7 @@ namespace exec_test
       row_path &m_path;
       bool m_with_list;
       bool m_session_is_fixed;
+      staying m_stay;
       std::vector<TP_DOMAIN *> m_domains;
       bool m_native = false;
       XASL_PLAN_BLOB *m_plan = nullptr;

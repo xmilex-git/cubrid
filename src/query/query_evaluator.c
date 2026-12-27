@@ -795,6 +795,24 @@ eval_some_eval (THREAD_ENTRY * thread_p, DB_VALUE * item, DB_SET * set, REL_OP r
 }
 
 /*
+ * eval_item_some_element () - eval_some_eval () for who has no term: a program of expressions (rowset_expr.h)
+ *   item(in): it is not NULL
+ *   each(in): the comparison with every element, or NULL: each element has its own
+ *   row(in): the row of the item's type in the table of comparisons (domain_compare_key_row ())
+ */
+DB_LOGICAL
+eval_item_some_element (THREAD_ENTRY * thread_p, DB_VALUE * item, DB_COLLECTION * set, REL_OP rel_operator,
+			const DOMAIN_COMPARE * each, int row)
+{
+  EVAL_ELEMENTS elements;
+
+  elements.all = elements.each = &eval_Compare_values;
+  elements.element = each;
+  eval_element_row (row, &elements);
+  return eval_some_eval (thread_p, item, set, rel_operator, &elements, NULL);
+}
+
+/*
  * eval_all_eval () -
  *   return: DB_LOGICAL (V_TRUE, V_FALSE, V_UNKNOWN, V_ERROR)
  *   item(in): db_value item

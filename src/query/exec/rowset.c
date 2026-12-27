@@ -270,7 +270,10 @@ rowset_reset (ROWSET * rs)
 	  for (r = 0; r < cells; r++)
 	    {
 	      cell = (DB_VALUE *) col->data + r;
-	      (void) pr_clear_value (cell);
+	      if (cell->need_clear || !TP_IS_SET_TYPE (DB_VALUE_DOMAIN_TYPE (cell)))	/* rowset.h */
+		{
+		  (void) pr_clear_value (cell);
+		}
 	      db_make_null (cell);
 	    }
 	}

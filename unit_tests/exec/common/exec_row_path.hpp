@@ -51,6 +51,9 @@ namespace exec_test
 {
   using value_row = std::vector<DB_VALUE>;	// the values of the table's columns, in the order of its definition
 
+  // the rows that a condition lets stay, as the qualification of a scan says it
+  enum class staying { passed, failed, all };	// all: with what the condition gave, 1, 0 or NULL, instead of the select list
+
   // the rows that reached the parent, and the error that ended the statement after them
   struct row_outcome
   {
@@ -98,6 +101,10 @@ namespace exec_test
       }
       ~row_path ()
       {
+	for (DB_VALUE &value : m_row)
+	  {
+	    db_make_null (&value);	// the caller's; the tree would free a collection
+	  }
 	if (m_xasl != nullptr)
 	  {
 	    (void) qexec_clear_xasl (m_thread, m_xasl, true, false);
@@ -147,10 +154,27 @@ namespace exec_test
 	m_vd.drand = drand;
       }
 
+      // the values of an EXECUTE; they stay the caller's
+      void set_binds (std::vector<DB_VALUE> &binds)
+      {
+	m_vd.dbval_ptr = binds.data ();
+	m_vd.dbval_cnt = (int) binds.size ();
+      }
+      const val_descr &descr () const
+      {
+	return m_vd;
+      }
+
       // most (0: all): the rows a LIMIT takes. A seeded random call goes on where the run before it ended
-      row_outcome run (const std::vector<value_row> &rows, size_t most = 0)
+      row_outcome run (const std::vector<value_row> &rows, size_t most = 0, staying stay = staying::passed)
       {
 	row_outcome out;
+	// an execution begins without them; the object of a pattern that did not compile would be taken for a good one (CBRD-29449)
+	for (RLIKE_EVAL_TERM *term : m_rlikes)
+	  {
+	    delete term->compiled_regex;
+	    term->compiled_regex = nullptr;
+	  }
 	for (size_t r = 0; r < rows.size () && (most == 0 || out.rows.size () < most); r++)
 	  {
 	    EXPECT_EQ (rows[r].size (), m_row.size ());
@@ -160,6 +184,21 @@ namespace exec_test
 	    if (passed == V_ERROR)
 	      {
 		return failed (out, r);
+	      }
+	    if (stay == staying::all)
+	      {
+		out.rows.push_back (r);
+		out.values.push_back ({ passed == V_UNKNOWN ? "NULL" : verdict_text (passed) });
+		continue;
+	      }
+	    if (stay == staying::failed)
+	      {
+		if (passed == V_FALSE)
+		  {
+		    out.rows.push_back (r);
+		    out.values.emplace_back ();
+		  }
+		continue;
 	      }
 	    if (passed != V_TRUE)
 	      {
@@ -182,6 +221,13 @@ namespace exec_test
       }
 
     private:
+      static std::string verdict_text (DB_LOGICAL verdict)
+      {
+	DB_VALUE value;
+	db_make_int (&value, verdict == V_TRUE ? 1 : 0);
+	return item_text (&value);
+      }
+
       static row_outcome &failed (row_outcome &out, size_t row)
       {
 	out.error = er_errid ();
@@ -296,10 +342,43 @@ namespace exec_test
 		bind (regu->value.arithptr->pred);
 	      }
 	    break;
+	  case TYPE_FUNC:
+	    for (regu_variable_list_node *operand = regu->value.funcp->operand; operand != nullptr; operand = operand->next)
+	      {
+		bind (&operand->value);
+	      }
+	    break;
 	  case TYPE_DBVAL:
+	  case TYPE_POS_VALUE:
 	    break;
 	  default:
 	    ADD_FAILURE () << "a node this test does not read: " << (int) regu->type;
+	    break;
+	  }
+      }
+
+      void bind (EVAL_TERM &term)
+      {
+	switch (term.et_type)
+	  {
+	  case T_COMP_EVAL_TERM:
+	    bind (term.et.et_comp.lhs);
+	    bind (term.et.et_comp.rhs);
+	    break;
+	  case T_ALSM_EVAL_TERM:
+	    bind (term.et.et_alsm.elem);
+	    bind (term.et.et_alsm.elemset);
+	    break;
+	  case T_LIKE_EVAL_TERM:
+	    bind (term.et.et_like.src);
+	    bind (term.et.et_like.pattern);
+	    bind (term.et.et_like.esc_char);
+	    break;
+	  case T_RLIKE_EVAL_TERM:
+	    m_rlikes.push_back (&term.et.et_rlike);
+	    bind (term.et.et_rlike.src);
+	    bind (term.et.et_rlike.pattern);
+	    bind (term.et.et_rlike.case_sensitive);
 	    break;
 	  }
       }
@@ -316,13 +395,7 @@ namespace exec_test
 	    bind (pr->pe.m_not_term);
 	    break;
 	  case T_EVAL_TERM:
-	    if (pr->pe.m_eval_term.et_type != T_COMP_EVAL_TERM)
-	      {
-		ADD_FAILURE () << "a term this test does not read";
-		return;
-	      }
-	    bind (pr->pe.m_eval_term.et.et_comp.lhs);
-	    bind (pr->pe.m_eval_term.et.et_comp.rhs);
+	    bind (pr->pe.m_eval_term);
 	    break;
 	  default:
 	    ADD_FAILURE () << "a condition this test does not read";
@@ -337,6 +410,7 @@ namespace exec_test
       PRED_EXPR *m_where = nullptr;
       bool m_folded = false;
       bool m_bound = true;		// every leaf is read from the row
+      std::vector<RLIKE_EVAL_TERM *> m_rlikes;
       std::vector<int> m_attr_ids;	// in the order of the table's definition
       std::vector<std::pair<const DB_VALUE *, int>> m_slots;	// where the scan puts a column, and its attribute id
       value_row m_row;
