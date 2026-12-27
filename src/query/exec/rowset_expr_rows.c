@@ -89,13 +89,6 @@ rex_no_operand (ROWSET_EXPR_STATE * x, const ROWSET_EXPR_STEP * step, uint32_t w
     }
 }
 
-/* a concatenation under oracle_style_empty_string, where a NULL is an empty string: its right operand counts for every row */
-bool
-rex_null_is_empty (const ROWSET_EXPR_STEP * step)
-{
-  return (step->flags & REX_FLAG_CONCAT) && prm_get_bool_value (PRM_ID_ORACLE_STYLE_EMPTY_STRING);
-}
-
 /* the one row leaves the rowset, and the program ends: both jump to its end */
 REX_INLINE int
 rex_row_leaves (ROWSET_EXPR_STATE * x)

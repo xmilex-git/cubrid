@@ -336,6 +336,8 @@ TEST_F (ExprEffects, TheRightSideOfXorDrawsASerialAfterAnErrorOfTheLeft)
   same ("a WHERE (a / b > 0) XOR (ef_few.NEXT_VALUE > 5)", rows, ER_QPROC_SERIAL_RANGE_OVERFLOW);
   same ("a WHERE (ef_s.NEXT_VALUE > 40) XOR (a / b > 0)", rows, ER_QPROC_ZERO_DIVIDE);
   same ("a WHERE ((a / b > 0) XOR (ef_s.NEXT_VALUE > 40)) XOR (ef_c.NEXT_VALUE > 9)", rows, ER_QPROC_ZERO_DIVIDE);
+  // a step that has no body for one row runs before the serial
+  same ("a WHERE (a / b > 0) XOR (LENGTH (s) >= 0 AND ef_s.NEXT_VALUE > 40)", rows, ER_QPROC_ZERO_DIVIDE);
 }
 
 TEST_F (ExprEffects, TheSerialIsDrawnOnceForEachRowOfTheResult)
@@ -792,6 +794,32 @@ TEST_F (ExprFlags, AProgramThatHidesWhatItDoesIsRefused)
 	  EXPECT_EQ (xasl_plan_validate (plan, plan->total_bytes), ER_QPROC_CORRUPT_PLAN_BLOB) << bit;
 	  er_clear ();
 	}
+    }
+}
+
+// what an operator with a body does beside computing: the emission and the check of a plan ask here
+TEST_F (ExprFlags, ACallSaysWhatItsBodyDoes)
+{
+  const struct
+  {
+    OPERATOR_TYPE op;
+    uint32_t flags;
+  } calls[] =
+  {
+    { T_CURRENT_VALUE_BY_OID, ROWSET_EXPR_ROW_ORDER | ROWSET_EXPR_NO_PAGE },
+    { T_EXEC_STATS, ROWSET_EXPR_ROW_ORDER | ROWSET_EXPR_SESSION },
+    { T_TRACE_STATS, ROWSET_EXPR_ROW_ORDER | ROWSET_EXPR_SESSION },
+    { T_SLEEP, ROWSET_EXPR_ROW_ORDER },
+    { T_ABS, 0 },
+  };
+  ROWSET_EXPR_STEP step = {};
+  step.op = REX_CALL;
+  for (const auto &one : calls)
+    {
+      ROWSET_EXPR_CALL call = {};
+      call.kind = REX_CALL_OPERATOR;
+      call.code = (uint16_t) one.op;
+      EXPECT_EQ (rowset_expr_step_flags (&step, REX_TEMP, &call), one.flags) << one.op;
     }
 }
 

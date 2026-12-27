@@ -45,6 +45,7 @@
 #include "exec_test_hooks.h"
 #include "log_impl.h"
 #include "query_evaluator.h"
+#include "set_object.h"
 #include "rowset_expr_emit.h"
 
 using namespace exec_test;
@@ -306,6 +307,21 @@ namespace
   std::vector<std::string> test_log;
   bool log_calls = true;
   int test_values_made;
+  // a value with memory of its own
+  DB_VALUE owned_sequence (int element)
+  {
+    DB_VALUE value, one;
+    DB_COLLECTION *const elements = set_create_sequence (3);
+    db_make_int (&one, element);
+    for (int i = 0; i < 3; i++)
+      {
+	EXPECT_EQ (set_put_element (elements, i, &one), NO_ERROR);
+      }
+    db_make_sequence (&value, elements);
+    value.need_clear = true;
+    return value;
+  }
+
   int test_step (ROWSET_EXPR_STATE *x, uint32_t aux, uint32_t row, const ROWSET_COL *a, ROWSET_COL *dst)
   {
     const uint32_t cell = rowset_cell (dst, row);
@@ -320,10 +336,15 @@ namespace
       case 1:
       case 5:
       {
+	test_values_made++;
+	if (dst->fmt == RCOL_FMT_DBVAL)
+	  {
+	    ((DB_VALUE *) dst->data)[cell] = owned_sequence ((int) aux);
+	    return NO_ERROR;
+	  }
 	char *bytes = (char *) rowset_arena_alloc (&x->rs->arena, 100);
 	std::memset (bytes, aux == 1 ? 'x' : 'y', 100);
 	((ROWSET_SLICE *) dst->data)[cell] = ROWSET_SLICE { bytes, 800, 0 };
-	test_values_made++;
 	return NO_ERROR;
       }
       case 2:
@@ -685,76 +706,96 @@ TEST_F (ExprRun, SideEffectsGoRowByRow)
 
 TEST_F (ExprRun, ATemporaryValueIsGivenBackOnEachWayOut)
 {
-  // a value that owns memory, then: a condition that keeps some rows, or none, or an error in it
-  TP_DOMAIN *const bits_domain = tp_domain_resolve_default (DB_TYPE_VARBIT);
-  emitted p (out_of ({ DB_TYPE_INTEGER, DB_TYPE_VARBIT, DB_TYPE_VARBIT }, 64), [&] (ROWSET_EXPR_EMIT *e)
-  {
-    static const DB_VALUE one = int_value (1);
-    int unknown = REX_NOTHING;
-    const int a = rowset_expr_emit_column (e, 0, false, INT_D);
-    const int owned = rowset_expr_emit_test (e, bits_domain, a, 1);
-    const int copy = rowset_expr_emit_case (e, bits_domain);
-    (void) rowset_expr_emit_copy (e, copy, owned);
-    // nobody reads the first value any more but the copy, which points into its column
-    const int other = rowset_expr_emit_test (e, bits_domain, a, 5);
-    const int checked = rowset_expr_emit_test (e, INT_D, a, 2);
-    const int literal = rowset_expr_emit_literal (e, &one, INT_D);
-    rowset_expr_emit_filter (e, rowset_expr_emit_compare (e, REX_EQ, checked, literal), &unknown, true);
-    (void) rowset_expr_emit_to_column (e, copy, 1, bits_domain);
-    (void) rowset_expr_emit_to_column (e, other, 2, bits_domain);
-  });
-  ASSERT_TRUE (p.ok ()) << p.refused ();
-  ASSERT_EQ (p.open (), NO_ERROR);
-  const auto run = [&] (std::vector<int> values)
-  {
-    p.batch ((uint32_t) values.size (), [&] (uint32_t r)
+  // a value in the arena, or one that owns memory, then: a condition that keeps some rows, or none, or an error in it
+  for (const DB_TYPE type :
+       {
+	       DB_TYPE_VARBIT, DB_TYPE_SEQUENCE
+       })
     {
-      p.put_int (0, r, values[r]);
-    });
-    EXPECT_EQ (p.run (), NO_ERROR);
-  };
-  // the thread's heap is malloc when use_system_malloc is on, as in the _mc item: a value that is lost is counted there
-  log_calls = false;
-  run ({ 1, 0 });	// warms what the first calls allocate, the error's too
-  EXPECT_EQ (rowset_expr_raise (p.x), RS_ERROR);
-  er_clear ();
-  rowset_reset (p.x->rs);
-  const uint64_t before = heap_alloc_count - heap_free_count;
-  for (const std::vector<int> &values : std::vector<std::vector<int>> { { 1, 2, 1 }, { 2, 2, 2, 2 }, { 1, 1, 0, 1 }, { 0, 1 }, { 1 }, { 2 }, { 0 } })
-  {
-    run (values);
-    // what the parent reads is the rowset's own
-    for (uint32_t r : p.active ())
+      SCOPED_TRACE (pr_type_name (type));
+      TP_DOMAIN *const domain = tp_domain_resolve_default (type);
+      emitted p (out_of ({ DB_TYPE_INTEGER, (uint8_t) type, (uint8_t) type }, 64), [&] (ROWSET_EXPR_EMIT *e)
       {
-	std::string x, y;
-	for (int i = 0; i < 100; i++)
+	static const DB_VALUE one = int_value (1);
+	int unknown = REX_NOTHING;
+	const int a = rowset_expr_emit_column (e, 0, false, INT_D);
+	const int owned = rowset_expr_emit_test (e, domain, a, 1);
+	const int copy = rowset_expr_emit_case (e, domain);
+	(void) rowset_expr_emit_copy (e, copy, owned);
+	// nobody reads the first value any more but the copy, which points into its column
+	const int other = rowset_expr_emit_test (e, domain, a, 5);
+	const int checked = rowset_expr_emit_test (e, INT_D, a, 2);
+	const int literal = rowset_expr_emit_literal (e, &one, INT_D);
+	rowset_expr_emit_filter (e, rowset_expr_emit_compare (e, REX_EQ, checked, literal), &unknown, true);
+	(void) rowset_expr_emit_to_column (e, copy, 1, domain);
+	(void) rowset_expr_emit_to_column (e, other, 2, domain);
+      });
+      ASSERT_TRUE (p.ok ()) << p.refused ();
+      ASSERT_EQ (p.open (), NO_ERROR);
+      const auto run = [&] (std::vector<int> values)
+      {
+	p.batch ((uint32_t) values.size (), [&] (uint32_t r)
+	{
+	  p.put_int (0, r, values[r]);
+	});
+	EXPECT_EQ (p.run (), NO_ERROR);
+      };
+      // the thread's heap is malloc when use_system_malloc is on, as in the _mc item: a value that is lost is counted there
+      log_calls = false;
+      run ({ 1, 0 });	// warms what the first calls allocate, the error's too
+      EXPECT_EQ (rowset_expr_raise (p.x), RS_ERROR);
+      er_clear ();
+      rowset_reset (p.x->rs);
+      const uint64_t before = heap_alloc_count - heap_free_count;
+      for (const std::vector<int> &values : std::vector<std::vector<int>> { { 1, 2, 1 }, { 2, 2, 2, 2 }, { 1, 1, 0, 1 }, { 0, 1 }, { 1 }, { 2 }, { 0 } })
+      {
+	run (values);
+	// what the parent reads is the rowset's own
+	for (uint32_t r : p.active ())
 	  {
-	    x += "78";
-	    y += "79";
+	    std::string x, y;
+	    if (type == DB_TYPE_SEQUENCE)
+	      {
+		DB_VALUE first = owned_sequence (1), second = owned_sequence (5);
+		x = item_text (&first);
+		y = item_text (&second);
+		pr_clear_value (&first);
+		pr_clear_value (&second);
+	      }
+	    else
+	      {
+		for (int i = 0; i < 100; i++)
+		  {
+		    x += "78";
+		    y += "79";
+		  }
+		x = "bit varying X'" + x + "'";
+		y = "bit varying X'" + y + "'";
+	      }
+	    EXPECT_EQ (p.text (1, r), x);
+	    EXPECT_EQ (p.text (2, r), y);
 	  }
-	EXPECT_EQ (p.text (1, r), "bit varying X'" + x + "'");
-	EXPECT_EQ (p.text (2, r), "bit varying X'" + y + "'");
-      }
-    for (uint32_t c = 0; c < p.x->temps->col_cnt; c++)
-      {
-	const ROWSET_COL *col = p.x->temps->cols[c];
-	for (uint32_t r = 0; col->fmt == RCOL_FMT_DBVAL && r < values.size (); r++)
+	for (uint32_t c = 0; c < p.x->temps->col_cnt; c++)
 	  {
-	    EXPECT_FALSE (((const DB_VALUE *) col->data)[r].need_clear);
-	    EXPECT_TRUE (DB_IS_NULL ((const DB_VALUE *) col->data + r));
+	    const ROWSET_COL *col = p.x->temps->cols[c];
+	    for (uint32_t r = 0; col->fmt == RCOL_FMT_DBVAL && r < values.size (); r++)
+	      {
+		EXPECT_FALSE (((const DB_VALUE *) col->data)[r].need_clear);
+		EXPECT_TRUE (DB_IS_NULL ((const DB_VALUE *) col->data + r));
+	      }
+	  }
+	if (rowset_expr_has_error (p.x))
+	  {
+	    EXPECT_EQ (rowset_expr_raise (p.x), RS_ERROR);
+	    EXPECT_EQ (er_errid (), ER_QPROC_INVALID_PARAMETER);
+	    er_clear ();
 	  }
       }
-    if (rowset_expr_has_error (p.x))
-      {
-	EXPECT_EQ (rowset_expr_raise (p.x), RS_ERROR);
-	EXPECT_EQ (er_errid (), ER_QPROC_INVALID_PARAMETER);
-	er_clear ();
-      }
-  }
-  rowset_reset (p.x->rs);
-  EXPECT_EQ (heap_alloc_count - heap_free_count, before);
-  log_calls = true;
-  EXPECT_GT (test_values_made, 10);
+      rowset_reset (p.x->rs);
+      EXPECT_EQ (heap_alloc_count - heap_free_count, before);
+      log_calls = true;
+      EXPECT_GT (test_values_made, 10);
+    }
 }
 
 TEST_F (ExprRun, AnExecutionLeavesNothingForTheNext)
@@ -1772,6 +1813,71 @@ TEST_F (ExprDamage, ABrokenRuleIsRefused)
 		  const_cast<ROWSET_EXPR_VALUE *> (rowset_expr_values (p, g)));
       }), ER_QPROC_CORRUPT_PLAN_BLOB) << d.what;
     }
+}
+
+TEST_F (ExprRun, AnEnumerationInAConstantCollectionKeepsItsIndex)
+{
+  DB_VALUE elements, element;
+  db_make_enumeration (&element, 3, "c", 1, LANG_SYS_CODESET, LANG_SYS_COLLATION);
+  DB_COLLECTION *const set = set_create_sequence (1);
+  ASSERT_EQ (set_put_element (set, 0, &element), NO_ERROR);
+  db_make_sequence (&elements, set);
+  elements.need_clear = true;
+  TP_DOMAIN *const domain = tp_domain_resolve_default (DB_TYPE_SEQUENCE);
+  {
+    emitted p (out_of ({ DB_TYPE_INTEGER, DB_TYPE_SEQUENCE }, 4), [&] (ROWSET_EXPR_EMIT *e)
+    {
+      (void) rowset_expr_emit_column (e, 0, false, INT_D);
+      (void) rowset_expr_emit_to_column (e, rowset_expr_emit_literal (e, &elements, domain), 1, domain);
+    });
+    ASSERT_TRUE (p.ok ()) << p.refused ();
+    ASSERT_EQ (p.open (), NO_ERROR);
+    p.batch (1, [&] (uint32_t r)
+    {
+      p.put_int (0, r, 1);
+    });
+    ASSERT_EQ (p.run (), NO_ERROR);
+    DB_VALUE got, read;
+    ASSERT_EQ (rowset_get_dbval (p.x->rs, 1, 0, &got), NO_ERROR);
+    ASSERT_EQ (set_get_element (db_get_set (&got), 0, &read), NO_ERROR);
+    EXPECT_EQ (DB_VALUE_DOMAIN_TYPE (&read), DB_TYPE_ENUMERATION);
+    EXPECT_EQ (db_get_enum_short (&read), 3);
+    pr_clear_value (&read);
+  }
+  pr_clear_value (&elements);
+}
+
+// a value for each row that is made of two constants: no loop has a constant on both sides
+TEST_F (ExprDamage, ASumOfTwoConstantsForEachRowIsRefused)
+{
+  emitted p (out_of ({ DB_TYPE_INTEGER, DB_TYPE_INTEGER }, 64), [] (ROWSET_EXPR_EMIT *e)
+  {
+    static const DB_VALUE one = int_value (1);
+    const int a = rowset_expr_emit_column (e, 0, false, INT_D);
+    const int sum = rowset_expr_emit_op (e, REX_ADD, INT_D, a, rowset_expr_emit_literal (e, &one, INT_D));
+    (void) rowset_expr_emit_to_column (e, sum, 1, INT_D);
+  });
+  ASSERT_TRUE (p.ok ()) << p.refused ();
+  std::vector<uint64_t> words ((p.plan->total_bytes + 7) / 8);
+  XASL_PLAN_BLOB *const copy = reinterpret_cast<XASL_PLAN_BLOB *> (words.data ());
+  std::memcpy (copy, p.plan, p.plan->total_bytes);
+  ASSERT_EQ (change_and_validate (copy, [] (XASL_PLAN_BLOB *) {}), NO_ERROR);
+  bool found = false;
+  EXPECT_EQ (change_and_validate (copy, [&] (XASL_PLAN_BLOB *plan)
+  {
+    const ROWSET_EXPR_PROG *prog = rowset_expr_prog (plan, 0);
+    ROWSET_EXPR_STEP *steps = const_cast<ROWSET_EXPR_STEP *> (rowset_expr_steps (plan, prog));
+    for (uint32_t i = 0; i < prog->step_cnt; i++)
+      {
+	if (steps[i].op == REX_ADD)
+	  {
+	    steps[i].a = steps[i].b;
+	    found = true;
+	  }
+      }
+  }), ER_QPROC_CORRUPT_PLAN_BLOB);
+  EXPECT_TRUE (found);
+  er_clear ();
 }
 
 TEST_F (ExprDamage, AnOuterValueOfANodeBelowIsRefused)

@@ -300,6 +300,9 @@ namespace
   {
     "n + w", "n - w", "n * w", "n / w", "u + u", "u * u", "u / n", "n + i", "l - n", "n * h", "w / j", "n + d", "f * n", "n + 10 / j",
     "(10 / j) * n", "n / 0", "u + 1.5", "-n", "+n", "-u", "mo + 1", "mo * mo", "mo - n", "mo / j", "i % j", "n % w", "d % f", "l % j",
+    // a constant on the left of each type and operator
+    "10 - i", "CAST (7 AS SHORT) - h", "CAST (3 AS BIGINT) - l", "CAST (1.5 AS FLOAT) - f", "2.5e0 - d", "100 - n", "10 + i", "3 * i",
+    "CAST (3 AS BIGINT) * l", "2.5e0 * d", "CAST (1.5 AS FLOAT) + f", "100 / j", "2.5e0 / d", "CAST (30 AS BIGINT) / l",
     "MOD (i, 10 / j)", "ABS (n)", "ABS (i)", "ABS (d)", "FLOOR (n)", "CEIL (u)", "FLOOR (d)", "CEIL (f)", "SIGN (n)", "SIGN (d)",
     "ROUND (n, 1)", "ROUND (d, j)", "ROUND (u, 10 / j)", "ROUND (i, -1)", "TRUNC (n, 1)", "TRUNC (d, 1)", "TRUNC (l, -2)", "POWER (n, 2)",
     "POWER (d, 10 / j)", "SQRT (ABS (n))", "SQRT (d)", "EXP (f)", "LN (d)", "LOG2 (d)", "LOG10 (n)", "LOG (j, 10)", "SIN (d)", "COS (n)",

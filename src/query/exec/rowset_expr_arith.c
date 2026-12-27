@@ -150,9 +150,11 @@ rex_is_out_of_type (CELL value)
   return OR_CHECK_DOUBLE_OVERFLOW (value);
 }
 
-/* compute (): true when the result is out of its type */
+/* compute (): true when the result is out of its type. mirrored: what gives of (b, a) what this one gives of (a, b) */
 struct rex_add
 {
+  typedef rex_add mirrored;
+
   static constexpr int error = ER_QPROC_OVERFLOW_ADDITION;
   static constexpr ROWSET_NUM_OP num_op = RNUM_ADD;
 
@@ -171,8 +173,12 @@ struct rex_add
   }
 };
 
+struct rex_sub_from;
+
 struct rex_sub
 {
+  typedef rex_sub_from mirrored;
+
   static constexpr int error = ER_QPROC_OVERFLOW_SUBTRACTION;
   static constexpr ROWSET_NUM_OP num_op = RNUM_SUB;
 
@@ -191,8 +197,22 @@ struct rex_sub
   }
 };
 
+/* b - a */
+struct rex_sub_from
+{
+  static constexpr int error = rex_sub::error;
+
+  template <typename CELL>
+  static inline bool compute (CELL a, CELL b, CELL * d)
+  {
+    return rex_sub::compute (b, a, d);
+  }
+};
+
 struct rex_mul
 {
+  typedef rex_mul mirrored;
+
   static constexpr int error = ER_QPROC_OVERFLOW_MULTIPLICATION;
   static constexpr ROWSET_NUM_OP num_op = RNUM_MUL;
 
@@ -217,8 +237,8 @@ struct rex_div
 };
 
 /* a OPERATION b for the n rows of a word: bit i says that the result of row i is out of its type. A function of its own, so that
- * the pointers stay in registers */
-template <typename CELL, typename OPERATION, bool A_IS_CONST, bool B_IS_CONST>
+ * the pointers stay in registers. Only b can be constant */
+template <typename CELL, typename OPERATION, bool B_IS_CONST>
 static __attribute__ ((noinline)) uint64_t
 rex_arith_word (const CELL * __restrict a, const CELL * __restrict b, CELL * __restrict d, uint32_t n)
 {
@@ -227,13 +247,13 @@ rex_arith_word (const CELL * __restrict a, const CELL * __restrict b, CELL * __r
 
   for (i = 0; i < n; i++)
     {
-      bad |= (uint64_t) OPERATION::compute (a[A_IS_CONST ? 0 : i], b[B_IS_CONST ? 0 : i], &d[i]) << i;
+      bad |= (uint64_t) OPERATION::compute (a[i], b[B_IS_CONST ? 0 : i], &d[i]) << i;
     }
   return bad;
 }
 
 /* + - * : all rows of a word are computed when one of them is wanted, as in a comparison */
-template <typename CELL, typename OPERATION, bool A_IS_CONST, bool B_IS_CONST>
+template <typename CELL, typename OPERATION, bool B_IS_CONST>
 REX_INLINE int
 rex_arith_rows (ROWSET_EXPR_STATE * x, const ROWSET_COL * col_a, const ROWSET_COL * col_b, ROWSET_COL * col_d,
 		const ROWSET_MASK * rows)
@@ -254,9 +274,8 @@ rex_arith_rows (ROWSET_EXPR_STATE * x, const ROWSET_COL * col_a, const ROWSET_CO
 	{
 	  continue;
 	}
-      bad = wanted & rex_arith_word<CELL, OPERATION, A_IS_CONST, B_IS_CONST> (A_IS_CONST ? a : a + first,
-									      B_IS_CONST ? b : b + first, d + first,
-									      MIN (cnt - first, 64U));
+      bad = wanted & rex_arith_word<CELL, OPERATION, B_IS_CONST> (a + first, B_IS_CONST ? b : b + first, d + first,
+								  MIN (cnt - first, 64U));
       if (__builtin_expect (bad != 0, 0))
 	{
 	  return rowset_expr_row_error (x, first + (uint32_t) __builtin_ctzll (bad), OPERATION::error);
@@ -272,10 +291,17 @@ rex_arith_cells (ROWSET_EXPR_STATE * x, const ROWSET_EXPR_STEP * step, const ROW
   const ROWSET_COL *const a = x->vals[step->a], *const b = x->vals[step->b];
   ROWSET_COL *const d = x->vals[step->dst];
 
-  return rex_by_constants (a, b, [=] (auto a_is_const, auto b_is_const)
+  /* what is made of two constants is one, which is computed for one row (rex_check_arith ()) */
+  assert (!rex_is_const_col (a) || !rex_is_const_col (b) || x->cnt == 1);
+  if (rex_is_const_col (b))
     {
-      return rex_arith_rows<CELL, OPERATION, a_is_const, b_is_const> (x, a, b, d, rows);
-    });
+      return rex_arith_rows<CELL, OPERATION, true> (x, a, b, d, rows);
+    }
+  if (rex_is_const_col (a))
+    {
+      return rex_arith_rows<CELL, typename OPERATION::mirrored, true> (x, b, a, d, rows);
+    }
+  return rex_arith_rows<CELL, OPERATION, false> (x, a, b, d, rows);
 }
 
 template <typename CELL, typename OPERATION>
@@ -339,7 +365,7 @@ rex_div_cells (ROWSET_EXPR_STATE * x, const ROWSET_EXPR_STEP * step, const ROWSE
   const uint32_t cnt = rex_rows_with (x, col_a, col_b, rows, false, wanted, col_d->null_bits);
 
   uint32_t row;
-  const int error = rowset_each_row (wanted, cnt, &row, [=] (uint32_t row)
+  const int error = rowset_each_row<true> (wanted, cnt, &row, [=] (uint32_t row)
     {
       return rex_div_one (a[row & a_mask], b[row & b_mask], &d[row]);
     });

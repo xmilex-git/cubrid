@@ -58,8 +58,9 @@ rex_numbers_compare (ROWSET_EXPR_STATE * x, const ROWSET_EXPR_STEP * step, const
 }
 
 /* *INDENT-OFF* */
-/* a TEST b for the n rows of a word: bit i says row i. A function of its own, so that the pointers stay in registers */
-template <typename CELL, typename TEST, bool A_IS_CONST, bool B_IS_CONST>
+/* a TEST b for the n rows of a word: bit i says row i. A function of its own, so that the pointers stay in registers. Only b can be
+ * constant */
+template <typename CELL, typename TEST, bool B_IS_CONST>
 static __attribute__ ((noinline)) uint64_t
 rex_compare_word (const CELL * __restrict a, const CELL * __restrict b, uint32_t n)
 {
@@ -68,13 +69,13 @@ rex_compare_word (const CELL * __restrict a, const CELL * __restrict b, uint32_t
 
   for (i = 0; i < n; i++)
     {
-      hits |= (uint64_t) TEST::test (rowset_order_key (a[A_IS_CONST ? 0 : i]), rowset_order_key (b[B_IS_CONST ? 0 : i])) << i;
+      hits |= (uint64_t) TEST::test (rowset_order_key (a[i]), rowset_order_key (b[B_IS_CONST ? 0 : i])) << i;
     }
   return hits;
 }
 
 /* null_is_value: two NULLs are equal and nothing is UNKNOWN */
-template <typename CELL, typename TEST, bool A_IS_CONST, bool B_IS_CONST>
+template <typename CELL, typename TEST, bool B_IS_CONST>
 REX_INLINE void
 rex_compare_rows (const ROWSET_COL * col_a, const ROWSET_COL * col_b, const ROWSET_MASK * rows, uint32_t cnt,
 		  uint64_t * is_true, uint64_t * is_unknown, bool null_is_value)
@@ -95,27 +96,11 @@ rex_compare_rows (const ROWSET_COL * col_a, const ROWSET_COL * col_b, const ROWS
 	}
       null_a = rex_null_word (col_a, w);
       null_b = rex_null_word (col_b, w);
-      hits = rex_compare_word<CELL, TEST, A_IS_CONST, B_IS_CONST> (A_IS_CONST ? a : a + first, B_IS_CONST ? b : b + first,
-								   MIN (cnt - first, 64U));
+      hits = rex_compare_word<CELL, TEST, B_IS_CONST> (a + first, B_IS_CONST ? b : b + first, MIN (cnt - first, 64U));
       hits &= active & ~(null_a | null_b);
       is_true[w] = null_is_value ? hits | (active & null_a & null_b) : hits;
       is_unknown[w] = null_is_value ? 0 : active & (null_a | null_b);
     }
-}
-
-template <typename CELL, typename TEST>
-static int
-rex_compare_cells (ROWSET_EXPR_STATE * x, const ROWSET_EXPR_STEP * step, const ROWSET_MASK * rows)
-{
-  const ROWSET_COL *const a = x->vals[step->a], *const b = x->vals[step->b];
-  uint64_t *const t = REX_TRUE (x, step->dst), *const u = REX_UNKNOWN (x, step->dst);
-  const bool null_is_value = step->op == REX_NULLSAFE_EQ;
-
-  return rex_by_constants (a, b, [=] (auto a_is_const, auto b_is_const)
-    {
-      rex_compare_rows<CELL, TEST, a_is_const, b_is_const> (a, b, rows, x->cnt, t, u, null_is_value);
-      return NO_ERROR;
-    });
 }
 
 template <typename CELL, typename TEST>
@@ -136,6 +121,54 @@ rex_compare_cells_row (ROWSET_EXPR_STATE * x, const ROWSET_EXPR_STEP * step)
     {
       t[0] = hit & ~(null_a | null_b);
       t[x->words] = null_a | null_b;
+    }
+  return NO_ERROR;
+}
+
+/* what the comparison of one row says, for all of them: both sides are constant */
+static void
+rex_compare_spread (ROWSET_EXPR_STATE * x, const ROWSET_EXPR_STEP * step, const ROWSET_MASK * rows)
+{
+  uint64_t *const t = REX_TRUE (x, step->dst), *const u = REX_UNKNOWN (x, step->dst);
+  const uint64_t is_true = 0 - (t[0] & 1), is_unknown = 0 - (u[0] & 1);
+  const uint32_t words = rex_words (x);
+  uint32_t w;
+
+  for (w = 0; w < words; w++)
+    {
+      t[w] = rows->active_bits[w] & is_true;
+      u[w] = rows->active_bits[w] & is_unknown;
+    }
+}
+
+/* a constant goes to the right side, so no loop has one on the left */
+template <typename CELL, typename TEST>
+static int
+rex_compare_cells (ROWSET_EXPR_STATE * x, const ROWSET_EXPR_STEP * step, const ROWSET_MASK * rows)
+{
+  const ROWSET_COL *const a = x->vals[step->a], *const b = x->vals[step->b];
+  uint64_t *const t = REX_TRUE (x, step->dst), *const u = REX_UNKNOWN (x, step->dst);
+  const bool null_is_value = step->op == REX_NULLSAFE_EQ;
+
+  if (!rex_is_const_col (a))
+    {
+      if (rex_is_const_col (b))
+	{
+	  rex_compare_rows<CELL, TEST, true> (a, b, rows, x->cnt, t, u, null_is_value);
+	}
+      else
+	{
+	  rex_compare_rows<CELL, TEST, false> (a, b, rows, x->cnt, t, u, null_is_value);
+	}
+    }
+  else if (!rex_is_const_col (b))
+    {
+      rex_compare_rows<CELL, typename TEST::mirrored, true> (b, a, rows, x->cnt, t, u, null_is_value);
+    }
+  else
+    {
+      (void) rex_compare_cells_row<CELL, TEST> (x, step);
+      rex_compare_spread (x, step, rows);
     }
   return NO_ERROR;
 }

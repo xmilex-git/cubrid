@@ -39,41 +39,6 @@ typedef unsigned __int128 rn_uint128;
 #define RN_MAX_DIGITS_128  38
 #define RN_WORDS(cnt)      (((cnt) + 63U) / 64U)
 
-static inline int
-rn_header_scale (const unsigned char *bytes)
-{
-  return (bytes[1] & NUMERIC_HEADER_SCALE_SIGN_BIT_MASK) ? -(int) bytes[2] : (int) bytes[2];
-}
-
-/* the coefficient of a stored value of at most 38 digits */
-static inline rn_uint128
-rn_coefficient (const unsigned char *bytes, uint32_t size)
-{
-  uint64_t high, low;
-  uint32_t last;
-
-  switch (size)
-    {
-    case 4:
-      return bytes[3];
-    case 8:
-      memcpy (&last, bytes + 4, sizeof (last));
-      return ((uint64_t) bytes[3] << 32) | NUMERIC_BSWAP32 (last);
-    case 12:
-      memcpy (&low, bytes + 4, sizeof (low));
-      return ((rn_uint128) bytes[3] << 64) | NUMERIC_BSWAP64 (low);
-    case 16:
-      memcpy (&last, bytes + 4, sizeof (last));
-      memcpy (&low, bytes + 8, sizeof (low));
-      return ((rn_uint128) (((uint64_t) bytes[3] << 32) | NUMERIC_BSWAP32 (last)) << 64) | NUMERIC_BSWAP64 (low);
-    default:
-      assert (size == 20 && bytes[3] == 0);
-      memcpy (&high, bytes + 4, sizeof (high));
-      memcpy (&low, bytes + 12, sizeof (low));
-      return ((rn_uint128) NUMERIC_BSWAP64 (high) << 64) | NUMERIC_BSWAP64 (low);
-    }
-}
-
 /* *INDENT-OFF* */
 typedef enum rn_fit
 {
@@ -88,29 +53,28 @@ static RN_FIT
 rn_load_integers (const ROWSET_SLICE *slices, T *values, int scale, const uint64_t *wanted, uint32_t cnt)
 {
   const int max_digits = sizeof (T) == sizeof (int64_t) ? RN_MAX_DIGITS_64 : RN_MAX_DIGITS_128;
-
   uint32_t row;
 
-  return (RN_FIT) rowset_each_row (wanted, cnt, &row, [=] (uint32_t row)
-{
+  return (RN_FIT) rowset_each_row<true> (wanted, cnt, &row, [=] (uint32_t row)
+  {
     const unsigned char *const bytes = (const unsigned char *) slices[row].ptr;
-    const int up = scale - rn_header_scale (bytes);
+    const int up = scale - rowset_num_stored_scale (bytes);
     T value;
 
     if (!IS_MIXED && up != 0)
       {
 	return RN_OTHER_SCALE;
       }
-    if ((bytes[1] & 0x7F) + up > max_digits)
+    if (rowset_num_stored_digits (bytes) + up > max_digits)
       {
 	return RN_TOO_WIDE;
       }
-    value = (T) rn_coefficient (bytes, bytes[0] & 0x7FU);
+    value = (T) rowset_num_stored_coefficient (bytes);
     if (IS_MIXED)
       {
 	value *= (T) numeric_pow10_u128.value[up];
       }
-    values[row] = (bytes[0] & NUMERIC_VALUE_SIGN_BIT_MASK) ? -value : value;
+    values[row] = rowset_num_stored_is_negative (bytes) ? -value : value;
     return RN_FITS;
   });
 }
@@ -131,8 +95,8 @@ rn_try_integers (ROWSET_NUM *num, T *values, const ROWSET_SLICE *slices, const u
 	}
       num->is_mixed = true;
       rowset_each_row (wanted, cnt, [&] (uint32_t row)
-{
-	const int scale = rn_header_scale ((const unsigned char *) slices[row].ptr);
+      {
+	const int scale = rowset_num_stored_scale ((const unsigned char *) slices[row].ptr);
 
 	rowset_num_scales (num)[row] = (int16_t) scale;
 	num->scale = (int16_t) MAX (num->scale, scale);
@@ -148,13 +112,7 @@ rn_load_raw (const ROWSET_SLICE * slices, NUMERIC_RAW * values, const uint64_t *
   /* *INDENT-OFF* */
   rowset_each_row (wanted, cnt, [=] (uint32_t row)
     {
-      const unsigned char *const bytes = (const unsigned char *) slices[row].ptr;
-      NUMERIC_RAW *const raw = &values[row];
-
-      (void) numeric_repr_read_disk (raw->digits, bytes + NUMERIC_HEADER_SIZE, bytes[0] & 0x7F);
-      raw->is_negative = (bytes[0] & NUMERIC_VALUE_SIGN_BIT_MASK) != 0;
-      raw->precision = bytes[1] & 0x7F;
-      raw->scale = (int16_t) rn_header_scale (bytes);
+      rowset_num_stored_read ((const unsigned char *) slices[row].ptr, &values[row]);
     });
   /* *INDENT-ON* */
 }
@@ -195,7 +153,8 @@ rowset_num_load (ROWSET_NUM * num, const ROWSET_COL * col, const uint64_t * want
 
   /* the values of a column NUMERIC (p, s) have one scale */
   num->scale =
-    (int16_t) rn_header_scale ((const unsigned char *) slices[w * 64U + (uint32_t) __builtin_ctzll (wanted[w])].ptr);
+    (int16_t) rowset_num_stored_scale ((const unsigned char *)
+				       slices[w * 64U + (uint32_t) __builtin_ctzll (wanted[w])].ptr);
   if (rn_try_integers (num, values, slices, wanted, cnt) == RN_FITS)
     {
       return;
@@ -282,34 +241,27 @@ rn_view (const ROWSET_NUM * num, uint32_t row, unsigned char *room)
   return view;
 }
 
+/* *INDENT-OFF* */
+/* core (x, y, &value): one of the cores of numeric_opfunc.c; error: what a refusal of it is */
+template <typename CORE>
 static int
-rn_compute_raw (ROWSET_NUM_OP op, const ROWSET_NUM * a, uint32_t a_mask, const ROWSET_NUM * b, uint32_t b_mask,
-		ROWSET_NUM * dst, const uint64_t * wanted, uint32_t cnt, uint64_t * nulls, uint32_t * error_row)
+rn_compute_raw (const ROWSET_NUM * a, uint32_t a_mask, const ROWSET_NUM * b, uint32_t b_mask, ROWSET_NUM * dst,
+		const uint64_t * wanted, uint32_t cnt, uint64_t * nulls, uint32_t * error_row, int refused, CORE core)
 {
-  static const int errors[] = { ER_QPROC_OVERFLOW_ADDITION, ER_QPROC_OVERFLOW_SUBTRACTION,
-    ER_QPROC_OVERFLOW_MULTIPLICATION, ER_QPROC_OVERFLOW_DIVISION
-  };
   NUMERIC_RAW *const values = rowset_num_raw (dst);
   unsigned char room[2][DB_NUMERIC_BUF_SIZE];
 
   dst->form = RNUM_RAW;
   dst->is_mixed = false;
-  /* *INDENT-OFF* */
   return rowset_each_row (wanted, cnt, error_row, [&] (uint32_t row) -> int
     {
       const NUMERIC_VIEW x = rn_view (a, row & a_mask, room[0]), y = rn_view (b, row & b_mask, room[1]);
-      int error;
+      const int error = core (x, y, &values[row]);
 
-      if (op == RNUM_DIV && y.precision == 1 && y.digits[DB_NUMERIC_BUF_SIZE - 1] == 0)
-	{
-	  return ER_QPROC_ZERO_DIVIDE;
-	}
-      error = op == RNUM_MUL ? numeric_raw_mul (&x, &y, &values[row])
-	: op == RNUM_DIV ? numeric_raw_div (&x, &y, &values[row]) : numeric_raw_add (&x, &y, op == RNUM_SUB, &values[row]);
       if (error != NO_ERROR)
 	{
 	  er_clear ();		/* a warning */
-	  return errors[op];
+	  return error == ER_QPROC_ZERO_DIVIDE ? error : refused;
 	}
       if (values[row].scale < DB_MIN_NUMERIC_SCALE)
 	{
@@ -317,44 +269,53 @@ rn_compute_raw (ROWSET_NUM_OP op, const ROWSET_NUM * a, uint32_t a_mask, const R
 	}
       return NO_ERROR;
     });
-  /* *INDENT-ON* */
 }
+/* *INDENT-ON* */
 
 /* *INDENT-OFF* */
-/* the loop for one shape of the two sides; the compiler sees A and B as arrays or as one value. false: a value does not fit */
+/* d = f (a, b) for the rows; true when one overflows. f is compiled into the loop */
+template <typename T, typename A, typename B, typename F>
+static inline __attribute__ ((always_inline)) bool
+rn_each (const A *__restrict a, uint32_t a_mask, const B *__restrict b, uint32_t b_mask, T *__restrict d, uint32_t cnt, F f)
+{
+  bool overflow = false;
+
+  for (uint32_t row = 0; row < cnt; row++)
+    {
+      overflow |= f ((T) a[row & a_mask], (T) b[row & b_mask], &d[row]);
+    }
+  return overflow;
+}
+
+/* the loops for one shape of the two sides; the compiler sees A and B as arrays or as one value. false: a value does not fit */
 template <typename T, typename A, typename B>
 static inline bool
 rn_loop (ROWSET_NUM_OP op, const A *__restrict a, uint32_t a_mask, T a_up, const B *__restrict b, uint32_t b_mask, T b_up,
 	 T *__restrict d, uint32_t cnt)
 {
-  bool overflow = false;
-  T x, y;
+  const auto add = [] (T x, T y, T *z) { return __builtin_add_overflow (x, y, z); };
+  const auto sub = [] (T x, T y, T *z) { return __builtin_sub_overflow (x, y, z); };
+  /* ... of what has the scale of the result */
+  const auto scaled = [=] (auto f)
+    {
+      return [=] (T x, T y, T *z)
+	{
+	  const bool a_is_out = __builtin_mul_overflow (x, a_up, &x), b_is_out = __builtin_mul_overflow (y, b_up, &y);
+
+	  return a_is_out | b_is_out | f (x, y, z);
+	};
+    };
 
   if (op == RNUM_MUL)
     {
-      for (uint32_t row = 0; row < cnt; row++)
-	{
-	  overflow |= __builtin_mul_overflow ((T) a[row & a_mask], (T) b[row & b_mask], &d[row]);
-	}
+      return !rn_each (a, a_mask, b, b_mask, d, cnt, [] (T x, T y, T *z) { return __builtin_mul_overflow (x, y, z); });
     }
-  else if (a_up == 1 && b_up == 1)
+  if (a_up == 1 && b_up == 1)
     {
-      for (uint32_t row = 0; row < cnt; row++)
-	{
-	  overflow |= op == RNUM_ADD ? __builtin_add_overflow ((T) a[row & a_mask], (T) b[row & b_mask], &d[row])
-	    : __builtin_sub_overflow ((T) a[row & a_mask], (T) b[row & b_mask], &d[row]);
-	}
+      return op == RNUM_ADD ? !rn_each (a, a_mask, b, b_mask, d, cnt, add) : !rn_each (a, a_mask, b, b_mask, d, cnt, sub);
     }
-  else
-    {
-      for (uint32_t row = 0; row < cnt; row++)
-	{
-	  overflow |= __builtin_mul_overflow ((T) a[row & a_mask], a_up, &x);
-	  overflow |= __builtin_mul_overflow ((T) b[row & b_mask], b_up, &y);
-	  overflow |= op == RNUM_ADD ? __builtin_add_overflow (x, y, &d[row]) : __builtin_sub_overflow (x, y, &d[row]);
-	}
-    }
-  return !overflow;
+  return op == RNUM_ADD ? !rn_each (a, a_mask, b, b_mask, d, cnt, scaled (add))
+    : !rn_each (a, a_mask, b, b_mask, d, cnt, scaled (sub));
 }
 
 template <typename T>
@@ -382,44 +343,57 @@ rn_compute_integers (ROWSET_NUM_OP op, const ROWSET_NUM *a, uint32_t a_mask, con
 }
 /* *INDENT-ON* */
 
+/* *INDENT-OFF* */
 /* the scale each value of a sum or a product has of its own. false: an integer cannot say it. A product that is 0 has the scale 0,
  * which can be above that of all, and one with a scale below DB_MIN_NUMERIC_SCALE is NULL */
+template <typename T>
 static bool
-rn_settle_scales (ROWSET_NUM_OP op, const ROWSET_NUM * a, uint32_t a_mask, const ROWSET_NUM * b, uint32_t b_mask,
-		  ROWSET_NUM * dst, const uint64_t * wanted, uint32_t cnt)
+rn_settle_scales (const T *values, ROWSET_NUM_OP op, const ROWSET_NUM *a, uint32_t a_mask, const ROWSET_NUM *b,
+		  uint32_t b_mask, ROWSET_NUM *dst, const uint64_t *wanted, uint32_t cnt)
 {
-  int16_t *const scales = rowset_num_scales (dst);
   bool has_zero = false;
-  int least = dst->scale;
 
   if (op == RNUM_MUL)
     {
-      /* *INDENT-OFF* */
-      rowset_each_row (wanted, cnt, [&] (uint32_t row)
-	{
-	  has_zero |= dst->form == RNUM_INT64 ? rowset_num_int64 (dst)[row] == 0 : rowset_num_int128 (dst)[row] == 0;
-	});
-      /* *INDENT-ON* */
+      rowset_each_row<true> (wanted, cnt, [&] (uint32_t row) { has_zero |= values[row] == 0; });
     }
   dst->is_mixed = a->is_mixed || b->is_mixed || has_zero;
   if (!dst->is_mixed)
     {
       return true;
     }
-  /* *INDENT-OFF* */
-  rowset_each_row (wanted, cnt, [&] (uint32_t row)
-    {
-      const int x = a->is_mixed ? rowset_num_scales (a)[row & a_mask] : a->scale;
-      const int y = b->is_mixed ? rowset_num_scales (b)[row & b_mask] : b->scale;
-      const bool is_zero = dst->form == RNUM_INT64 ? rowset_num_int64 (dst)[row] == 0 : rowset_num_int128 (dst)[row] == 0;
-      const int scale = op != RNUM_MUL ? MAX (x, y) : is_zero ? 0 : x + y;
 
-      scales[row] = (int16_t) scale;
-      least = MIN (least, scale);
-    });
-  /* *INDENT-ON* */
+  /* a side with one scale is read as one with a scale for each row */
+  const int16_t *const a_scales = a->is_mixed ? rowset_num_scales (a) : &a->scale;
+  const int16_t *const b_scales = b->is_mixed ? rowset_num_scales (b) : &b->scale;
+  int16_t *const scales = rowset_num_scales (dst);
+  int least = dst->scale;
+
+  a_mask = a->is_mixed ? a_mask : 0;
+  b_mask = b->is_mixed ? b_mask : 0;
+  if (op == RNUM_MUL)
+    {
+      rowset_each_row (wanted, cnt, [&] (uint32_t row)
+	{
+	  const int scale = values[row] == 0 ? 0 : a_scales[row & a_mask] + b_scales[row & b_mask];
+
+	  scales[row] = (int16_t) scale;
+	  least = MIN (least, scale);
+	});
+    }
+  else
+    {
+      rowset_each_row (wanted, cnt, [&] (uint32_t row)
+	{
+	  const int scale = MAX (a_scales[row & a_mask], b_scales[row & b_mask]);
+
+	  scales[row] = (int16_t) scale;
+	  least = MIN (least, scale);
+	});
+    }
   return !(has_zero && dst->scale < 0) && least >= DB_MIN_NUMERIC_SCALE;
 }
+/* *INDENT-ON* */
 
 /*
  * rowset_num_compute () - a op b for the rows of a batch
@@ -453,18 +427,44 @@ rowset_num_compute (ROWSET_NUM_OP op, const ROWSET_NUM * a, bool a_is_const, con
 	      dst->form = RNUM_RAW;
 	    }
 	}
-      if (dst->form != RNUM_RAW && rn_settle_scales (op, a, a_mask, b, b_mask, dst, wanted, cnt))
+      if ((dst->form == RNUM_INT64
+	   && rn_settle_scales (rowset_num_int64 (dst), op, a, a_mask, b, b_mask, dst, wanted, cnt))
+	  || (dst->form == RNUM_INT128
+	      && rn_settle_scales (rowset_num_int128 (dst), op, a, a_mask, b, b_mask, dst, wanted, cnt)))
 	{
 	  return NO_ERROR;
 	}
     }
-  return rn_compute_raw (op, a, a_mask, b, b_mask, dst, wanted, cnt, nulls, error_row);
+  /* *INDENT-OFF* */
+  switch (op)
+    {
+    case RNUM_ADD:
+      return rn_compute_raw (a, a_mask, b, b_mask, dst, wanted, cnt, nulls, error_row, ER_QPROC_OVERFLOW_ADDITION,
+			     [] (const NUMERIC_VIEW &x, const NUMERIC_VIEW &y, NUMERIC_RAW *z)
+			     { return numeric_raw_add (&x, &y, false, z); });
+    case RNUM_SUB:
+      return rn_compute_raw (a, a_mask, b, b_mask, dst, wanted, cnt, nulls, error_row, ER_QPROC_OVERFLOW_SUBTRACTION,
+			     [] (const NUMERIC_VIEW &x, const NUMERIC_VIEW &y, NUMERIC_RAW *z)
+			     { return numeric_raw_add (&x, &y, true, z); });
+    case RNUM_MUL:
+      return rn_compute_raw (a, a_mask, b, b_mask, dst, wanted, cnt, nulls, error_row, ER_QPROC_OVERFLOW_MULTIPLICATION,
+			     [] (const NUMERIC_VIEW &x, const NUMERIC_VIEW &y, NUMERIC_RAW *z)
+			     { return numeric_raw_mul (&x, &y, z); });
+    default:
+      return rn_compute_raw (a, a_mask, b, b_mask, dst, wanted, cnt, nulls, error_row, ER_QPROC_OVERFLOW_DIVISION,
+			     [] (const NUMERIC_VIEW &x, const NUMERIC_VIEW &y, NUMERIC_RAW *z)
+			     {
+			       return y.precision == 1 && y.digits[DB_NUMERIC_BUF_SIZE - 1] == 0 ? ER_QPROC_ZERO_DIVIDE
+				 : numeric_raw_div (&x, &y, z);
+			     });
+    }
+  /* *INDENT-ON* */
 }
 
 /* *INDENT-OFF* */
 /* false: a value does not fit T with the scale of both */
-template <typename T, typename A, typename B>
-static inline bool
+template <bool IS_SCALED, typename T, typename A, typename B>
+static bool
 rn_compare_loop (const A *__restrict a, uint32_t a_mask, T a_up, const B *__restrict b, uint32_t b_mask, T b_up,
 		 uint64_t *__restrict less, uint64_t *__restrict equal, uint32_t cnt)
 {
@@ -479,7 +479,7 @@ rn_compare_loop (const A *__restrict a, uint32_t a_mask, T a_up, const B *__rest
 	{
 	  T x = (T) a[(first + i) & a_mask], y = (T) b[(first + i) & b_mask];
 
-	  if (a_up != 1 || b_up != 1)
+	  if (IS_SCALED)
 	    {
 	      overflow |= __builtin_mul_overflow (x, a_up, &x);
 	      overflow |= __builtin_mul_overflow (y, b_up, &y);
@@ -491,6 +491,15 @@ rn_compare_loop (const A *__restrict a, uint32_t a_mask, T a_up, const B *__rest
       equal[w] = eq;
     }
   return !overflow;
+}
+
+template <typename T, typename A, typename B>
+static inline bool
+rn_compare_shape (const A *a, uint32_t a_mask, T a_up, const B *b, uint32_t b_mask, T b_up, uint64_t *less, uint64_t *equal,
+		  uint32_t cnt)
+{
+  return a_up == 1 && b_up == 1 ? rn_compare_loop<false> (a, a_mask, a_up, b, b_mask, b_up, less, equal, cnt)
+    : rn_compare_loop<true> (a, a_mask, a_up, b, b_mask, b_up, less, equal, cnt);
 }
 
 template <typename T>
@@ -509,12 +518,12 @@ rn_compare_integers (const ROWSET_NUM *a, uint32_t a_mask, const ROWSET_NUM *b, 
   if (a->form == RNUM_INT64)
     {
       return b->form == RNUM_INT64
-	     ? rn_compare_loop<T> (rowset_num_int64 (a), a_mask, x, rowset_num_int64 (b), b_mask, y, less, equal, cnt)
-	     : rn_compare_loop<T> (rowset_num_int64 (a), a_mask, x, rowset_num_int128 (b), b_mask, y, less, equal, cnt);
+	     ? rn_compare_shape<T> (rowset_num_int64 (a), a_mask, x, rowset_num_int64 (b), b_mask, y, less, equal, cnt)
+	     : rn_compare_shape<T> (rowset_num_int64 (a), a_mask, x, rowset_num_int128 (b), b_mask, y, less, equal, cnt);
     }
   return b->form == RNUM_INT64
-	 ? rn_compare_loop<T> (rowset_num_int128 (a), a_mask, x, rowset_num_int64 (b), b_mask, y, less, equal, cnt)
-	 : rn_compare_loop<T> (rowset_num_int128 (a), a_mask, x, rowset_num_int128 (b), b_mask, y, less, equal, cnt);
+	 ? rn_compare_shape<T> (rowset_num_int128 (a), a_mask, x, rowset_num_int64 (b), b_mask, y, less, equal, cnt)
+	 : rn_compare_shape<T> (rowset_num_int128 (a), a_mask, x, rowset_num_int128 (b), b_mask, y, less, equal, cnt);
 }
 /* *INDENT-ON* */
 
@@ -570,23 +579,18 @@ rowset_num_store (const ROWSET_NUM * num, ROWSET_ARENA * arena, ROWSET_SLICE * s
     {
       rows += (uint32_t) __builtin_popcountll (wanted[w]);
     }
-  bytes = (char *) rowset_arena_alloc (arena, (size_t) rows * (NUMERIC_HEADER_SIZE + DB_NUMERIC_BUF_SIZE));
+  bytes = (char *) rowset_arena_alloc (arena, (size_t) rows * ROWSET_NUM_STORED_MAX);
   if (bytes == NULL)
     {
       return ER_OUT_OF_VIRTUAL_MEMORY;
     }
   /* *INDENT-OFF* */
-  rowset_each_row (wanted, cnt, [&] (uint32_t row)
+  rowset_each_row<true> (wanted, cnt, [&] (uint32_t row)
     {
-      const NUMERIC_VIEW view = rn_view (num, row, room);
-      const int size = numeric_repr_disk_size_by_precision (view.precision);
+      const uint32_t size = rowset_num_stored_write (rn_view (num, row, room), (unsigned char *) bytes);
 
-      bytes[0] = (char) (size | (view.is_negative ? NUMERIC_VALUE_SIGN_BIT_MASK : 0));
-      bytes[1] = (char) (view.precision | (view.scale < 0 ? NUMERIC_HEADER_SCALE_SIGN_BIT_MASK : 0));
-      bytes[2] = (char) (view.scale < 0 ? -view.scale : view.scale);
-      numeric_repr_write_disk ((unsigned char *) bytes + NUMERIC_HEADER_SIZE, view.digits, size);
       slices[row].ptr = bytes;
-      slices[row].len = (uint32_t) size;
+      slices[row].len = size;
       slices[row].flags = 0;
       bytes += size;
     });

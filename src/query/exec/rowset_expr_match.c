@@ -47,12 +47,13 @@ rex_drop_bad_regex (cub_compiled_regex ** regex, bool suspected)
     }
 }
 
+/* *INDENT-OFF* */
 /* a row whose pattern is that of the execution, after a row that compiled it: the end of db_string_rlike () */
 REX_INLINE int
-rex_rlike_again (const cub_compiled_regex * regex, const ROWSET_SLICE * src, DB_LOGICAL * result)
+rex_rlike_again (const cub_compiled_regex * regex, const std::string & text, DB_LOGICAL * result)
 {
   int matched = V_FALSE;
-  int error = cubregex::search (matched, *regex, std::string (src->ptr, src->len));
+  int error = cubregex::search (matched, *regex, text);
 
   if (__builtin_expect (error != NO_ERROR, 0))
     {
@@ -72,25 +73,14 @@ rex_rlike_again (const cub_compiled_regex * regex, const ROWSET_SLICE * src, DB_
 }
 
 /* the object is compiled for the first row, and again for one with another pattern (cubregex::compile ()) */
-REX_INLINE int
-rex_rlike_one (ROWSET_EXPR_STATE * x, const ROWSET_EXPR_STEP * step, uint32_t row, DB_LOGICAL * result)
+static __attribute__ ((noinline)) int
+rex_rlike_first (ROWSET_EXPR_STATE * x, const ROWSET_EXPR_STEP * step, uint32_t row, DB_LOGICAL * result)
 {
   const ROWSET_COL *const src = x->vals[step->a], *const pattern = x->vals[step->b];
-  const uint8_t kind = x->values[step->b].kind;
   cub_compiled_regex **const regex = &x->regexes[step->aux];
   DB_VALUE values[3];
   int error, matched = V_UNKNOWN;
 
-  *result = V_UNKNOWN;
-  if (rowset_is_null (src, row) || rowset_is_null (pattern, row))
-    {
-      return NO_ERROR;
-    }
-  if (*regex != NULL && (kind == REX_LITERAL || kind == REX_BIND || kind == REX_ONCE)
-      && rowset_slice (src, row)->flags == 0)
-    {
-      return rex_rlike_again (*regex, rowset_slice (src, row), result);
-    }
   db_make_null (&values[1]);
   db_make_int (&values[2], (step->flags & REX_FLAG_CASE) ? 1 : 0);
   error = rex_get_value (src, row, &values[0]);
@@ -109,8 +99,58 @@ rex_rlike_one (ROWSET_EXPR_STATE * x, const ROWSET_EXPR_STEP * step, uint32_t ro
   return error;
 }
 
+/* text_of (slice) gives the string for the search */
+template <typename F>
+REX_INLINE int
+rex_rlike_one (ROWSET_EXPR_STATE * x, const ROWSET_EXPR_STEP * step, uint32_t row, bool is_fixed, F text_of,
+	       DB_LOGICAL * result)
+{
+  const ROWSET_COL *const src = x->vals[step->a];
+
+  *result = V_UNKNOWN;
+  if (rowset_is_null (src, row) || rowset_is_null (x->vals[step->b], row))
+    {
+      return NO_ERROR;
+    }
+  if (is_fixed && x->regexes[step->aux] != NULL && rowset_slice (src, row)->flags == 0)
+    {
+      return rex_rlike_again (x->regexes[step->aux], text_of (rowset_slice (src, row)), result);
+    }
+  return rex_rlike_first (x, step, row, result);
+}
+
+/* the pattern is one for the execution */
+REX_INLINE bool
+rex_is_fixed_pattern (const ROWSET_EXPR_STATE * x, const ROWSET_EXPR_STEP * step)
+{
+  const uint8_t kind = x->values[step->b].kind;
+
+  return kind == REX_LITERAL || kind == REX_BIND || kind == REX_ONCE;
+}
+
+static int
+rex_rlike (ROWSET_EXPR_STATE * x, const ROWSET_EXPR_STEP * step, const ROWSET_MASK * rows)
+{
+  const bool is_fixed = rex_is_fixed_pattern (x, step);
+  std::string text;		/* the rows use its memory one after the other */
+  const auto text_of = [&text] (const ROWSET_SLICE * src) -> const std::string & { return text.assign (src->ptr, src->len); };
+
+  return rex_test_rows (x, step, rows, [&] (uint32_t row, DB_LOGICAL * result)
+    {
+      return rex_rlike_one (x, step, row, is_fixed, text_of, result);
+    });
+}
+
+static int
+rex_rlike_of_row (ROWSET_EXPR_STATE * x, const ROWSET_EXPR_STEP * step, uint32_t row, DB_LOGICAL * result)
+{
+  return rex_rlike_one (x, step, row, rex_is_fixed_pattern (x, step),
+			[] (const ROWSET_SLICE * src) { return std::string (src->ptr, src->len); }, result);
+}
+
 ROWSET_EXPR_LOOPS
 rex_rlike_loops (int, int)
 {
-  return rex_loops_each_test < rex_rlike_one > ();
+  return { rex_rlike, rex_each_test_row<rex_rlike_of_row> };
 }
+/* *INDENT-ON* */

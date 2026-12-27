@@ -360,27 +360,42 @@ rowset_is_null (const ROWSET_COL * col, uint32_t row)
 /*
  * rowset_each_row () - the one walk over the wanted rows of a batch: f (row) for each in their order
  *   return: NO_ERROR, or the first other value that f returned; the walk ends there
+ *   HAS_DENSE: a word whose 64 rows are all wanted is counted through. For a small f alone: f is compiled in twice. (Measured: 4 to
+ *		7 % fewer instructions for sums and products of NUMERIC, 2 % more where f calls a core)
  *   wanted(in): no bit at or past cnt is set
  *   error_row(out): the row of that value; not written without one
  *
  * f is compiled into the walk. (A range for a for statement was measured: 2 to 10 instructions more for a row.)
  */
-template <typename F>
+template <bool HAS_DENSE = false, typename F>
 static inline __attribute__ ((always_inline)) int
 rowset_each_row (const uint64_t * wanted, uint32_t cnt, uint32_t * error_row, F f)
 {
   const uint32_t words = (cnt + 63U) / 64U;
-  uint32_t w;
+  uint32_t w, row;
+  int error;
 
   for (w = 0; w < words; w++)
     {
-      uint64_t todo;
+      uint64_t todo = wanted[w];
 
-      for (todo = wanted[w]; todo != 0; todo &= todo - 1)
+      if (HAS_DENSE && todo == ~(uint64_t) 0)
 	{
-	  const uint32_t row = w * 64U + (uint32_t) __builtin_ctzll (todo);
-	  const int error = f (row);
-
+	  for (row = w * 64U; row < (w + 1) * 64U; row++)
+	    {
+	      error = f (row);
+	      if (__builtin_expect (error != 0, 0))
+		{
+		  *error_row = row;
+		  return error;
+		}
+	    }
+	  continue;
+	}
+      for (; todo != 0; todo &= todo - 1)
+	{
+	  row = w * 64U + (uint32_t) __builtin_ctzll (todo);
+	  error = f (row);
 	  if (__builtin_expect (error != 0, 0))
 	    {
 	      *error_row = row;
@@ -392,13 +407,13 @@ rowset_each_row (const uint64_t * wanted, uint32_t cnt, uint32_t * error_row, F 
 }
 
 /* ... of a body that cannot fail */
-template <typename F>
+template <bool HAS_DENSE = false, typename F>
 static inline __attribute__ ((always_inline)) void
 rowset_each_row (const uint64_t * wanted, uint32_t cnt, F f)
 {
   uint32_t row;
 
-  (void) rowset_each_row (wanted, cnt, &row, [&] (uint32_t row) { f (row); return 0; });
+  (void) rowset_each_row<HAS_DENSE> (wanted, cnt, &row, [&] (uint32_t row) { f (row); return 0; });
 }
 /* *INDENT-ON* */
 

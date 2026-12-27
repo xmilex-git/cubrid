@@ -191,23 +191,16 @@ ru_decode_dbval (ROWSET * rs, ROWSET_COL * col, uint32_t cell, const QFILE_COL_L
   return error;
 }
 
-/* decodes column c of the tuple slot stands on into row r; a constant column only from the first row */
+/* the value of column c at body into row r */
 static inline int
-ru_unpack_col (ROWSET * rs, QFILE_TUPLE_RECORD * slot, uint32_t c, uint32_t r, bool first, bool stable)
+ru_put (ROWSET * rs, const QFILE_COL_LAYOUT * layout, uint32_t c, uint32_t r, const char *body, int size, bool is_null,
+	bool stable)
 {
-  ROWSET_COL *col = rs->cols[c];
+  ROWSET_COL *const col = rs->cols[c];
   const uint32_t cell = rowset_cell (col, r);
   const uint64_t bit = (uint64_t) 1 << (cell % 64U);
-  const char *body;
-  int size;
-  bool is_null;
 
-  if ((col->flags & RCOL_FLAG_CONST) && !first)
-    {
-      return NO_ERROR;
-    }
   EXEC_TEST_COUNT (EXEC_TEST_COUNTER_ROWSET_DECODE);
-  body = qfile_slot_get_column_data (slot, (int) c, &size, &is_null);
   if (is_null)
     {
       /* a DBVAL cell is NULL already */
@@ -224,9 +217,93 @@ ru_unpack_col (ROWSET * rs, QFILE_TUPLE_RECORD * slot, uint32_t c, uint32_t r, b
       return TP_IS_CHAR_TYPE (col->type_id) ? ru_decode_slice (rs, col, cell, body, size, stable)
 	: ru_decode_packed (rs, col, cell, body, size, stable);
     default:
-      return ru_decode_dbval (rs, col, cell, &slot->type_list->column_layout_array[c], body, size, stable);
+      return ru_decode_dbval (rs, col, cell, layout, body, size, stable);
     }
 }
+
+/* decodes column c of the tuple slot stands on into row r; a constant column only from the first row */
+static inline int
+ru_unpack_col (ROWSET * rs, QFILE_TUPLE_RECORD * slot, uint32_t c, uint32_t r, bool first, bool stable)
+{
+  const char *body;
+  int size;
+  bool is_null;
+
+  if ((rs->cols[c]->flags & RCOL_FLAG_CONST) && !first)
+    {
+      return NO_ERROR;
+    }
+  body = qfile_slot_get_column_data (slot, (int) c, &size, &is_null);
+  return ru_put (rs, &slot->type_list->column_layout_array[c], c, r, body, size, is_null, stable);
+}
+
+/*
+ * ru_unpack_first () - decode columns [0, end) of the tuple slot stands on into row r
+ *
+ * They follow each other, so each starts where the one before ended: qfile_slot_get_column_data () would step over that one a
+ * second time. slot's walk stands at column end afterwards.
+ */
+/* *INDENT-OFF* */
+template <bool SINGLE_ROW>
+static int
+ru_unpack_first (ROWSET * rs, QFILE_TUPLE_RECORD * slot, uint32_t end, uint32_t row, bool stable)
+{
+  const uint32_t r = SINGLE_ROW ? 0 : row;	/* what follows from row 0 folds away */
+  const QFILE_COL_LAYOUT *const layouts = slot->type_list->column_layout_array;
+  const char *const tpl = slot->tpl;
+  const unsigned char *bitmap;
+  uint32_t c, prefix;
+  int off, hdr, size, error;
+
+  qfile_slot_start (slot);
+  prefix = MIN (end, (uint32_t) slot->fixed_length_col_cnt);
+  for (c = 0; c < prefix; c++)
+    {
+      if ((rs->cols[c]->flags & RCOL_FLAG_CONST) && r != 0)
+	{
+	  continue;
+	}
+      error =
+	ru_put (rs, &layouts[c], c, r, tpl + slot->data_offset + layouts[c].byte_offset_in_values, layouts[c].size,
+		false, stable);
+      if (error != NO_ERROR)
+	{
+	  return error;
+	}
+    }
+  if (end <= (uint32_t) slot->fixed_length_col_cnt)
+    {
+      return NO_ERROR;
+    }
+
+  bitmap = slot->has_null ? QFILE_TUPLE_BITMAP (tpl, slot->type_list->hdr_size) : NULL;
+  off = slot->cached_byte_offset_in_tuple;
+  for (; c < end; c++)
+    {
+      const bool is_null = bitmap != NULL && !QFILE_BITMAP_IS_BOUND (bitmap, c);
+
+      size = hdr = 0;
+      if (!is_null)
+	{
+	  off = DB_ALIGN (off, layouts[c].alignby);
+	  size = layouts[c].kind == QFILE_COL_FIXED ? layouts[c].size : qfile_var_hdr_decode (tpl + off, &hdr);
+	  assert (off + hdr + size <= QFILE_GET_TUPLE_LENGTH (tpl));
+	}
+      if (!(rs->cols[c]->flags & RCOL_FLAG_CONST) || r == 0)
+	{
+	  error = ru_put (rs, &layouts[c], c, r, tpl + off + hdr, size, is_null, stable);
+	  if (error != NO_ERROR)
+	    {
+	      return error;
+	    }
+	}
+      off += hdr + size;
+    }
+  slot->cached_column_index_in_tuple = (int16_t) end;
+  slot->cached_byte_offset_in_tuple = off;
+  return NO_ERROR;
+}
+/* *INDENT-ON* */
 
 /* positions slot's walk at column col and returns where it stands, for ru_resume () */
 static inline uint32_t
@@ -292,13 +369,10 @@ ru_unpack (ROWSET * rs, const ROWSET_INPUT * in)
 	}
       qfile_slot_set_tuple_ptr_and_layout (&slot, (char *) tpl, 0, layout);
 
-      for (c = 0; c < eager_end; c++)
+      error = ru_unpack_first<SINGLE_ROW> (rs, &slot, eager_end, r, stable);
+      if (error != NO_ERROR)
 	{
-	  error = ru_unpack_col (rs, &slot, c, r, r == 0, stable);
-	  if (error != NO_ERROR)
-	    {
-	      return error;
-	    }
+	  return error;
 	}
 
       if (HAS_DELAYED && !KEY_ONLY)

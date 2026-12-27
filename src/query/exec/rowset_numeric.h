@@ -59,6 +59,92 @@ typedef enum rowset_num_op
   RNUM_DIV
 } ROWSET_NUM_OP;
 
+/******************************************************************************
+ * the stored form: its size and sign, its number of digits and the sign of its scale, its scale, its digits. Nothing else in this
+ * directory knows a byte of it. It stands in the header, for the client checks the literals of a plan too
+ ******************************************************************************/
+
+#define ROWSET_NUM_STORED_MAX  (NUMERIC_HEADER_SIZE + DB_NUMERIC_BUF_SIZE)
+
+static inline int
+rowset_num_stored_scale (const unsigned char *bytes)
+{
+  return (bytes[1] & NUMERIC_HEADER_SCALE_SIGN_BIT_MASK) ? -(int) bytes[2] : (int) bytes[2];
+}
+
+static inline int
+rowset_num_stored_digits (const unsigned char *bytes)
+{
+  return bytes[1] & 0x7F;
+}
+
+static inline bool
+rowset_num_stored_is_negative (const unsigned char *bytes)
+{
+  return (bytes[0] & NUMERIC_VALUE_SIGN_BIT_MASK) != 0;
+}
+
+/* the coefficient of a stored value of at most 38 digits */
+static inline unsigned __int128
+rowset_num_stored_coefficient (const unsigned char *bytes)
+{
+  uint64_t high, low;
+  uint32_t last;
+
+  switch (bytes[0] & 0x7F)
+    {
+    case 4:
+      return bytes[3];
+    case 8:
+      memcpy (&last, bytes + 4, sizeof (last));
+      return ((uint64_t) bytes[3] << 32) | NUMERIC_BSWAP32 (last);
+    case 12:
+      memcpy (&low, bytes + 4, sizeof (low));
+      return ((unsigned __int128) bytes[3] << 64) | NUMERIC_BSWAP64 (low);
+    case 16:
+      memcpy (&last, bytes + 4, sizeof (last));
+      memcpy (&low, bytes + 8, sizeof (low));
+      return ((unsigned __int128) (((uint64_t) bytes[3] << 32) | NUMERIC_BSWAP32 (last)) << 64) | NUMERIC_BSWAP64 (low);
+    default:
+      assert ((bytes[0] & 0x7F) == 20 && bytes[3] == 0);
+      memcpy (&high, bytes + 4, sizeof (high));
+      memcpy (&low, bytes + 12, sizeof (low));
+      return ((unsigned __int128) NUMERIC_BSWAP64 (high) << 64) | NUMERIC_BSWAP64 (low);
+    }
+}
+
+static inline void
+rowset_num_stored_read (const unsigned char *bytes, NUMERIC_RAW * raw)
+{
+  (void) numeric_repr_read_disk (raw->digits, bytes + NUMERIC_HEADER_SIZE, bytes[0] & 0x7F);
+  raw->is_negative = rowset_num_stored_is_negative (bytes);
+  raw->precision = rowset_num_stored_digits (bytes);
+  raw->scale = (int16_t) rowset_num_stored_scale (bytes);
+}
+
+/* returns the bytes that it writes, at most ROWSET_NUM_STORED_MAX */
+static inline uint32_t
+rowset_num_stored_write (const NUMERIC_VIEW & view, unsigned char *bytes)
+{
+  const int size = numeric_repr_disk_size_by_precision (view.precision);
+
+  bytes[0] = (unsigned char) (size | (view.is_negative ? NUMERIC_VALUE_SIGN_BIT_MASK : 0));
+  bytes[1] = (unsigned char) (view.precision | (view.scale < 0 ? NUMERIC_HEADER_SCALE_SIGN_BIT_MASK : 0));
+  bytes[2] = (unsigned char) (view.scale < 0 ? -view.scale : view.scale);
+  numeric_repr_write_disk (bytes + NUMERIC_HEADER_SIZE, view.digits, size);
+  return (uint32_t) size;
+}
+
+/* a value of size bytes that can be read */
+static inline bool
+rowset_num_stored_is_sound (const unsigned char *bytes, uint32_t size)
+{
+  const int digits = size > NUMERIC_HEADER_SIZE ? rowset_num_stored_digits (bytes) : 0;
+
+  return digits >= 1 && digits <= DB_MAX_NUMERIC_PRECISION && (bytes[0] & 0x7FU) == size
+    && (uint32_t) numeric_repr_disk_size_by_precision (digits) == size;
+}
+
 /* the bytes of a column of numbers for cap rows */
 static inline size_t
 rowset_num_bytes (uint32_t cap)

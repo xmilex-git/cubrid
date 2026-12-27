@@ -20,6 +20,7 @@
  */
 
 #include "rowset_expr_plan.h"
+#include "rowset_numeric.h"
 #include "rowset_type.h"
 
 #include <assert.h>
@@ -267,16 +268,6 @@ rex_check_rowset (const XASL_PLAN_BLOB * plan, uint32_t desc_off, uint32_t cap)
   return NO_ERROR;
 }
 
-/* the header of a NUMERIC says how many bytes it has, and that they can hold its digits */
-static bool
-rex_is_sound_numeric (const unsigned char *bytes, uint32_t size)
-{
-  const int digits = size > NUMERIC_HEADER_SIZE ? bytes[1] & 0x7f : 0;
-
-  return digits >= 1 && digits <= DB_MAX_NUMERIC_PRECISION && (bytes[0] & 0x7fU) == size
-    && (uint32_t) numeric_repr_disk_size_by_precision (digits) == size;
-}
-
 /*
  * rex_check_literal () - a literal and the elements of a collection
  *   nesting(in): the collections it is in
@@ -338,7 +329,7 @@ rex_check_literal (const XASL_PLAN_BLOB * plan, uint32_t type_id, uint32_t ref, 
   switch (type_id)
     {
     case DB_TYPE_NUMERIC:
-      ok = rex_is_sound_numeric ((const unsigned char *) (literal + 1), literal->size);
+      ok = rowset_num_stored_is_sound ((const unsigned char *) (literal + 1), literal->size);
       break;
     case DB_TYPE_BIT:
     case DB_TYPE_VARBIT:
@@ -627,7 +618,8 @@ static bool
 rex_check_arith (const REX_STEP_TYPES * t)
 {
   return rowset_expr_type_is_number (t->step->type_id) && t->a->type_id == t->step->type_id
-    && t->b->type_id == t->step->type_id && t->dst->type_id == t->step->type_id;
+    && t->b->type_id == t->step->type_id && t->dst->type_id == t->step->type_id
+    && rex_is_const (t->dst, t->c) == (rex_is_const (t->a, t->c) && rex_is_const (t->b, t->c));
 }
 
 static bool

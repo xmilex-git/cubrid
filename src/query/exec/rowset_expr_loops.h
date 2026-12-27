@@ -36,6 +36,7 @@
 #define _ROWSET_EXPR_LOOPS_H_
 
 #include "rowset_expr.h"
+#include "system_parameter.h"
 
 #define REX_INLINE static inline __attribute__ ((always_inline))
 
@@ -48,7 +49,6 @@ extern REX_BATCH_LOOP rex_filter_part, rex_filter_last, rex_rows_not_false, rex_
 extern REX_ROW_LOOP rex_row_filter_part, rex_row_filter_last, rex_row_not_false, rex_row_not_true, rex_row_true, rex_row_all,
   rex_row_again, rex_row_null, rex_row_elements, rex_row_not_null, rex_row_and, rex_row_or, rex_row_not, rex_row_xor,
   rex_row_is_null;
-extern bool rex_null_is_empty (const ROWSET_EXPR_STEP * step);
 
 template <typename TEST> extern ROWSET_EXPR_LOOPS rex_compare_loops (int type_id, int dst_type_id);
 extern REX_BATCH_LOOP rex_compare, rex_like;
@@ -91,6 +91,13 @@ REX_INLINE ROWSET_ARENA *
 rex_arena_of (const ROWSET_EXPR_STATE * x, const ROWSET_COL * dst)
 {
   return &(dst->owner == x->temps ? x->rs : dst->owner)->arena;
+}
+
+/* a concatenation under oracle_style_empty_string, where a NULL is an empty string: its right operand counts for every row */
+REX_INLINE bool
+rex_null_is_empty (const ROWSET_EXPR_STEP * step)
+{
+  return (step->flags & REX_FLAG_CONCAT) && prm_get_bool_value (PRM_ID_ORACLE_STYLE_EMPTY_STRING);
 }
 
 /* the first row of a mask that has one */
@@ -141,20 +148,7 @@ rex_rows_with (const ROWSET_EXPR_STATE * x, const ROWSET_COL * a, const ROWSET_C
   return is_const ? 1 : x->cnt;
 }
 
-/* a loop over two columns, compiled once for each way in which they are constant: f (a is constant, b is constant), two types
- * that are true or false */
-template <typename F>
-REX_INLINE int
-rex_by_constants (const ROWSET_COL * a, const ROWSET_COL * b, F f)
-{
-  if (rex_is_const_col (b))
-    {
-      return rex_is_const_col (a) ? f (std::true_type (), std::true_type ()) : f (std::false_type (), std::true_type ());
-    }
-  return rex_is_const_col (a) ? f (std::true_type (), std::false_type ()) : f (std::false_type (), std::false_type ());
-}
-
-/* what does one row of a step. It is static in the file that names it, so it is compiled into the loop */
+/* what does one row of a step. It is in the file that names it. The batch and the one row call it: one that is hot is REX_INLINE */
 typedef int REX_ONE_ROW (ROWSET_EXPR_STATE * x, const ROWSET_EXPR_STEP * step, uint32_t row);
 typedef int REX_ONE_TEST (ROWSET_EXPR_STATE * x, const ROWSET_EXPR_STEP * step, uint32_t row, DB_LOGICAL * result);
 
@@ -169,10 +163,25 @@ rex_each_row (ROWSET_EXPR_STATE * x, const ROWSET_EXPR_STEP * step, const ROWSET
   return __builtin_expect (error == NO_ERROR, 1) ? NO_ERROR : rowset_expr_row_error_set (x, row);
 }
 
-/* the same for a condition: the bits dst */
-template <REX_ONE_TEST ONE>
+/* the one row of a batch, without the walk */
+template <REX_ONE_ROW ONE>
 static int
-rex_each_test (ROWSET_EXPR_STATE * x, const ROWSET_EXPR_STEP * step, const ROWSET_MASK * rows)
+rex_one_row (ROWSET_EXPR_STATE * x, const ROWSET_EXPR_STEP * step)
+{
+  int error = ONE (x, step, 0);
+
+  if (__builtin_expect (error != NO_ERROR, 0))
+    {
+      error = rowset_expr_row_error_set (x, 0);
+      return error == NO_ERROR ? ROWSET_EXPR_FAILED : error;
+    }
+  return NO_ERROR;
+}
+
+/* the same for a condition, which gives the bits dst. one (row, &result) is compiled into the loop */
+template <typename F>
+REX_INLINE int
+rex_test_rows (ROWSET_EXPR_STATE * x, const ROWSET_EXPR_STEP * step, const ROWSET_MASK * rows, F one)
 {
   uint64_t *const t = REX_TRUE (x, step->dst), *const u = REX_UNKNOWN (x, step->dst);
   uint32_t row;
@@ -180,17 +189,24 @@ rex_each_test (ROWSET_EXPR_STATE * x, const ROWSET_EXPR_STEP * step, const ROWSE
 
   memset (t, 0, rex_words (x) * sizeof (uint64_t));
   memset (u, 0, rex_words (x) * sizeof (uint64_t));
-  error = rowset_each_row (rows->active_bits, x->cnt, &row, [=] (uint32_t row)
+  error = rowset_each_row (rows->active_bits, x->cnt, &row, [&] (uint32_t row)
     {
       const uint64_t bit = (uint64_t) 1 << (row % 64U);
       DB_LOGICAL result = V_ERROR;
-      const int error = ONE (x, step, row, &result);
+      const int error = one (row, &result);
 
       t[row / 64U] |= result == V_TRUE ? bit : 0;
       u[row / 64U] |= result == V_UNKNOWN ? bit : 0;
       return error;
     });
   return __builtin_expect (error == NO_ERROR, 1) ? NO_ERROR : rowset_expr_row_error_set (x, row);
+}
+
+template <REX_ONE_TEST ONE>
+static int
+rex_each_test (ROWSET_EXPR_STATE * x, const ROWSET_EXPR_STEP * step, const ROWSET_MASK * rows)
+{
+  return rex_test_rows (x, step, rows, [=] (uint32_t row, DB_LOGICAL * result) { return ONE (x, step, row, result); });
 }
 
 template <REX_ONE_TEST ONE>
@@ -213,7 +229,7 @@ template <REX_ONE_ROW ONE>
 static inline ROWSET_EXPR_LOOPS
 rex_loops_each_row ()
 {
-  return { rex_each_row<ONE>, rowset_expr_row_by_batch };
+  return { rex_each_row<ONE>, rex_one_row<ONE> };
 }
 
 template <REX_ONE_TEST ONE>

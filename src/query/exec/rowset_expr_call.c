@@ -164,10 +164,10 @@ rex_call_body (ROWSET_EXPR_STATE * x, const ROWSET_EXPR_STEP * step, REX_CALLING
 }
 
 /* one row: its operands, the body, and its value into the cell */
-static int
+REX_INLINE int
 rex_call_one (ROWSET_EXPR_STATE * x, const ROWSET_EXPR_STEP * step, REX_CALLING * c, uint32_t row)
 {
-  DB_VALUE value = DB_VALUE ();	/* a body can read the number of a NULL it was given (T_LOCATE): never one of another row */
+  DB_VALUE value = DB_VALUE ();	/* made new for each row: nothing of another row */
   bool left_is_null = false;
   uint32_t i;
   int error = NO_ERROR;
@@ -204,7 +204,7 @@ rex_call_one (ROWSET_EXPR_STATE * x, const ROWSET_EXPR_STEP * step, REX_CALLING 
 }
 
 /* the value of a in the domain of dst, by the converter the link found */
-static int
+REX_INLINE int
 rex_cast_one (ROWSET_EXPR_STATE * x, const ROWSET_EXPR_STEP * step, uint32_t row)
 {
   const ROWSET_EXPR_CALLED *const called = &x->link->calls[step->aux];
@@ -287,7 +287,8 @@ rex_call (ROWSET_EXPR_STATE * x, const ROWSET_EXPR_STEP * step, const ROWSET_MAS
       return rows->active_cnt == 0 ? NO_ERROR : rowset_expr_row_error_set (x, rex_first_active (rows));
     }
   /* *INDENT-OFF* */
-  error = rowset_each_row (rows->active_bits, x->cnt, &row, [&] (uint32_t row) { return rex_call_one (x, step, &calling, row); });
+  REX_CALLING *const c = &calling;
+  error = rowset_each_row (rows->active_bits, x->cnt, &row, [=] (uint32_t row) { return rex_call_one (x, step, c, row); });
   /* *INDENT-ON* */
   if (__builtin_expect (error != NO_ERROR, 0))
     {

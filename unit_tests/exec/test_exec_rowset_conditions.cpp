@@ -370,6 +370,7 @@ namespace
     "v RLIKE '^a'", "v RLIKE ''", "v RLIKE p", "v NOT RLIKE 'b$'", "v REGEXP BINARY 'A'", "v RLIKE 'A'", "v RLIKE '('", "c RLIKE p",
     "v RLIKE NULL", "p RLIKE v",
     "EXISTS s", "EXISTS q", "EXISTS (SET {i, 10 / j})", "en = 'a'", "en IN ('a', 'c')", "en NOT IN ('a', 'c')",
+    "en IN (CAST ('b' AS ENUM ('a', 'b', 'c')), CAST ('c' AS ENUM ('a', 'b', 'c')))",
     "b = X'aa'", "b IN (X'aa', X'bb01')", "b NOT IN (X'aa', X'bb01')", "f < X'bb'", "b <=> b", "mo = 1", "mo > 1.5", "o IS NULL", "o IS NOT NULL",
     "o = o", "o <=> o", "o NOT IN (o)",
   };

@@ -73,9 +73,11 @@ rowset_order_key (const DB_DATETIMETZ &cell)
   return rowset_order_key (cell.datetime);
 }
 
-/* 1 or 0; a NaN equals a NaN and is above every other value */
+/* 1 or 0; a NaN equals a NaN and is above every other value. mirrored: the test of (b, a) that says what this one says of (a, b) */
 struct rowset_is_eq
 {
+  typedef rowset_is_eq mirrored;
+
   template <typename KEY>
   static inline int test (KEY a, KEY b)
   {
@@ -89,6 +91,8 @@ struct rowset_is_eq
 
 struct rowset_is_ne
 {
+  typedef rowset_is_ne mirrored;
+
   template <typename KEY>
   static inline int test (KEY a, KEY b)
   {
@@ -96,8 +100,13 @@ struct rowset_is_ne
   }
 };
 
+struct rowset_is_gt;
+struct rowset_is_ge;
+
 struct rowset_is_lt
 {
+  typedef rowset_is_gt mirrored;
+
   template <typename KEY>
   static inline int test (KEY a, KEY b)
   {
@@ -112,10 +121,30 @@ struct rowset_is_lt
 /* a <= b as !(b < a), which is the order of a NaN too */
 struct rowset_is_le
 {
+  typedef rowset_is_ge mirrored;
+
   template <typename KEY>
   static inline int test (KEY a, KEY b)
   {
     return !rowset_is_lt::test (b, a);
+  }
+};
+
+struct rowset_is_gt
+{
+  template <typename KEY>
+  static inline int test (KEY a, KEY b)
+  {
+    return rowset_is_lt::test (b, a);
+  }
+};
+
+struct rowset_is_ge
+{
+  template <typename KEY>
+  static inline int test (KEY a, KEY b)
+  {
+    return !rowset_is_lt::test (a, b);
   }
 };
 
