@@ -39,6 +39,7 @@
 #include "lock_manager.h"
 #include "log_lsa.hpp"
 #include "mvcc.h"
+#include "numeric_opfunc.h"
 #include "perf_monitor.h"
 #include "query_list.h"
 #include "recovery.h"
@@ -183,6 +184,25 @@ typedef enum bts_key_status BTS_KEY_STATUS;
 #endif
 // *INDENT-ON*
 
+/* BTREE_IMAGE_SEARCH_KEY - CBRD-27862: a search key a node search compares with the key images of the records it
+ * reads, without reading each key into a DB_VALUE. An index of one column of an integral type (SHORT, INTEGER,
+ * BIGINT) keeps its keys as the type's native image (mr_index_writeval_short, _int, _bigint); a search key of that
+ * type that compares as it is - a key of the index's own domain, or a bound whose comparison is the type's cmpval
+ * without a conversion - orders as its value does, which the search compares with the image's.
+ * The key of a NUMERIC index is the disk form of the value, whose size differs from key to key: the search key is kept
+ * in that form too (numeric_disk_compare ()).
+ */
+typedef struct btree_image_search_key BTREE_IMAGE_SEARCH_KEY;
+struct btree_image_search_key
+{
+  DB_BIGINT value;		/* the search key's value */
+  int size;			/* the size of a key image: OR_SHORT_SIZE, OR_INT_SIZE or OR_BIGINT_SIZE; 0 when the
+				 * search reads the keys as DB_VALUEs */
+  bool is_desc;			/* a descending index: its order is the values' reversed */
+  bool is_numeric;		/* compare numeric, not value; size is the least size of a disk value */
+  unsigned char numeric[DB_ALIGN (NUMERIC_DISK_MAX_SIZE, INT_ALIGNMENT)];	/* the search key in its disk form */
+};
+
 typedef struct btree_scan BTREE_SCAN;	/* BTS */
 struct btree_scan
 {
@@ -259,6 +279,8 @@ struct btree_scan
    * debug checks only. */
   int upper_key_keys_decided;
   int upper_key_keys_to_check;
+  BTREE_IMAGE_SEARCH_KEY upper_image;	/* the upper key of a NUMERIC index as bytes, size 0 when it has none */
+  bool is_upper_image_settled;	/* upper_image is made when the first key is compared with it */
   VPID upper_key_page_vpid;
   LOG_LSA upper_key_page_lsa;
 
@@ -319,6 +341,7 @@ struct btree_scan
 #define BTREE_UPPER_KEY_PAGE_RESET(bts)   do {                                         \
               (bts)->upper_key_keys_decided = 0;                                       \
               (bts)->upper_key_keys_to_check = BTREE_UPPER_KEY_PAGE_CHECK_AFTER_KEYS;  \
+              (bts)->is_upper_image_settled = false;                                   \
        } while(0)
 
 #define BTREE_INIT_SCAN(bts)				\
