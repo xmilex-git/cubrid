@@ -449,22 +449,8 @@ static int parse_tzd (const char *str, const int max_expect_len);
 #define TZD_DEFAULT_EXPECTED_LEN 4
 #define TZD_MAX_EXPECTED_LEN TZ_DS_STRING_SIZE
 
-typedef struct date_time_info DATE_TIME_INFO;
-struct date_time_info
-{
-  int h;
-  int mi;
-  int s;
-  int ms;
-  int year;
-  int month;
-  int day;
-  TZ_ID tz_id;
-  bool is_valid_tz;
-};
-static int get_date_time_info (DATE_TIME_INFO * dtzi, DB_TYPE res_type, const DB_VALUE * value_ptr, bool dateformat);
-static int put_date_time_info (DATE_TIME_INFO * dtzi, const DB_VALUE * format, INTL_LANG date_lang_id,
-			       const LANG_LOCALE_DATA * lld, bool dateformat, char **res_ptr);
+static int db_format_date_or_time (const DB_VALUE * value, const DB_VALUE * format, const DB_VALUE * date_lang,
+				   bool is_date, DB_VALUE * result, const TP_DOMAIN * domain);
 
 /*
  *  Public Functions for Strings - Bit and Character
@@ -12074,111 +12060,33 @@ int
 db_time_format (const DB_VALUE * time_value, const DB_VALUE * format, const DB_VALUE * date_lang, DB_VALUE * result,
 		const TP_DOMAIN * domain)
 {
-  DB_TYPE res_type;
-  int error_status = NO_ERROR;
-  DATE_TIME_INFO dtz_info;
+  DB_VALUE text;
+  DB_TYPE type;
+  int error;
 
-  INTL_LANG date_lang_id;
-  const LANG_LOCALE_DATA *lld;
-  bool dummy;
-  INTL_CODESET codeset;
-  int res_collation;
-
-  const DB_VALUE *value_ptr = time_value;
-  DB_VALUE new_time_value;
-
-  assert (date_lang != NULL);
-  memset (&dtz_info, 0x00, sizeof (dtz_info));
-
-  if (value_ptr == NULL || format == NULL || DB_IS_NULL (value_ptr) || DB_IS_NULL (format))
+  if (time_value == NULL || format == NULL || DB_IS_NULL (time_value) || DB_IS_NULL (format))
     {
       db_make_null (result);
-      return error_status;
+      return NO_ERROR;
     }
 
-#if 0
-  // Remains disabled unless pt_get_expression_definition() is modified.
-  if (!is_char_string (format))
+  type = DB_VALUE_DOMAIN_TYPE (time_value);
+  if (type != DB_TYPE_DATE && (TP_IS_DATE_OR_TIME_TYPE (type) || TP_IS_CHAR_TYPE (type)))
     {
-      error_status = ER_QSTR_INVALID_DATA_TYPE;
-      er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, error_status, 0);
-      return error_status;
+      return db_format_date_or_time (time_value, format, date_lang, false, result, domain);
     }
-#else
-  assert (is_char_string (format));	/* In pt_get_expression_definition(), arg2 is specified as a string. */
-#endif
-  assert (DB_VALUE_TYPE (date_lang) == DB_TYPE_INTEGER);
 
-  date_lang_id = lang_get_lang_id_from_flag (db_get_int (date_lang), &dummy, &dummy);
-  if (domain != NULL && domain->collation_flag != TP_DOMAIN_COLL_LEAVE)
+  /* CBRD-27583 exception, the data carries the type (2-7): a string's content, which the function parses
+   * (as STR_TO_DATE does); its result type is fixed */
+  db_make_null (&text);
+  if (tp_value_auto_cast (time_value, &text, tp_domain_resolve_default (DB_TYPE_VARCHAR)) != DOMAIN_COMPATIBLE)
     {
-      codeset = TP_DOMAIN_CODESET (domain);
-      res_collation = TP_DOMAIN_COLLATION (domain);
+      er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, ER_QSTR_INVALID_DATA_TYPE, 0);
+      return ER_QSTR_INVALID_DATA_TYPE;
     }
-  else
-    {
-      codeset = db_get_string_codeset (format);
-      res_collation = db_get_string_collation (format);
-    }
-
-  lld = lang_get_specific_locale (date_lang_id, codeset);
-  if (lld == NULL)
-    {
-      error_status = ER_LANG_CODESET_NOT_AVAILABLE;
-      er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, error_status, 2, lang_get_lang_name_from_id (date_lang_id),
-	      lang_charset_name (codeset));
-      return error_status;
-    }
-
-  res_type = DB_VALUE_DOMAIN_TYPE (value_ptr);
-  if ((res_type == DB_TYPE_DATE) || !(TP_IS_DATE_OR_TIME_TYPE (res_type) || TP_IS_CHAR_TYPE (res_type)))
-    {
-      const TP_DOMAIN *new_domain = tp_domain_resolve_default (DB_TYPE_VARCHAR);
-
-      db_make_null (&new_time_value);
-      /* CBRD-27583 exception, the data carries the type (2-7): a string's content, which the function parses
-       * (as STR_TO_DATE does); its result type is fixed */
-      TP_DOMAIN_STATUS status = tp_value_auto_cast (value_ptr, &new_time_value, new_domain);
-      if (status != DOMAIN_COMPATIBLE)
-	{
-	  error_status = ER_QSTR_INVALID_DATA_TYPE;
-	  er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, error_status, 0);
-	  return error_status;
-	}
-
-      value_ptr = &new_time_value;
-      res_type = DB_VALUE_DOMAIN_TYPE (value_ptr);
-    }
-
-  /* 1. Get time values */
-  error_status = get_date_time_info (&dtz_info, res_type, value_ptr, false);
-  if (error_status != NO_ERROR)
-    {
-      if (value_ptr == &new_time_value)
-	{
-	  pr_clear_value (&new_time_value);
-	}
-      return error_status;
-    }
-
-  /* 2. Generate the output according to the format and the values */
-  char *res = NULL;
-  error_status = put_date_time_info (&dtz_info, format, date_lang_id, lld, false, &res);
-  if (error_status == NO_ERROR)
-    {
-      db_make_string (result, res);
-      db_string_put_cs_and_collation (result, codeset, res_collation);
-      result->need_clear = true;
-
-      return error_status;
-    }
-
-  if (res)
-    {
-      db_private_free_and_init (NULL, res);
-    }
-
-  return error_status;
+  error = db_format_date_or_time (&text, format, date_lang, false, result, domain);
+  pr_clear_value (&text);
+  return error;
 }
 
 /*
@@ -13004,568 +12912,755 @@ check_date_lang_on_prepared (const DB_VALUE * date_lang, INTL_LANG * date_lang_i
   return ER_QSTR_INVALID_DATA_TYPE;
 }
 
+/* the language of a string that is read. ER_LANG_CODESET_NOT_AVAILABLE is set */
+int
+db_date_parse_locale (INTL_LANG lang, INTL_CODESET codeset)
+{
+  if (lang_get_specific_locale (lang, codeset) != NULL)
+    {
+      return NO_ERROR;
+    }
+  er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, ER_LANG_CODESET_NOT_AVAILABLE, 2, lang_get_lang_name_from_id (lang),
+	  lang_charset_name (codeset));
+  return ER_LANG_CODESET_NOT_AVAILABLE;
+}
+
+/* a string of this size can be read: NO_ERROR, or an error that is not set */
+int
+db_date_parse_size (int size)
+{
+  return size == 0 ? ER_QSTR_EMPTY_STRING : size > DB_PARSE_FORMAT_MAX ? ER_QSTR_SRC_TOO_LONG : NO_ERROR;
+}
+
+/* the part of a string or a format that is copied, with a NUL behind it, before it is read */
+void
+db_date_parse_trim (const char **text, int *size)
+{
+  if (*size < DB_PARSE_COPY)
+    {
+      return;
+    }
+  while (*size > 0 && char_isspace2 (**text))
+    {
+      (*text)++;
+      (*size)--;
+    }
+  while (*size > 1 && char_isspace2 ((*text)[*size - 1]))
+    {
+      (*size)--;
+    }
+}
+
+/* the end of a string without the blanks behind it, and its first byte that is no blank */
+static const char *
+db_date_parse_end (const char **text, INTL_CODESET codeset, bool is_front_kept)
+{
+  const char *const end = intl_backskip_spaces (*text, *text + strlen (*text) - 1, codeset) + 1;
+
+  while (!is_front_kept && *text < end && strchr (WHITE_CHARS, **text))
+    {
+      (*text)++;
+    }
+  return end;
+}
+
+/*
+ * db_date_parse_prepare () - reads a format one time
+ *   return: NO_ERROR, ER_QSTR_FORMAT_TOO_LONG or ER_QSTR_EMPTY_STRING; the error is not set
+ *   text(in): the format
+ *   size(in):
+ *   format_codeset(in):
+ *   copy(out): size + 1 bytes; the parts point into it
+ *   parts(out): size + 1 parts
+ *   format(in/out): type, lang and codeset are set by the caller
+ */
+int
+db_date_parse_prepare (const char *text, int size, INTL_CODESET format_codeset, char *copy, DB_FORMAT_PART * parts,
+		       DB_PARSE_FORMAT * format)
+{
+  bool has_year = false, has_month = false, has_day = false, has_weekday = false, has_hour = false, has_half = false;
+  bool needs_year = true;
+  const char *from, *end, *next;
+  int part_size;
+
+  if (size > DB_PARSE_FORMAT_MAX)
+    {
+      return ER_QSTR_FORMAT_TOO_LONG;
+    }
+  if (size == 0)
+    {
+      return ER_QSTR_EMPTY_STRING;
+    }
+  db_date_parse_trim (&text, &size);
+  memcpy (copy, text, size);
+  copy[size] = '\0';
+
+  format->is_codeset_same = format_codeset == format->codeset;
+  format->parts = parts;
+  format->cnt = 0;
+  from = copy;
+  end = copy + strlen (copy);
+  do
+    {
+      DB_FORMAT_PART *const part = &parts[format->cnt];
+      bool *seen = NULL;
+
+      while (from < end && strchr (WHITE_CHARS, *from))
+	{
+	  from++;
+	}
+      /* behind blanks at the end there is one more part, which is not right */
+      *part =
+      {
+      (short) get_next_format (from, format_codeset, format->type, &part_size, &next), 0, part_size, from, NULL};
+      format->cnt++;
+      switch (part->kind)
+	{
+	case DT_YYYY:
+	  needs_year = has_year;
+	  seen = &has_year;
+	  break;
+	case DT_YY:
+	  seen = &has_year;
+	  break;
+	case DT_MM:
+	case DT_MONTH:
+	case DT_MON:
+	  seen = &has_month;
+	  break;
+	case DT_DD:
+	  seen = &has_day;
+	  break;
+	case DT_DAY:
+	case DT_DY:
+	case DT_D:
+	  seen = &has_weekday;
+	  break;
+	case DT_AM:
+	case DT_A_M:
+	case DT_PM:
+	case DT_P_M:
+	  part->kind = DT_AM;
+	  seen = &has_half;
+	  break;
+	case DT_H:
+	  if (format->type == DB_TYPE_DATETIME || format->type == DB_TYPE_DATETIMETZ)
+	    {
+	      seen = &has_hour;
+	    }
+	  break;
+	case DT_HH:
+	case DT_HH12:
+	  part->kind = DT_HH;
+	  seen = &has_hour;
+	  break;
+	case DT_HH24:
+	  part->name_mode = has_half ? 1 : 0;
+	  has_half = true;
+	  seen = &has_hour;
+	  break;
+	case DT_TEXT:
+	  part->text++;		/* the quotes */
+	  part->length -= 2;
+	  break;
+	default:
+	  break;
+	}
+      if (seen != NULL)
+	{
+	  part->name_mode = *seen ? 1 : part->name_mode;
+	  *seen = true;
+	}
+      if (part->kind == DT_INVALID)
+	{
+	  break;
+	}
+      from = next;
+    }
+  while (from != end);
+
+  format->year = format->month = 0;
+  if (format->type != DB_TYPE_TIME && (needs_year || !has_month))
+    {
+      format->year = get_cur_year ();
+      format->month = get_cur_month ();
+    }
+  return NO_ERROR;
+}
+
+/*
+ * db_date_parse_default () - a string without a format, in one of the forms that a literal can have
+ *   return: false: it has none of them
+ *   type(in): of the result
+ *   codeset(in):
+ *   text(in): with a NUL at its end
+ *   cell(out): the raw value
+ */
+bool
+db_date_parse_default (DB_TYPE type, INTL_CODESET codeset, const char *text, void *cell)
+{
+  const int size = CAST_BUFLEN (db_date_parse_end (&text, codeset, true) - text);
+  bool has_zone;
+
+  switch (type)
+    {
+    case DB_TYPE_DATE:
+      return db_string_to_date_ex (text, size, (DB_DATE *) cell) == NO_ERROR;
+    case DB_TYPE_TIME:
+      return db_string_to_time_ex (text, size, (DB_TIME *) cell) == NO_ERROR;
+    case DB_TYPE_TIMESTAMP:
+      return db_string_to_timestamp_ex (text, size, (DB_TIMESTAMP *) cell) == NO_ERROR;
+    case DB_TYPE_TIMESTAMPTZ:
+      return db_string_to_timestamptz_ex (text, size, (DB_TIMESTAMPTZ *) cell, &has_zone, false) == NO_ERROR;
+    case DB_TYPE_DATETIME:
+      return db_string_to_datetime_ex (text, size, (DB_DATETIME *) cell) == NO_ERROR;
+    case DB_TYPE_DATETIMETZ:
+      return db_string_to_datetimetz_ex (text, size, (DB_DATETIMETZ *) cell, &has_zone) == NO_ERROR;
+    default:
+      assert (false);
+      return false;
+    }
+}
+
+/*
+ * db_date_parse_put () - a string by a prepared format
+ *   return: NO_ERROR or ER_code, which is set
+ *   format(in):
+ *   text(in): with a NUL at its end, and at least one byte
+ *   cell(out): the raw value
+ */
+int
+db_date_parse_put (const DB_PARSE_FORMAT * format, const char *text, void *cell)
+{
+  const DB_TYPE type = format->type;
+  const bool is_time = type == DB_TYPE_TIME;
+  const bool has_zone = type == DB_TYPE_DATETIMETZ || type == DB_TYPE_TIMESTAMPTZ;
+  /* what TO_TIME says where the others speak of the format or of a date */
+  const int format_error = is_time ? ER_TIME_CONVERSION : ER_QSTR_INVALID_FORMAT;
+  const DB_FORMAT_PART *part = format->parts;
+  const DB_FORMAT_PART *const end = format->parts + format->cnt;
+  char *cs = (char *) text;
+  const char *last;
+  int year = -1, month = -1, day = 1, day_of_week = 0, hour = 0, minute = 0, second = 0, millisecond = 0, half = 0;
+  int tzh = 0, tzm = 0, zone_id = -1, region_size = 0, daylight_size = 0, size, digits, error;
+  const char *daylight = NULL;
+  bool has_offset = false, is_minus = false;
+  DB_DATE date = 0;
+  DB_TIME time = 0;
+
+  last = db_date_parse_end (&text, format->codeset, false);
+  cs = (char *) text;
+  while (cs < last)
+    {
+      int *number = NULL, lowest = 0, highest = 0, range_error = ER_TIME_CONVERSION, digit_cnt = 2;
+      STRING_DATE_TOKEN token = SDT_AM_PM;
+
+      if (part->name_mode != 0)
+	{
+	  error = ER_QSTR_FORMAT_DUPLICATION;
+	  goto fail;
+	}
+      switch (part->kind)
+	{
+	case DT_YYYY:
+	  digit_cnt = 4;
+	  number = &year;
+	  highest = 9999;
+	  break;
+	case DT_YY:
+	  number = &year;
+	  highest = 99;
+	  break;
+	case DT_MM:
+	  number = &month;
+	  lowest = 1;
+	  highest = 12;
+	  range_error = type == DB_TYPE_DATE ? ER_QSTR_MISMATCHING_ARGUMENTS : ER_DATE_CONVERSION;
+	  break;
+	case DT_DD:
+	  number = &day;
+	  highest = 31;
+	  range_error = ER_DATE_CONVERSION;
+	  break;
+	case DT_D:
+	  digit_cnt = 1;
+	  number = &day_of_week;
+	  lowest = 1;
+	  highest = 7;
+	  range_error = ER_DATE_CONVERSION;
+	  break;
+	case DT_H:
+	  if (type != DB_TYPE_DATETIME && type != DB_TYPE_DATETIMETZ)
+	    {
+	      break;		/* nothing is read */
+	    }
+	  digit_cnt = 1;
+	  number = &hour;
+	  lowest = 1;
+	  highest = 12;
+	  break;
+	case DT_HH:
+	  number = &hour;
+	  lowest = 1;
+	  highest = 12;
+	  range_error = is_time ? ER_DATE_CONVERSION : ER_TIME_CONVERSION;
+	  break;
+	case DT_HH24:
+	  number = &hour;
+	  highest = 23;
+	  break;
+	case DT_MI:
+	  number = &minute;
+	  highest = 59;
+	  break;
+	case DT_SS:
+	  number = &second;
+	  highest = 59;
+	  break;
+
+	case DT_MS:
+	  if (!char_isdigit (*cs))
+	    {
+	      error = ER_QSTR_MISMATCHING_ARGUMENTS;
+	      goto fail;
+	    }
+	  for (double fraction = 100; char_isdigit (*cs); cs++)
+	    {
+	      millisecond += (int) ((*cs - '0') * fraction + 0.5);
+	      fraction /= 10;
+	    }
+	  if (millisecond > 999)
+	    {
+	      error = ER_TIME_CONVERSION;
+	      goto fail;
+	    }
+	  break;
+
+	case DT_MONTH:
+	case DT_MON:
+	case DT_DAY:
+	case DT_DY:
+	case DT_AM:
+	  {
+	    int id;
+
+	    token =
+	      part->kind == DT_MONTH ? SDT_MONTH : part->kind == DT_MON ? SDT_MONTH_SHORT : part->kind ==
+	      DT_DAY ? SDT_DAY : part->kind == DT_DY ? SDT_DAY_SHORT : SDT_AM_PM;
+	    error = get_string_date_token_id (token, format->lang, cs, format->codeset, &id, &size);
+	    if (error != NO_ERROR)
+	      {
+		return error;
+	      }
+	    if (id == 0)
+	      {
+		error = token == SDT_AM_PM ? ER_QSTR_INVALID_FORMAT : ER_DATE_CONVERSION;
+		goto fail;
+	      }
+	    cs += size;
+	    *(token == SDT_AM_PM ? &half : part->kind == DT_MONTH || part->kind == DT_MON ? &month : &day_of_week) = id;
+	  }
+	  break;
+
+	case DT_TEXT:
+	  if (!format->is_codeset_same)
+	    {
+	      error = ER_QSTR_INCOMPATIBLE_CODE_SETS;
+	      goto fail;
+	    }
+	  if (intl_case_match_tok (format->lang, format->codeset, (unsigned char *) part->text, (unsigned char *) cs,
+				   part->length, (int) strlen (cs), &size) != 0)
+	    {
+	      error = format_error;
+	      goto fail;
+	    }
+	  cs += size;
+	  break;
+	case DT_PUNCTUATION:
+	  if (*part->text != *cs)
+	    {
+	      error = format_error;
+	      goto fail;
+	    }
+	  cs++;
+	  break;
+
+	case DT_TZR:
+	case DT_TZD:
+	case DT_TZH:
+	case DT_TZM:
+	  if (!has_zone)
+	    {
+	      error = ER_QSTR_INVALID_FORMAT;
+	      goto fail;
+	    }
+	  if (part->kind == DT_TZR)
+	    {
+	      zone_id = tz_get_best_match_zone (cs, &region_size);
+	      if (zone_id < 0)
+		{
+		  error = ER_OBJ_INVALID_ARGUMENTS;
+		  goto fail;
+		}
+	      cs += region_size;
+	      break;
+	    }
+	  if (part->kind == DT_TZD)
+	    {
+	      daylight = cs;
+	      daylight_size = parse_tzd (cs, TZD_MAX_EXPECTED_LEN);
+	      cs += daylight_size;
+	      break;
+	    }
+	  has_offset = true;
+	  if (*cs == '+' || *cs == '-')
+	    {
+	      if (part->kind == DT_TZM)
+		{
+		  error = ER_OBJ_INVALID_ARGUMENTS;
+		  goto fail;
+		}
+	      is_minus = *cs == '-';
+	      cs++;
+	    }
+	  number = part->kind == DT_TZH ? &tzh : &tzm;
+	  highest = 99;
+	  break;
+
+	default:		/* DT_INVALID, DT_CC, DT_Q */
+	  error = format_error;
+	  goto fail;
+	}
+
+      if (number != NULL)
+	{
+	  digits = parse_digits (cs, number, digit_cnt);
+	  if (digits <= 0)
+	    {
+	      error = ER_QSTR_MISMATCHING_ARGUMENTS;
+	      goto fail;
+	    }
+	  cs += digits;
+	  if (*number < lowest || *number > highest)
+	    {
+	      error = range_error;
+	      goto fail;
+	    }
+	  if (part->kind == DT_YY)
+	    {
+	      if (format->year == -1)
+		{
+		  error = ER_SYSTEM_DATE;
+		  goto fail;
+		}
+	      year += format->year / 100 * 100;
+	    }
+	}
+
+      while (cs < last && strchr (WHITE_CHARS, *cs))
+	{
+	  cs++;
+	}
+      part++;
+      if (part == end)
+	{
+	  if (cs != last)
+	    {
+	      error = ER_QSTR_INVALID_FORMAT;
+	      goto fail;
+	    }
+	  break;
+	}
+    }
+
+  if ((daylight_size > 0 || region_size > 0) && has_offset)
+    {
+      error = ER_OBJ_INVALID_ARGUMENTS;
+      goto fail;
+    }
+  /* the string and the format end together; blanks at the end of the format do not count */
+  if (cs != last || (part < end && !(part->kind == DT_INVALID && *part->text == '\0')))
+    {
+      error = format_error;
+      goto fail;
+    }
+
+  if (!is_time)
+    {
+      year = year == -1 ? format->year : year;
+      month = month == -1 ? format->month : month;
+      if (day_of_week != 0 && day_of_week - 1 != db_get_day_of_week (year, month, day))
+	{
+	  error = ER_DATE_CONVERSION;
+	  goto fail;
+	}
+    }
+  if (type == DB_TYPE_DATE || type == DB_TYPE_TIMESTAMP || type == DB_TYPE_TIMESTAMPTZ)
+    {
+      if (db_date_encode (&date, month, day, year) != NO_ERROR)
+	{
+	  error = ER_DATE_CONVERSION;
+	  goto fail;
+	}
+    }
+
+  if (half != 0)
+    {
+      if (hour > 12)
+	{
+	  error = is_time ? ER_TIME_CONVERSION : ER_DATE_CONVERSION;
+	  goto fail;
+	}
+      hour = hour % 12 + (half % 2 != 0 ? 0 : 12);	/* the names of the morning have the odd numbers */
+    }
+
+  if (type == DB_TYPE_DATE)
+    {
+      *(DB_DATE *) cell = date;
+      return NO_ERROR;
+    }
+  if (type == DB_TYPE_DATETIME || type == DB_TYPE_DATETIMETZ)
+    {
+      DB_DATETIME datetime;
+
+      error = db_datetime_encode (&datetime, month, day, year, hour, minute, second, millisecond);
+      if (error != NO_ERROR)
+	{
+	  return error;
+	}
+      if (type == DB_TYPE_DATETIME)
+	{
+	  *(DB_DATETIME *) cell = datetime;
+	  return NO_ERROR;
+	}
+      if (has_offset)
+	{
+	  error = tz_create_datetimetz_from_offset (&datetime, is_minus ? -tzh : tzh, is_minus ? -tzm : tzm,
+						    (DB_DATETIMETZ *) cell);
+	}
+      else
+	{
+	  TZ_REGION region;
+
+	  tz_get_session_tz_region (&region);
+	  error =
+	    tz_create_datetimetz_from_zoneid_and_tzd (&datetime, &region, zone_id, daylight_size > 0 ? daylight : NULL,
+						      daylight_size, false, (DB_DATETIMETZ *) cell);
+	}
+    }
+  else
+    {
+      db_time_encode (&time, hour, minute, second);
+      if (is_time)
+	{
+	  *(DB_TIME *) cell = time;
+	  return NO_ERROR;
+	}
+      if (type == DB_TYPE_TIMESTAMP)
+	{
+	  error = db_timestamp_encode_ses (&date, &time, (DB_TIMESTAMP *) cell, NULL) != NO_ERROR ? ER_DATE_CONVERSION
+	    : NO_ERROR;
+	}
+      else if (has_offset)
+	{
+	  error = tz_create_timestamptz_from_offset (&date, &time, is_minus ? -tzh : tzh, is_minus ? -tzm : tzm,
+						     (DB_TIMESTAMPTZ *) cell);
+	}
+      else
+	{
+	  TZ_REGION region;
+
+	  tz_get_session_tz_region (&region);
+	  error = tz_create_timestamptz_from_zoneid_and_tzd (&date, &time, &region, zone_id,
+							     daylight_size > 0 ? daylight : NULL, daylight_size,
+							     (DB_TIMESTAMPTZ *) cell);
+	}
+    }
+  if (error == NO_ERROR)
+    {
+      return NO_ERROR;
+    }
+
+fail:
+  er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, error, 0);
+  return error;
+}
+
+/* the format of a language for a string that has none of the forms of a literal. The error is not set */
+int
+db_date_parse_language_format (const DB_PARSE_FORMAT * format, const char **text, INTL_CODESET * format_codeset)
+{
+  *text = lang_date_format_parse (format->lang, format->codeset, format->type, format_codeset);
+  return *text != NULL ? NO_ERROR : format->type == DB_TYPE_DATE ? ER_DATE_CONVERSION
+    : format->type == DB_TYPE_TIME ? ER_TIME_CONVERSION : ER_TIMESTAMP_CONVERSION;
+}
+
+/*
+ * db_parse_date_or_time () - TO_DATE, TO_TIME, TO_TIMESTAMP, TO_DATETIME and those with a time zone
+ *   return: NO_ERROR or ER_code
+ *   src_str(in): a string
+ *   format_str(in): NULL for none
+ *   date_lang(in): the language and whether the statement has a format; a name of a language when it is a host variable
+ *   type(in): of the result
+ *   result(out):
+ */
+static int
+db_parse_date_or_time (const DB_VALUE * src_str, const DB_VALUE * format_str, const DB_VALUE * date_lang, DB_TYPE type,
+		       DB_VALUE * result)
+{
+  DB_FORMAT_PART stack_parts[DB_PARSE_COPY], *parts = stack_parts;
+  char stack_copy[DB_PARSE_COPY], *copy = stack_copy;
+  char stack_text[DB_PARSE_COPY], *text = stack_text;
+  DB_PARSE_FORMAT format;
+  INTL_CODESET format_codeset;
+  const char *from;
+  bool has_format = false;
+  int error, size;
+  union
+  {
+    DB_DATE date;
+    DB_TIME time;
+    DB_TIMESTAMP timestamp;
+    DB_TIMESTAMPTZ timestamptz;
+    DB_DATETIME datetime;
+    DB_DATETIMETZ datetimetz;
+  } cell;
+
+  if (DB_IS_NULL (src_str))
+    {
+      db_make_null (result);
+      return NO_ERROR;
+    }
+  error = check_date_lang_on_prepared (date_lang, &format.lang, &has_format);
+  if (error != NO_ERROR)
+    {
+      return error;
+    }
+  error = is_char_string (src_str) ? db_date_parse_size (db_get_string_size (src_str)) : ER_QSTR_INVALID_DATA_TYPE;
+  if (error != NO_ERROR)
+    {
+      er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, error, 0);
+      return error;
+    }
+  format.type = type;
+  format.codeset = db_get_string_codeset (src_str);
+  error = db_date_parse_locale (format.lang, format.codeset);
+  if (error != NO_ERROR)
+    {
+      return error;
+    }
+
+  from = db_get_string (src_str);
+  size = db_get_string_size (src_str);
+  db_date_parse_trim (&from, &size);
+  if (size >= DB_PARSE_COPY)
+    {
+      text = (char *) db_private_alloc (NULL, size + 1);
+      if (text == NULL)
+	{
+	  return ER_OUT_OF_VIRTUAL_MEMORY;
+	}
+    }
+  memcpy (text, from, size);
+  text[size] = '\0';
+
+  if (format_str == NULL || !has_format)
+    {
+      if (db_date_parse_default (type, format.codeset, text, &cell))
+	{
+	  goto done;
+	}
+      error = db_date_parse_language_format (&format, &from, &format_codeset);
+      if (error != NO_ERROR)
+	{
+	  goto set;
+	}
+      size = (int) strlen (from);
+    }
+  else if (DB_IS_NULL (format_str))
+    {
+      db_make_null (result);
+      goto end;
+    }
+  else if (!is_char_string (format_str))
+    {
+      error = ER_QSTR_INVALID_DATA_TYPE;
+      goto set;
+    }
+  else
+    {
+      from = db_get_string (format_str);
+      size = db_get_string_size (format_str);
+      format_codeset = db_get_string_codeset (format_str);
+    }
+
+  if (size >= DB_PARSE_COPY && size <= DB_PARSE_FORMAT_MAX)
+    {
+      parts = (DB_FORMAT_PART *) db_private_alloc (NULL, (size + 1) * (sizeof (DB_FORMAT_PART) + 1));
+      if (parts == NULL)
+	{
+	  parts = stack_parts;
+	  error = ER_OUT_OF_VIRTUAL_MEMORY;
+	  goto end;
+	}
+      copy = (char *) (parts + size + 1);
+    }
+  error = db_date_parse_prepare (from, size, format_codeset, copy, parts, &format);
+  if (error != NO_ERROR)
+    {
+      goto set;
+    }
+  error = db_date_parse_put (&format, text, &cell);
+  if (error != NO_ERROR)
+    {
+      goto end;
+    }
+
+done:
+  switch (type)
+    {
+    case DB_TYPE_DATE:
+      db_value_put_encoded_date (result, &cell.date);
+      break;
+    case DB_TYPE_TIME:
+      db_value_put_encoded_time (result, &cell.time);
+      break;
+    case DB_TYPE_TIMESTAMP:
+      db_make_timestamp (result, cell.timestamp);
+      break;
+    case DB_TYPE_TIMESTAMPTZ:
+      db_make_timestamptz (result, &cell.timestamptz);
+      break;
+    case DB_TYPE_DATETIME:
+      db_make_datetime (result, &cell.datetime);
+      break;
+    default:
+      db_make_datetimetz (result, &cell.datetimetz);
+      break;
+    }
+  goto end;
+
+set:
+  er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, error, 0);
+end:
+  if (text != stack_text)
+    {
+      db_private_free_and_init (NULL, text);
+    }
+  if (parts != stack_parts)
+    {
+      db_private_free_and_init (NULL, parts);
+    }
+  return error;
+}
+
 /*
  * db_to_date () -
  */
 int
 db_to_date (const DB_VALUE * src_str, const DB_VALUE * format_str, const DB_VALUE * date_lang, DB_VALUE * result_date)
 {
-  int error_status = NO_ERROR;
-  const char *cur_format_str_ptr, *next_format_str_ptr;
-  char *cs;			/* current source string pointer */
-  const char *last_src, *last_format;
-
-  TIMESTAMP_FORMAT cur_format;
-
-  int cur_format_size;
-
-  int month = 0, day = 0, year = 0, day_of_the_week = 0, week = -1;
-  int monthcount = 0, daycount = 0, yearcount = 0, day_of_the_weekcount = 0;
-
-  int i;
-  bool no_user_format;
-  INTL_LANG date_lang_id;
-  INTL_CODESET codeset;
-  INTL_CODESET frmt_codeset;
-  char stack_buf_str[64], stack_buf_format[64];
-  char *initial_buf_str = NULL, *initial_buf_format = NULL;
-  bool do_free_buf_str = false, do_free_buf_format = false;
-  DB_VALUE default_format;
-  bool has_user_format = false;
-  bool dummy;
-
-  assert (src_str != (DB_VALUE *) NULL);
-  assert (result_date != (DB_VALUE *) NULL);
-  assert (date_lang != (DB_VALUE *) NULL);
-
-  db_make_null (&default_format);
-
-  if (DB_IS_NULL (src_str))
-    {
-      db_make_null (result_date);
-      return error_status;
-    }
-
-  error_status = check_date_lang_on_prepared (date_lang, &date_lang_id, &has_user_format);
-  if (error_status != NO_ERROR)
-    {
-      return error_status;
-    }
-
-  if (false == is_char_string (src_str))
-    {
-      error_status = ER_QSTR_INVALID_DATA_TYPE;
-      er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, error_status, 0);
-      return error_status;
-    }
-
-  if (db_get_string_size (src_str) == 0)
-    {
-      error_status = ER_QSTR_EMPTY_STRING;
-      er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, error_status, 0);
-      return error_status;
-    }
-
-  if (db_get_string_size (src_str) > MAX_TOKEN_SIZE)
-    {
-      error_status = ER_QSTR_SRC_TOO_LONG;
-      er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, error_status, 0);
-      return error_status;
-    }
-
-  codeset = db_get_string_codeset (src_str);
-  if (lang_get_specific_locale (date_lang_id, codeset) == NULL)
-    {
-      error_status = ER_LANG_CODESET_NOT_AVAILABLE;
-      er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, error_status, 2, lang_get_lang_name_from_id (date_lang_id),
-	      lang_charset_name (codeset));
-      return error_status;
-    }
-
-  error_status =
-    db_check_or_create_null_term_string (src_str, stack_buf_str, sizeof (stack_buf_str), true, true, &initial_buf_str,
-					 &do_free_buf_str);
-  if (error_status != NO_ERROR)
-    {
-      goto exit;
-    }
-
-  cs = initial_buf_str;
-  last_src = cs + strlen (cs);
-
-  last_src = (char *) intl_backskip_spaces (cs, last_src - 1, codeset);
-  last_src = last_src + 1;
-
-  no_user_format = (format_str == NULL) || (!has_user_format);
-
-  if (no_user_format)
-    {
-      DB_DATE date_tmp;
-      const char *default_format_str;
-
-      /* try default CUBRID format first */
-      if (NO_ERROR == db_string_to_date_ex ((char *) cs, CAST_BUFLEN (last_src - cs), &date_tmp))
-	{
-	  db_value_put_encoded_date (result_date, &date_tmp);
-	  goto exit;
-	}
-
-      /* error parsing CUBRID default format, try the locale format, if any */
-      default_format_str = lang_date_format_parse (date_lang_id, codeset, DB_TYPE_DATE, &frmt_codeset);
-      if (default_format_str == NULL)
-	{
-	  error_status = ER_DATE_CONVERSION;
-	  er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, error_status, 0);
-	  goto exit;
-	}
-
-      db_make_char (&default_format, strlen (default_format_str), default_format_str,
-		    strlen (default_format_str), frmt_codeset, LANG_GET_BINARY_COLLATION (frmt_codeset));
-      format_str = &default_format;
-    }
-
-  if (DB_IS_NULL (format_str))
-    {
-      db_make_null (result_date);
-      goto exit;
-    }
-
-  if (false == is_char_string (format_str))
-    {
-      error_status = ER_QSTR_INVALID_DATA_TYPE;
-      er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, error_status, 0);
-      goto exit;
-    }
-
-  if (db_get_string_size (format_str) > MAX_TOKEN_SIZE)
-    {
-      error_status = ER_QSTR_FORMAT_TOO_LONG;
-      er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, error_status, 0);
-      goto exit;
-    }
-
-  if (db_get_string_size (format_str) == 0)
-    {
-      error_status = ER_QSTR_EMPTY_STRING;
-      er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, error_status, 0);
-      goto exit;
-    }
-
-  frmt_codeset = db_get_string_codeset (format_str);
-
-  error_status =
-    db_check_or_create_null_term_string (format_str, stack_buf_format, sizeof (stack_buf_format), true, true,
-					 &initial_buf_format, &do_free_buf_format);
-  if (error_status != NO_ERROR)
-    {
-      goto exit;
-    }
-
-  cur_format_str_ptr = initial_buf_format;
-  last_format = cur_format_str_ptr + strlen (cur_format_str_ptr);
-
-  /* Skip space, tab, CR */
-  while (cs < last_src && strchr (WHITE_CHARS, *cs))
-    {
-      cs++;
-    }
-
-  /* Skip space, tab, CR */
-  while (cur_format_str_ptr < last_format && strchr (WHITE_CHARS, *cur_format_str_ptr))
-    {
-      cur_format_str_ptr++;
-    }
-
-  while (cs < last_src)
-    {
-      int token_size, cmp, cs_byte_size;
-      int k;
-
-      cur_format =
-	get_next_format (cur_format_str_ptr, frmt_codeset, DB_TYPE_DATE, &cur_format_size, &next_format_str_ptr);
-      switch (cur_format)
-	{
-	case DT_YYYY:
-	  if (yearcount != 0)
-	    {
-	      error_status = ER_QSTR_FORMAT_DUPLICATION;
-	      er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, error_status, 0);
-	      goto exit;
-	    }
-	  else
-	    {
-	      yearcount++;
-	    }
-
-	  k = parse_digits (cs, &year, 4);
-	  if (k <= 0)
-	    {
-	      error_status = ER_QSTR_MISMATCHING_ARGUMENTS;
-	      er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, error_status, 0);
-	      goto exit;
-	    }
-
-	  cs += k;
-	  break;
-
-	case DT_YY:
-	  if (yearcount != 0)
-	    {
-	      error_status = ER_QSTR_FORMAT_DUPLICATION;
-	      er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, error_status, 0);
-	      goto exit;
-	    }
-	  else
-	    {
-	      yearcount++;
-	    }
-
-	  k = parse_digits (cs, &year, 2);
-	  if (k <= 0)
-	    {
-	      error_status = ER_QSTR_MISMATCHING_ARGUMENTS;
-	      er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, error_status, 0);
-	      goto exit;
-	    }
-
-	  cs += k;
-
-	  i = get_cur_year ();
-	  if (i == -1)
-	    {
-	      error_status = ER_SYSTEM_DATE;
-	      er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, error_status, 0);
-	      goto exit;
-	    }
-
-	  year += (i / 100) * 100;
-	  break;
-
-	case DT_MM:
-	  if (monthcount != 0)
-	    {
-	      error_status = ER_QSTR_FORMAT_DUPLICATION;
-	      er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, error_status, 0);
-	      goto exit;
-	    }
-	  else
-	    {
-	      monthcount++;
-	    }
-
-	  k = parse_digits (cs, &month, 2);
-	  if (k <= 0)
-	    {
-	      error_status = ER_QSTR_MISMATCHING_ARGUMENTS;
-	      er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, error_status, 0);
-	      goto exit;
-	    }
-
-	  cs += k;
-
-	  if (month < 1 || month > 12)
-	    {
-	      error_status = ER_QSTR_MISMATCHING_ARGUMENTS;
-	      er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, error_status, 0);
-	      goto exit;
-	    }
-	  break;
-
-	case DT_MONTH:
-	  if (monthcount != 0)
-	    {
-	      error_status = ER_QSTR_FORMAT_DUPLICATION;
-	      er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, error_status, 0);
-	      goto exit;
-	    }
-	  else
-	    {
-	      monthcount++;
-	    }
-
-	  error_status = get_string_date_token_id (SDT_MONTH, date_lang_id, cs, codeset, &month, &token_size);
-	  if (error_status != NO_ERROR)
-	    {
-	      goto exit;
-	    }
-
-	  cs += token_size;
-
-	  if (month == 0)
-	    {
-	      error_status = ER_DATE_CONVERSION;
-	      er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, error_status, 0);
-	      goto exit;
-	    }
-	  break;
-
-	case DT_MON:
-	  if (monthcount != 0)
-	    {
-	      error_status = ER_QSTR_FORMAT_DUPLICATION;
-	      er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, error_status, 0);
-	      goto exit;
-	    }
-	  else
-	    {
-	      monthcount++;
-	    }
-
-	  month = 0;
-
-
-	  error_status = get_string_date_token_id (SDT_MONTH_SHORT, date_lang_id, cs, codeset, &month, &token_size);
-	  if (error_status != NO_ERROR)
-	    {
-	      goto exit;
-	    }
-	  cs += token_size;
-
-
-	  if (month == 0)
-	    {
-	      error_status = ER_DATE_CONVERSION;
-	      er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, error_status, 0);
-	      goto exit;
-	    }
-	  break;
-
-	case DT_DD:
-	  if (daycount != 0)
-	    {
-	      error_status = ER_QSTR_FORMAT_DUPLICATION;
-	      er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, error_status, 0);
-	      goto exit;
-	    }
-	  else
-	    {
-	      daycount++;
-	    }
-
-	  k = parse_digits (cs, &day, 2);
-	  if (k <= 0)
-	    {
-	      error_status = ER_QSTR_MISMATCHING_ARGUMENTS;
-	      er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, error_status, 0);
-	      goto exit;
-	    }
-
-	  cs += k;
-
-	  if (day < 0 || day > 31)
-	    {
-	      error_status = ER_DATE_CONVERSION;
-	      er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, error_status, 0);
-	      goto exit;
-	    }
-	  break;
-
-	case DT_TEXT:
-	  if (codeset != frmt_codeset)
-	    {
-	      error_status = ER_QSTR_INCOMPATIBLE_CODE_SETS;
-	      er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, error_status, 0);
-	      goto exit;
-	    }
-	  cmp = intl_case_match_tok (date_lang_id, codeset, (unsigned char *) (cur_format_str_ptr + 1),
-				     (unsigned char *) cs, cur_format_size - 2, strlen (cs), &cs_byte_size);
-
-	  if (cmp != 0)
-	    {
-	      error_status = ER_QSTR_INVALID_FORMAT;
-	      er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, error_status, 0);
-	      goto exit;
-	    }
-
-	  cs += cs_byte_size;
-	  break;
-
-	case DT_PUNCTUATION:
-	  if (strncasecmp ((const char *) cur_format_str_ptr, (const char *) cs, cur_format_size) != 0)
-	    {
-	      error_status = ER_QSTR_INVALID_FORMAT;
-	      er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, error_status, 0);
-	      goto exit;
-	    }
-
-	  cs += cur_format_size;
-	  break;
-
-	case DT_CC:
-	case DT_Q:
-	  error_status = ER_QSTR_INVALID_FORMAT;
-	  /* Does it need error message? */
-	  er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, error_status, 0);
-	  goto exit;
-
-	case DT_DAY:
-	  if (day_of_the_weekcount != 0)
-	    {
-	      error_status = ER_QSTR_FORMAT_DUPLICATION;
-	      er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, error_status, 0);
-	      goto exit;
-	    }
-	  else
-	    {
-	      day_of_the_weekcount++;
-	    }
-
-	  error_status = get_string_date_token_id (SDT_DAY, date_lang_id, cs, codeset, &day_of_the_week, &token_size);
-	  if (error_status != NO_ERROR)
-	    {
-	      goto exit;
-	    }
-	  cs += token_size;
-
-	  if (day_of_the_week == 0)
-	    {
-	      error_status = ER_DATE_CONVERSION;
-	      er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, error_status, 0);
-	      goto exit;
-	    }
-	  break;
-
-	case DT_DY:
-	  if (day_of_the_weekcount != 0)
-	    {
-	      error_status = ER_QSTR_FORMAT_DUPLICATION;
-	      er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, error_status, 0);
-	      goto exit;
-	    }
-	  else
-	    {
-	      day_of_the_weekcount++;
-	    }
-
-	  error_status =
-	    get_string_date_token_id (SDT_DAY_SHORT, date_lang_id, cs, codeset, &day_of_the_week, &token_size);
-	  if (error_status != NO_ERROR)
-	    {
-	      goto exit;
-	    }
-
-	  cs += token_size;
-
-	  if (day_of_the_week == 0)
-	    {
-	      error_status = ER_DATE_CONVERSION;
-	      er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, error_status, 0);
-	      goto exit;
-	    }
-	  break;
-
-	case DT_D:
-	  if (day_of_the_weekcount != 0)
-	    {
-	      error_status = ER_QSTR_FORMAT_DUPLICATION;
-	      er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, error_status, 0);
-	      goto exit;
-	    }
-	  else
-	    {
-	      day_of_the_weekcount++;
-	    }
-
-	  k = parse_digits (cs, &day_of_the_week, 1);
-	  if (k <= 0)
-	    {
-	      error_status = ER_QSTR_MISMATCHING_ARGUMENTS;
-	      er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, error_status, 0);
-	      goto exit;
-	    }
-
-	  cs += k;
-
-	  if (day_of_the_week < 1 || day_of_the_week > 7)
-	    {
-	      error_status = ER_DATE_CONVERSION;
-	      er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, error_status, 0);
-	      goto exit;
-	    }
-	  break;
-
-	case DT_INVALID:
-	case DT_NORMAL:
-	  error_status = ER_QSTR_INVALID_FORMAT;
-	  er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, error_status, 0);
-	  goto exit;
-	default:
-	  break;
-	}
-
-      /* Skip space, tab, CR */
-      while (cs < last_src && strchr (WHITE_CHARS, *cs))
-	{
-	  cs++;
-	}
-
-      cur_format_str_ptr = next_format_str_ptr;
-
-      /* Skip space, tab, CR */
-      while (cur_format_str_ptr < last_format && strchr (WHITE_CHARS, *cur_format_str_ptr))
-	{
-	  cur_format_str_ptr++;
-	}
-
-      if (last_format == next_format_str_ptr)
-	{
-	  while (cs < last_src && strchr (WHITE_CHARS, *cs))
-	    {
-	      cs++;
-	    }
-
-	  if (cs != last_src)
-	    {
-	      error_status = ER_QSTR_INVALID_FORMAT;
-	      er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, error_status, 0);
-	      goto exit;
-	    }
-	  break;
-	}
-    }
-
-
-  /* Both format and src should end at same time */
-  if (cs != last_src || cur_format_str_ptr != last_format)
-    {
-      error_status = ER_QSTR_INVALID_FORMAT;
-      er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, error_status, 0);
-      goto exit;
-    }
-
-  year = (yearcount == 0) ? get_cur_year () : year;
-  month = (monthcount == 0) ? get_cur_month () : month;
-  day = (daycount == 0) ? 1 : day;
-  week = (day_of_the_weekcount == 0) ? -1 : day_of_the_week - 1;
-
-  if (week != -1 && week != db_get_day_of_week (year, month, day))
-    {
-      error_status = ER_DATE_CONVERSION;
-      er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, error_status, 0);
-      goto exit;
-    }
-
-  db_make_date (result_date, month, day, year);
-
-  if (*(db_get_date (result_date)) == 0)
-    {
-      error_status = ER_DATE_CONVERSION;
-      er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, error_status, 0);
-    }
-
-exit:
-  if (do_free_buf_str)
-    {
-      assert (initial_buf_str != NULL);
-      db_private_free (NULL, initial_buf_str);
-    }
-  if (do_free_buf_format)
-    {
-      assert (initial_buf_format != NULL);
-      db_private_free (NULL, initial_buf_format);
-    }
-
-  return error_status;
+  return db_parse_date_or_time (src_str, format_str, date_lang, DB_TYPE_DATE, result_date);
 }
 
 /*
@@ -13575,562 +13670,7 @@ int
 db_to_time (const DB_VALUE * src_str, const DB_VALUE * format_str, const DB_VALUE * date_lang, const DB_TYPE type,
 	    DB_VALUE * result_time)
 {
-  int error_status = NO_ERROR;
-
-  const char *cur_format_str_ptr, *next_format_str_ptr;
-  char *cs;			/* current source string pointer */
-  const char *last_format, *last_src;
-
-  TIMESTAMP_FORMAT cur_format;
-
-  int cur_format_size;
-
-  int second = 0, minute = 0, hour = 0;
-  int time_count = 0;
-  int mil_time_count = 0;
-  int am = false;
-  int pm = false;
-
-  bool no_user_format;
-  INTL_LANG date_lang_id;
-  INTL_CODESET codeset;
-  INTL_CODESET frmt_codeset;
-  char stack_buf_str[64], stack_buf_format[64];
-  char *initial_buf_str = NULL, *initial_buf_format = NULL;
-  bool do_free_buf_str = false, do_free_buf_format = false;
-  DB_VALUE default_format;
-  bool has_user_format = false;
-  bool dummy;
-  int tzh = 0, tzm = 0;
-  bool set_tzh = false, set_tzm = false;
-  int start_tzr = -1, start_tzd = -1;
-  int len_tzr = -1, len_tzd = -1;
-  int zone_id = -1;
-  bool is_negative_tzd = false;
-
-  assert (src_str != (DB_VALUE *) NULL);
-  assert (result_time != (DB_VALUE *) NULL);
-  assert (date_lang != (DB_VALUE *) NULL);
-  assert (type == DB_TYPE_TIME);
-
-  if (DB_IS_NULL (src_str))
-    {
-      db_make_null (result_time);
-      return error_status;
-    }
-
-  error_status = check_date_lang_on_prepared (date_lang, &date_lang_id, &has_user_format);
-  if (error_status != NO_ERROR)
-    {
-      return error_status;
-    }
-
-  /* now return null */
-  if (false == is_char_string (src_str))
-    {
-      error_status = ER_QSTR_INVALID_DATA_TYPE;
-      er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, error_status, 0);
-      return error_status;
-    }
-
-  if (db_get_string_size (src_str) == 0)
-    {
-      error_status = ER_QSTR_EMPTY_STRING;
-      er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, error_status, 0);
-      return error_status;
-    }
-
-  if (db_get_string_size (src_str) > MAX_TOKEN_SIZE)
-    {
-      error_status = ER_QSTR_SRC_TOO_LONG;
-      er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, error_status, 0);
-      return error_status;
-    }
-
-  codeset = db_get_string_codeset (src_str);
-  if (lang_get_specific_locale (date_lang_id, codeset) == NULL)
-    {
-      error_status = ER_LANG_CODESET_NOT_AVAILABLE;
-      er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, error_status, 2, lang_get_lang_name_from_id (date_lang_id),
-	      lang_charset_name (codeset));
-      return error_status;
-    }
-  error_status =
-    db_check_or_create_null_term_string (src_str, stack_buf_str, sizeof (stack_buf_str), true, true, &initial_buf_str,
-					 &do_free_buf_str);
-  if (error_status != NO_ERROR)
-    {
-      goto exit;
-    }
-
-  cs = initial_buf_str;
-  last_src = cs + strlen (cs);
-
-  last_src = (char *) intl_backskip_spaces (cs, last_src - 1, codeset);
-  last_src = last_src + 1;
-
-  no_user_format = (format_str == NULL) || (!has_user_format);
-
-  if (no_user_format)
-    {
-      DB_TIME time_tmp;
-      const char *default_format_str;
-
-      /* try default CUBRID format first */
-      assert (type == DB_TYPE_TIME);
-
-      if (NO_ERROR == db_string_to_time_ex ((const char *) cs, CAST_BUFLEN (last_src - cs), &time_tmp))
-	{
-	  db_value_put_encoded_time (result_time, &time_tmp);
-	  goto exit;
-	}
-
-      /* error parsing CUBRID default format, try the locale format, if any */
-      default_format_str = lang_date_format_parse (date_lang_id, codeset, type, &frmt_codeset);
-      if (default_format_str == NULL)
-	{
-	  error_status = ER_TIME_CONVERSION;
-	  er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, error_status, 0);
-	  goto exit;
-	}
-      db_make_char (&default_format, strlen (default_format_str), default_format_str,
-		    strlen (default_format_str), frmt_codeset, LANG_GET_BINARY_COLLATION (frmt_codeset));
-      format_str = &default_format;
-    }
-
-  if (DB_IS_NULL (format_str))
-    {
-      db_make_null (result_time);
-      goto exit;
-    }
-
-  if (false == is_char_string (format_str))
-    {
-      error_status = ER_QSTR_INVALID_DATA_TYPE;
-      er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, error_status, 0);
-      goto exit;
-    }
-
-  if (db_get_string_size (format_str) > MAX_TOKEN_SIZE)
-    {
-      error_status = ER_QSTR_FORMAT_TOO_LONG;
-      er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, error_status, 0);
-      goto exit;
-    }
-
-  if (db_get_string_size (format_str) == 0)
-    {
-      error_status = ER_QSTR_EMPTY_STRING;
-      er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, error_status, 0);
-      goto exit;
-    }
-
-  frmt_codeset = db_get_string_codeset (format_str);
-
-  error_status =
-    db_check_or_create_null_term_string (format_str, stack_buf_format, sizeof (stack_buf_format), true, true,
-					 &initial_buf_format, &do_free_buf_format);
-  if (error_status != NO_ERROR)
-    {
-      goto exit;
-    }
-
-  cur_format_str_ptr = initial_buf_format;
-  last_format = cur_format_str_ptr + strlen (cur_format_str_ptr);
-
-  /* Skip space, tab, CR */
-  while (cs < last_src && strchr (WHITE_CHARS, *cs))
-    {
-      cs++;
-    }
-
-  /* Skip space, tab, CR */
-  while (cur_format_str_ptr < last_format && strchr (WHITE_CHARS, *cur_format_str_ptr))
-    {
-      cur_format_str_ptr++;
-    }
-
-  while (cs < last_src)
-    {
-      int cmp, cs_byte_size, token_size;
-      int am_pm_id;
-      int k;
-
-      cur_format = get_next_format (cur_format_str_ptr, frmt_codeset, type, &cur_format_size, &next_format_str_ptr);
-      switch (cur_format)
-	{
-	case DT_AM:
-	case DT_A_M:
-	case DT_PM:
-	case DT_P_M:
-	  if (mil_time_count != 0)
-	    {
-	      error_status = ER_QSTR_FORMAT_DUPLICATION;
-	      er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, error_status, 0);
-	      goto exit;
-	    }
-	  else
-	    {
-	      mil_time_count++;
-	    }
-
-	  error_status = get_string_date_token_id (SDT_AM_PM, date_lang_id, cs, codeset, &am_pm_id, &token_size);
-	  if (error_status != NO_ERROR)
-	    {
-	      goto exit;
-	    }
-
-	  if (am_pm_id > 0)
-	    {
-	      if (am_pm_id % 2)
-		{
-		  am = true;
-		}
-	      else
-		{
-		  pm = true;
-		}
-	    }
-	  else
-	    {
-	      error_status = ER_QSTR_INVALID_FORMAT;
-	      er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, error_status, 0);
-	      goto exit;
-	    }
-
-	  cs += token_size;
-	  break;
-
-	case DT_HH:
-	case DT_HH12:
-	  if (time_count != 0)
-	    {
-	      error_status = ER_QSTR_FORMAT_DUPLICATION;
-	      er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, error_status, 0);
-	      goto exit;
-	    }
-	  else
-	    {
-	      time_count++;
-	    }
-
-	  k = parse_digits (cs, &hour, 2);
-	  if (k <= 0)
-	    {
-	      error_status = ER_QSTR_MISMATCHING_ARGUMENTS;
-	      er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, error_status, 0);
-	      goto exit;
-	    }
-	  cs += k;
-
-	  if (hour < 1 || hour > 12)
-	    {
-	      error_status = ER_DATE_CONVERSION;
-	      er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, error_status, 0);
-	      goto exit;
-	    }
-	  break;
-
-	case DT_HH24:
-	  if (time_count != 0)
-	    {
-	      error_status = ER_QSTR_FORMAT_DUPLICATION;
-	      er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, error_status, 0);
-	      goto exit;
-	    }
-	  else
-	    {
-	      time_count++;
-	    }
-
-	  if (mil_time_count != 0)
-	    {
-	      error_status = ER_QSTR_FORMAT_DUPLICATION;
-	      er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, error_status, 0);
-	      goto exit;
-	    }
-	  else
-	    {
-	      mil_time_count++;
-	    }
-
-	  k = parse_digits (cs, &hour, 2);
-	  if (k <= 0)
-	    {
-	      error_status = ER_QSTR_MISMATCHING_ARGUMENTS;
-	      er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, error_status, 0);
-	      goto exit;
-	    }
-	  cs += k;
-
-	  if (hour < 0 || hour > 23)
-	    {
-	      error_status = ER_TIME_CONVERSION;
-	      er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, error_status, 0);
-	      goto exit;
-	    }
-	  break;
-
-	case DT_MI:
-	  k = parse_digits (cs, &minute, 2);
-	  if (k <= 0)
-	    {
-	      error_status = ER_QSTR_MISMATCHING_ARGUMENTS;
-	      er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, error_status, 0);
-	      goto exit;
-	    }
-	  cs += k;
-
-	  if (minute < 0 || minute > 59)
-	    {
-	      error_status = ER_TIME_CONVERSION;
-	      er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, error_status, 0);
-	      goto exit;
-	    }
-	  break;
-
-	case DT_SS:
-	  k = parse_digits (cs, &second, 2);
-	  if (k <= 0)
-	    {
-	      error_status = ER_QSTR_MISMATCHING_ARGUMENTS;
-	      er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, error_status, 0);
-	      goto exit;
-	    }
-	  cs += k;
-
-	  if (second < 0 || second > 59)
-	    {
-	      error_status = ER_TIME_CONVERSION;
-	      er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, error_status, 0);
-	      goto exit;
-	    }
-	  break;
-
-	case DT_TEXT:
-	  if (codeset != frmt_codeset)
-	    {
-	      error_status = ER_QSTR_INCOMPATIBLE_CODE_SETS;
-	      er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, error_status, 0);
-	      goto exit;
-	    }
-	  cmp = intl_case_match_tok (date_lang_id, codeset, (unsigned char *) (cur_format_str_ptr + 1),
-				     (unsigned char *) cs, cur_format_size - 2, strlen (cs), &cs_byte_size);
-
-	  if (cmp != 0)
-	    {
-	      error_status = ER_TIME_CONVERSION;
-	      er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, error_status, 0);
-	      goto exit;
-	    }
-
-	  cs += cs_byte_size;
-	  break;
-
-	case DT_PUNCTUATION:
-	  if (strncasecmp ((const char *) cur_format_str_ptr, (const char *) cs, cur_format_size) != 0)
-	    {
-	      error_status = ER_TIME_CONVERSION;
-	      er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, error_status, 0);
-	      goto exit;
-	    }
-
-	  cs += cur_format_size;
-	  break;
-
-	case DT_TZR:
-	  {
-	    if (type == DB_TYPE_TIME)
-	      {
-		error_status = ER_QSTR_INVALID_FORMAT;
-		er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, error_status, 0);
-		goto exit;
-	      }
-	    start_tzr = CAST_BUFLEN (cs - initial_buf_str);
-	    zone_id = tz_get_best_match_zone (cs, &len_tzr);
-	    if (zone_id < 0)
-	      {
-		error_status = ER_OBJ_INVALID_ARGUMENTS;
-		er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, error_status, 0);
-		goto exit;
-	      }
-	    cs += len_tzr;
-	  }
-	  break;
-
-	case DT_TZD:
-	  {
-	    if (type == DB_TYPE_TIME)
-	      {
-		error_status = ER_QSTR_INVALID_FORMAT;
-		er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, error_status, 0);
-		goto exit;
-	      }
-
-	    start_tzd = CAST_BUFLEN (cs - initial_buf_str);
-	    len_tzd = parse_tzd (cs, TZD_MAX_EXPECTED_LEN);
-	    if (len_tzd < 0)
-	      {
-		error_status = ER_OBJ_INVALID_ARGUMENTS;
-		er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, error_status, 0);
-		goto exit;
-	      }
-	    cs += len_tzd;
-	  }
-	  break;
-
-	case DT_TZH:
-	case DT_TZM:
-	  {
-	    int *p = NULL;
-
-	    if (type == DB_TYPE_TIME)
-	      {
-		error_status = ER_QSTR_INVALID_FORMAT;
-		er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, error_status, 0);
-		goto exit;
-	      }
-
-	    if (cur_format == DT_TZH)
-	      {
-		p = &tzh;
-		set_tzh = true;
-	      }
-	    else
-	      {
-		p = &tzm;
-		set_tzm = true;
-	      }
-
-	    /* Get the timezone hour offset */
-	    if (*cs == '+' || *cs == '-')
-	      {
-		if (cur_format == DT_TZM)
-		  {
-		    error_status = ER_OBJ_INVALID_ARGUMENTS;
-		    er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, error_status, 0);
-		    goto exit;
-		  }
-		if (*cs == '-')
-		  {
-		    is_negative_tzd = true;
-		  }
-		else
-		  {
-		    is_negative_tzd = false;
-		  }
-		cs++;
-	      }
-
-	    k = parse_digits (cs, p, 2);
-	    if (k <= 0)
-	      {
-		error_status = ER_QSTR_MISMATCHING_ARGUMENTS;
-		er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, error_status, 0);
-		goto exit;
-	      }
-	    cs += k;
-	  }
-	  break;
-
-	case DT_INVALID:
-	  error_status = ER_TIME_CONVERSION;
-	  er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, error_status, 0);
-	  goto exit;
-	default:
-	  break;
-	}
-
-      /* Skip space, tab, CR */
-      while (cs < last_src && strchr (WHITE_CHARS, *cs))
-	{
-	  cs++;
-	}
-
-      cur_format_str_ptr = next_format_str_ptr;
-
-      /* Skip space, tab, CR */
-      while (cur_format_str_ptr < last_format && strchr (WHITE_CHARS, *cur_format_str_ptr))
-	{
-	  cur_format_str_ptr++;
-	}
-
-      if (last_format == next_format_str_ptr)
-	{
-	  while (cs < last_src && strchr (WHITE_CHARS, *cs))
-	    {
-	      cs++;
-	    }
-
-	  if (cs != last_src)
-	    {
-	      error_status = ER_QSTR_INVALID_FORMAT;
-	      er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, error_status, 0);
-	      goto exit;
-	    }
-	  break;
-	}
-    }
-
-  /* 2. Validations */
-  if (len_tzd > 0 || len_tzr > 0)
-    {
-      if (set_tzh == true || set_tzm == true)
-	{
-	  error_status = ER_OBJ_INVALID_ARGUMENTS;
-	  er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, error_status, 0);
-	  goto exit;
-	}
-    }
-
-  if (is_negative_tzd)
-    {
-      tzh = -tzh;
-      tzm = -tzm;
-    }
-
-  /* Both format and src should end at same time */
-  if (cs != last_src || cur_format_str_ptr != last_format)
-    {
-      error_status = ER_TIME_CONVERSION;
-      er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, error_status, 0);
-      goto exit;
-    }
-
-  if (am != 0 && pm == 0 && hour <= 12)
-    {				/* If A.M.  */
-      hour = (hour == 12) ? 0 : hour;
-    }
-  else if (am == 0 && pm != 0 && hour <= 12)
-    {				/* If P.M.  */
-      hour = (hour == 12) ? hour : hour + 12;
-    }
-  else if (am == 0 && pm == 0)
-    {				/* If military time */
-      ;
-    }
-  else
-    {
-      error_status = ER_TIME_CONVERSION;
-      er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, error_status, 0);
-      goto exit;
-    }
-
-  db_make_time (result_time, hour, minute, second);
-
-exit:
-  if (do_free_buf_str)
-    {
-      assert (initial_buf_str != NULL);
-      db_private_free (NULL, initial_buf_str);
-    }
-  if (do_free_buf_format)
-    {
-      assert (initial_buf_format != NULL);
-      db_private_free (NULL, initial_buf_format);
-    }
-
-  return error_status;
+  return db_parse_date_or_time (src_str, format_str, date_lang, type, result_time);
 }
 
 /*
@@ -14140,913 +13680,7 @@ int
 db_to_timestamp (const DB_VALUE * src_str, const DB_VALUE * format_str, const DB_VALUE * date_lang, const DB_TYPE type,
 		 DB_VALUE * result_timestamp)
 {
-  int error_status = NO_ERROR;
-
-  DB_DATE tmp_date;
-  DB_TIME tmp_time;
-  DB_TIMESTAMP tmp_timestamp;
-
-  const char *cur_format_str_ptr, *next_format_str_ptr;
-  char *cs;			/* current source string pointer */
-  const char *last_format, *last_src;
-
-  int cur_format_size;
-  TIMESTAMP_FORMAT cur_format;
-
-  int month = 0, day = 0, year = 0, day_of_the_week = 0, week = -1;
-  int monthcount = 0, daycount = 0, yearcount = 0, day_of_the_weekcount = 0;
-
-  int second = 0, minute = 0, hour = 0;
-  int time_count = 0;
-  int mil_time_count = 0;
-  int am = false;
-  int pm = false;
-
-  int i;
-  bool no_user_format;
-  INTL_LANG date_lang_id;
-  INTL_CODESET codeset;
-  INTL_CODESET frmt_codeset;
-  char stack_buf_str[64], stack_buf_format[64];
-  char *initial_buf_str = NULL, *initial_buf_format = NULL;
-  bool do_free_buf_str = false, do_free_buf_format = false;
-  DB_VALUE default_format;
-  bool has_user_format = false;
-  bool dummy;
-  int tzh = 0, tzm = 0;
-  bool set_tzh = false, set_tzm = false;
-  int start_tzr = -1, start_tzd = -1;
-  int len_tzr = -1, len_tzd = -1;
-  int zone_id = -1;
-  bool is_negative_tzd = false;
-
-  assert (src_str != (DB_VALUE *) NULL);
-  assert (result_timestamp != (DB_VALUE *) NULL);
-  assert (date_lang != (DB_VALUE *) NULL);
-  assert (type == DB_TYPE_TIMESTAMP || type == DB_TYPE_TIMESTAMPTZ);
-
-  db_make_null (&default_format);
-
-  if (DB_IS_NULL (src_str))
-    {
-      db_make_null (result_timestamp);
-      return error_status;
-    }
-
-  error_status = check_date_lang_on_prepared (date_lang, &date_lang_id, &has_user_format);
-  if (error_status != NO_ERROR)
-    {
-      return error_status;
-    }
-
-  if (false == is_char_string (src_str))
-    {
-      error_status = ER_QSTR_INVALID_DATA_TYPE;
-      er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, error_status, 0);
-      return error_status;
-    }
-
-  if (db_get_string_size (src_str) == 0)
-    {
-      error_status = ER_QSTR_EMPTY_STRING;
-      er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, error_status, 0);
-      return error_status;
-    }
-
-  if (db_get_string_size (src_str) > MAX_TOKEN_SIZE)
-    {
-      error_status = ER_QSTR_SRC_TOO_LONG;
-      er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, error_status, 0);
-      return error_status;
-    }
-
-  codeset = db_get_string_codeset (src_str);
-  if (lang_get_specific_locale (date_lang_id, codeset) == NULL)
-    {
-      error_status = ER_LANG_CODESET_NOT_AVAILABLE;
-      er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, error_status, 2, lang_get_lang_name_from_id (date_lang_id),
-	      lang_charset_name (codeset));
-      return error_status;
-    }
-
-  error_status =
-    db_check_or_create_null_term_string (src_str, stack_buf_str, sizeof (stack_buf_str), true, true, &initial_buf_str,
-					 &do_free_buf_str);
-  if (error_status != NO_ERROR)
-    {
-      goto exit;
-    }
-
-  cs = initial_buf_str;
-  last_src = cs + strlen (cs);
-
-  last_src = (char *) intl_backskip_spaces (cs, last_src - 1, codeset);
-  last_src = last_src + 1;
-
-  no_user_format = (format_str == NULL) || (!has_user_format);
-
-  if (no_user_format)
-    {
-      DB_TIMESTAMP timestamp_tmp;
-      DB_TIMESTAMPTZ timestamptz_tmp;
-      const char *default_format_str;
-
-      /* try default CUBRID format first */
-      if (type == DB_TYPE_TIMESTAMP)
-	{
-	  if (db_string_to_timestamp_ex ((const char *) cs, CAST_BUFLEN (last_src - cs), &timestamp_tmp) == NO_ERROR)
-	    {
-	      db_make_timestamp (result_timestamp, timestamp_tmp);
-	      goto exit;
-	    }
-	}
-      else
-	{
-	  bool has_zone;
-	  if (db_string_to_timestamptz_ex ((const char *) cs, CAST_BUFLEN (last_src - cs), &timestamptz_tmp, &has_zone,
-					   false) == NO_ERROR)
-	    {
-	      db_make_timestamptz (result_timestamp, &timestamptz_tmp);
-	      goto exit;
-	    }
-	}
-
-      default_format_str = lang_date_format_parse (date_lang_id, codeset, type, &frmt_codeset);
-      if (default_format_str == NULL)
-	{
-	  error_status = ER_TIMESTAMP_CONVERSION;
-	  er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, error_status, 0);
-	  goto exit;
-	}
-
-      db_make_char (&default_format, strlen (default_format_str), default_format_str,
-		    strlen (default_format_str), frmt_codeset, LANG_GET_BINARY_COLLATION (frmt_codeset));
-      format_str = &default_format;
-    }
-
-  if (DB_IS_NULL (format_str))
-    {
-      db_make_null (result_timestamp);
-      goto exit;
-    }
-
-  if (false == is_char_string (format_str))
-    {
-      error_status = ER_QSTR_INVALID_DATA_TYPE;
-      er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, error_status, 0);
-      goto exit;
-    }
-
-  if (db_get_string_size (format_str) > MAX_TOKEN_SIZE)
-    {
-      error_status = ER_QSTR_FORMAT_TOO_LONG;
-      er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, error_status, 0);
-      goto exit;
-    }
-
-  if (db_get_string_size (format_str) == 0)
-    {
-      error_status = ER_QSTR_EMPTY_STRING;
-      er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, error_status, 0);
-      goto exit;
-    }
-
-  frmt_codeset = db_get_string_codeset (format_str);
-
-  error_status =
-    db_check_or_create_null_term_string (format_str, stack_buf_format, sizeof (stack_buf_format), true, true,
-					 &initial_buf_format, &do_free_buf_format);
-  if (error_status != NO_ERROR)
-    {
-      goto exit;
-    }
-
-  cur_format_str_ptr = initial_buf_format;
-  last_format = cur_format_str_ptr + strlen (cur_format_str_ptr);
-
-  /* Skip space, tab, CR */
-  while (cs < last_src && strchr (WHITE_CHARS, *cs))
-    {
-      cs++;
-    }
-
-  /* Skip space, tab, CR */
-  while (cur_format_str_ptr < last_format && strchr (WHITE_CHARS, *cur_format_str_ptr))
-    {
-      cur_format_str_ptr++;
-    }
-
-  while (cs < last_src)
-    {
-      int token_size, cmp, cs_byte_size;
-      int am_pm_id;
-      int k;
-
-      cur_format = get_next_format (cur_format_str_ptr, frmt_codeset, type, &cur_format_size, &next_format_str_ptr);
-      switch (cur_format)
-	{
-	case DT_YYYY:
-	  if (yearcount != 0)
-	    {
-	      error_status = ER_QSTR_FORMAT_DUPLICATION;
-	      er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, error_status, 0);
-	      goto exit;
-	    }
-	  else
-	    {
-	      yearcount++;
-	    }
-
-	  k = parse_digits (cs, &year, 4);
-	  if (k <= 0)
-	    {
-	      error_status = ER_QSTR_MISMATCHING_ARGUMENTS;
-	      er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, error_status, 0);
-	      goto exit;
-	    }
-	  cs += k;
-	  break;
-
-	case DT_YY:
-	  if (yearcount != 0)
-	    {
-	      error_status = ER_QSTR_FORMAT_DUPLICATION;
-	      er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, error_status, 0);
-	      goto exit;
-	    }
-	  else
-	    {
-	      yearcount++;
-	    }
-
-	  k = parse_digits (cs, &year, 2);
-	  if (k <= 0)
-	    {
-	      error_status = ER_QSTR_MISMATCHING_ARGUMENTS;
-	      er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, error_status, 0);
-	      goto exit;
-	    }
-	  cs += k;
-
-	  i = get_cur_year ();
-	  if (i == -1)
-	    {
-	      error_status = ER_SYSTEM_DATE;
-	      er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, error_status, 0);
-	      goto exit;
-	    }
-
-	  year += (i / 100) * 100;
-	  break;
-
-	case DT_MM:
-	  if (monthcount != 0)
-	    {
-	      error_status = ER_QSTR_FORMAT_DUPLICATION;
-	      er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, error_status, 0);
-	      goto exit;
-	    }
-	  else
-	    {
-	      monthcount++;
-	    }
-
-	  k = parse_digits (cs, &month, 2);
-	  if (k <= 0)
-	    {
-	      error_status = ER_QSTR_MISMATCHING_ARGUMENTS;
-	      er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, error_status, 0);
-	      goto exit;
-	    }
-	  cs += k;
-
-	  if (month < 1 || month > 12)
-	    {
-	      error_status = ER_DATE_CONVERSION;
-	      er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, error_status, 0);
-	      goto exit;
-	    }
-	  break;
-
-	case DT_MONTH:
-	  if (monthcount != 0)
-	    {
-	      error_status = ER_QSTR_FORMAT_DUPLICATION;
-	      er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, error_status, 0);
-	      goto exit;
-	    }
-	  else
-	    {
-	      monthcount++;
-	    }
-
-	  error_status = get_string_date_token_id (SDT_MONTH, date_lang_id, cs, codeset, &month, &token_size);
-	  if (error_status != NO_ERROR)
-	    {
-	      goto exit;
-	    }
-
-	  cs += token_size;
-
-	  if (month == 0)
-	    {
-	      error_status = ER_DATE_CONVERSION;
-	      er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, error_status, 0);
-	      goto exit;
-	    }
-	  break;
-
-	case DT_MON:
-	  if (monthcount != 0)
-	    {
-	      error_status = ER_QSTR_FORMAT_DUPLICATION;
-	      er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, error_status, 0);
-	      goto exit;
-	    }
-	  else
-	    {
-	      monthcount++;
-	    }
-
-	  month = 0;
-
-	  error_status = get_string_date_token_id (SDT_MONTH_SHORT, date_lang_id, cs, codeset, &month, &token_size);
-	  if (error_status != NO_ERROR)
-	    {
-	      goto exit;
-	    }
-
-	  cs += token_size;
-
-	  if (month == 0)
-	    {
-	      error_status = ER_DATE_CONVERSION;
-	      er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, error_status, 0);
-	      goto exit;
-	    }
-	  break;
-
-	case DT_DD:
-	  if (daycount != 0)
-	    {
-	      error_status = ER_QSTR_FORMAT_DUPLICATION;
-	      er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, error_status, 0);
-	      goto exit;
-	    }
-	  else
-	    {
-	      daycount++;
-	    }
-
-	  k = parse_digits (cs, &day, 2);
-	  if (k <= 0)
-	    {
-	      error_status = ER_QSTR_MISMATCHING_ARGUMENTS;
-	      er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, error_status, 0);
-	      goto exit;
-	    }
-	  cs += k;
-
-	  if (day < 0 || day > 31)
-	    {
-	      error_status = ER_DATE_CONVERSION;
-	      er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, error_status, 0);
-	      goto exit;
-	    }
-	  break;
-
-	case DT_AM:
-	case DT_A_M:
-	case DT_PM:
-	case DT_P_M:
-	  if (mil_time_count != 0)
-	    {
-	      error_status = ER_QSTR_FORMAT_DUPLICATION;
-	      er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, error_status, 0);
-	      goto exit;
-	    }
-	  else
-	    {
-	      mil_time_count++;
-	    }
-
-	  error_status = get_string_date_token_id (SDT_AM_PM, date_lang_id, cs, codeset, &am_pm_id, &token_size);
-	  if (error_status != NO_ERROR)
-	    {
-	      goto exit;
-	    }
-
-	  if (am_pm_id > 0)
-	    {
-	      if (am_pm_id % 2)
-		{
-		  am = true;
-		}
-	      else
-		{
-		  pm = true;
-		}
-	    }
-	  else
-	    {
-	      error_status = ER_QSTR_INVALID_FORMAT;
-	      er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, error_status, 0);
-	      goto exit;
-	    }
-
-	  cs += token_size;
-	  break;
-
-	case DT_HH:
-	case DT_HH12:
-	  if (time_count != 0)
-	    {
-	      error_status = ER_QSTR_FORMAT_DUPLICATION;
-	      er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, error_status, 0);
-	      goto exit;
-	    }
-	  else
-	    {
-	      time_count++;
-	    }
-
-	  k = parse_digits (cs, &hour, 2);
-	  if (k <= 0)
-	    {
-	      error_status = ER_QSTR_MISMATCHING_ARGUMENTS;
-	      er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, error_status, 0);
-	      goto exit;
-	    }
-	  cs += k;
-
-	  if (hour < 1 || hour > 12)
-	    {
-	      error_status = ER_TIME_CONVERSION;
-	      er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, error_status, 0);
-	      goto exit;
-	    }
-	  break;
-
-	case DT_HH24:
-	  if (time_count != 0)
-	    {
-	      error_status = ER_QSTR_FORMAT_DUPLICATION;
-	      er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, error_status, 0);
-	      goto exit;
-	    }
-	  else
-	    {
-	      time_count++;
-	    }
-
-	  if (mil_time_count != 0)
-	    {
-	      error_status = ER_QSTR_FORMAT_DUPLICATION;
-	      er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, error_status, 0);
-	      goto exit;
-	    }
-	  else
-	    {
-	      mil_time_count++;
-	    }
-
-	  k = parse_digits (cs, &hour, 2);
-	  if (k <= 0)
-	    {
-	      error_status = ER_QSTR_MISMATCHING_ARGUMENTS;
-	      er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, error_status, 0);
-	      goto exit;
-	    }
-	  cs += k;
-
-	  if (hour < 0 || hour > 23)
-	    {
-	      error_status = ER_TIME_CONVERSION;
-	      er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, error_status, 0);
-	      goto exit;
-	    }
-	  break;
-
-	case DT_MI:
-	  k = parse_digits (cs, &minute, 2);
-	  if (k <= 0)
-	    {
-	      error_status = ER_QSTR_MISMATCHING_ARGUMENTS;
-	      er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, error_status, 0);
-	      goto exit;
-	    }
-	  cs += k;
-
-	  if (minute < 0 || minute > 59)
-	    {
-	      error_status = ER_TIME_CONVERSION;
-	      er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, error_status, 0);
-	      goto exit;
-	    }
-	  break;
-
-	case DT_SS:
-	  k = parse_digits (cs, &second, 2);
-	  if (k <= 0)
-	    {
-	      error_status = ER_QSTR_MISMATCHING_ARGUMENTS;
-	      er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, error_status, 0);
-	      goto exit;
-	    }
-	  cs += k;
-
-	  if (second < 0 || second > 59)
-	    {
-	      error_status = ER_TIME_CONVERSION;
-	      er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, error_status, 0);
-	      goto exit;
-	    }
-	  break;
-
-	case DT_TEXT:
-	  if (codeset != frmt_codeset)
-	    {
-	      error_status = ER_QSTR_INCOMPATIBLE_CODE_SETS;
-	      er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, error_status, 0);
-	      goto exit;
-	    }
-
-	  cmp = intl_case_match_tok (date_lang_id, codeset, (unsigned char *) (cur_format_str_ptr + 1),
-				     (unsigned char *) cs, cur_format_size - 2, strlen (cs), &cs_byte_size);
-
-	  if (cmp != 0)
-	    {
-	      error_status = ER_QSTR_INVALID_FORMAT;
-	      er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, error_status, 0);
-	      goto exit;
-	    }
-
-	  cs += cs_byte_size;
-	  break;
-
-	case DT_PUNCTUATION:
-	  if (strncasecmp ((const char *) (void *) cur_format_str_ptr, (const char *) cs, cur_format_size) != 0)
-	    {
-	      error_status = ER_QSTR_INVALID_FORMAT;
-	      er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, error_status, 0);
-	      goto exit;
-	    }
-	  cs += cur_format_size;
-	  break;
-
-	case DT_CC:
-	case DT_Q:
-	  error_status = ER_QSTR_INVALID_FORMAT;
-	  er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, error_status, 0);
-	  goto exit;
-
-	case DT_DAY:
-	  if (day_of_the_weekcount != 0)
-	    {
-	      error_status = ER_QSTR_FORMAT_DUPLICATION;
-	      er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, error_status, 0);
-	      goto exit;
-	    }
-	  else
-	    {
-	      day_of_the_weekcount++;
-	    }
-
-	  error_status = get_string_date_token_id (SDT_DAY, date_lang_id, cs, codeset, &day_of_the_week, &token_size);
-	  if (error_status != NO_ERROR)
-	    {
-	      goto exit;
-	    }
-
-	  cs += token_size;
-
-	  if (day_of_the_week == 0)
-	    {
-	      error_status = ER_DATE_CONVERSION;
-	      er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, error_status, 0);
-	      goto exit;
-	    }
-	  break;
-
-	case DT_DY:
-	  if (day_of_the_weekcount != 0)
-	    {
-	      error_status = ER_QSTR_FORMAT_DUPLICATION;
-	      er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, error_status, 0);
-	      goto exit;
-	    }
-	  else
-	    {
-	      day_of_the_weekcount++;
-	    }
-
-	  error_status =
-	    get_string_date_token_id (SDT_DAY_SHORT, date_lang_id, cs, codeset, &day_of_the_week, &token_size);
-	  if (error_status != NO_ERROR)
-	    {
-	      goto exit;
-	    }
-
-	  cs += token_size;
-
-	  if (day_of_the_week == 0)
-	    {
-	      error_status = ER_DATE_CONVERSION;
-	      er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, error_status, 0);
-	      goto exit;
-	    }
-	  break;
-
-	case DT_D:
-	  if (day_of_the_weekcount != 0)
-	    {
-	      error_status = ER_QSTR_FORMAT_DUPLICATION;
-	      er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, error_status, 0);
-	      goto exit;
-	    }
-	  else
-	    {
-	      day_of_the_weekcount++;
-	    }
-
-	  k = parse_digits (cs, &day_of_the_week, 1);
-	  if (k <= 0)
-	    {
-	      error_status = ER_QSTR_MISMATCHING_ARGUMENTS;
-	      er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, error_status, 0);
-	      goto exit;
-	    }
-	  cs += k;
-
-	  if (day_of_the_week < 1 || day_of_the_week > 7)
-	    {
-	      error_status = ER_DATE_CONVERSION;
-	      er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, error_status, 0);
-	      goto exit;
-	    }
-	  break;
-
-	case DT_TZR:
-	  {
-	    if (type == DB_TYPE_TIMESTAMP)
-	      {
-		error_status = ER_QSTR_INVALID_FORMAT;
-		er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, error_status, 0);
-		goto exit;
-	      }
-	    start_tzr = CAST_BUFLEN (cs - initial_buf_str);
-	    zone_id = tz_get_best_match_zone (cs, &len_tzr);
-	    if (zone_id < 0)
-	      {
-		error_status = ER_OBJ_INVALID_ARGUMENTS;
-		er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, error_status, 0);
-		goto exit;
-	      }
-	    cs += len_tzr;
-	  }
-	  break;
-
-	case DT_TZD:
-	  {
-	    if (type == DB_TYPE_TIMESTAMP)
-	      {
-		error_status = ER_QSTR_INVALID_FORMAT;
-		er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, error_status, 0);
-		goto exit;
-	      }
-
-	    start_tzd = CAST_BUFLEN (cs - initial_buf_str);
-	    len_tzd = parse_tzd (cs, TZD_MAX_EXPECTED_LEN);
-	    if (len_tzd < 0)
-	      {
-		error_status = ER_OBJ_INVALID_ARGUMENTS;
-		er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, error_status, 0);
-		goto exit;
-	      }
-	    cs += len_tzd;
-	  }
-	  break;
-
-	case DT_TZH:
-	case DT_TZM:
-	  {
-	    int *p = NULL;
-
-	    if (type == DB_TYPE_TIMESTAMP)
-	      {
-		error_status = ER_QSTR_INVALID_FORMAT;
-		er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, error_status, 0);
-		goto exit;
-	      }
-
-	    if (cur_format == DT_TZH)
-	      {
-		p = &tzh;
-		set_tzh = true;
-	      }
-	    else
-	      {
-		p = &tzm;
-		set_tzm = true;
-	      }
-
-	    /* Get the timezone hour offset */
-	    if (*cs == '+' || *cs == '-')
-	      {
-		if (cur_format == DT_TZM)
-		  {
-		    error_status = ER_OBJ_INVALID_ARGUMENTS;
-		    er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, error_status, 0);
-		    goto exit;
-		  }
-		if (*cs == '-')
-		  {
-		    is_negative_tzd = true;
-		  }
-		else
-		  {
-		    is_negative_tzd = false;
-		  }
-		cs++;
-	      }
-
-	    k = parse_digits (cs, p, 2);
-	    if (k <= 0)
-	      {
-		error_status = ER_QSTR_MISMATCHING_ARGUMENTS;
-		er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, error_status, 0);
-		goto exit;
-	      }
-	    cs += k;
-	  }
-	  break;
-
-	case DT_NORMAL:
-	case DT_INVALID:
-	  error_status = ER_QSTR_INVALID_FORMAT;
-	  er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, error_status, 0);
-	  goto exit;
-	default:
-	  break;
-	}
-
-      /* Skip space, tab, CR */
-      while (cs < last_src && strchr (WHITE_CHARS, *cs))
-	{
-	  cs++;
-	}
-
-      cur_format_str_ptr = next_format_str_ptr;
-
-      /* Skip space, tab, CR */
-      while (cur_format_str_ptr < last_format && strchr (WHITE_CHARS, *cur_format_str_ptr))
-	{
-	  cur_format_str_ptr++;
-	}
-
-      if (last_format == next_format_str_ptr)
-	{
-	  while (cs < last_src && strchr (WHITE_CHARS, *cs))
-	    {
-	      cs++;
-	    }
-
-	  if (cs != last_src)
-	    {
-	      error_status = ER_QSTR_INVALID_FORMAT;
-	      er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, error_status, 0);
-	      goto exit;
-	    }
-	  break;
-	}
-    }
-
-  /* 2. Validations */
-  if (len_tzd > 0 || len_tzr > 0)
-    {
-      if (set_tzh == true || set_tzm == true)
-	{
-	  error_status = ER_OBJ_INVALID_ARGUMENTS;
-	  er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, error_status, 0);
-	  goto exit;
-	}
-    }
-  if (is_negative_tzd)
-    {
-      tzh = -tzh;
-      tzm = -tzm;
-    }
-
-  /* Both format and src should end at same time */
-  if (cs != last_src || cur_format_str_ptr != last_format)
-    {
-      error_status = ER_QSTR_INVALID_FORMAT;
-      er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, error_status, 0);
-      goto exit;
-    }
-
-  /**************            Check DATE        ****************/
-  year = (yearcount == 0) ? get_cur_year () : year;
-  month = (monthcount == 0) ? get_cur_month () : month;
-  day = (daycount == 0) ? 1 : day;
-  week = (day_of_the_weekcount == 0) ? -1 : day_of_the_week - 1;
-
-  if (week != -1 && week != db_get_day_of_week (year, month, day))
-    {
-      error_status = ER_DATE_CONVERSION;
-      er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, error_status, 0);
-      goto exit;
-    }
-
-  if (db_date_encode (&tmp_date, month, day, year) != NO_ERROR)
-    {
-      error_status = ER_DATE_CONVERSION;
-      er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, error_status, 0);
-      goto exit;
-    }
-
-  /**************            Check TIME        ****************/
-  if (am != 0 && pm == 0 && hour <= 12)
-    {				/* If A.M.  */
-      hour = (hour == 12) ? 0 : hour;
-    }
-  else if (am == 0 && pm != 0 && hour <= 12)
-    {				/* If P.M.  */
-      hour = (hour == 12) ? hour : hour + 12;
-    }
-  else if (am == 0 && pm == 0)
-    {				/* If military time */
-      ;
-    }
-  else
-    {
-      error_status = ER_DATE_CONVERSION;
-      er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, error_status, 0);
-      goto exit;
-    }
-
-  db_time_encode (&tmp_time, hour, minute, second);
-
-  if (type == DB_TYPE_TIMESTAMP)
-    {
-      if (db_timestamp_encode_ses (&tmp_date, &tmp_time, &tmp_timestamp, NULL) != NO_ERROR)
-	{
-	  error_status = ER_DATE_CONVERSION;
-	  er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, error_status, 0);
-	  goto exit;
-	}
-      db_make_timestamp (result_timestamp, tmp_timestamp);
-    }
-  else
-    {
-      DB_TIMESTAMPTZ db_timestamptz;
-      if (set_tzh == true || set_tzm == true)
-	{
-	  error_status = tz_create_timestamptz_from_offset (&tmp_date, &tmp_time, tzh, tzm, &db_timestamptz);
-
-	  if (error_status != NO_ERROR)
-	    {
-	      er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, error_status, 0);
-	      goto exit;
-	    }
-	}
-      else
-	{
-	  TZ_REGION session_tz_region;
-	  const char *dst = NULL;
-
-	  if (len_tzd > 0)
-	    {
-	      assert (start_tzd >= 0);
-	      dst = initial_buf_str + start_tzd;
-	    }
-	  tz_get_session_tz_region (&session_tz_region);
-	  error_status =
-	    tz_create_timestamptz_from_zoneid_and_tzd (&tmp_date, &tmp_time, &session_tz_region, zone_id, dst, len_tzd,
-						       &db_timestamptz);
-
-	  if (error_status != NO_ERROR)
-	    {
-	      er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, error_status, 0);
-	      goto exit;
-	    }
-	}
-      db_make_timestamptz (result_timestamp, &db_timestamptz);
-    }
-
-exit:
-  if (do_free_buf_str)
-    {
-      assert (initial_buf_str != NULL);
-      db_private_free (NULL, initial_buf_str);
-    }
-  if (do_free_buf_format)
-    {
-      assert (initial_buf_format != NULL);
-      db_private_free (NULL, initial_buf_format);
-    }
-
-  return error_status;
+  return db_parse_date_or_time (src_str, format_str, date_lang, type, result_timestamp);
 }
 
 /*
@@ -15056,956 +13690,7 @@ int
 db_to_datetime (const DB_VALUE * src_str, const DB_VALUE * format_str, const DB_VALUE * date_lang, const DB_TYPE type,
 		DB_VALUE * result_datetime)
 {
-  int error_status = NO_ERROR;
-
-  DB_DATETIME tmp_datetime;
-
-  const char *cur_format_str_ptr, *next_format_str_ptr;
-  char *cs;			/* current source string pointer */
-  const char *last_format, *last_src;
-
-  int cur_format_size;
-  TIMESTAMP_FORMAT cur_format;
-
-  int month = 0, day = 0, year = 0, day_of_the_week = 0, week = -1;
-  int monthcount = 0, daycount = 0, yearcount = 0, day_of_the_weekcount = 0;
-
-  double fraction;
-  int millisecond = 0, second = 0, minute = 0, hour = 0;
-  int time_count = 0;
-  int mil_time_count = 0;
-  int am = false;
-  int pm = false;
-
-  int i;
-  bool no_user_format;
-  INTL_LANG date_lang_id;
-  INTL_CODESET codeset;
-  INTL_CODESET frmt_codeset;
-  char stack_buf_str[64], stack_buf_format[64];
-  char *initial_buf_str = NULL, *initial_buf_format = NULL;
-  bool do_free_buf_str = false, do_free_buf_format = false;
-  DB_VALUE default_format;
-  bool has_user_format = false;
-  bool dummy;
-  int tzh = 0, tzm = 0;
-  bool set_tzh = false, set_tzm = false;
-  int start_tzr = -1, start_tzd = -1;
-  int len_tzr = -1, len_tzd = -1;
-  int zone_id = -1;
-  bool is_negative_tzd = false;
-
-  assert (src_str != (DB_VALUE *) NULL);
-  assert (result_datetime != (DB_VALUE *) NULL);
-  assert (type == DB_TYPE_DATETIME || type == DB_TYPE_DATETIMETZ);
-
-  db_make_null (&default_format);
-
-  if (DB_IS_NULL (src_str))
-    {
-      db_make_null (result_datetime);
-      return error_status;
-    }
-
-  error_status = check_date_lang_on_prepared (date_lang, &date_lang_id, &has_user_format);
-  if (error_status != NO_ERROR)
-    {
-      return error_status;
-    }
-
-  if (false == is_char_string (src_str))
-    {
-      error_status = ER_QSTR_INVALID_DATA_TYPE;
-      er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, error_status, 0);
-      return error_status;
-    }
-
-  if (db_get_string_size (src_str) == 0)
-    {
-      error_status = ER_QSTR_EMPTY_STRING;
-      er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, error_status, 0);
-      return error_status;
-    }
-
-  if (db_get_string_size (src_str) > MAX_TOKEN_SIZE)
-    {
-      error_status = ER_QSTR_SRC_TOO_LONG;
-      er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, error_status, 0);
-      return error_status;
-    }
-
-  codeset = db_get_string_codeset (src_str);
-  if (lang_get_specific_locale (date_lang_id, codeset) == NULL)
-    {
-      error_status = ER_LANG_CODESET_NOT_AVAILABLE;
-      er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, error_status, 2, lang_get_lang_name_from_id (date_lang_id),
-	      lang_charset_name (codeset));
-      return error_status;
-    }
-
-  error_status =
-    db_check_or_create_null_term_string (src_str, stack_buf_str, sizeof (stack_buf_str), true, true, &initial_buf_str,
-					 &do_free_buf_str);
-  if (error_status != NO_ERROR)
-    {
-      goto exit;
-    }
-
-  cs = initial_buf_str;
-  last_src = cs + strlen (cs);
-
-  last_src = (char *) intl_backskip_spaces (cs, last_src - 1, codeset);
-  last_src = last_src + 1;
-
-  no_user_format = (format_str == NULL) || (!has_user_format);
-
-  if (no_user_format)
-    {
-      DB_DATETIME datetime_tmp;
-      DB_DATETIMETZ datetimetz_tmp;
-      const char *default_format_str;
-
-      /* try default CUBRID format first */
-      if (type == DB_TYPE_DATETIME)
-	{
-	  if (db_string_to_datetime_ex ((const char *) cs, CAST_BUFLEN (last_src - cs), &datetime_tmp) == NO_ERROR)
-	    {
-	      db_make_datetime (result_datetime, &datetime_tmp);
-	      goto exit;
-	    }
-	}
-      else
-	{
-	  bool has_zone;
-	  if (db_string_to_datetimetz_ex ((const char *) cs, CAST_BUFLEN (last_src - cs), &datetimetz_tmp, &has_zone)
-	      == NO_ERROR)
-	    {
-	      db_make_datetimetz (result_datetime, &datetimetz_tmp);
-	      goto exit;
-	    }
-	}
-
-      default_format_str = lang_date_format_parse (date_lang_id, codeset, type, &frmt_codeset);
-      if (default_format_str == NULL)
-	{
-	  error_status = ER_TIMESTAMP_CONVERSION;
-	  er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, error_status, 0);
-	  goto exit;
-	}
-
-      db_make_char (&default_format, strlen (default_format_str), default_format_str,
-		    strlen (default_format_str), frmt_codeset, LANG_GET_BINARY_COLLATION (frmt_codeset));
-      format_str = &default_format;
-    }
-  if (DB_IS_NULL (format_str))
-    {
-      db_make_null (result_datetime);
-      goto exit;
-    }
-
-  if (false == is_char_string (format_str))
-    {
-      error_status = ER_QSTR_INVALID_DATA_TYPE;
-      er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, error_status, 0);
-      goto exit;
-    }
-
-  if (db_get_string_size (format_str) > MAX_TOKEN_SIZE)
-    {
-      error_status = ER_QSTR_FORMAT_TOO_LONG;
-      er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, error_status, 0);
-      goto exit;
-    }
-
-  if (db_get_string_size (format_str) == 0)
-    {
-      error_status = ER_QSTR_EMPTY_STRING;
-      er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, error_status, 0);
-      goto exit;
-    }
-
-  frmt_codeset = db_get_string_codeset (format_str);
-
-  error_status =
-    db_check_or_create_null_term_string (format_str, stack_buf_format, sizeof (stack_buf_format), true, true,
-					 &initial_buf_format, &do_free_buf_format);
-  if (error_status != NO_ERROR)
-    {
-      goto exit;
-    }
-
-  cur_format_str_ptr = initial_buf_format;
-  last_format = cur_format_str_ptr + strlen (cur_format_str_ptr);
-
-  /* Skip space, tab, CR */
-  while (cs < last_src && strchr (WHITE_CHARS, *cs))
-    {
-      cs++;
-    }
-
-  /* Skip space, tab, CR */
-  while (cur_format_str_ptr < last_format && strchr (WHITE_CHARS, *cur_format_str_ptr))
-    {
-      cur_format_str_ptr++;
-    }
-
-  while (cs < last_src)
-    {
-      int token_size, cmp, cs_byte_size;
-      int am_pm_id;
-      int k;
-
-      cur_format = get_next_format (cur_format_str_ptr, frmt_codeset, type, &cur_format_size, &next_format_str_ptr);
-      switch (cur_format)
-	{
-	case DT_YYYY:
-	  if (yearcount != 0)
-	    {
-	      error_status = ER_QSTR_FORMAT_DUPLICATION;
-	      er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, error_status, 0);
-	      goto exit;
-	    }
-	  else
-	    {
-	      yearcount++;
-	    }
-
-	  k = parse_digits (cs, &year, 4);
-	  if (k <= 0)
-	    {
-	      error_status = ER_QSTR_MISMATCHING_ARGUMENTS;
-	      er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, error_status, 0);
-	      goto exit;
-	    }
-	  cs += k;
-	  break;
-
-	case DT_YY:
-	  if (yearcount != 0)
-	    {
-	      error_status = ER_QSTR_FORMAT_DUPLICATION;
-	      er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, error_status, 0);
-	      goto exit;
-	    }
-	  else
-	    {
-	      yearcount++;
-	    }
-
-	  k = parse_digits (cs, &year, 2);
-	  if (k <= 0)
-	    {
-	      error_status = ER_QSTR_MISMATCHING_ARGUMENTS;
-	      er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, error_status, 0);
-	      goto exit;
-	    }
-	  cs += k;
-
-	  i = get_cur_year ();
-	  if (i == -1)
-	    {
-	      error_status = ER_SYSTEM_DATE;
-	      er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, error_status, 0);
-	      goto exit;
-	    }
-
-	  year += (i / 100) * 100;
-	  break;
-
-	case DT_MM:
-	  if (monthcount != 0)
-	    {
-	      error_status = ER_QSTR_FORMAT_DUPLICATION;
-	      er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, error_status, 0);
-	      goto exit;
-	    }
-	  else
-	    {
-	      monthcount++;
-	    }
-
-	  k = parse_digits (cs, &month, 2);
-	  if (k <= 0)
-	    {
-	      error_status = ER_QSTR_MISMATCHING_ARGUMENTS;
-	      er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, error_status, 0);
-	      goto exit;
-	    }
-	  cs += k;
-
-	  if (month < 1 || month > 12)
-	    {
-	      error_status = ER_DATE_CONVERSION;
-	      er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, error_status, 0);
-	      goto exit;
-	    }
-	  break;
-
-	case DT_MONTH:
-	  if (monthcount != 0)
-	    {
-	      error_status = ER_QSTR_FORMAT_DUPLICATION;
-	      er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, error_status, 0);
-	      goto exit;
-	    }
-	  else
-	    {
-	      monthcount++;
-	    }
-
-	  error_status = get_string_date_token_id (SDT_MONTH, date_lang_id, cs, codeset, &month, &token_size);
-	  if (error_status != NO_ERROR)
-	    {
-	      goto exit;
-	    }
-
-	  cs += token_size;
-
-	  if (month == 0)
-	    {
-	      error_status = ER_DATE_CONVERSION;
-	      er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, error_status, 0);
-	      goto exit;
-	    }
-	  break;
-
-	case DT_MON:
-	  if (monthcount != 0)
-	    {
-	      error_status = ER_QSTR_FORMAT_DUPLICATION;
-	      er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, error_status, 0);
-	      goto exit;
-	    }
-	  else
-	    {
-	      monthcount++;
-	    }
-
-	  month = 0;
-
-	  error_status = get_string_date_token_id (SDT_MONTH_SHORT, date_lang_id, cs, codeset, &month, &token_size);
-	  if (error_status != NO_ERROR)
-	    {
-	      goto exit;
-	    }
-
-	  cs += token_size;
-
-	  if (month == 0)
-	    {
-	      error_status = ER_DATE_CONVERSION;
-	      er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, error_status, 0);
-	      goto exit;
-	    }
-	  break;
-
-	case DT_DD:
-	  if (daycount != 0)
-	    {
-	      error_status = ER_QSTR_FORMAT_DUPLICATION;
-	      er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, error_status, 0);
-	      goto exit;
-	    }
-	  else
-	    {
-	      daycount++;
-	    }
-
-	  k = parse_digits (cs, &day, 2);
-	  if (k <= 0)
-	    {
-	      error_status = ER_QSTR_MISMATCHING_ARGUMENTS;
-	      er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, error_status, 0);
-	      goto exit;
-	    }
-	  cs += k;
-
-	  if (day < 0 || day > 31)
-	    {
-	      error_status = ER_DATE_CONVERSION;
-	      er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, error_status, 0);
-	      goto exit;
-	    }
-	  break;
-
-	case DT_AM:
-	case DT_A_M:
-	case DT_PM:
-	case DT_P_M:
-	  if (mil_time_count != 0)
-	    {
-	      error_status = ER_QSTR_FORMAT_DUPLICATION;
-	      er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, error_status, 0);
-	      goto exit;
-	    }
-	  else
-	    {
-	      mil_time_count++;
-	    }
-
-	  error_status = get_string_date_token_id (SDT_AM_PM, date_lang_id, cs, codeset, &am_pm_id, &token_size);
-	  if (error_status != NO_ERROR)
-	    {
-	      goto exit;
-	    }
-
-	  if (am_pm_id > 0)
-	    {
-	      if (am_pm_id % 2)
-		{
-		  am = true;
-		}
-	      else
-		{
-		  pm = true;
-		}
-	    }
-	  else
-	    {
-	      error_status = ER_QSTR_INVALID_FORMAT;
-	      er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, error_status, 0);
-	      goto exit;
-	    }
-
-	  cs += token_size;
-	  break;
-
-	case DT_H:
-	  if (time_count != 0)
-	    {
-	      error_status = ER_QSTR_FORMAT_DUPLICATION;
-	      er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, error_status, 0);
-	      goto exit;
-	    }
-	  else
-	    {
-	      time_count++;
-	    }
-
-	  k = parse_digits (cs, &hour, 1);
-	  if (k <= 0)
-	    {
-	      error_status = ER_QSTR_MISMATCHING_ARGUMENTS;
-	      er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, error_status, 0);
-	      goto exit;
-	    }
-	  cs += k;
-	  if (hour < 1 || hour > 12)
-	    {
-	      error_status = ER_TIME_CONVERSION;
-	      er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, error_status, 0);
-	      goto exit;
-	    }
-	  break;
-
-	case DT_HH:
-	case DT_HH12:
-	  if (time_count != 0)
-	    {
-	      error_status = ER_QSTR_FORMAT_DUPLICATION;
-	      er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, error_status, 0);
-	      goto exit;
-	    }
-	  else
-	    {
-	      time_count++;
-	    }
-
-	  k = parse_digits (cs, &hour, 2);
-	  if (k <= 0)
-	    {
-	      error_status = ER_QSTR_MISMATCHING_ARGUMENTS;
-	      er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, error_status, 0);
-	      goto exit;
-	    }
-	  cs += k;
-
-	  if (hour < 1 || hour > 12)
-	    {
-	      error_status = ER_TIME_CONVERSION;
-	      er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, error_status, 0);
-	      goto exit;
-	    }
-	  break;
-
-	case DT_HH24:
-	  if (time_count != 0)
-	    {
-	      error_status = ER_QSTR_FORMAT_DUPLICATION;
-	      er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, error_status, 0);
-	      goto exit;
-	    }
-	  else
-	    {
-	      time_count++;
-	    }
-
-	  if (mil_time_count != 0)
-	    {
-	      error_status = ER_QSTR_FORMAT_DUPLICATION;
-	      er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, error_status, 0);
-	      goto exit;
-	    }
-	  else
-	    {
-	      mil_time_count++;
-	    }
-
-	  k = parse_digits (cs, &hour, 2);
-	  if (k <= 0)
-	    {
-	      error_status = ER_QSTR_MISMATCHING_ARGUMENTS;
-	      er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, error_status, 0);
-	      goto exit;
-	    }
-	  cs += k;
-
-	  if (hour < 0 || hour > 23)
-	    {
-	      error_status = ER_TIME_CONVERSION;
-	      er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, error_status, 0);
-	      goto exit;
-	    }
-	  break;
-
-	case DT_MI:
-	  k = parse_digits (cs, &minute, 2);
-	  if (k <= 0)
-	    {
-	      error_status = ER_QSTR_MISMATCHING_ARGUMENTS;
-	      er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, error_status, 0);
-	      goto exit;
-	    }
-	  cs += k;
-
-	  if (minute < 0 || minute > 59)
-	    {
-	      error_status = ER_TIME_CONVERSION;
-	      er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, error_status, 0);
-	      goto exit;
-	    }
-	  break;
-
-	case DT_SS:
-	  k = parse_digits (cs, &second, 2);
-	  if (k <= 0)
-	    {
-	      error_status = ER_QSTR_MISMATCHING_ARGUMENTS;
-	      er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, error_status, 0);
-	      goto exit;
-	    }
-	  cs += k;
-
-	  if (second < 0 || second > 59)
-	    {
-	      error_status = ER_TIME_CONVERSION;
-	      er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, error_status, 0);
-	      goto exit;
-	    }
-	  break;
-
-	case DT_MS:
-	  if (!char_isdigit (*cs))
-	    {
-	      error_status = ER_QSTR_MISMATCHING_ARGUMENTS;
-	      er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, error_status, 0);
-	      goto exit;
-	    }
-
-	  for (i = 0, fraction = 100; char_isdigit (*cs); cs++, i++)
-	    {
-	      millisecond += (int) ((*cs - '0') * fraction + 0.5);
-	      fraction /= 10;
-	    }
-
-	  if (millisecond < 0 || millisecond > 999)
-	    {
-	      error_status = ER_TIME_CONVERSION;
-	      er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, error_status, 0);
-	      goto exit;
-	    }
-	  break;
-
-	case DT_TEXT:
-	  if (codeset != frmt_codeset)
-	    {
-	      error_status = ER_QSTR_INCOMPATIBLE_CODE_SETS;
-	      er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, error_status, 0);
-	      goto exit;
-	    }
-	  cmp = intl_case_match_tok (date_lang_id, codeset, (unsigned char *) (cur_format_str_ptr + 1),
-				     (unsigned char *) cs, cur_format_size - 2, strlen (cs), &cs_byte_size);
-
-	  if (cmp != 0)
-	    {
-	      error_status = ER_QSTR_INVALID_FORMAT;
-	      er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, error_status, 0);
-	      goto exit;
-	    }
-
-	  cs += cs_byte_size;
-	  break;
-
-	case DT_PUNCTUATION:
-	  if (strncasecmp ((const char *) (void *) cur_format_str_ptr, (const char *) cs, cur_format_size) != 0)
-	    {
-	      error_status = ER_QSTR_INVALID_FORMAT;
-	      er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, error_status, 0);
-	      goto exit;
-	    }
-
-	  cs += cur_format_size;
-	  break;
-
-	case DT_CC:
-	case DT_Q:
-	  error_status = ER_QSTR_INVALID_FORMAT;
-	  er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, error_status, 0);
-	  goto exit;
-
-	case DT_DAY:
-	  if (day_of_the_weekcount != 0)
-	    {
-	      error_status = ER_QSTR_FORMAT_DUPLICATION;
-	      er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, error_status, 0);
-	      goto exit;
-	    }
-	  else
-	    {
-	      day_of_the_weekcount++;
-	    }
-
-	  error_status = get_string_date_token_id (SDT_DAY, date_lang_id, cs, codeset, &day_of_the_week, &token_size);
-	  if (error_status != NO_ERROR)
-	    {
-	      goto exit;
-	    }
-
-	  cs += token_size;
-
-	  if (day_of_the_week == 0)
-	    {
-	      error_status = ER_DATE_CONVERSION;
-	      er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, error_status, 0);
-	      goto exit;
-	    }
-	  break;
-
-	case DT_DY:
-	  if (day_of_the_weekcount != 0)
-	    {
-	      error_status = ER_QSTR_FORMAT_DUPLICATION;
-	      er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, error_status, 0);
-	      goto exit;
-	    }
-	  else
-	    {
-	      day_of_the_weekcount++;
-	    }
-
-	  error_status =
-	    get_string_date_token_id (SDT_DAY_SHORT, date_lang_id, cs, codeset, &day_of_the_week, &token_size);
-	  if (error_status != NO_ERROR)
-	    {
-	      goto exit;
-	    }
-
-	  cs += token_size;
-
-	  if (day_of_the_week == 0)
-	    {
-	      error_status = ER_DATE_CONVERSION;
-	      er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, error_status, 0);
-	      goto exit;
-	    }
-	  break;
-
-	case DT_D:
-	  if (day_of_the_weekcount != 0)
-	    {
-	      error_status = ER_QSTR_FORMAT_DUPLICATION;
-	      er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, error_status, 0);
-	      goto exit;
-	    }
-	  else
-	    {
-	      day_of_the_weekcount++;
-	    }
-
-	  k = parse_digits (cs, &day_of_the_week, 1);
-	  if (k <= 0)
-	    {
-	      error_status = ER_QSTR_MISMATCHING_ARGUMENTS;
-	      er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, error_status, 0);
-	      goto exit;
-	    }
-	  cs += k;
-
-	  if (day_of_the_week < 1 || day_of_the_week > 7)
-	    {
-	      error_status = ER_DATE_CONVERSION;
-	      er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, error_status, 0);
-	      goto exit;
-	    }
-	  break;
-
-	case DT_TZR:
-	  {
-	    if (type == DB_TYPE_DATETIME)
-	      {
-		error_status = ER_QSTR_INVALID_FORMAT;
-		er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, error_status, 0);
-		goto exit;
-	      }
-	    start_tzr = CAST_BUFLEN (cs - initial_buf_str);
-	    zone_id = tz_get_best_match_zone (cs, &len_tzr);
-	    if (zone_id < 0)
-	      {
-		error_status = ER_OBJ_INVALID_ARGUMENTS;
-		er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, error_status, 0);
-		goto exit;
-	      }
-	    cs += len_tzr;
-	  }
-	  break;
-
-	case DT_TZD:
-	  {
-	    if (type == DB_TYPE_DATETIME)
-	      {
-		error_status = ER_QSTR_INVALID_FORMAT;
-		er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, error_status, 0);
-		goto exit;
-	      }
-
-	    start_tzd = CAST_BUFLEN (cs - initial_buf_str);
-	    len_tzd = parse_tzd (cs, TZD_MAX_EXPECTED_LEN);
-	    if (len_tzd < 0)
-	      {
-		error_status = ER_OBJ_INVALID_ARGUMENTS;
-		er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, error_status, 0);
-		goto exit;
-	      }
-	    cs += len_tzd;
-	  }
-	  break;
-
-	case DT_TZH:
-	case DT_TZM:
-	  {
-	    int *p = NULL;
-
-	    if (type == DB_TYPE_DATETIME)
-	      {
-		error_status = ER_QSTR_INVALID_FORMAT;
-		er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, error_status, 0);
-		goto exit;
-	      }
-
-	    if (cur_format == DT_TZH)
-	      {
-		p = &tzh;
-		set_tzh = true;
-	      }
-	    else
-	      {
-		p = &tzm;
-		set_tzm = true;
-	      }
-
-	    /* Get the timezone hour offset */
-	    if (*cs == '+' || *cs == '-')
-	      {
-		if (cur_format == DT_TZM)
-		  {
-		    error_status = ER_OBJ_INVALID_ARGUMENTS;
-		    er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, error_status, 0);
-		    goto exit;
-		  }
-		if (*cs == '-')
-		  {
-		    is_negative_tzd = true;
-		  }
-		else
-		  {
-		    is_negative_tzd = false;
-		  }
-		cs++;
-	      }
-
-	    k = parse_digits (cs, p, 2);
-	    if (k <= 0)
-	      {
-		error_status = ER_QSTR_MISMATCHING_ARGUMENTS;
-		er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, error_status, 0);
-		goto exit;
-	      }
-	    cs += k;
-	  }
-	  break;
-
-	case DT_NORMAL:
-	case DT_INVALID:
-	  error_status = ER_QSTR_INVALID_FORMAT;
-	  er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, error_status, 0);
-	  goto exit;
-	default:
-	  break;
-	}
-
-      while (cs < last_src && strchr (WHITE_CHARS, *cs))
-	{
-	  cs++;
-	}
-
-      cur_format_str_ptr = next_format_str_ptr;
-
-      /* Skip space, tab, CR */
-      while (cur_format_str_ptr < last_format && strchr (WHITE_CHARS, *cur_format_str_ptr))
-	{
-	  cur_format_str_ptr++;
-	}
-
-      if (last_format == next_format_str_ptr)
-	{
-	  while (cs < last_src && strchr (WHITE_CHARS, *cs))
-	    {
-	      cs++;
-	    }
-
-	  if (cs != last_src)
-	    {
-	      error_status = ER_QSTR_INVALID_FORMAT;
-	      er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, error_status, 0);
-	      goto exit;
-	    }
-	  break;
-	}
-    }
-
-  /* 2. Validations */
-  if (len_tzd > 0 || len_tzr > 0)
-    {
-      if (set_tzh == true || set_tzm == true)
-	{
-	  error_status = ER_OBJ_INVALID_ARGUMENTS;
-	  er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, error_status, 0);
-	  goto exit;
-	}
-    }
-  if (is_negative_tzd)
-    {
-      tzh = -tzh;
-      tzm = -tzm;
-    }
-
-  /* Both format and src should end at same time */
-  if (cs != last_src || cur_format_str_ptr != last_format)
-    {
-      error_status = ER_QSTR_INVALID_FORMAT;
-      er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, error_status, 0);
-      goto exit;
-    }
-
-  /**************            Check DATE        ****************/
-  year = (yearcount == 0) ? get_cur_year () : year;
-  month = (monthcount == 0) ? get_cur_month () : month;
-  day = (daycount == 0) ? 1 : day;
-  week = (day_of_the_weekcount == 0) ? -1 : day_of_the_week - 1;
-
-  if (week != -1 && week != db_get_day_of_week (year, month, day))
-    {
-      error_status = ER_DATE_CONVERSION;
-      er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, error_status, 0);
-      goto exit;
-    }
-
-  /**************            Check TIME        ****************/
-  if (am != 0 && pm == 0 && hour <= 12)
-    {				/* If A.M.  */
-      hour = (hour == 12) ? 0 : hour;
-    }
-  else if (am == 0 && pm != 0 && hour <= 12)
-    {				/* If P.M.  */
-      hour = (hour == 12) ? hour : hour + 12;
-    }
-  else if (am == 0 && pm == 0)
-    {				/* If military time */
-      ;
-    }
-  else
-    {
-      error_status = ER_DATE_CONVERSION;
-      er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, error_status, 0);
-      goto exit;
-    }
-
-  /*************         Make DATETIME        *****************/
-  error_status = db_datetime_encode (&tmp_datetime, month, day, year, hour, minute, second, millisecond);
-  if (error_status != NO_ERROR)
-    {
-      goto exit;
-    }
-
-  if (type == DB_TYPE_DATETIME)
-    {
-      if (db_make_datetime (result_datetime, &tmp_datetime) != NO_ERROR)
-	{
-	  error_status = ER_DATE_CONVERSION;
-	  er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, error_status, 0);
-	  goto exit;
-	}
-    }
-  else
-    {
-      DB_DATETIMETZ db_datetimetz;
-      if (set_tzh == true || set_tzm == true)
-	{
-	  error_status = tz_create_datetimetz_from_offset (&tmp_datetime, tzh, tzm, &db_datetimetz);
-
-	  if (error_status != NO_ERROR)
-	    {
-	      er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, error_status, 0);
-	      goto exit;
-	    }
-	}
-      else
-	{
-	  TZ_REGION session_tz_region;
-	  const char *dst = NULL;
-
-	  tz_get_session_tz_region (&session_tz_region);
-	  if (len_tzd > 0)
-	    {
-	      assert (start_tzd >= 0);
-	      dst = initial_buf_str + start_tzd;
-	    }
-	  error_status =
-	    tz_create_datetimetz_from_zoneid_and_tzd (&tmp_datetime, &session_tz_region, zone_id, dst, len_tzd, false,
-						      &db_datetimetz);
-
-	  if (error_status != NO_ERROR)
-	    {
-	      er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, error_status, 0);
-	      goto exit;
-	    }
-	}
-      db_make_datetimetz (result_datetime, &db_datetimetz);
-    }
-
-exit:
-  if (do_free_buf_str)
-    {
-      assert (initial_buf_str != NULL);
-      db_private_free (NULL, initial_buf_str);
-    }
-  if (do_free_buf_format)
-    {
-      assert (initial_buf_format != NULL);
-      db_private_free (NULL, initial_buf_format);
-    }
-
-  return error_status;
+  return db_parse_date_or_time (src_str, format_str, date_lang, type, result_datetime);
 }
 
 
@@ -16600,839 +14285,655 @@ exit:
 }
 
 /*
- * date_to_char () -
+ * db_to_char_language () - what the third operand of TO_CHAR says
+ *   return: NO_ERROR or ER_QSTR_INVALID_DATA_TYPE, which is not set
+ *   flag(in):
+ *   lang(out):
+ *   has_format(out): the statement has a format
+ */
+int
+db_to_char_language (int flag, INTL_LANG * lang, bool * has_format)
+{
+  bool has_lang;
+
+  if ((flag & LANG_LOADED_LOCALES_PARITY_MASK) != LANG_LOADED_LOCALES_PARITY)
+    {
+      return ER_QSTR_INVALID_DATA_TYPE;
+    }
+  *lang = lang_get_lang_id_from_flag (flag, has_format, &has_lang);
+  return NO_ERROR;
+}
+
+/*
+ * db_to_char_prepare () - reads a format one time
+ *   return: NO_ERROR, ER_QSTR_EMPTY_STRING or ER_QSTR_INVALID_FORMAT; the error is not set
+ *   text(in): the format
+ *   size(in):
+ *   format_codeset(in):
+ *   type(in): of the values
+ *   copy(out): size + 1 bytes; the parts point into it
+ *   parts(out): size + 1 parts
+ *   format(in/out): lang and codeset are set by the caller
+ */
+int
+db_to_char_prepare (const char *text, int size, INTL_CODESET format_codeset, DB_TYPE type, char *copy,
+		    DB_FORMAT_PART * parts, DB_TO_CHAR_FORMAT * format)
+{
+  const char *from, *next, *end;
+  int part_size;
+
+  if (size == 0)
+    {
+      return ER_QSTR_EMPTY_STRING;
+    }
+  intl_char_count ((const unsigned char *) text, size, format_codeset, &format->length);
+  if (size >= 64)
+    {
+      /* a long format loses the blanks at its front */
+      while (size > 0 && char_isspace2 (*text))
+	{
+	  text++;
+	  size--;
+	}
+    }
+  memcpy (copy, text, size);
+  copy[size] = '\0';
+
+  format->parts = parts;
+  format->cnt = 0;
+  format->tzr_cnt = format->tzd_cnt = 0;
+  format->needs_zone = false;
+
+  from = copy;
+  end = copy + strlen (copy);
+  do
+    {
+      DB_FORMAT_PART *const part = &parts[format->cnt];
+      const TIMESTAMP_FORMAT kind = get_next_format (from, format_codeset, type, &part_size, &next);
+
+      *part =
+      {
+      (short) kind, 0, part_size, from, NULL};
+      switch (kind)
+	{
+	case DT_INVALID:
+	  return ER_QSTR_INVALID_FORMAT;
+
+	case DT_NORMAL:
+	case DT_PUNCTUATION:
+	  part->kind = DT_TEXT;
+	  break;
+	case DT_TEXT:
+	  part->text++;		/* the quotes */
+	  part->length -= 2;
+	  break;
+
+	case DT_MONTH:
+	case DT_MON:
+	  part->name_mode = from[0] == 'm' ? 1 : from[1] == 'O' ? 2 : 0;
+	  break;
+	case DT_DAY:
+	case DT_DY:
+	  part->name_mode = from[0] == 'd' ? 1 : from[1] == 'A' || from[1] == 'Y' ? 2 : 0;
+	  break;
+
+	case DT_AM:
+	case DT_PM:
+	  part->kind = DT_AM;
+	  part->name_mode = from[0] == 'a' || from[0] == 'p' ? am_NAME : from[1] == 'm' ? Am_NAME : AM_NAME;
+	  break;
+	case DT_A_M:
+	case DT_P_M:
+	  part->kind = DT_AM;
+	  part->name_mode = from[0] == 'a' || from[0] == 'p' ? a_m_NAME : from[2] == 'm' ? A_m_NAME : A_M_NAME;
+	  break;
+
+	case DT_TZR:
+	  format->tzr_cnt++;
+	  format->needs_zone = true;
+	  break;
+	case DT_TZD:
+	  format->tzd_cnt++;
+	  format->needs_zone = true;
+	  break;
+	case DT_TZH:
+	case DT_TZM:
+	  format->needs_zone = true;
+	  break;
+
+	default:
+	  break;
+	}
+      format->cnt++;
+      from = next;
+    }
+  while (from != end);
+  return NO_ERROR;
+}
+
+/* the names and the offset of a time zone. The error is set */
+static int
+db_zone_as_text (const TZ_ID * tz_id, DB_ZONE_TEXT * zone)
+{
+  zone->region[0] = zone->daylight[0] = '\0';
+  const int error =
+    tz_explain_tz_id (tz_id, zone->region, sizeof (zone->region), zone->daylight, sizeof (zone->daylight),
+		      &zone->hours, &zone->minutes);
+  zone->region_length = (int) strlen (zone->region);
+  zone->daylight_length = (int) strlen (zone->daylight);
+  return error;
+}
+
+/*
+ * db_to_char_value () - a value as the date and time that TO_CHAR writes
+ *   return: NO_ERROR or ER_code, which is set
+ *   type(in):
+ *   cell(in): the raw value
+ *   needs_zone(in): the format has a part of the time zone
+ *   local(out):
+ *   zone(out): when needs_zone
+ */
+int
+db_to_char_value (DB_TYPE type, const void *cell, bool needs_zone, DB_DATETIME * local, DB_ZONE_TEXT * zone)
+{
+  TZ_ID tz_id = 0;
+  DB_TIME time = 0;
+  int error = NO_ERROR;
+
+  switch (type)
+    {
+    case DB_TYPE_DATE:
+      *local =
+      {
+      *(const DB_DATE *) cell, 0};
+      return NO_ERROR;		/* its format has no zone */
+
+    case DB_TYPE_TIME:
+      time = *(const DB_TIME *) cell;
+      if (needs_zone)
+	{
+	  error = tz_create_session_tzid_for_time (&time, true, &tz_id);
+	}
+      *local =
+      {
+      0, (unsigned int) (time % SECONDS_OF_ONE_DAY * 1000)};
+      break;
+
+    case DB_TYPE_DATETIME:
+      *local = *(const DB_DATETIME *) cell;
+      if (needs_zone)
+	{
+	  error = tz_create_session_tzid_for_datetime (local, true, &tz_id);
+	}
+      break;
+
+    case DB_TYPE_DATETIMELTZ:
+      error = tz_create_session_tzid_for_datetime ((const DB_DATETIME *) cell, true, &tz_id);
+      if (error == NO_ERROR)
+	{
+	  error = tz_utc_datetimetz_to_local ((const DB_DATETIME *) cell, &tz_id, local);
+	}
+      break;
+
+    case DB_TYPE_DATETIMETZ:
+      tz_id = ((const DB_DATETIMETZ *) cell)->tz_id;
+      error = tz_utc_datetimetz_to_local (&((const DB_DATETIMETZ *) cell)->datetime, &tz_id, local);
+      break;
+
+    case DB_TYPE_TIMESTAMP:
+      if (needs_zone)
+	{
+	  error = tz_create_session_tzid_for_timestamp ((const DB_UTIME *) cell, &tz_id);
+	  if (error != NO_ERROR)
+	    {
+	      return error;
+	    }
+	}
+      local->date = 0;
+      (void) db_timestamp_decode_ses ((const DB_TIMESTAMP *) cell, &local->date, &time);
+      local->time = time * 1000;
+      break;
+
+    case DB_TYPE_TIMESTAMPLTZ:
+      error = tz_create_session_tzid_for_timestamp ((const DB_UTIME *) cell, &tz_id);
+      if (error == NO_ERROR)
+	{
+	  error = db_timestamp_decode_w_tz_id ((const DB_TIMESTAMP *) cell, &tz_id, &local->date, &time);
+	}
+      local->time = time * 1000;
+      break;
+
+    case DB_TYPE_TIMESTAMPTZ:
+      tz_id = ((const DB_TIMESTAMPTZ *) cell)->tz_id;
+      error = db_timestamp_decode_w_tz_id (&((const DB_TIMESTAMPTZ *) cell)->timestamp, &tz_id, &local->date, &time);
+      local->time = time * 1000;
+      break;
+
+    default:
+      assert (false);
+      er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, ER_QSTR_INVALID_DATA_TYPE, 0);
+      return ER_QSTR_INVALID_DATA_TYPE;
+    }
+  if (error != NO_ERROR || !needs_zone)
+    {
+      return error;
+    }
+
+  return db_zone_as_text (&tz_id, zone);
+}
+
+/*
+ * db_to_char_room () - the bytes that a result can have
+ *   return: NO_ERROR or ER_QSTR_FORMAT_TOO_LONG, which is not set
+ *   format(in):
+ *   zone(in): read only when the format needs it
+ *   room(out):
+ */
+int
+db_to_char_room (const DB_TO_CHAR_FORMAT * format, const DB_ZONE_TEXT * zone, int *room)
+{
+  int characters = format->length * QSTR_TO_CHAR_LEN_MULTIPLIER_RATIO;
+
+  if (format->needs_zone)
+    {
+      characters = (format->length - 3 * (format->tzr_cnt + format->tzd_cnt)) * QSTR_TO_CHAR_LEN_MULTIPLIER_RATIO
+	+ zone->region_length * format->tzr_cnt + zone->daylight_length * format->tzd_cnt;
+    }
+  *room = characters * INTL_CODESET_MULT (format->codeset);
+  return *room > MAX_TOKEN_SIZE ? ER_QSTR_FORMAT_TOO_LONG : NO_ERROR;
+}
+
+/* the name with the number id for a part, from those that were made before */
+static int
+db_format_put_name (const DB_FORMAT_PART * part, STRING_DATE_TOKEN token, const DB_TO_CHAR_FORMAT * format, int id,
+		    int case_mode, char *to, int *size)
+{
+  if (part->names == NULL)
+    {
+      return print_string_date_token (token, format->lang, format->codeset, id, case_mode, to, size);
+    }
+
+  DB_FORMAT_NAME *const name = &part->names[id];
+
+  if (name->size < 0)
+    {
+      const int error = print_string_date_token (token, format->lang, format->codeset, id, case_mode, name->text, size);
+
+      if (error != NO_ERROR)
+	{
+	  return error;
+	}
+      assert (*size <= (int) sizeof (name->text));
+      name->size = *size;
+    }
+  memcpy (to, name->text, name->size);
+  *size = name->size;
+  return NO_ERROR;
+}
+
+/*
+ * db_to_char_put () - a date and time in a prepared format
+ *   return: NO_ERROR; ER_FAILED: the zero date has no such part, the result is NULL and no error is set; or ER_code, which is set
+ *   format(in):
+ *   local(in): the date and time that the session sees
+ *   zone(in): read only when the format needs it
+ *   room(in): db_to_char_room ()
+ *   to(out): room + DB_TO_CHAR_PAD bytes
+ *   length(out): the bytes that were written
+ */
+int
+db_to_char_put (const DB_TO_CHAR_FORMAT * format, const DB_DATETIME & local, const DB_ZONE_TEXT * zone, int room,
+		char *to, int *length)
+{
+  const DB_FORMAT_PART *const end = format->parts + format->cnt;
+  const int seconds = (int) (local.time / 1000), hour = seconds / 3600 % 24;
+  const int day_of_week = (int) ((local.date + 1) % 7);	/* 0 for a Sunday, also before October 15, 1582 */
+  char *const start = to;
+  int month, day, year, size, error, number;
+
+  db_date_split (local.date, &month, &day, &year);
+  for (const DB_FORMAT_PART * part = format->parts; part < end && to - start < room; part++)
+    {
+      switch (part->kind)
+	{
+	case DT_TEXT:
+	  memcpy (to, part->text, part->length);
+	  to += part->length;
+	  break;
+
+	case DT_YYYY:
+	  to = db_put_two_digits (to, year / 100);
+	  to = db_put_two_digits (to, year % 100);
+	  break;
+	case DT_YY:
+	  to = db_put_two_digits (to, year % 100);
+	  break;
+	case DT_MM:
+	  to = db_put_two_digits (to, month);
+	  break;
+	case DT_DD:
+	  to = db_put_two_digits (to, day);
+	  break;
+	case DT_HH24:
+	  to = db_put_two_digits (to, hour);
+	  break;
+	case DT_HH:
+	case DT_HH12:
+	  to = db_put_two_digits (to, hour % 12 == 0 ? 12 : hour % 12);
+	  break;
+	case DT_MI:
+	  to = db_put_two_digits (to, seconds / 60 % 60);
+	  break;
+	case DT_SS:
+	  to = db_put_two_digits (to, seconds % 60);
+	  break;
+	case DT_MS:
+	  number = (int) (local.time % 1000);
+	  *to++ = (char) ('0' + number / 100);
+	  to = db_put_two_digits (to, number % 100);
+	  break;
+
+	case DT_CC:
+	case DT_Q:
+	case DT_D:
+	  if (local.date == 0)
+	    {
+	      return ER_FAILED;
+	    }
+	  if (part->kind == DT_CC)
+	    {
+	      number = year / 100 + 1;
+	      to = db_put_two_digits (to, number == 100 ? 10 : number);	/* two digits, also for the century 100 */
+	    }
+	  else
+	    {
+	      *to++ = (char) ('1' + (part->kind == DT_Q ? (month - 1) / 3 : day_of_week));
+	    }
+	  break;
+
+	case DT_MONTH:
+	case DT_MON:
+	  if (local.date == 0)
+	    {
+	      return ER_FAILED;
+	    }
+	  error = db_format_put_name (part, part->kind == DT_MONTH ? SDT_MONTH : SDT_MONTH_SHORT, format, month - 1,
+				      part->name_mode, to, &size);
+	  if (error != NO_ERROR)
+	    {
+	      return error;
+	    }
+	  to += size;
+	  break;
+
+	case DT_DAY:
+	case DT_DY:
+	  if (local.date == 0)
+	    {
+	      return ER_FAILED;
+	    }
+	  error = db_format_put_name (part, part->kind == DT_DAY ? SDT_DAY : SDT_DAY_SHORT, format, day_of_week,
+				      part->name_mode, to, &size);
+	  if (error != NO_ERROR)
+	    {
+	      return error;
+	    }
+	  to += size;
+	  break;
+
+	case DT_AM:
+	  /* the name of the afternoon is behind that of the morning */
+	  error = db_format_put_name (part, SDT_AM_PM, format, part->name_mode + (hour >= 12), 0, to, &size);
+	  if (error != NO_ERROR)
+	    {
+	      return error;
+	    }
+	  to += size;
+	  break;
+
+	case DT_TZR:
+	  memcpy (to, zone->region, zone->region_length);
+	  to += zone->region_length;
+	  break;
+	case DT_TZD:
+	  memcpy (to, zone->daylight, zone->daylight_length);
+	  to += zone->daylight_length;
+	  break;
+	case DT_TZH:
+	  *to++ = zone->hours >= 0 && zone->minutes >= 0 ? '+' : '-';
+	  to = db_put_two_digits (to, abs (zone->hours));
+	  break;
+	case DT_TZM:
+	  to = db_put_two_digits (to, abs (zone->minutes));
+	  room--;
+	  break;
+
+	default:		/* a single H writes nothing */
+	  break;
+	}
+    }
+  *length = CAST_BUFLEN (to - start);
+  return NO_ERROR;
+}
+
+/*
+ * db_date_default_text () - TO_CHAR without a format
+ *   return: NO_ERROR or ER_QSTR_INVALID_DATA_TYPE, which is not set
+ *   type(in):
+ *   cell(in): the raw value
+ *   text(out): DB_DEFAULT_TEXT bytes
+ *   length(out):
+ */
+int
+db_date_default_text (DB_TYPE type, const void *cell, char *text, int *length)
+{
+  switch (type)
+    {
+    case DB_TYPE_DATE:
+      *length = db_local_date_text (
+				     {
+				     *(const DB_DATE *) cell, 0}, text);
+      return NO_ERROR;
+
+    case DB_TYPE_TIME:
+      {
+	DB_TIME time = *(const DB_TIME *) cell;
+
+	*length = db_time_to_string (text, DB_DEFAULT_TEXT, &time) == 0 ? 0 : QSTR_TIME_LENGTH;
+      }
+      break;
+
+    case DB_TYPE_TIMESTAMP:
+      {
+	DB_TIMESTAMP timestamp = *(const DB_TIMESTAMP *) cell;
+
+	*length = db_timestamp_to_string (text, DB_DEFAULT_TEXT, &timestamp) == 0 ? 0 : QSTR_TIME_STAMPLENGTH;
+      }
+      break;
+
+    case DB_TYPE_DATETIME:
+      {
+	DB_DATETIME datetime = *(const DB_DATETIME *) cell;
+
+	*length = db_datetime_to_string (text, DB_DEFAULT_TEXT, &datetime) == 0 ? 0 : QSTR_DATETIME_LENGTH;
+      }
+      break;
+
+    case DB_TYPE_DATETIMETZ:
+      {
+	DB_DATETIMETZ datetime = *(const DB_DATETIMETZ *) cell;
+
+	*length = db_datetimetz_to_string (text, DATETIMETZ_BUF_SIZE, &datetime.datetime, &datetime.tz_id);
+      }
+      break;
+
+    case DB_TYPE_DATETIMELTZ:
+      {
+	DB_DATETIME datetime = *(const DB_DATETIME *) cell;
+
+	*length = db_datetimeltz_to_string (text, DATETIMETZ_BUF_SIZE, &datetime);
+      }
+      break;
+
+    case DB_TYPE_TIMESTAMPTZ:
+      {
+	DB_TIMESTAMPTZ timestamp = *(const DB_TIMESTAMPTZ *) cell;
+
+	*length = db_timestamptz_to_string (text, TIMESTAMPTZ_BUF_SIZE, &timestamp.timestamp, &timestamp.tz_id);
+      }
+      break;
+
+    case DB_TYPE_TIMESTAMPLTZ:
+      {
+	DB_TIMESTAMP timestamp = *(const DB_TIMESTAMP *) cell;
+
+	*length = db_timestampltz_to_string (text, TIMESTAMPTZ_BUF_SIZE, &timestamp);
+      }
+      break;
+
+    default:
+      *length = 0;
+      break;
+    }
+  return *length == 0 ? ER_QSTR_INVALID_DATA_TYPE : NO_ERROR;
+}
+
+/*
+ * date_to_char () - TO_CHAR of a date or a time
+ *   return: NO_ERROR or ER_code
+ *   src_value(in):
+ *   format_str(in): NULL for none
+ *   date_lang(in): the language and whether the statement has a format; a name of a language when it is a host variable
+ *   result_str(out):
+ *   domain(in): of the result
  */
 static int
 date_to_char (const DB_VALUE * src_value, const DB_VALUE * format_str, const DB_VALUE * date_lang,
 	      DB_VALUE * result_str, const TP_DOMAIN * domain)
 {
-  int error_status = NO_ERROR;
-  DB_TYPE src_type;
-  const char *cur_format_str_ptr, *next_format_str_ptr;
-  const char *last_format_str_ptr;
-
-  int cur_format_size;
-  TIMESTAMP_FORMAT cur_format;
-
-  char *result_buf = NULL;
-  int result_len = 0;
-  int result_size = 0;
-
-  int month = 0, day = 0, year = 0;
-  int second = 0, minute = 0, hour = 0, millisecond = 0;
-
-  int i;
-
-  unsigned int tmp_int;
-  DB_DATE tmp_date;
-  DB_TIME tmp_time;
-
-  bool no_user_format;
-  INTL_LANG date_lang_id;
-
-  char stack_buf_format[64];
-  char *initial_buf_format = NULL;
-  bool do_free_buf_format = false;
-  const INTL_CODESET codeset = TP_DOMAIN_CODESET (domain);
+  const DB_TYPE type = DB_VALUE_DOMAIN_TYPE (src_value);
   const int collation_id = TP_DOMAIN_COLLATION (domain);
-  bool has_user_format = false;
-  bool dummy;
-
-  assert (src_value != (DB_VALUE *) NULL);
-  assert (result_str != (DB_VALUE *) NULL);
-  assert (date_lang != (DB_VALUE *) NULL);
+  const void *const cell = &src_value->data;
+  DB_TO_CHAR_FORMAT format;
+  DB_FORMAT_PART stack_parts[64], *parts = stack_parts;
+  char stack_copy[64], *copy = stack_copy;
+  char *text = NULL;
+  DB_DATETIME local;
+  DB_ZONE_TEXT zone;
+  bool has_format = false;
+  int error, size, room, length;
 
   if (DB_IS_NULL (src_value))
     {
       db_make_null (result_str);
-      return error_status;
+      return NO_ERROR;
     }
-
-  src_type = DB_VALUE_DOMAIN_TYPE (src_value);
-
-  if (TP_IS_DATE_OR_TIME_TYPE (src_type) != true)
+  if (!TP_IS_DATE_OR_TIME_TYPE (type))
     {
-      error_status = ER_QSTR_INVALID_DATA_TYPE;
-      er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, error_status, 0);
-      return error_status;
+      er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, ER_QSTR_INVALID_DATA_TYPE, 0);
+      return ER_QSTR_INVALID_DATA_TYPE;
     }
-
   if (date_lang == NULL || DB_IS_NULL (date_lang))
     {
-      error_status = ER_OBJ_INVALID_ARGUMENTS;
-      er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, error_status, 0);
-      return error_status;
+      er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, ER_OBJ_INVALID_ARGUMENTS, 0);
+      return ER_OBJ_INVALID_ARGUMENTS;
     }
-
-  error_status = check_date_lang_on_prepared (date_lang, &date_lang_id, &has_user_format);
-  if (error_status != NO_ERROR)
+  format.codeset = TP_DOMAIN_CODESET (domain);
+  error = check_date_lang_on_prepared (date_lang, &format.lang, &has_format);
+  if (error != NO_ERROR)
     {
-      return error_status;
+      return error;
     }
 
-  no_user_format = (format_str == NULL) || (!has_user_format);
-
-  if (no_user_format)
+  if (format_str == NULL || !has_format)
     {
-      int retval = 0;
-
-      switch (src_type)
+      text = (char *) db_private_alloc (NULL, DB_DEFAULT_TEXT);
+      if (text == NULL)
 	{
-	case DB_TYPE_DATE:
-	  result_buf = (char *) db_private_alloc (NULL, QSTR_DATE_LENGTH + 1);
-	  if (result_buf == NULL)
-	    {
-	      error_status = ER_OUT_OF_VIRTUAL_MEMORY;
-	      return error_status;
-	    }
-	  result_len = QSTR_DATE_LENGTH;
-	  retval = db_date_to_string (result_buf, QSTR_DATE_LENGTH + 1, db_get_date (src_value));
-	  break;
-
-	case DB_TYPE_TIME:
-	  result_buf = (char *) db_private_alloc (NULL, QSTR_TIME_LENGTH + 1);
-	  if (result_buf == NULL)
-	    {
-	      error_status = ER_OUT_OF_VIRTUAL_MEMORY;
-	      return error_status;
-	    }
-	  result_len = QSTR_TIME_LENGTH;
-	  retval = db_time_to_string (result_buf, QSTR_TIME_LENGTH + 1, db_get_time (src_value));
-	  break;
-
-	case DB_TYPE_TIMESTAMP:
-	  result_buf = (char *) db_private_alloc (NULL, QSTR_TIME_STAMPLENGTH + 1);
-	  if (result_buf == NULL)
-	    {
-	      error_status = ER_OUT_OF_VIRTUAL_MEMORY;
-	      return error_status;
-	    }
-	  result_len = QSTR_TIME_STAMPLENGTH;
-	  retval = db_timestamp_to_string (result_buf, QSTR_TIME_STAMPLENGTH + 1, db_get_timestamp (src_value));
-	  break;
-
-	case DB_TYPE_DATETIME:
-	  result_buf = (char *) db_private_alloc (NULL, QSTR_DATETIME_LENGTH + 1);
-	  if (result_buf == NULL)
-	    {
-	      error_status = ER_OUT_OF_VIRTUAL_MEMORY;
-	      return error_status;
-	    }
-	  result_len = QSTR_DATETIME_LENGTH;
-	  retval = db_datetime_to_string (result_buf, QSTR_DATETIME_LENGTH + 1, db_get_datetime (src_value));
-	  break;
-
-	case DB_TYPE_DATETIMETZ:
-	  {
-	    DB_DATETIMETZ dtz;
-	    result_buf = (char *) db_private_alloc (NULL, DATETIMETZ_BUF_SIZE);
-	    if (result_buf == NULL)
-	      {
-		error_status = ER_OUT_OF_VIRTUAL_MEMORY;
-		return error_status;
-	      }
-	    dtz = *db_get_datetimetz (src_value);
-	    retval = db_datetimetz_to_string (result_buf, DATETIMETZ_BUF_SIZE, &dtz.datetime, &dtz.tz_id);
-	    result_len = retval;
-	  }
-	  break;
-
-	case DB_TYPE_DATETIMELTZ:
-	  result_buf = (char *) db_private_alloc (NULL, DATETIMETZ_BUF_SIZE);
-	  if (result_buf == NULL)
-	    {
-	      error_status = ER_OUT_OF_VIRTUAL_MEMORY;
-	      return error_status;
-	    }
-	  retval = db_datetimeltz_to_string (result_buf, DATETIMETZ_BUF_SIZE, db_get_datetime (src_value));
-	  result_len = retval;
-	  break;
-
-	case DB_TYPE_TIMESTAMPTZ:
-	  {
-	    DB_TIMESTAMPTZ tsmp_tz;
-	    result_buf = (char *) db_private_alloc (NULL, TIMESTAMPTZ_BUF_SIZE);
-
-	    if (result_buf == NULL)
-	      {
-		error_status = ER_OUT_OF_VIRTUAL_MEMORY;
-		return error_status;
-	      }
-	    tsmp_tz = *db_get_timestamptz (src_value);
-	    retval = db_timestamptz_to_string (result_buf, TIMESTAMPTZ_BUF_SIZE, &tsmp_tz.timestamp, &tsmp_tz.tz_id);
-	    result_len = retval;
-	  }
-	  break;
-
-	case DB_TYPE_TIMESTAMPLTZ:
-	  result_buf = (char *) db_private_alloc (NULL, TIMESTAMPTZ_BUF_SIZE);
-
-	  if (result_buf == NULL)
-	    {
-	      error_status = ER_OUT_OF_VIRTUAL_MEMORY;
-	      return error_status;
-	    }
-	  retval = db_timestampltz_to_string (result_buf, TIMESTAMPTZ_BUF_SIZE, db_get_timestamp (src_value));
-	  result_len = retval;
-	  break;
-
-	default:
-	  break;
+	  return ER_OUT_OF_VIRTUAL_MEMORY;
 	}
-
-      if (retval == 0)
+      error = db_date_default_text (type, cell, text, &length);
+      if (error != NO_ERROR)
 	{
-	  error_status = ER_QSTR_INVALID_DATA_TYPE;
-	  er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, error_status, 0);
-	  db_private_free_and_init (NULL, result_buf);
-	  return error_status;
+	  er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, error, 0);
+	  db_private_free_and_init (NULL, text);
+	  return error;
 	}
-
-      db_make_varchar (result_str, result_len, result_buf, result_len, codeset, collation_id);
+      db_make_varchar (result_str, length, text, length, format.codeset, collation_id);
+      result_str->need_clear = true;
+      return NO_ERROR;
     }
-  else
+
+  if (DB_IS_NULL (format_str))
     {
-      INTL_CODESET frmt_codeset;
-      char tzr[TZR_SIZE + 1], tzd[TZ_DS_STRING_SIZE + 1];
-      int tzh, tzm;
-      int ntzr = 0, ntzd = 0;
-      int len_tzr = 0, len_tzd = 0;
-      bool has_tzh = false, has_tzm = false;
-      TZ_ID tz_id;
-
-      tzr[0] = '\0';
-      tzd[0] = '\0';
-      assert (!DB_IS_NULL (date_lang));
-
-      if (DB_IS_NULL (format_str))
-	{
-	  db_make_null (result_str);
-	  goto exit;
-	}
-
-      /* a host variable is bound here without a cast (late binding), so the format can be any type */
-      if (!is_char_string (format_str))
-	{
-	  error_status = ER_QSTR_INVALID_DATA_TYPE;
-	  er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, error_status, 0);
-	  goto exit;
-	}
-
-      /* compute allocation size : trade-off exact size (and small mem usage) vs speed */
-      result_len = (db_get_string_length (format_str) * QSTR_TO_CHAR_LEN_MULTIPLIER_RATIO);
-
-      if (db_get_string_size (format_str) == 0)
-	{
-	  error_status = ER_QSTR_EMPTY_STRING;
-	  er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, error_status, 0);
-	  goto exit;
-	}
-
-      frmt_codeset = db_get_string_codeset (format_str);
-
-      error_status =
-	db_check_or_create_null_term_string (format_str, stack_buf_format, sizeof (stack_buf_format), true, false,
-					     &initial_buf_format, &do_free_buf_format);
-      if (error_status != NO_ERROR)
-	{
-	  goto exit;
-	}
-
-      cur_format_str_ptr = initial_buf_format;
-      last_format_str_ptr = cur_format_str_ptr + strlen (cur_format_str_ptr);
-
-      /* First compute the number of TZR and TZD tokens if any */
-      cur_format = DT_NORMAL;
-      for (;;)
-	{
-	  cur_format =
-	    get_next_format (cur_format_str_ptr, frmt_codeset, src_type, &cur_format_size, &next_format_str_ptr);
-	  switch (cur_format)
-	    {
-	    case DT_TZR:
-	      ntzr++;
-	      break;
-
-	    case DT_TZD:
-	      ntzd++;
-	      break;
-
-	    case DT_TZH:
-	      has_tzh = true;
-	      break;
-
-	    case DT_TZM:
-	      has_tzm = true;
-	      break;
-
-	    case DT_INVALID:
-	      error_status = ER_QSTR_INVALID_FORMAT;
-	      er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, error_status, 0);
-	      goto exit;
-
-	    default:
-	      break;
-	    }
-
-	  cur_format_str_ptr = next_format_str_ptr;
-	  if (next_format_str_ptr == last_format_str_ptr)
-	    {
-	      break;
-	    }
-	}
-
-      switch (src_type)
-	{
-	case DB_TYPE_DATE:
-	  db_date_decode (db_get_date (src_value), &month, &day, &year);
-	  break;
-	case DB_TYPE_TIME:
-	  {
-	    DB_TIME *tm;
-
-	    tm = db_get_time (src_value);
-	    if (ntzr != 0 || ntzd != 0 || has_tzh == true || has_tzm == true)
-	      {
-		error_status = tz_create_session_tzid_for_time (tm, true, &tz_id);
-		if (error_status != NO_ERROR)
-		  {
-		    goto exit;
-		  }
-	      }
-	    db_time_decode (tm, &hour, &minute, &second);
-	  }
-	  break;
-	case DB_TYPE_TIMESTAMP:
-	  {
-	    DB_TIMESTAMP *tsmp;
-
-	    tsmp = db_get_timestamp (src_value);
-	    if (ntzr != 0 || ntzd != 0 || has_tzh == true || has_tzm == true)
-	      {
-		error_status = tz_create_session_tzid_for_timestamp (tsmp, &tz_id);
-		if (error_status != NO_ERROR)
-		  {
-		    goto exit;
-		  }
-	      }
-	    (void) db_timestamp_decode_ses (tsmp, &tmp_date, &tmp_time);
-	    db_date_decode (&tmp_date, &month, &day, &year);
-	    db_time_decode (&tmp_time, &hour, &minute, &second);
-	  }
-	  break;
-	case DB_TYPE_DATETIME:
-	  {
-	    DB_DATETIME *dt;
-
-	    dt = db_get_datetime (src_value);
-	    if (ntzr != 0 || ntzd != 0 || has_tzh == true || has_tzm == true)
-	      {
-		error_status = tz_create_session_tzid_for_datetime (dt, true, &tz_id);
-		if (error_status != NO_ERROR)
-		  {
-		    goto exit;
-		  }
-	      }
-	    db_datetime_decode (dt, &month, &day, &year, &hour, &minute, &second, &millisecond);
-	  }
-	  break;
-	case DB_TYPE_DATETIMETZ:
-	  {
-	    DB_DATETIMETZ dtz;
-	    DB_DATETIME dt_local;
-
-	    dtz = *db_get_datetimetz (src_value);
-	    tz_id = dtz.tz_id;
-	    error_status = tz_utc_datetimetz_to_local (&dtz.datetime, &dtz.tz_id, &dt_local);
-	    if (error_status != NO_ERROR)
-	      {
-		goto exit;
-	      }
-	    db_datetime_decode (&dt_local, &month, &day, &year, &hour, &minute, &second, &millisecond);
-	  }
-	  break;
-	case DB_TYPE_DATETIMELTZ:
-	  {
-	    DB_DATETIME *dt, dt_local;
-
-	    dt = db_get_datetime (src_value);
-	    error_status = tz_create_session_tzid_for_datetime (dt, true, &tz_id);
-	    if (error_status != NO_ERROR)
-	      {
-		goto exit;
-	      }
-
-	    error_status = tz_utc_datetimetz_to_local (dt, &tz_id, &dt_local);
-	    if (error_status != NO_ERROR)
-	      {
-		goto exit;
-	      }
-	    db_datetime_decode (&dt_local, &month, &day, &year, &hour, &minute, &second, &millisecond);
-	  }
-	  break;
-	case DB_TYPE_TIMESTAMPTZ:
-	  {
-	    DB_TIMESTAMPTZ tsmp_tz;
-	    DB_DATE date;
-	    DB_TIME time;
-
-	    tsmp_tz = *db_get_timestamptz (src_value);
-	    tz_id = tsmp_tz.tz_id;
-	    error_status = db_timestamp_decode_w_tz_id (&tsmp_tz.timestamp, &tsmp_tz.tz_id, &date, &time);
-	    if (error_status != NO_ERROR)
-	      {
-		goto exit;
-	      }
-	    db_date_decode (&date, &month, &day, &year);
-	    db_time_decode (&time, &hour, &minute, &second);
-	  }
-	  break;
-	case DB_TYPE_TIMESTAMPLTZ:
-	  {
-	    DB_TIMESTAMP *tsmp;
-	    DB_DATE date;
-	    DB_TIME time;
-
-	    tsmp = db_get_timestamp (src_value);
-	    error_status = tz_create_session_tzid_for_timestamp (tsmp, &tz_id);
-	    if (error_status != NO_ERROR)
-	      {
-		goto exit;
-	      }
-
-	    error_status = db_timestamp_decode_w_tz_id (tsmp, &tz_id, &date, &time);
-	    if (error_status != NO_ERROR)
-	      {
-		goto exit;
-	      }
-	    db_date_decode (&date, &month, &day, &year);
-	    db_time_decode (&time, &hour, &minute, &second);
-	  }
-	  break;
-	default:
-	  break;
-	}
-
-      if (ntzr != 0 || ntzd != 0 || has_tzh == true || has_tzm == true)
-	{
-	  int len = db_get_string_length (format_str);
-	  int left;
-
-	  error_status = tz_explain_tz_id (&tz_id, tzr, TZR_SIZE + 1, tzd, TZ_DS_STRING_SIZE + 1, &tzh, &tzm);
-	  if (error_status != NO_ERROR)
-	    {
-	      goto exit;
-	    }
-	  left = len - 3 * ntzr - 3 * ntzd;
-	  len_tzr = strlen (tzr);
-	  len_tzd = strlen (tzd);
-	  result_len = left * QSTR_TO_CHAR_LEN_MULTIPLIER_RATIO + len_tzr * ntzr + len_tzd * ntzd;
-	}
-
-      result_size = result_len * INTL_CODESET_MULT (codeset);
-      if (result_size > MAX_TOKEN_SIZE)
-	{
-	  error_status = ER_QSTR_FORMAT_TOO_LONG;
-	  er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, error_status, 0);
-	  goto exit;
-	}
-      result_buf = (char *) db_private_alloc (NULL, result_size + 1);
-      if (result_buf == NULL)
-	{
-	  error_status = ER_OUT_OF_VIRTUAL_MEMORY;
-	  goto exit;
-	}
-
-      i = 0;
-      cur_format = DT_NORMAL;
-      cur_format_str_ptr = initial_buf_format;
-
-      while (i < result_size)
-	{
-	  int token_case_mode;
-	  int token_size;
-
-	  cur_format =
-	    get_next_format (cur_format_str_ptr, frmt_codeset, src_type, &cur_format_size, &next_format_str_ptr);
-	  switch (cur_format)
-	    {
-	    case DT_CC:
-	      if (month == 0 && day == 0 && year == 0)
-		{
-		  goto zerodate_exit;
-		}
-
-	      tmp_int = (year / 100) + 1;
-	      sprintf (&result_buf[i], "%02d\n", tmp_int);
-	      i += 2;
-	      cur_format_str_ptr += 2;
-	      break;
-
-	    case DT_YYYY:
-	      sprintf (&result_buf[i], "%04d\n", year);
-	      i += 4;
-	      break;
-
-	    case DT_YY:
-	      tmp_int = year - (year / 100) * 100;
-	      sprintf (&result_buf[i], "%02d\n", tmp_int);
-	      i += 2;
-	      break;
-
-	    case DT_MM:
-	      sprintf (&result_buf[i], "%02d\n", month);
-	      i += 2;
-	      break;
-
-	    case DT_MONTH:
-	    case DT_MON:
-	      if (month == 0 && day == 0 && year == 0)
-		{
-		  goto zerodate_exit;
-		}
-
-	      if (*cur_format_str_ptr == 'm')
-		{
-		  token_case_mode = 1;
-		}
-	      else if (*(cur_format_str_ptr + 1) == 'O')
-		{
-		  token_case_mode = 2;
-		}
-	      else
-		{
-		  token_case_mode = 0;
-		}
-
-	      if (cur_format == DT_MONTH)
-		{
-		  error_status =
-		    print_string_date_token (SDT_MONTH, date_lang_id, codeset, month - 1, token_case_mode,
-					     &result_buf[i], &token_size);
-		}
-	      else		/* cur_format == DT_MON */
-		{
-		  error_status =
-		    print_string_date_token (SDT_MONTH_SHORT, date_lang_id, codeset, month - 1, token_case_mode,
-					     &result_buf[i], &token_size);
-		}
-
-	      if (error_status != NO_ERROR)
-		{
-		  db_private_free_and_init (NULL, result_buf);
-		  goto exit;
-		}
-
-	      i += token_size;
-	      break;
-
-	    case DT_Q:
-	      if (month == 0 && day == 0 && year == 0)
-		{
-		  goto zerodate_exit;
-		}
-
-	      result_buf[i] = '1' + ((month - 1) / 3);
-	      i++;
-	      break;
-
-	    case DT_DD:
-	      sprintf (&result_buf[i], "%02d\n", day);
-	      i += 2;
-	      break;
-
-	    case DT_DAY:
-	    case DT_DY:
-	      if (month == 0 && day == 0 && year == 0)
-		{
-		  goto zerodate_exit;
-		}
-
-	      tmp_int = get_day (month, day, year);
-
-	      if (*cur_format_str_ptr == 'd')
-		{
-		  token_case_mode = 1;
-		}
-	      else if (*(cur_format_str_ptr + 1) == 'A')	/* "DAY" */
-		{
-		  token_case_mode = 2;
-		}
-	      else if (*(cur_format_str_ptr + 1) == 'Y')	/* "DY" */
-		{
-		  token_case_mode = 2;
-		}
-	      else
-		{
-		  token_case_mode = 0;
-		}
-
-	      if (cur_format == DT_DAY)
-		{
-		  error_status =
-		    print_string_date_token (SDT_DAY, date_lang_id, codeset, tmp_int, token_case_mode, &result_buf[i],
-					     &token_size);
-		}
-	      else		/* cur_format == DT_DY */
-		{
-		  error_status =
-		    print_string_date_token (SDT_DAY_SHORT, date_lang_id, codeset, tmp_int, token_case_mode,
-					     &result_buf[i], &token_size);
-		}
-
-	      if (error_status != NO_ERROR)
-		{
-		  db_private_free_and_init (NULL, result_buf);
-		  goto exit;
-		}
-
-	      i += token_size;
-	      break;
-
-	    case DT_D:
-	      if (month == 0 && day == 0 && year == 0)
-		{
-		  goto zerodate_exit;
-		}
-
-	      tmp_int = get_day (month, day, year);
-	      result_buf[i] = '0' + tmp_int + 1;	/* sun=1 */
-	      i += 1;
-	      break;
-
-	    case DT_AM:
-	    case DT_PM:
-	      {
-		int am_pm_id = -1;
-		int am_pm_len = 0;
-
-		if (0 <= hour && hour <= 11)
-		  {
-		    if (*cur_format_str_ptr == 'a' || *cur_format_str_ptr == 'p')
-		      {
-			am_pm_id = (int) am_NAME;
-		      }
-		    else if (*(cur_format_str_ptr + 1) == 'm')
-		      {
-			am_pm_id = (int) Am_NAME;
-		      }
-		    else
-		      {
-			am_pm_id = (int) AM_NAME;
-		      }
-		  }
-		else if (12 <= hour && hour <= 23)
-		  {
-		    if (*cur_format_str_ptr == 'p' || *cur_format_str_ptr == 'a')
-		      {
-			am_pm_id = (int) pm_NAME;
-		      }
-		    else if (*(cur_format_str_ptr + 1) == 'm')
-		      {
-			am_pm_id = (int) Pm_NAME;
-		      }
-		    else
-		      {
-			am_pm_id = (int) PM_NAME;
-		      }
-		  }
-		else
-		  {
-		    error_status = ER_QSTR_INVALID_FORMAT;
-		    er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, error_status, 0);
-		    db_private_free_and_init (NULL, result_buf);
-		    goto exit;
-		  }
-
-		assert (am_pm_id >= (int) am_NAME && am_pm_id <= (int) P_M_NAME);
-
-		error_status =
-		  print_string_date_token (SDT_AM_PM, date_lang_id, codeset, am_pm_id, 0, &result_buf[i], &am_pm_len);
-
-		if (error_status != NO_ERROR)
-		  {
-		    db_private_free_and_init (NULL, result_buf);
-		    goto exit;
-		  }
-
-		i += am_pm_len;
-	      }
-	      break;
-
-	    case DT_A_M:
-	    case DT_P_M:
-	      {
-		int am_pm_id = -1;
-		int am_pm_len = 0;
-
-		if (0 <= hour && hour <= 11)
-		  {
-		    if (*cur_format_str_ptr == 'a' || *cur_format_str_ptr == 'p')
-		      {
-			am_pm_id = (int) a_m_NAME;
-		      }
-		    else if (*(cur_format_str_ptr + 2) == 'm')
-		      {
-			am_pm_id = (int) A_m_NAME;
-		      }
-		    else
-		      {
-			am_pm_id = (int) A_M_NAME;
-		      }
-		  }
-		else if (12 <= hour && hour <= 23)
-		  {
-		    if (*cur_format_str_ptr == 'p' || *cur_format_str_ptr == 'a')
-		      {
-			am_pm_id = (int) p_m_NAME;
-		      }
-		    else if (*(cur_format_str_ptr + 2) == 'm')
-		      {
-			am_pm_id = (int) P_m_NAME;
-		      }
-		    else
-		      {
-			am_pm_id = (int) P_M_NAME;
-		      }
-		  }
-		else
-		  {
-		    error_status = ER_QSTR_INVALID_FORMAT;
-		    er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, error_status, 0);
-		    db_private_free_and_init (NULL, result_buf);
-		    goto exit;
-		  }
-
-		assert (am_pm_id >= (int) am_NAME && am_pm_id <= (int) P_M_NAME);
-
-		error_status =
-		  print_string_date_token (SDT_AM_PM, date_lang_id, codeset, am_pm_id, 0, &result_buf[i], &am_pm_len);
-
-		if (error_status != NO_ERROR)
-		  {
-		    db_private_free_and_init (NULL, result_buf);
-		    goto exit;
-		  }
-
-		i += am_pm_len;
-	      }
-	      break;
-
-	    case DT_HH:
-	    case DT_HH12:
-	      tmp_int = hour % 12;
-	      if (tmp_int == 0)
-		{
-		  tmp_int = 12;
-		}
-	      sprintf (&result_buf[i], "%02d\n", tmp_int);
-	      i += 2;
-	      break;
-
-	    case DT_HH24:
-	      sprintf (&result_buf[i], "%02d\n", hour);
-	      i += 2;
-	      break;
-
-	    case DT_MI:
-	      sprintf (&result_buf[i], "%02d\n", minute);
-	      i += 2;
-	      break;
-
-	    case DT_SS:
-	      sprintf (&result_buf[i], "%02d\n", second);
-	      i += 2;
-	      break;
-
-	    case DT_MS:
-	      sprintf (&result_buf[i], "%03d\n", millisecond);
-	      i += 3;
-	      break;
-
-	    case DT_INVALID:
-	      error_status = ER_QSTR_INVALID_FORMAT;
-	      er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, error_status, 0);
-	      db_private_free_and_init (NULL, result_buf);
-	      goto exit;
-
-	    case DT_NORMAL:
-	      memcpy (&result_buf[i], cur_format_str_ptr, cur_format_size);
-	      i += cur_format_size;
-	      break;
-
-	    case DT_TEXT:
-	      memcpy (&result_buf[i], cur_format_str_ptr + 1, cur_format_size - 2);
-	      i += cur_format_size - 2;
-	      break;
-
-	    case DT_PUNCTUATION:
-	      memcpy (&result_buf[i], cur_format_str_ptr, cur_format_size);
-	      i += cur_format_size;
-	      break;
-
-	    case DT_TZR:
-	      {
-		memcpy (&result_buf[i], tzr, len_tzr);
-		i += len_tzr;
-	      }
-	      break;
-
-	    case DT_TZD:
-	      {
-		memcpy (&result_buf[i], tzd, len_tzd);
-		i += len_tzd;
-	      }
-	      break;
-
-	    case DT_TZH:
-	      if ((tzh >= 0) && (tzm >= 0))
-		{
-		  sprintf (&result_buf[i], "%c%02d\n", '+', tzh);
-		}
-	      else
-		{
-		  sprintf (&result_buf[i], "%c%02d\n", '-', -tzh);
-		}
-	      i += 3;
-	      break;
-
-	    case DT_TZM:
-	      sprintf (&result_buf[i], "%02d\n", ((tzm < 0) ? -tzm : tzm));
-	      result_size--;
-	      i += 2;
-	      break;
-
-	    default:
-	      break;
-	    }
-
-	  cur_format_str_ptr = next_format_str_ptr;
-	  if (next_format_str_ptr == last_format_str_ptr)
-	    {
-	      break;
-	    }
-	}
-
-      db_make_varchar (result_str, result_len, result_buf, i, codeset, collation_id);
+      db_make_null (result_str);
+      return NO_ERROR;
     }
-
-  result_str->need_clear = true;
-
-exit:
-  if (do_free_buf_format)
+  /* a host variable is bound here without a cast (late binding), so the format can be any type */
+  if (!is_char_string (format_str))
     {
-      assert (initial_buf_format != NULL);
-      db_private_free_and_init (NULL, initial_buf_format);
+      er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, ER_QSTR_INVALID_DATA_TYPE, 0);
+      return ER_QSTR_INVALID_DATA_TYPE;
     }
-  return error_status;
 
-zerodate_exit:
-  if (result_buf != NULL)
+  size = db_get_string_size (format_str);
+  if (size >= (int) sizeof (stack_copy))
     {
-      db_private_free_and_init (NULL, result_buf);
+      parts = (DB_FORMAT_PART *) db_private_alloc (NULL, (size + 1) * (sizeof (DB_FORMAT_PART) + 1));
+      if (parts == NULL)
+	{
+	  return ER_OUT_OF_VIRTUAL_MEMORY;
+	}
+      copy = (char *) (parts + size + 1);
     }
-  db_make_null (result_str);
-  goto exit;
+  error = db_to_char_prepare (db_get_string (format_str), size, db_get_string_codeset (format_str), type, copy, parts,
+			      &format);
+  if (error != NO_ERROR)
+    {
+      er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, error, 0);
+      goto end;
+    }
+  error = db_to_char_value (type, cell, format.needs_zone, &local, &zone);
+  if (error != NO_ERROR)
+    {
+      goto end;
+    }
+  error = db_to_char_room (&format, &zone, &room);
+  if (error != NO_ERROR)
+    {
+      er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, error, 0);
+      goto end;
+    }
+  text = (char *) db_private_alloc (NULL, room + DB_TO_CHAR_PAD);
+  if (text == NULL)
+    {
+      error = ER_OUT_OF_VIRTUAL_MEMORY;
+      goto end;
+    }
+  error = db_to_char_put (&format, local, &zone, room, text, &length);
+  if (error == NO_ERROR)
+    {
+      db_make_varchar (result_str, room / INTL_CODESET_MULT (format.codeset), text, length, format.codeset,
+		       collation_id);
+      result_str->need_clear = true;
+      text = NULL;
+    }
+  else if (error == ER_FAILED)
+    {
+      db_make_null (result_str);
+      error = NO_ERROR;
+    }
+
+end:
+  if (text != NULL)
+    {
+      db_private_free_and_init (NULL, text);
+    }
+  if (parts != stack_parts)
+    {
+      db_private_free_and_init (NULL, parts);
+    }
+  return error;
 }
 
 /*
@@ -20013,15 +17514,6 @@ get_cur_month (void)
 }
 
 /*
- * get_day () -
- */
-int
-get_day (int month, int day, int year)
-{
-  return day_of_week (julian_encode (month, day, year));
-}
-
-/*
  * db_format () -
  *
  *  Note :  This function is localized in relation to fractional and digit
@@ -20936,695 +18428,558 @@ db_check_datetime_format (const DB_VALUE * value_ptr)
 }
 
 
-static int
-get_date_time_info (DATE_TIME_INFO * dtzi, DB_TYPE res_type, const DB_VALUE * value_ptr, bool dateformat)
+/*
+ * db_date_format_locale () - the names that a format writes
+ *   return: NO_ERROR or ER_LANG_CODESET_NOT_AVAILABLE, which is set
+ *   flag(in): the third operand
+ *   codeset(in): of the result
+ *   format(out):
+ */
+int
+db_date_format_locale (int flag, INTL_CODESET codeset, DB_DATE_FORMAT * format)
 {
-  int error_status = NO_ERROR;
-  DB_TIME db_time;
-  DB_DATE db_date;
-  DB_DATE *date_ptr;
+  bool dummy;
+  const INTL_LANG lang = lang_get_lang_id_from_flag (flag, &dummy, &dummy);
 
-  date_ptr = dateformat ? &db_date : NULL;
-
-  dtzi->is_valid_tz = false;
-  switch (res_type)
+  format->is_english = lang == INTL_LANG_ENGLISH;
+  format->locale = lang_get_specific_locale (lang, codeset);
+  if (format->locale == NULL)
     {
-    case DB_TYPE_TIMESTAMP:
-      {
-	DB_TIMESTAMP *ts_p = db_get_timestamp (value_ptr);
-	error_status = tz_create_session_tzid_for_timestamp (ts_p, &dtzi->tz_id);
-	if (error_status != NO_ERROR)
-	  {
-	    return error_status;
-	  }
+      er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, ER_LANG_CODESET_NOT_AVAILABLE, 2, lang_get_lang_name_from_id (lang),
+	      lang_charset_name (codeset));
+      return ER_LANG_CODESET_NOT_AVAILABLE;
+    }
+  return NO_ERROR;
+}
 
-	(void) db_timestamp_decode_ses (ts_p, date_ptr, &db_time);
-	db_time_decode (&db_time, &dtzi->h, &dtzi->mi, &dtzi->s);
-	if (dateformat)
-	  {
-	    db_date_decode (date_ptr, &dtzi->month, &dtzi->day, &dtzi->year);
-	  }
-	dtzi->is_valid_tz = true;
-      }
-      break;
+/* the bytes of the longest of cnt names */
+static int
+db_longest_name (const char *const *names, int cnt)
+{
+  size_t longest = 0;
 
-    case DB_TYPE_TIMESTAMPTZ:
-      {
-	DB_TIMESTAMPTZ *tsmp_tz;
+  for (int i = 0; i < cnt; i++)
+    {
+      longest = MAX (longest, strlen (names[i]));
+    }
+  return (int) longest;
+}
 
-	tsmp_tz = db_get_timestamptz (value_ptr);
-	error_status = db_timestamp_decode_w_tz_id (&tsmp_tz->timestamp, &tsmp_tz->tz_id, date_ptr, &db_time);
-	if (error_status != NO_ERROR)
-	  {
-	    return error_status;
-	  }
+/* the most parts that a format of DATE_FORMAT can have: one for each %, and one for what is copied behind it. A format can be long */
+int
+db_date_format_part_cnt (const char *text, int size)
+{
+  int cnt = 1;
 
-	db_time_decode (&db_time, &dtzi->h, &dtzi->mi, &dtzi->s);
-	if (dateformat)
-	  {
-	    db_date_decode (date_ptr, &dtzi->month, &dtzi->day, &dtzi->year);
-	  }
-	dtzi->tz_id = tsmp_tz->tz_id;
-	dtzi->is_valid_tz = true;
-      }
-      break;
+  for (int i = 0; i < size; i++)
+    {
+      cnt += text[i] == '%' ? 2 : 0;
+    }
+  return cnt;
+}
 
-    case DB_TYPE_TIMESTAMPLTZ:
-      {
-	DB_TIMESTAMP *tsmp;
+/*
+ * db_date_format_prepare () - reads a format one time
+ *   text(in): the format. The parts point into it
+ *   size(in):
+ *   is_date(in): DATE_FORMAT; false: TIME_FORMAT, which has no part of a date
+ *   parts(out): db_date_format_part_cnt () of them
+ *   format(in/out): locale is set by the caller
+ */
+void
+db_date_format_prepare (const char *text, int size, bool is_date, DB_FORMAT_PART * parts, DB_DATE_FORMAT * format)
+{
+  const LANG_LOCALE_DATA *const locale = format->locale;
+  const char *const end = text + size;
+  DB_FORMAT_PART *part = parts;
 
-	tsmp = db_get_timestamp (value_ptr);
-	error_status = tz_create_session_tzid_for_timestamp (tsmp, &dtzi->tz_id);
+  format->parts = parts;
+  format->room = 0;
+  format->needs_zone = false;
+  format->has_nul = memchr (text, '\0', size) != NULL;
+  while (text < end)
+    {
+      int length = 2, room = 12;	/* a number, or the time */
+      char kind = 0;
 
-	if (error_status != NO_ERROR)
-	  {
-	    return error_status;
-	  }
-	error_status = db_timestamp_decode_w_tz_id (tsmp, &dtzi->tz_id, date_ptr, &db_time);
-	if (error_status != NO_ERROR)
-	  {
-	    return error_status;
-	  }
-
-	db_time_decode (&db_time, &dtzi->h, &dtzi->mi, &dtzi->s);
-	if (dateformat)
-	  {
-	    db_date_decode (date_ptr, &dtzi->month, &dtzi->day, &dtzi->year);
-	  }
-	dtzi->is_valid_tz = true;
-      }
-      break;
-
-    case DB_TYPE_DATETIME:
-      {
-	DB_DATETIME *dt_p = db_get_datetime (value_ptr);
-	error_status = tz_create_session_tzid_for_datetime (dt_p, true, &dtzi->tz_id);
-	if (error_status != NO_ERROR)
-	  {
-	    return error_status;
-	  }
-	db_datetime_decode (dt_p, &dtzi->month, &dtzi->day, &dtzi->year, &dtzi->h, &dtzi->mi, &dtzi->s, &dtzi->ms);
-	dtzi->is_valid_tz = true;
-      }
-      break;
-
-    case DB_TYPE_DATETIMETZ:
-      {
-	DB_DATETIME dt_local;
-	DB_DATETIMETZ *dt_tz;
-
-	dt_tz = db_get_datetimetz (value_ptr);
-	error_status = tz_utc_datetimetz_to_local (&dt_tz->datetime, &dt_tz->tz_id, &dt_local);
-	if (error_status != NO_ERROR)
-	  {
-	    return error_status;
-	  }
-	db_datetime_decode (&dt_local, &dtzi->month, &dtzi->day, &dtzi->year, &dtzi->h, &dtzi->mi, &dtzi->s, &dtzi->ms);
-	dtzi->tz_id = dt_tz->tz_id;
-	dtzi->is_valid_tz = true;
-      }
-      break;
-
-    case DB_TYPE_DATETIMELTZ:
-      {
-	DB_DATETIME *dt, dt_local;
-
-	dt = db_get_datetime (value_ptr);
-	error_status = tz_create_session_tzid_for_datetime (dt, true, &dtzi->tz_id);
-	if (error_status != NO_ERROR)
-	  {
-	    return error_status;
-	  }
-
-	error_status = tz_utc_datetimetz_to_local (dt, &dtzi->tz_id, &dt_local);
-	if (error_status != NO_ERROR)
-	  {
-	    return error_status;
-	  }
-	db_datetime_decode (&dt_local, &dtzi->month, &dtzi->day, &dtzi->year, &dtzi->h, &dtzi->mi, &dtzi->s, &dtzi->ms);
-	dtzi->is_valid_tz = true;
-      }
-      break;
-
-    case DB_TYPE_VARCHAR:
-    case DB_TYPE_CHAR:
-      {
-	bool check_has_date = false;
-
-	/* CBRD-27583 exception, the data carries the type (2-7): a string's content, which the function parses
-	 * (as STR_TO_DATE does); its result type is fixed */
-	if (dateformat == false)
-	  {
-	    if (db_check_datetime_format (value_ptr))
-	      {
-		check_has_date = true;
-	      }
-	  }
-
-	if (dateformat || check_has_date)
-	  {
-	    DB_VALUE dt;
-	    TP_DOMAIN *tp_datetime = db_type_to_db_domain (DB_TYPE_DATETIME);
-	    TP_DOMAIN *tp_datetimetz = db_type_to_db_domain (DB_TYPE_DATETIMETZ);
-
-	    if (tp_value_cast (value_ptr, &dt, tp_datetime, false) == DOMAIN_COMPATIBLE)
-	      {
-		db_datetime_decode (db_get_datetime (&dt), &dtzi->month, &dtzi->day, &dtzi->year, &dtzi->h, &dtzi->mi,
-				    &dtzi->s, &dtzi->ms);
-
-		if (tp_value_cast (value_ptr, &dt, tp_datetimetz, false) == DOMAIN_COMPATIBLE)
-		  {
-		    DB_DATETIMETZ dt_tz;
-
-		    dt_tz = *db_get_datetimetz (&dt);
-		    dtzi->tz_id = dt_tz.tz_id;
-		    dtzi->is_valid_tz = true;
-		  }
-
-		if (check_has_date)
-		  {
-		    dtzi->ms = 0;
-		  }
-
-		break;
-	      }
-	    else if (check_has_date == false)
-	      {
-		error_status = ER_QSTR_INVALID_DATA_TYPE;
-		er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, error_status, 0);
-		return error_status;
-	      }
-	  }
-
+      if (*text == '%')
 	{
-	  DB_VALUE tm;
-	  TP_DOMAIN *tp_time = db_type_to_db_domain (DB_TYPE_TIME);
-
-	  if (tp_value_cast (value_ptr, &tm, tp_time, false) != DOMAIN_COMPATIBLE)
+	  if (text + 1 == end)
 	    {
-	      error_status = ER_QSTR_INVALID_DATA_TYPE;
-	      er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, error_status, 0);
-	      return error_status;
+	      break;		/* a % at the end writes nothing */
 	    }
-
-	  db_time_decode (db_get_time (&tm), &dtzi->h, &dtzi->mi, &dtzi->s);
-
-	  error_status = tz_create_session_tzid_for_time (db_get_time (&tm), true, &dtzi->tz_id);
-	  if (error_status != NO_ERROR)
+	  kind = text[1];
+	  switch (kind)
 	    {
-	      return error_status;
+	    case 'f':
+	    case 'H':
+	    case 'h':
+	    case 'I':
+	    case 'i':
+	    case 'k':
+	    case 'l':
+	    case 'S':
+	    case 's':
+	      break;
+	    case 'p':
+	    case 'r':
+	      room += db_longest_name (locale->am_pm, CAL_AM_PM_COUNT);
+	      break;
+	    case 'T':
+	      if (text + 3 < end && text[2] == 'Z'
+		  && (text[3] == 'R' || text[3] == 'D' || text[3] == 'H' || text[3] == 'M'))
+		{
+		  /* the kinds of the zone are numbers, for their letters have another meaning */
+		  kind = text[3] == 'R' ? 1 : text[3] == 'D' ? 2 : text[3] == 'H' ? 3 : 4;
+		  length = 4;
+		  room = TZR_SIZE;
+		  format->needs_zone = true;
+		}
+	      break;
+
+	    case 'c':
+	    case 'D':
+	    case 'd':
+	    case 'e':
+	    case 'j':
+	    case 'm':
+	    case 'U':
+	    case 'u':
+	    case 'V':
+	    case 'v':
+	    case 'w':
+	    case 'X':
+	    case 'x':
+	    case 'Y':
+	    case 'y':
+	      kind = is_date ? kind : 0;
+	      break;
+	    case 'a':
+	      kind = is_date ? kind : 0;
+	      room = db_longest_name (locale->day_short_name, CAL_DAY_COUNT);
+	      break;
+	    case 'W':
+	      kind = is_date ? kind : 0;
+	      room = db_longest_name (locale->day_name, CAL_DAY_COUNT);
+	      break;
+	    case 'b':
+	      kind = is_date ? kind : 0;
+	      room = db_longest_name (locale->month_short_name, CAL_MONTH_COUNT);
+	      break;
+	    case 'M':
+	      kind = is_date ? kind : 0;
+	      room = db_longest_name (locale->month_name, CAL_MONTH_COUNT);
+	      break;
+
+	    default:
+	      kind = 0;
+	      break;
 	    }
-	  dtzi->is_valid_tz = true;
+	  text += kind == 0 ? 1 : 0;	/* the % alone is left out */
 	}
-      }
-      break;
-
-    case DB_TYPE_DATE:
-      assert (dateformat);
-      {
-	DB_DATE *d_p = db_get_date (value_ptr);
-	db_date_decode (d_p, &dtzi->month, &dtzi->day, &dtzi->year);
-      }
-      break;
-
-    case DB_TYPE_TIME:
-      if (dateformat == false)
+      if (kind == 0)
 	{
-	  DB_TIME *t_p = db_get_time (value_ptr);
+	  /* what is copied goes to the next %; its first byte can be one */
+	  const char *const next = (const char *) memchr (text + 1, '%', end - text - 1);
 
-	  error_status = tz_create_session_tzid_for_time (t_p, true, &dtzi->tz_id);
-	  if (error_status != NO_ERROR)
-	    {
-	      return error_status;
-	    }
+	  length = room = CAST_BUFLEN ((next == NULL ? end : next) - text);
+	}
+      *part++ =
+      {
+      (short) kind, 0, length, text, NULL};
+      format->room += room;
+      text += length;
+    }
+  format->cnt = CAST_BUFLEN (part - parts);
+}
 
-	  db_time_decode (t_p, &dtzi->h, &dtzi->mi, &dtzi->s);
-	  dtzi->is_valid_tz = true;
-	  break;
+/* 1 for the first day of the year; 0 for the zero date */
+static int
+db_date_format_day_of_year (int month, int day, int year)
+{
+  static const short days_before[13] = { 0, 0, 31, 59, 90, 120, 151, 181, 212, 243, 273, 304, 334 };
+
+  return days_before[month] + day + (month > 2 ? LEAP (year) : 0);
+}
+
+/* the week of a date and its year for %U, %V and %X (is_sunday_first), or for %u, %v and %x */
+static void
+db_date_format_week (int month, int day, int year, bool is_sunday_first, int *week, int *week_of_year,
+		     int *year_of_week)
+{
+  const int first = db_get_day_of_week (year, 1, 1);
+  int days = db_date_format_day_of_year (month, day, year);
+  int weeks, rest;
+
+  *year_of_week = year;
+  if (is_sunday_first)
+    {
+      rest = 7 - first;
+      if (days <= rest)
+	{
+	  weeks = first == 0 ? 1 : 0;
 	}
       else
 	{
-	  [[fallthrough]];
+	  days -= first == 0 ? 0 : rest;
+	  weeks = (days + 6) / 7;
 	}
+      *week = *week_of_year = weeks;
+      if (weeks == 0)
+	{
+	  const int first_before = db_get_day_of_week (year - 1, 1, 1);
 
-    default:
-      error_status = ER_QSTR_INVALID_DATA_TYPE;
-      er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, error_status, 0);
-      return error_status;
-    }
-
-  return error_status;
-}
-
-inline static void
-get_week_info (DATE_TIME_INFO * dtzi, bool sunday_first, int *days, int *tu, int *tv, int *tx, bool * binit)
-{
-  int weeks, ld_fw, days_counter;
-  int dow2 = db_get_day_of_week (dtzi->year, 1, 1);
-  int i, idx = sunday_first ? 1 : 0;
-
-  if (binit[idx])
-    {
+	  days = 365 + LEAP (year - 1) - (first_before == 0 ? 0 : 7 - first_before);
+	  *week_of_year = (days + 6) / 7;
+	  *year_of_week = year - 1;
+	}
       return;
     }
 
-  if (sunday_first)
+  weeks = first >= 1 && first <= 4 ? 1 : 0;
+  rest = first == 0 ? 1 : 8 - first;
+  if (days > rest)
     {
-      /* %U Week (00..53), where Sunday is the first d of the week */
-      /* %V Week (01..53), where Sunday is the first d of the week; used with %X */
-      /* %X Year for the week where Sunday is the first day of the week, numeric, four digits; used with %V */
+      weeks += (days - rest + 6) / 7;
+    }
+  *week = *week_of_year = weeks;
+  if (weeks == 0)
+    {
+      const int first_before = db_get_day_of_week (year - 1, 1, 1);
 
-      ld_fw = 7 - dow2;
+      days = 365 + LEAP (year - 1) - (first_before == 0 ? 1 : 8 - first_before);
+      *week_of_year = (first_before >= 1 && first_before <= 4 ? 1 : 0) + (days + 6) / 7;
+      *year_of_week = year - 1;
+    }
+  else if (weeks == 53)
+    {
+      const int first_after = db_get_day_of_week (year + 1, 1, 1);
 
-      for (days_counter = dtzi->day, i = 1; i < dtzi->month; i++)
+      if (first_after >= 1 && first_after <= 4)
 	{
-	  days_counter += days[i];
-	}
-
-      if (days_counter <= ld_fw)
-	{
-	  weeks = dow2 == 0 ? 1 : 0;
-	}
-      else
-	{
-	  days_counter -= (dow2 == 0) ? 0 : ld_fw;
-	  weeks = days_counter / 7 + (days_counter % 7 ? 1 : 0);
-	}
-
-      tu[idx] = tv[idx] = weeks;
-      tx[idx] = dtzi->year;
-      if (tv[idx] == 0)
-	{
-	  dow2 = db_get_day_of_week (dtzi->year - 1, 1, 1);
-	  days_counter = 365 + LEAP (dtzi->year - 1) - (dow2 == 0 ? 0 : 7 - dow2);
-	  tv[idx] = days_counter / 7 + (days_counter % 7 ? 1 : 0);
-	  tx[idx] = dtzi->year - 1;
+	  *week_of_year = 1;
+	  *year_of_week = year + 1;
 	}
     }
-  else
-    {
-      /* %u Week (00..53), where Monday is the first d of the week */
-      /* %v Week (01..53), where Monday is the first d of the week; used with %x */
-      /* %x Year for the week, where Monday is the first day of the week, numeric, four digits; used with %v */
-
-      weeks = (dow2 >= 1 && dow2 <= 4) ? 1 : 0;
-      ld_fw = (dow2 == 0) ? 1 : (7 - dow2 + 1);
-
-      for (days_counter = dtzi->day, i = 1; i < dtzi->month; i++)
-	{
-	  days_counter += days[i];
-	}
-
-      if (days_counter > ld_fw)
-	{
-	  days_counter -= ld_fw;
-	  weeks += days_counter / 7 + (days_counter % 7 ? 1 : 0);
-	}
-
-      tu[idx] = weeks;
-      tv[idx] = weeks;
-      tx[idx] = dtzi->year;
-      if (tv[idx] == 0)
-	{
-	  dow2 = db_get_day_of_week (dtzi->year - 1, 1, 1);
-	  weeks = dow2 >= 1 && dow2 <= 4 ? 1 : 0;
-	  ld_fw = dow2 == 0 ? 1 : 7 - dow2 + 1;
-	  days_counter = 365 + LEAP (dtzi->year - 1) - ld_fw;
-	  tv[idx] = weeks + days_counter / 7 + (days_counter % 7 ? 1 : 0);
-	  tx[idx] = dtzi->year - 1;
-	}
-      else if (tv[idx] == 53)
-	{
-	  dow2 = db_get_day_of_week (dtzi->year + 1, 1, 1);
-	  if (dow2 >= 1 && dow2 <= 4)
-	    {
-	      tv[idx] = 1;
-	      tx[idx] = dtzi->year + 1;
-	    }
-	}
-    }
-
-  binit[idx] = true;
 }
 
-static int
-put_date_time_info (DATE_TIME_INFO * dtzi, const DB_VALUE * format, INTL_LANG date_lang_id,
-		    const LANG_LOCALE_DATA * lld, bool dateformat, char **res_ptr)
+static inline char *
+db_put_name (char *to, const char *name)
 {
-  const char *format_s = NULL, *format_e = NULL;
-  char *res;
-  int alloc_size, len;
-  int error_status = NO_ERROR;
-  char tzr[TZR_SIZE + 1], tzd[TZ_DS_STRING_SIZE + 1];
-  int tzh = 0, tzm = 0;
-  int days[13] = { 0, 31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31 };
-  int dow = -1;
-  int tu[2] = { 0, 0 };
-  int tv[2] = { 0, 0 };
-  int tx[2] = { 0, 0 };
-  bool tinit[2];
-  bool is_matched;
-  bool try_tz_explain_tz_id = false;
+  const size_t size = strlen (name);
 
-  tinit[0] = tinit[1] = false;
+  memcpy (to, name, size);
+  return to + size;
+}
 
-  assert (dtzi->mi >= 0);
-  assert (dtzi->s >= 0);
-  assert (dtzi->ms >= 0);
-  assert (dtzi->h >= 0);
-
-  format_s = db_get_string (format);
-  //len = db_get_string_size (format);
-  format_e = format_s + db_get_string_size (format);
-
-  /* TODO:
-   * Memory wastage must be prevented.
-   *    1) You can calculate the required memory by reviewing the format in advance.
-   *    2) After allocating it large enough, you can resize it at the end.(use db_private_realloc(thrd, ptr, size))
-   */
-
-  alloc_size = 128;
-  len = 0;
-  res = (char *) db_private_alloc (NULL, alloc_size);
-  if (res == NULL)
+/* a number below 100 without a zero at its front */
+static inline char *
+db_put_short_number (char *to, int number)
+{
+  if (number >= 10)
     {
-      return ER_OUT_OF_VIRTUAL_MEMORY;
+      return db_put_two_digits (to, number);
     }
+  *to = (char) ('0' + number);
+  return to + 1;
+}
 
-  days[2] += LEAP (dtzi->year);
-  while (format_s < format_e)
+/* %04d of a year, or of the year of a week, which can be that before the zero date. 10000 has no week of 9999 */
+static inline char *
+db_put_year (char *to, int year)
+{
+  if (year < 0)
     {
-      /* assume we can't add at a time mode than 36 chars: 'America/Argentina/ComodRivadavia' */
-      if ((len + 36) >= alloc_size)
-	{
-	  char *tmp;
+      return to + sprintf (to, "%04d", year);
+    }
+  return db_put_two_digits (db_put_two_digits (to, year / 100), year % 100);
+}
 
-	  tmp = (char *) db_private_alloc (NULL, alloc_size + 128);
-	  if (tmp == NULL)
+/*
+ * db_date_format_put () - a date and time in a prepared format
+ *   return: the bytes that were written
+ *   format(in):
+ *   local(in): the date and time that the session sees
+ *   zone(in): read only when the format needs it
+ *   to(out): room + 1 bytes
+ */
+int
+db_date_format_put (const DB_DATE_FORMAT * format, const DB_DATETIME & local, const DB_ZONE_TEXT * zone, char *to)
+{
+  const LANG_LOCALE_DATA *const locale = format->locale;
+  const DB_FORMAT_PART *const end = format->parts + format->cnt;
+  const int seconds = (int) (local.time / 1000), hour = seconds / 3600 % 24;
+  const int hour_of_half = hour % 12 == 0 ? 12 : hour % 12;
+  const char *const half = locale->am_pm[hour > 11 ? PM_NAME : AM_NAME];
+  char *const start = to;
+  int month, day, year, number, week, week_of_year, year_of_week;
+
+  db_date_split (local.date, &month, &day, &year);
+  for (const DB_FORMAT_PART * part = format->parts; part < end; part++)
+    {
+      switch (part->kind)
+	{
+	case 0:
+	  memcpy (to, part->text, part->length);
+	  to += part->length;
+	  break;
+
+	case 'Y':
+	  to = db_put_year (to, year);
+	  break;
+	case 'y':
+	  to = db_put_two_digits (to, year % 100);
+	  break;
+	case 'm':
+	  to = db_put_two_digits (to, month);
+	  break;
+	case 'c':
+	  to = db_put_short_number (to, month);
+	  break;
+	case 'd':
+	  to = db_put_two_digits (to, day);
+	  break;
+	case 'e':
+	  to = db_put_short_number (to, day);
+	  break;
+	case 'D':
+	  to = db_put_short_number (to, day);
+	  if (format->is_english)
 	    {
-	      error_status = ER_OUT_OF_VIRTUAL_MEMORY;
-	      goto error;
+	      number = day / 10 == 1 ? 0 : day % 10;
+	      to = db_put_name (to, number == 1 ? "st" : number == 2 ? "nd" : number == 3 ? "rd" : "th");
 	    }
-	  alloc_size += 128;
-	  memcpy (tmp, res, len);
-	  db_private_free_and_init (NULL, res);
-	  res = tmp;
-	}
-
-      if (format_s[0] != '%')
-	{
-	  res[len++] = *format_s++;
-	  continue;
-	}
-
-      // meet '%'
-      is_matched = true;
-      switch (format_s[1])
-	{
-	case '%':
-	  res[len++] = format_s[1];
+	  break;
+	case 'j':
+	  number = db_date_format_day_of_year (month, day, year);
+	  *to++ = (char) ('0' + number / 100);
+	  to = db_put_two_digits (to, number % 100);
 	  break;
 
-	case 'f':		/* %f Milliseconds (000..999) */
-	  len += sprintf (res + len, "%03d", dtzi->ms);
+	case 'H':
+	  to = db_put_two_digits (to, hour);
 	  break;
-
-	case 'H':		/* %H Hour (00..23) */
-	  len += sprintf (res + len, "%02d", dtzi->h);
+	case 'h':
+	case 'I':
+	  to = db_put_two_digits (to, hour_of_half);
 	  break;
-
-	case 'h':		/* %h Hour (01..12) */
-	  len += sprintf (res + len, "%02d", (dtzi->h % 12 == 0) ? 12 : (dtzi->h % 12));
+	case 'k':
+	  to = db_put_short_number (to, hour);
 	  break;
-
-	case 'I':		/* %I Hour (01..12) */
-	  len += sprintf (res + len, "%02d", (dtzi->h % 12 == 0) ? 12 : (dtzi->h % 12));
+	case 'l':
+	  to = db_put_short_number (to, hour_of_half);
 	  break;
-
-	case 'i':		/* %i Minutes, numeric (00..59) */
-	  len += sprintf (res + len, "%02d", dtzi->mi);
+	case 'i':
+	  to = db_put_two_digits (to, seconds / 60 % 60);
 	  break;
-
-	case 'k':		/* %k Hour (0..23) */
-	  len += sprintf (res + len, "%d", dtzi->h);
+	case 'S':
+	case 's':
+	  to = db_put_two_digits (to, seconds % 60);
 	  break;
-
-	case 'l':		/* %l Hour (1..12) */
-	  len += sprintf (res + len, "%d", (dtzi->h % 12 == 0) ? 12 : (dtzi->h % 12));
+	case 'f':
+	  number = (int) (local.time % 1000);
+	  *to++ = (char) ('0' + number / 100);
+	  to = db_put_two_digits (to, number % 100);
 	  break;
-
-	case 'p':		/* %p AM or PM */
-	  len += sprintf (res + len, "%s", (dtzi->h > 11) ? lld->am_pm[PM_NAME] : lld->am_pm[AM_NAME]);
+	case 'p':
+	  to = db_put_name (to, half);
 	  break;
-
-	case 'r':		/* %r Time, 12-hour (hh:mm:ss followed by AM or PM) */
-	  len += sprintf (res + len, "%02d:%02d:%02d %s", (dtzi->h % 12 == 0) ? 12 : (dtzi->h % 12), dtzi->mi,
-			  dtzi->s, (dtzi->h > 11) ? lld->am_pm[PM_NAME] : lld->am_pm[AM_NAME]);
-	  break;
-
-	case 'S':		/* %S Seconds (00..59) */
-	  len += sprintf (res + len, "%02d", dtzi->s);
-	  break;
-
-	case 's':		/* %s Seconds (00..59) */
-	  len += sprintf (res + len, "%02d", dtzi->s);
-	  break;
-
-	case 'T':		/* %T Time, 24-hour (hh:mm:ss) or TZR/TZD/TZH/TZM */
-	  if (format_s[2] != 'Z')
+	case 'T':
+	case 'r':
+	  to = db_put_two_digits (to, part->kind == 'T' ? hour : hour_of_half);
+	  *to++ = ':';
+	  to = db_put_two_digits (to, seconds / 60 % 60);
+	  *to++ = ':';
+	  to = db_put_two_digits (to, seconds % 60);
+	  if (part->kind == 'r')
 	    {
-	      /* %T Time, 24-hour (hh:mm:ss) */
-	      len += sprintf (res + len, "%02d:%02d:%02d", dtzi->h, dtzi->mi, dtzi->s);
+	      *to++ = ' ';
+	      to = db_put_name (to, half);
+	    }
+	  break;
+
+	case 'a':
+	  to = db_put_name (to, locale->day_short_name[db_get_day_of_week (year, month, day)]);
+	  break;
+	case 'W':
+	  to = db_put_name (to, locale->day_name[db_get_day_of_week (year, month, day)]);
+	  break;
+	case 'w':
+	  *to++ = (char) ('0' + db_get_day_of_week (year, month, day));
+	  break;
+	case 'b':
+	  to = month > 0 ? db_put_name (to, locale->month_short_name[month - 1]) : to;
+	  break;
+	case 'M':
+	  to = month > 0 ? db_put_name (to, locale->month_name[month - 1]) : to;
+	  break;
+
+	case 'U':
+	case 'V':
+	case 'X':
+	case 'u':
+	case 'v':
+	case 'x':
+	  db_date_format_week (month, day, year, part->kind < 'a', &week, &week_of_year, &year_of_week);
+	  if (part->kind == 'X' || part->kind == 'x')
+	    {
+	      to = db_put_year (to, year_of_week);
 	    }
 	  else
 	    {
-	      switch (format_s[3])
-		{
-		case 'R':
-		case 'D':
-		case 'H':
-		case 'M':
-		  if (dtzi->is_valid_tz == false)
-		    {
-		      if ((error_status = er_errid ()) != ER_TZ_LOAD_ERROR)
-			{
-			  error_status = ER_QSTR_INVALID_DATA_TYPE;
-			}
-		      er_clear ();
-		      er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, error_status, 0);
-		      goto error;
-		    }
-
-		  if (try_tz_explain_tz_id == false)
-		    {
-		      tzr[0] = '\0';
-		      tzd[0] = '\0';
-		      error_status = tz_explain_tz_id (&dtzi->tz_id, tzr, sizeof (tzr), tzd, sizeof (tzd), &tzh, &tzm);
-		      if (error_status != NO_ERROR)
-			{
-			  return error_status;
-			}
-		      try_tz_explain_tz_id = true;
-		    }
-
-		  if (format_s[3] == 'H')
-		    {
-		      if ((tzh >= 0) && (tzm >= 0))
-			{
-			  len += sprintf (res + len, "%c%02d", '+', tzh);
-			}
-		      else
-			{
-			  len += sprintf (res + len, "%c%02d", '-', -tzh);
-			}
-		    }
-		  else if (format_s[3] == 'M')
-		    {
-		      len += sprintf (res + len, "%02d", (tzm >= 0) ? tzm : -tzm);
-		    }
-		  else
-		    {
-		      len += sprintf (res + len, "%s", ((format_s[3] == 'R') ? tzr : tzd));
-		    }
-
-		  format_s += 2;
-		  break;
-
-		default:	/* %T Time, 24-hour (hh:mm:ss) */
-		  len += sprintf (res + len, "%02d:%02d:%02d", dtzi->h, dtzi->mi, dtzi->s);
-		  break;
-		}
+	      to = db_put_two_digits (to, part->kind == 'U' || part->kind == 'u' ? week : week_of_year);
 	    }
+	  break;
+
+	case 1:
+	  memcpy (to, zone->region, zone->region_length);
+	  to += zone->region_length;
+	  break;
+	case 2:
+	  memcpy (to, zone->daylight, zone->daylight_length);
+	  to += zone->daylight_length;
+	  break;
+	case 3:
+	  *to++ = zone->hours >= 0 && zone->minutes >= 0 ? '+' : '-';
+	  to = db_put_two_digits (to, abs (zone->hours));
+	  break;
+	case 4:
+	  to = db_put_two_digits (to, abs (zone->minutes));
 	  break;
 
 	default:
-	  if (dateformat == false)
-	    {
-	      /* ignore '%' */
-	      res[len++] = format_s[1];
-	      break;
-	    }
-
-	  is_matched = false;
+	  assert (false);
 	  break;
 	}
-
-      if (dateformat == false || is_matched)
-	{
-	  format_s += 2;
-	  continue;
-	}
-
-      switch (format_s[1])
-	{
-	case 'a':		/* %a Abbreviated weekday name (Sun..Sat) */
-	  if (dow == -1)
-	    {
-	      dow = db_get_day_of_week (dtzi->year, dtzi->month, dtzi->day);
-	    }
-	  len += sprintf (res + len, "%s", lld->day_short_name[dow]);
-	  break;
-
-	case 'b':		/* %b Abbreviated m name (Jan..Dec) */
-	  if (dtzi->month > 0)
-	    {
-	      len += sprintf (res + len, "%s", lld->month_short_name[dtzi->month - 1]);
-	    }
-	  break;
-
-	case 'c':		/* %c Month, numeric (0..12) - actually (1..12) */
-	  len += sprintf (res + len, "%d", dtzi->month);
-	  break;
-
-	case 'D':		/* %D Day of the m with English suffix (0th, 1st, 2nd, 3rd,...) */
-	  if (date_lang_id != INTL_LANG_ENGLISH)
-	    {
-	      len += sprintf (res + len, "%d", dtzi->day);
-	    }
-	  else if (dtzi->day / 10 == 1)
-	    {
-	      len += sprintf (res + len, "%dth", dtzi->day);
-	    }
-	  else
-	    {
-	      switch (dtzi->day % 10)
-		{
-		case 1:
-		  len += sprintf (res + len, "%dst", dtzi->day);
-		  break;
-		case 2:
-		  len += sprintf (res + len, "%dnd", dtzi->day);
-		  break;
-		case 3:
-		  len += sprintf (res + len, "%drd", dtzi->day);
-		  break;
-		default:
-		  len += sprintf (res + len, "%dth", dtzi->day);
-		  break;
-		}
-	    }
-	  break;
-
-	case 'd':		/* %d Day of the m, numeric (00..31) */
-	  len += sprintf (res + len, "%02d", dtzi->day);
-	  break;
-
-	case 'e':		/* %e Day of the m, numeric (0..31) - actually (1..31) */
-	  len += sprintf (res + len, "%d", dtzi->day);
-	  break;
-
-	case 'j':		/* %j Day of year (001..366) */
-	  int j, i;
-	  for (j = dtzi->day, i = 1; i < dtzi->month; i++)
-	    {
-	      j += days[i];
-	    }
-	  len += sprintf (res + len, "%03d", j);
-	  break;
-
-	case 'M':		/* %M Month name (January..December) */
-	  if (dtzi->month > 0)
-	    {
-	      len += sprintf (res + len, "%s", lld->month_name[dtzi->month - 1]);
-	    }
-	  break;
-
-	case 'm':		/* %m Month, numeric (00..12) */
-	  len += sprintf (res + len, "%02d", dtzi->month);
-	  break;
-
-	case 'U':		/* %U Week (00..53), where Sunday is the first day of the week */
-	  get_week_info (dtzi, true, days, tu, tv, tx, tinit);
-	  len += sprintf (res + len, "%02d", tu[1]);
-	  break;
-
-	case 'u':		/* %u Week (00..53), where Monday is the first day of the week */
-	  get_week_info (dtzi, false, days, tu, tv, tx, tinit);
-	  len += sprintf (res + len, "%02d", tu[0]);
-	  break;
-
-	case 'V':		/* %V Week (01..53), where Sunday is the first day of the week; used with %X */
-	  get_week_info (dtzi, true, days, tu, tv, tx, tinit);
-	  len += sprintf (res + len, "%02d", tv[1]);
-	  break;
-
-	case 'v':		/* %v Week (01..53), where Monday is the first day of the week; used with %x */
-	  get_week_info (dtzi, false, days, tu, tv, tx, tinit);
-	  len += sprintf (res + len, "%02d", tv[0]);
-	  break;
-
-	case 'W':		/* %W Weekday name (Sunday..Saturday) */
-	  if (dow == -1)
-	    {
-	      dow = db_get_day_of_week (dtzi->year, dtzi->month, dtzi->day);
-	    }
-	  len += sprintf (res + len, "%s", lld->day_name[dow]);
-	  break;
-
-	case 'w':		/* %w Day of the week (0=Sunday..6=Saturday) */
-	  if (dow == -1)
-	    {
-	      dow = db_get_day_of_week (dtzi->year, dtzi->month, dtzi->day);
-	    }
-	  len += sprintf (res + len, "%d", dow);
-	  break;
-
-	case 'X':		/* %X Year for the week where Sunday is the first day of the week, numeric, four digits; used with %V */
-	  get_week_info (dtzi, true, days, tu, tv, tx, tinit);
-	  len += sprintf (res + len, "%04d", tx[1]);
-	  break;
-
-	case 'x':		/* %x Year for the week, where Monday is the first day of the week, numeric, four digits; used with %v */
-	  get_week_info (dtzi, false, days, tu, tv, tx, tinit);
-	  len += sprintf (res + len, "%04d", tx[0]);
-	  break;
-
-	case 'Y':		/* %Y Year, numeric, four digits */
-	  len += sprintf (res + len, "%04d", dtzi->year);
-	  break;
-
-	case 'y':		/* %y Year, numeric (two digits) */
-	  len += sprintf (res + len, "%02d", dtzi->year % 100);
-	  break;
-
-	default:		/* ignore '%' */
-	  res[len++] = format_s[1];
-	  break;
-	}
-
-      format_s += 2;
-    }				// while
-
-  res[len] = '\0';
-  *res_ptr = res;
-  return error_status;
-
-error:
-  if (res != NULL)
-    {
-      db_private_free_and_init (NULL, res);
     }
-  return error_status;
+  assert (to - start <= format->room);
+  *to = '\0';
+  return format->has_nul ? (int) strlen (start) : CAST_BUFLEN (to - start);
+}
+
+/*
+ * db_text_as_local () - the date and time of a string for DATE_FORMAT and TIME_FORMAT
+ *   return: NO_ERROR or ER_code, which is set
+ *   value(in):
+ *   is_date(in): DATE_FORMAT; TIME_FORMAT also takes a time alone
+ *   needs_zone(in):
+ *   local(out):
+ *   zone(out): when needs_zone
+ */
+static int
+db_text_as_local (const DB_VALUE * value, bool is_date, bool needs_zone, DB_DATETIME * local, DB_ZONE_TEXT * zone)
+{
+  const bool has_date = is_date || db_check_datetime_format (value);
+  DB_VALUE cast;
+  int error;
+
+  if (has_date && tp_value_cast (value, &cast, db_type_to_db_domain (DB_TYPE_DATETIME), false) == DOMAIN_COMPATIBLE)
+    {
+      *local = *db_get_datetime (&cast);
+      if (!is_date)
+	{
+	  local->time -= local->time % 1000;
+	}
+      if (!needs_zone)
+	{
+	  return NO_ERROR;
+	}
+      if (tp_value_cast (value, &cast, db_type_to_db_domain (DB_TYPE_DATETIMETZ), false) == DOMAIN_COMPATIBLE)
+	{
+	  return db_zone_as_text (&db_get_datetimetz (&cast)->tz_id, zone);
+	}
+      error = er_errid () == ER_TZ_LOAD_ERROR ? ER_TZ_LOAD_ERROR : ER_QSTR_INVALID_DATA_TYPE;
+      er_clear ();
+      er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, error, 0);
+      return error;
+    }
+  if (is_date || tp_value_cast (value, &cast, db_type_to_db_domain (DB_TYPE_TIME), false) != DOMAIN_COMPATIBLE)
+    {
+      er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, ER_QSTR_INVALID_DATA_TYPE, 0);
+      return ER_QSTR_INVALID_DATA_TYPE;
+    }
+  return db_to_char_value (DB_TYPE_TIME, db_get_time (&cast), needs_zone, local, zone);
+}
+
+/*
+ * db_format_date_or_time () - DATE_FORMAT and TIME_FORMAT
+ *   return: NO_ERROR or ER_code
+ *   value(in): of a date or a time, or a string
+ *   format(in): a string
+ *   date_lang(in): the language
+ *   is_date(in): DATE_FORMAT
+ *   result(out):
+ *   domain(in): of the result
+ */
+static int
+db_format_date_or_time (const DB_VALUE * value, const DB_VALUE * format, const DB_VALUE * date_lang, bool is_date,
+			DB_VALUE * result, const TP_DOMAIN * domain)
+{
+  const DB_TYPE type = DB_VALUE_DOMAIN_TYPE (value);
+  const int size = db_get_string_size (format), part_cnt = db_date_format_part_cnt (db_get_string (format), size);
+  const bool is_of_domain = domain != NULL && domain->collation_flag != TP_DOMAIN_COLL_LEAVE;
+  const INTL_CODESET codeset = is_of_domain ? TP_DOMAIN_CODESET (domain) : db_get_string_codeset (format);
+  DB_FORMAT_PART stack_parts[32], *parts = stack_parts;
+  DB_DATE_FORMAT work;
+  DB_DATETIME local;
+  DB_ZONE_TEXT zone;
+  char *text;
+  int error;
+
+  assert (is_char_string (format));	/* pt_get_expression_definition () says so */
+  assert (DB_VALUE_TYPE (date_lang) == DB_TYPE_INTEGER);
+
+  error = db_date_format_locale (db_get_int (date_lang), codeset, &work);
+  if (error != NO_ERROR)
+    {
+      return error;
+    }
+  if (part_cnt > (int) (sizeof (stack_parts) / sizeof (stack_parts[0])))
+    {
+      parts = (DB_FORMAT_PART *) db_private_alloc (NULL, part_cnt * sizeof (DB_FORMAT_PART));
+      if (parts == NULL)
+	{
+	  return ER_OUT_OF_VIRTUAL_MEMORY;
+	}
+    }
+  db_date_format_prepare (db_get_string (format), size, is_date, parts, &work);
+
+  if (TP_IS_CHAR_TYPE (type))
+    {
+      error = db_text_as_local (value, is_date, work.needs_zone, &local, &zone);
+    }
+  else if (!TP_IS_DATE_OR_TIME_TYPE (type) || type == (is_date ? DB_TYPE_TIME : DB_TYPE_DATE)
+	   || (type == DB_TYPE_DATE && work.needs_zone))
+    {
+      error = ER_QSTR_INVALID_DATA_TYPE;
+      er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, error, 0);
+    }
+  else
+    {
+      error = db_to_char_value (type, &value->data, work.needs_zone, &local, &zone);
+    }
+
+  if (error == NO_ERROR)
+    {
+      text = (char *) db_private_alloc (NULL, work.room + 1);
+      if (text == NULL)
+	{
+	  error = ER_OUT_OF_VIRTUAL_MEMORY;
+	}
+      else
+	{
+	  (void) db_date_format_put (&work, local, &zone, text);
+	  db_make_string (result, text);
+	  db_string_put_cs_and_collation (result, codeset, is_of_domain ? TP_DOMAIN_COLLATION (domain)
+					  : db_get_string_collation (format));
+	  result->need_clear = true;
+	}
+    }
+  if (parts != stack_parts)
+    {
+      db_private_free_and_init (NULL, parts);
+    }
+  return error;
 }
 
 /*
@@ -21647,86 +19002,12 @@ int
 db_date_format (const DB_VALUE * date_value, const DB_VALUE * format, const DB_VALUE * date_lang, DB_VALUE * result,
 		const TP_DOMAIN * domain)
 {
-  DB_TYPE res_type;
-  int error_status = NO_ERROR;
-  DATE_TIME_INFO dtz_info;
-
-  INTL_LANG date_lang_id;
-  const LANG_LOCALE_DATA *lld;
-  bool dummy;
-  INTL_CODESET codeset;
-  int res_collation;
-
-  assert (date_lang != NULL);
-  memset (&dtz_info, 0x00, sizeof (dtz_info));
-
   if (date_value == NULL || format == NULL || DB_IS_NULL (date_value) || DB_IS_NULL (format))
     {
       db_make_null (result);
-      return error_status;
+      return NO_ERROR;
     }
-
-#if 0
-  // Remains disabled unless pt_get_expression_definition() is modified.
-  if (!is_char_string (format))
-    {
-      error_status = ER_QSTR_INVALID_DATA_TYPE;
-      er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, error_status, 0);
-      return error_status;
-    }
-#else
-  assert (is_char_string (format));	/* In pt_get_expression_definition(), arg2 is specified as a string. */
-#endif
-  assert (DB_VALUE_TYPE (date_lang) == DB_TYPE_INTEGER);
-
-  date_lang_id = lang_get_lang_id_from_flag (db_get_int (date_lang), &dummy, &dummy);
-  if (domain != NULL && domain->collation_flag != TP_DOMAIN_COLL_LEAVE)
-    {
-      codeset = TP_DOMAIN_CODESET (domain);
-      res_collation = TP_DOMAIN_COLLATION (domain);
-    }
-  else
-    {
-      codeset = db_get_string_codeset (format);
-      res_collation = db_get_string_collation (format);
-    }
-
-  lld = lang_get_specific_locale (date_lang_id, codeset);
-  if (lld == NULL)
-    {
-      error_status = ER_LANG_CODESET_NOT_AVAILABLE;
-      er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, error_status, 2, lang_get_lang_name_from_id (date_lang_id),
-	      lang_charset_name (codeset));
-      return error_status;
-    }
-
-  res_type = DB_VALUE_DOMAIN_TYPE (date_value);
-
-  /* 1. Get date values */
-  error_status = get_date_time_info (&dtz_info, res_type, date_value, true);
-  if (error_status != NO_ERROR)
-    {
-      return error_status;
-    }
-
-  /* 2. Generate the output according to the format and the values */
-  char *res = NULL;
-  error_status = put_date_time_info (&dtz_info, format, date_lang_id, lld, true, &res);
-  if (error_status == NO_ERROR)
-    {
-      db_make_string (result, res);
-      db_string_put_cs_and_collation (result, codeset, res_collation);
-      result->need_clear = true;
-
-      return error_status;
-    }
-
-  if (res)
-    {
-      db_private_free_and_init (NULL, res);
-    }
-
-  return error_status;
+  return db_format_date_or_time (date_value, format, date_lang, true, result, domain);
 }
 
 /*
@@ -21767,6 +19048,509 @@ parse_digits (char *s, int *nr, int cnt)
 }
 
 /*
+ * db_str_to_date_prepare () - reads a format of STR_TO_DATE one time
+ *   return: NO_ERROR; or ER_OBJ_INVALID_ARGUMENTS for a % without a letter, which is not set
+ *   text(in):
+ *   size(in):
+ *   copy(out): size + 1 bytes for the format without its blanks
+ *   format(in/out): the other members are set by the caller
+ */
+int
+db_str_to_date_prepare (const char *text, int size, char *copy, DB_STR_TO_DATE_FORMAT * format)
+{
+  int length = 0;
+
+  for (int i = 0; i < size; i++)
+    {
+      if (!WHITESPACE (text[i]))
+	{
+	  copy[length++] = text[i];
+	}
+      else if (i > 0 && text[i - 1] == '%')
+	{
+	  return ER_OBJ_INVALID_ARGUMENTS;
+	}
+    }
+  copy[length] = '\0';
+  format->text = copy;
+  format->length = (int) strlen (copy);
+  return NO_ERROR;
+}
+
+/* a number of at most cnt digits at *text, which goes behind it */
+static inline bool
+db_parse_number (const char **text, int *number, int cnt)
+{
+  const int size = parse_digits ((char *) *text, number, cnt);
+
+  *text += size;
+  return size > 0;
+}
+
+/* hh:mm:ss at *text, which goes behind it */
+static bool
+db_parse_clock (const char **text, int *hour, int *minute, int *second)
+{
+  int *const to[] = { hour, minute, second };
+
+  for (int i = 0; i < 3; i++)
+    {
+      if (i > 0)
+	{
+	  while (WHITESPACE (**text))
+	    {
+	      (*text)++;
+	    }
+	  if (**text != ':')
+	    {
+	      return false;
+	    }
+	  (*text)++;
+	}
+      if (!db_parse_number (text, to[i], 2))
+	{
+	  return false;
+	}
+    }
+  return true;
+}
+
+/* the number of a name at *text, from 1, which goes behind it; 0: there is none */
+static int
+db_parse_name (const DB_STR_TO_DATE_FORMAT * format, STRING_DATE_TOKEN token, const char **text)
+{
+  int id, size;
+
+  if (get_string_date_token_id (token, format->lang, *text, format->codeset, &id, &size) != NO_ERROR)
+    {
+      return 0;
+    }
+  *text += size;
+  return id;
+}
+
+/*
+ * db_str_to_date_of_week () - the date of a day of a week
+ *   return: false: it cannot be computed
+ *   is_sunday_first(in):
+ *   week(in): from 0
+ *   day_of_week(in): 0 for a Sunday
+ *   month(out), day(out):
+ *   year(in/out):
+ */
+static bool
+db_str_to_date_of_week (bool is_sunday_first, int week, int day_of_week, int *month, int *day, int *year)
+{
+  int first = db_get_day_of_week (*year, 1, 1);	/* the day of the week of January 1 */
+  int rest, difference;
+  bool is_year_before;
+
+  if (is_sunday_first)
+    {
+      if (week == 0)
+	{
+	  difference = day_of_week - first;
+	  is_year_before = first == 0 || difference < 0;
+	  *day = first == 0 ? 32 - (7 - day_of_week) : difference < 0 ? 32 + difference : 1 + difference;
+	  *month = is_year_before ? 12 : 1;
+	  *year -= is_year_before ? 1 : 0;
+	  return true;
+	}
+      *day = first == 0 ? 1 : 8 - first;
+      *month = 1;
+      return db_add_weeks_and_days_to_date (day, month, year, week - 1, day_of_week) != ER_FAILED;
+    }
+
+  rest = first == 0 ? 1 : 8 - first;
+  if (week > 1)
+    {
+      *day = rest + 1;
+      *month = 1;
+      return db_add_weeks_and_days_to_date (day, month, year, first >= 1 && first <= 4 ? week - 2 : week - 1,
+					    day_of_week == 0 ? 6 : day_of_week - 1) != ER_FAILED;
+    }
+  day_of_week = day_of_week == 0 ? 7 : day_of_week;
+  first = first == 0 ? 7 : first;
+  difference = day_of_week - first;
+  if (first <= 4)		/* the year starts with week 1 */
+    {
+      is_year_before = week == 0 || difference < 0;
+      *day = week == 0 ? 32 + difference - 7 : difference < 0 ? 32 + difference : 1 + difference;
+    }
+  else
+    {
+      is_year_before = difference < 0 && week == 0;
+      *day = difference < 0 ? (week == 0 ? 32 + difference : rest + day_of_week) : 1 + difference + (week == 0 ? 0 : 7);
+    }
+  *month = is_year_before ? 12 : 1;
+  *year -= is_year_before ? 1 : 0;
+  return true;
+}
+
+/*
+ * db_str_to_date_put () - a string by a prepared format
+ *   return: NO_ERROR, DB_NO_VALUE or ER_code, which is set
+ *   format(in):
+ *   text(in): with a NUL at its end
+ *   cell(out): the raw value
+ *
+ * A part that the format has more than one time counts with its last value, and only this one is checked.
+ */
+int
+db_str_to_date_put (const DB_STR_TO_DATE_FORMAT * format, const char *text, void *cell)
+{
+  int days[13] = { 0, 31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31 };
+  const char *const f = format->text;
+  const int length = format->length;
+  const char *cs = text;
+  const char *const last = text + strlen (text);
+  const bool is_time = format->type == DB_TYPE_TIME, is_date = format->type == DB_TYPE_DATE;
+  int year = -1, month = -1, day = -1, day_of_week = -1, day_of_year = -1;
+  int week_U = -1, week_u = -1, week_V = -1, week_v = -1, week, form_of_week = 0, form_of_year = 0;
+  int hour = 0, minute = 0, second = 0, ms = 0, id, error;
+  int half = -1;		/* 0: AM, 1: PM */
+  int tzh = 0, tzm = 0, zone_id = -1, region_size = -1, daylight_size = -1;
+  const char *daylight = NULL;
+  bool is_24 = false, has_offset = false, is_minus = false;
+  DB_DATETIME datetime;
+  date_conversion_error no_error;	/* is not set */
+
+  for (int j = 0; cs < last && j < length; j++)
+    {
+      int *number = NULL, digits = 2;
+
+      while (WHITESPACE (*cs))
+	{
+	  cs++;
+	}
+      if (j == 0 || f[j - 1] != '%')
+	{
+	  if (f[j] == '%')
+	    {
+	      continue;
+	    }
+	  if (*cs != f[j])
+	    {
+	      goto no_match;
+	    }
+	  cs++;
+	  continue;
+	}
+
+      switch (f[j])
+	{
+	case 'Y':
+	  number = &year;
+	  digits = 4;
+	  break;
+	case 'y':
+	  number = &year;
+	  break;
+	case 'X':
+	case 'x':
+	  number = &year;
+	  digits = 4;
+	  form_of_year = f[j] == 'X' ? 1 : 2;
+	  break;
+	case 'c':
+	case 'm':
+	  number = &month;
+	  break;
+	case 'D':
+	case 'd':
+	case 'e':
+	  number = &day;
+	  break;
+	case 'j':
+	  number = &day_of_year;
+	  digits = 3;
+	  break;
+	case 'w':
+	  number = &day_of_week;
+	  digits = 1;
+	  break;
+	case 'U':
+	  number = &week_U;
+	  break;
+	case 'u':
+	  number = &week_u;
+	  break;
+	case 'V':
+	  number = &week_V;
+	  form_of_week = 1;
+	  break;
+	case 'v':
+	  number = &week_v;
+	  form_of_week = 2;
+	  break;
+	case 'H':
+	case 'k':
+	  number = &hour;
+	  is_24 = true;
+	  break;
+	case 'h':
+	case 'I':
+	case 'l':
+	  number = &hour;
+	  break;
+	case 'i':
+	  number = &minute;
+	  break;
+	case 'S':
+	case 's':
+	  number = &second;
+	  break;
+	case 'f':
+	  number = &ms;
+	  digits = 3;
+	  break;
+
+	case 'a':
+	case 'W':
+	  day_of_week = db_parse_name (format, f[j] == 'a' ? SDT_DAY_SHORT : SDT_DAY, &cs) - 1;
+	  if (day_of_week < 0)
+	    {
+	      goto no_date;
+	    }
+	  break;
+	case 'b':
+	case 'M':
+	  month = db_parse_name (format, f[j] == 'b' ? SDT_MONTH_SHORT : SDT_MONTH, &cs);
+	  if (month == 0)
+	    {
+	      goto no_date;
+	    }
+	  break;
+	case 'r':
+	  if (!db_parse_clock (&cs, &hour, &minute, &second))
+	    {
+	      goto no_date;
+	    }
+	  [[fallthrough]];
+	case 'p':
+	  id = db_parse_name (format, SDT_AM_PM, &cs);
+	  if (id == 0)
+	    {
+	      goto no_date;
+	    }
+	  half = id % 2 != 0 ? 0 : 1;
+	  break;
+
+	case 'T':
+	  if (j + 1 == length || f[j + 1] != 'Z')
+	    {
+	      if (!db_parse_clock (&cs, &hour, &minute, &second))
+		{
+		  goto no_date;
+		}
+	      is_24 = true;
+	      break;
+	    }
+	  if (j + 2 == length)
+	    {
+	      break;
+	    }
+	  j += 2;
+	  switch (f[j])
+	    {
+	    case 'R':
+	      zone_id = tz_get_best_match_zone (cs, &region_size);
+	      if (zone_id < 0)
+		{
+		  goto no_zone;
+		}
+	      cs += region_size;
+	      break;
+	    case 'D':
+	      {
+		/* %TZD can have the most characters behind it */
+		int most = TZD_DEFAULT_EXPECTED_LEN, cnt = 0;
+
+		while (char_isdigit (f[j + 1 + cnt]))
+		  {
+		    cnt++;
+		  }
+		if (cnt > 0)
+		  {
+		    (void) parse_digits ((char *) f + j + 1, &most, cnt);
+		  }
+		if (most <= 1 || most > TZD_MAX_EXPECTED_LEN)
+		  {
+		    goto no_date;
+		  }
+		daylight = cs;
+		daylight_size = parse_tzd (cs, most);
+		cs += daylight_size;
+		j += cnt;
+	      }
+	      break;
+	    case 'H':
+	    case 'M':
+	      has_offset = true;
+	      if (*cs == '+' || *cs == '-')
+		{
+		  if (f[j] == 'M')
+		    {
+		      goto no_zone;
+		    }
+		  is_minus = *cs == '-';
+		  cs++;
+		}
+	      number = f[j] == 'H' ? &tzh : &tzm;
+	      break;
+	    default:
+	      goto no_zone;
+	    }
+	  break;
+
+	default:
+	  goto no_date;
+	}
+
+      if (number != NULL)
+	{
+	  if (!db_parse_number (&cs, number, digits))
+	    {
+	      goto no_date;
+	    }
+	  if (f[j] == 'y')
+	    {
+	      year += year < 70 ? 2000 : 1900;
+	    }
+	  else if (f[j] == 'D')
+	    {
+	      cs += 2;		/* st, nd, rd or th, which is not checked */
+	    }
+	}
+    }
+
+  if ((daylight_size > 0 || region_size > 0) && has_offset)
+    {
+      goto no_zone;
+    }
+  if (half != -1)
+    {
+      if (is_24 || hour == 0)
+	{
+	  goto no_date;
+	}
+      hour = hour == 12 ? 0 : hour;
+    }
+  if ((!is_24 && hour > 12) || form_of_year != form_of_week)
+    {
+      goto no_date;
+    }
+
+  if (!is_time)
+    {
+      days[2] += LEAP (year);
+      year = year == -1 ? 1 : year;
+      if (year > 9999 || month > 12 || (month != -1 && day > days[month]) || week_u > 53 || week_v > 53 || week_v == 0
+	  || week_V == 0 || day_of_year == 0 || day_of_year > 365 + LEAP (year) || day_of_week > 6)
+	{
+	  goto no_date;
+	}
+    }
+  if (!is_date)
+    {
+      if (hour > (half != -1 ? 12 : 23))
+	{
+	  goto no_date;
+	}
+      hour += half == 1 ? 12 : 0;
+      if (minute > 59 || second > 59)
+	{
+	  goto no_date;
+	}
+    }
+
+  if (!is_time)
+    {
+      /* a month and a day count before a week and its day, and these before a day of the year */
+      if (month < 1 || day < 1)
+	{
+	  week = MAX (week_v, MAX (week_V, MAX (week_u, week_U)));
+	  if (day_of_week != -1 && week != -1)
+	    {
+	      if (!db_str_to_date_of_week (week_U == week || week_V == week, week, day_of_week, &month, &day, &year))
+		{
+		  goto no_date;
+		}
+	    }
+	  else if (day_of_year != -1)
+	    {
+	      for (month = 1; month <= 12 && day_of_year > days[month]; month++)
+		{
+		  day_of_year -= days[month];
+		}
+	      day = day_of_year;
+	    }
+	}
+      year = year == -1 ? 1 : year;
+      month = month == -1 ? 1 : month;
+      day = day == -1 ? 1 : day;
+      if (year < 0 || month < 0 || day < 0 || month > 12 || day > days[month])
+	{
+	  goto no_date;
+	}
+    }
+
+  if (is_time)
+    {
+      (void) db_time_encode_core ((DB_TIME *) cell, hour, minute, second, &no_error);
+      return NO_ERROR;
+    }
+  /* a date that the calendar does not have is the zero date */
+  if (is_date)
+    {
+      (void) db_date_encode_core ((DB_DATE *) cell, month, day, year, &no_error);
+      return NO_ERROR;
+    }
+  (void) db_datetime_encode_core (&datetime, month, day, year, hour, minute, second, ms, &no_error);
+  if (format->type == DB_TYPE_DATETIME)
+    {
+      *(DB_DATETIME *) cell = datetime;
+      return NO_ERROR;
+    }
+  if (has_offset)
+    {
+      error = tz_create_datetimetz_from_offset (&datetime, is_minus ? -tzh : tzh, is_minus ? -tzm : tzm,
+						(DB_DATETIMETZ *) cell);
+    }
+  else
+    {
+      TZ_REGION region;
+
+      tz_get_session_tz_region (&region);
+      error =
+	tz_create_datetimetz_from_zoneid_and_tzd (&datetime, &region, zone_id, daylight_size > 0 ? daylight : NULL,
+						  daylight_size, false, (DB_DATETIMETZ *) cell);
+    }
+  if (error == NO_ERROR)
+    {
+      return NO_ERROR;
+    }
+
+no_date:
+  if (format->is_null)
+    {
+      er_clear ();
+      return DB_NO_VALUE;
+    }
+  er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, ER_DATE_CONVERSION, 0);
+  return ER_DATE_CONVERSION;
+
+no_match:
+  if (format->is_null)
+    {
+      return DB_NO_VALUE;
+    }
+no_zone:			/* an error also when a string that does not fit is a NULL */
+  er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, ER_OBJ_INVALID_ARGUMENTS, 0);
+  return ER_OBJ_INVALID_ARGUMENTS;
+}
+
+/*
  * db_str_to_date ()
  *
  * Arguments:
@@ -21788,1150 +19572,145 @@ int
 db_str_to_date (const DB_VALUE * str, const DB_VALUE * format, const DB_VALUE * date_lang, DB_VALUE * result,
 		TP_DOMAIN * domain)
 {
-  const char *format2_s = NULL;
-  char *sstr = NULL, *format_s = NULL;
-  int i, j, k, error_status = NO_ERROR;
-  int type, len1, len2, h24 = 0, _v, _x;
-  DB_TYPE res_type;
-  int days[13] = { 0, 31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31 };
-  int y, m, d, h, mi, s, ms, am /* 0 = AM, 1 = PM */ ;
-  int u, U, v, V, dow, doy, w;
-  char stack_buf_str[64];
-  char *initial_buf_str = NULL;
-  bool do_free_buf_str = false;
-  INTL_CODESET codeset;
-  INTL_LANG date_lang_id;
+  char stack_text[DB_PARSE_COPY], stack_copy[DB_PARSE_COPY], *text = stack_text, *copy = stack_copy;
+  DB_STR_TO_DATE_FORMAT work;
+  const char *from;
   bool dummy;
-  int tzm = 0, tzh = 0;
-  bool set_tzh = false, set_tzm = false;
-  int start_tzr = -1, len_tzr = -1, start_tzd = -1, len_tzd = -1;
-  int zone_id = -1;
-  bool is_negative_tzd = false;
+  int error, size, format_size;
+  union
+  {
+    DB_DATE date;
+    DB_TIME time;
+    DB_DATETIME datetime;
+    DB_DATETIMETZ datetimetz;
+  } cell;
 
   if (str == NULL || format == NULL || date_lang == NULL)
     {
-      error_status = ER_OBJ_INVALID_ARGUMENTS;
-      er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, error_status, 0);
-      goto error;
+      er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, ER_OBJ_INVALID_ARGUMENTS, 0);
+      return ER_OBJ_INVALID_ARGUMENTS;
     }
-
   db_make_null (result);
-
   if (DB_IS_NULL (str) || DB_IS_NULL (format))
     {
       return NO_ERROR;
     }
 
-  codeset = db_get_string_codeset (str);
   assert (DB_VALUE_TYPE (date_lang) == DB_TYPE_INTEGER);
-  date_lang_id = lang_get_lang_id_from_flag (db_get_int (date_lang), &dummy, &dummy);
-  if (lang_get_specific_locale (date_lang_id, codeset) == NULL)
+  work.lang = lang_get_lang_id_from_flag (db_get_int (date_lang), &dummy, &dummy);
+  work.codeset = db_get_string_codeset (str);
+  work.is_null = prm_get_bool_value (PRM_ID_RETURN_NULL_ON_FUNCTION_ERRORS);
+  error = db_date_parse_locale (work.lang, work.codeset);
+  if (error != NO_ERROR)
     {
-      error_status = ER_LANG_CODESET_NOT_AVAILABLE;
-      er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, error_status, 2, lang_get_lang_name_from_id (date_lang_id),
-	      lang_charset_name (codeset));
-      goto error;
+      return error;
     }
 
-  y = m = d = V = v = U = u = -1;
-  h = mi = s = ms = 0;
-  dow = doy = am = -1;
-  _v = _x = 0;
-
-  error_status =
-    db_check_or_create_null_term_string (str, stack_buf_str, sizeof (stack_buf_str), true, true, &initial_buf_str,
-					 &do_free_buf_str);
-  if (error_status != NO_ERROR)
+  from = db_get_string (str);
+  size = db_get_string_size (str);
+  db_date_parse_trim (&from, &size);
+  if (size >= DB_PARSE_COPY)
     {
-      goto error;
-    }
-
-  sstr = initial_buf_str;
-
-  format2_s = db_get_string (format);
-  len2 = db_get_string_size (format);
-  len2 = (len2 < 0) ? strlen (format2_s) : len2;
-
-  format_s = (char *) db_private_alloc (NULL, len2 + 1);
-  if (!format_s)
-    {
-      error_status = ER_OUT_OF_VIRTUAL_MEMORY;
-      goto error;
-    }
-
-  /* delete all whitespace from format */
-  k = 0;
-  for (i = 0; i < len2; i++)
-    {
-      if (!WHITESPACE (format2_s[i]))
+      text = (char *) db_private_alloc (NULL, size + 1);
+      if (text == NULL)
 	{
-	  format_s[k++] = format2_s[i];
-	}
-      /* '%' without format specifier */
-      else if (i > 0 && format2_s[i - 1] == '%')
-	{
-	  format_s[k] = '\0';
-	  if (prm_get_bool_value (PRM_ID_RETURN_NULL_ON_FUNCTION_ERRORS) == false)
-	    {
-	      error_status = ER_OBJ_INVALID_ARGUMENTS;
-	      er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, error_status, 0);
-	    }
-	  goto error;
+	  return ER_OUT_OF_VIRTUAL_MEMORY;
 	}
     }
-  format_s[k] = '\0';
+  memcpy (text, from, size);
+  text[size] = '\0';
 
-  if (domain == NULL)
+  format_size = db_get_string_size (format);
+  if (format_size >= DB_PARSE_COPY)
     {
-      type = db_check_time_date_format (format_s);
-      if (type == TIME_SPECIFIER)
+      copy = (char *) db_private_alloc (NULL, format_size + 1);
+      if (copy == NULL)
 	{
-	  res_type = DB_TYPE_TIME;
+	  copy = stack_copy;
+	  error = ER_OUT_OF_VIRTUAL_MEMORY;
+	  goto end;
 	}
-      else if (type == DATE_SPECIFIER)
+    }
+  error = db_str_to_date_prepare (db_get_string (format), format_size, copy, &work);
+  if (error != NO_ERROR)
+    {
+      if (work.is_null)
 	{
-	  res_type = DB_TYPE_DATE;
+	  error = NO_ERROR;
+	  goto end;
 	}
-      else if (type == DATETIME_SPECIFIER)
-	{
-	  res_type = DB_TYPE_DATETIME;
-	}
-      else if (type == DATETIMETZ_SPECIFIER)
-	{
-	  res_type = DB_TYPE_DATETIMETZ;
-	}
-      else
-	{
-	  error_status = ER_OBJ_INVALID_ARGUMENTS;
-	  er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, error_status, 0);
-	  goto error;
-	}
+      goto set;
+    }
+
+  if (domain != NULL)
+    {
+      work.type = TP_DOMAIN_TYPE (domain);
     }
   else
     {
-      res_type = TP_DOMAIN_TYPE (domain);
-      if (res_type != DB_TYPE_TIME && res_type != DB_TYPE_DATE && res_type != DB_TYPE_DATETIME
-	  && res_type != DB_TYPE_DATETIMETZ)
+      switch (db_check_time_date_format (work.text))
 	{
-	  error_status = ER_OBJ_INVALID_ARGUMENTS;
-	  er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, error_status, 0);
-	  goto error;
+	case TIME_SPECIFIER:
+	  work.type = DB_TYPE_TIME;
+	  break;
+	case DATE_SPECIFIER:
+	  work.type = DB_TYPE_DATE;
+	  break;
+	case DATETIME_SPECIFIER:
+	  work.type = DB_TYPE_DATETIME;
+	  break;
+	case DATETIMETZ_SPECIFIER:
+	  work.type = DB_TYPE_DATETIMETZ;
+	  break;
+	default:
+	  work.type = DB_TYPE_NULL;
+	  break;
 	}
     }
-
-  /*
-   * 1. Get information according to format specifiers
-   *    iterate simultaneously through each string and sscanf when
-   *    it is a format specifier.
-   *    If a format specifier has more than one occurrence, get the last value.
-   */
-  do
+  if (work.type != DB_TYPE_TIME && work.type != DB_TYPE_DATE && work.type != DB_TYPE_DATETIME
+      && work.type != DB_TYPE_DATETIMETZ)
     {
-      len1 = strlen (sstr);
-      len2 = strlen (format_s);
-
-      i = j = k = 0;
-
-      while (i < len1 && j < len2)
-	{
-	  while (WHITESPACE (sstr[i]))
-	    {
-	      i++;
-	    }
-
-	  while (WHITESPACE (format_s[j]))
-	    {
-	      j++;
-	    }
-
-	  if (j > 0 && format_s[j - 1] == '%')
-	    {
-	      int token_size;
-	      int am_pm_id;
-
-	      /* do not accept a double % */
-	      if (j > 1 && format_s[j - 2] == '%')
-		{
-		  if (prm_get_bool_value (PRM_ID_RETURN_NULL_ON_FUNCTION_ERRORS) == false)
-		    {
-		      error_status = ER_OBJ_INVALID_ARGUMENTS;
-		      er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, error_status, 0);
-		    }
-		  goto error;
-		}
-
-	      /* we have a format specifier */
-	      switch (format_s[j])
-		{
-		case 'a':
-		  /* %a Abbreviated weekday name (Sun..Sat) */
-		  error_status =
-		    get_string_date_token_id (SDT_DAY_SHORT, date_lang_id, sstr + i, codeset, &dow, &token_size);
-		  if (error_status != NO_ERROR)
-		    {
-		      goto conversion_error;
-		    }
-
-		  i += token_size;
-
-		  if (dow == 0)	/* not found - error */
-		    {
-		      goto conversion_error;
-		    }
-
-		  dow = dow - 1;
-		  break;
-
-		case 'b':
-		  /* %b Abbreviated month name (Jan..Dec) */
-		  error_status =
-		    get_string_date_token_id (SDT_MONTH_SHORT, date_lang_id, sstr + i, codeset, &m, &token_size);
-		  if (error_status != NO_ERROR)
-		    {
-		      goto conversion_error;
-		    }
-
-		  i += token_size;
-
-		  if (m == 0)	/* not found - error */
-		    {
-		      goto conversion_error;
-		    }
-		  break;
-
-		case 'c':
-		  /* %c Month, numeric (0..12) */
-		  k = parse_digits (sstr + i, &m, 2);
-		  if (k <= 0)
-		    {
-		      goto conversion_error;
-		    }
-		  i += k;
-		  break;
-
-		case 'D':
-		  /* %D Day of the month with English suffix (0th, 1st, 2nd, 3rd, ...) */
-		  k = parse_digits (sstr + i, &d, 2);
-		  if (k <= 0)
-		    {
-		      goto conversion_error;
-		    }
-		  i += k;
-		  /* need 2 necessary characters or whitespace (!) after */
-		  i += 2;
-		  break;
-
-		case 'd':
-		  /* %d Day of the month, numeric (00..31) */
-		  k = parse_digits (sstr + i, &d, 2);
-		  if (k <= 0)
-		    {
-		      goto conversion_error;
-		    }
-		  i += k;
-		  break;
-
-		case 'e':
-		  /* %e Day of the month, numeric (0..31) */
-		  k = parse_digits (sstr + i, &d, 2);
-		  if (k <= 0)
-		    {
-		      goto conversion_error;
-		    }
-		  i += k;
-		  break;
-
-		case 'f':
-		  /* %f Milliseconds (000..999) */
-		  k = parse_digits (sstr + i, &ms, 3);
-		  if (k <= 0)
-		    {
-		      goto conversion_error;
-		    }
-		  i += k;
-		  break;
-
-		case 'H':
-		  /* %H Hour (00..23) */
-		  k = parse_digits (sstr + i, &h, 2);
-		  if (k <= 0)
-		    {
-		      goto conversion_error;
-		    }
-		  i += k;
-		  h24 = 1;
-		  break;
-
-		case 'h':
-		  /* %h Hour (01..12) */
-		  k = parse_digits (sstr + i, &h, 2);
-		  if (k <= 0)
-		    {
-		      goto conversion_error;
-		    }
-		  i += k;
-		  break;
-
-		case 'I':
-		  /* %I Hour (01..12) */
-		  k = parse_digits (sstr + i, &h, 2);
-		  if (k <= 0)
-		    {
-		      goto conversion_error;
-		    }
-		  i += k;
-		  break;
-
-		case 'i':
-		  /* %i Minutes, numeric (00..59) */
-		  k = parse_digits (sstr + i, &mi, 2);
-		  if (k <= 0)
-		    {
-		      goto conversion_error;
-		    }
-		  i += k;
-		  break;
-
-		case 'j':
-		  /* %j Day of year (001..366) */
-		  k = parse_digits (sstr + i, &doy, 3);
-		  if (k <= 0)
-		    {
-		      goto conversion_error;
-		    }
-		  i += k;
-		  break;
-
-		case 'k':
-		  /* %k Hour (0..23) */
-		  k = parse_digits (sstr + i, &h, 2);
-		  if (k <= 0)
-		    {
-		      goto conversion_error;
-		    }
-		  i += k;
-		  h24 = 1;
-		  break;
-
-		case 'l':
-		  /* %l Hour (1..12) */
-		  k = parse_digits (sstr + i, &h, 2);
-		  if (k <= 0)
-		    {
-		      goto conversion_error;
-		    }
-		  i += k;
-		  break;
-
-		case 'M':
-		  /* %M Month name (January..December) */
-		  error_status = get_string_date_token_id (SDT_MONTH, date_lang_id, sstr + i, codeset, &m, &token_size);
-		  if (error_status != NO_ERROR)
-		    {
-		      goto conversion_error;
-		    }
-
-		  i += token_size;
-
-		  if (m == 0)	/* not found - error */
-		    {
-		      goto conversion_error;
-		    }
-		  break;
-
-		case 'm':
-		  /* %m Month, numeric (00..12) */
-		  k = parse_digits (sstr + i, &m, 2);
-		  if (k <= 0)
-		    {
-		      goto conversion_error;
-		    }
-		  i += k;
-		  break;
-
-		case 'p':
-		  /* %p AM or PM */
-		  error_status =
-		    get_string_date_token_id (SDT_AM_PM, date_lang_id, sstr + i, codeset, &am_pm_id, &token_size);
-		  if (error_status != NO_ERROR)
-		    {
-		      goto conversion_error;
-		    }
-
-		  i += token_size;
-
-		  if (am_pm_id > 0)
-		    {
-		      if (am_pm_id % 2)
-			{
-			  am = 0;
-			}
-		      else
-			{
-			  am = 1;
-			}
-		    }
-		  else
-		    {
-		      goto conversion_error;
-		    }
-
-		  break;
-
-		case 'r':
-		  /* %r Time, 12-hour (hh:mm:ss followed by AM or PM) */
-
-		  k = parse_digits (sstr + i, &h, 2);
-		  if (k <= 0)
-		    {
-		      goto conversion_error;
-		    }
-		  i += k;
-
-		  while (WHITESPACE (sstr[i]))
-		    {
-		      i++;
-		    }
-
-		  if (sstr[i] != ':')
-		    {
-		      goto conversion_error;
-		    }
-		  i++;
-
-		  k = parse_digits (sstr + i, &mi, 2);
-		  if (k <= 0)
-		    {
-		      goto conversion_error;
-		    }
-		  i += k;
-
-		  while (WHITESPACE (sstr[i]))
-		    {
-		      i++;
-		    }
-
-		  if (sstr[i] != ':')
-		    {
-		      goto conversion_error;
-		    }
-		  i++;
-
-		  k = parse_digits (sstr + i, &s, 2);
-		  if (k <= 0)
-		    {
-		      goto conversion_error;
-		    }
-		  i += k;
-
-		  error_status =
-		    get_string_date_token_id (SDT_AM_PM, date_lang_id, sstr + i, codeset, &am_pm_id, &token_size);
-		  if (error_status != NO_ERROR)
-		    {
-		      goto conversion_error;
-		    }
-
-		  i += token_size;
-
-		  if (am_pm_id > 0)
-		    {
-		      if (am_pm_id % 2)
-			{
-			  am = 0;
-			}
-		      else
-			{
-			  am = 1;
-			}
-		    }
-		  else
-		    {
-		      goto conversion_error;
-		    }
-
-		  break;
-
-		case 'S':
-		  /* %S Seconds (00..59) */
-		  k = parse_digits (sstr + i, &s, 2);
-		  if (k <= 0)
-		    {
-		      goto conversion_error;
-		    }
-		  i += k;
-		  break;
-
-		case 's':
-		  /* %s Seconds (00..59) */
-		  k = parse_digits (sstr + i, &s, 2);
-		  if (k <= 0)
-		    {
-		      goto conversion_error;
-		    }
-		  i += k;
-		  break;
-
-		case 'T':
-		  /* %T Time, 24-hour (hh:mm:ss) */
-		  if ((j + 1 < len2 && format_s[j + 1] != 'Z') || (j + 1 == len2))
-		    {
-		      k = parse_digits (sstr + i, &h, 2);
-		      if (k <= 0)
-			{
-			  goto conversion_error;
-			}
-		      i += k;
-
-		      while (WHITESPACE (sstr[i]))
-			{
-			  i++;
-			}
-
-		      if (sstr[i] != ':')
-			{
-			  goto conversion_error;
-			}
-		      i++;
-
-		      k = parse_digits (sstr + i, &mi, 2);
-		      if (k <= 0)
-			{
-			  goto conversion_error;
-			}
-
-		      i += k;
-		      while (WHITESPACE (sstr[i]))
-			{
-			  i++;
-			}
-
-		      if (sstr[i] != ':')
-			{
-			  goto conversion_error;
-			}
-		      i++;
-
-		      k = parse_digits (sstr + i, &s, 2);
-		      if (k <= 0)
-			{
-			  goto conversion_error;
-			}
-		      i += k;
-		      h24 = 1;
-		    }
-		  else if (j + 2 < len2)
-		    {
-		      switch (format_s[j + 2])
-			{
-			case 'R':
-			  {
-			    start_tzr = i;
-			    zone_id = tz_get_best_match_zone (sstr + i, &len_tzr);
-			    if (zone_id < 0)
-			      {
-				error_status = ER_OBJ_INVALID_ARGUMENTS;
-				er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, error_status, 0);
-				goto error;
-			      }
-			    i += len_tzr;
-			    j += 2;
-			  }
-			  break;
-
-			case 'D':
-			  {
-			    int frmt_len_spec = 0;
-			    int tzd_exp_len = TZD_DEFAULT_EXPECTED_LEN;
-			    int j_tzd = j + 3;
-
-			    /* format TZD[number] */
-			    if (j_tzd + frmt_len_spec < len2)
-			      {
-				while (char_isdigit (format_s[j_tzd + frmt_len_spec]))
-				  {
-				    frmt_len_spec++;
-				  }
-
-				if (frmt_len_spec > 0)
-				  {
-				    k = parse_digits (&format_s[j_tzd], &tzd_exp_len, frmt_len_spec);
-				    if (k <= 0)
-				      {
-					goto conversion_error;
-				      }
-				  }
-			      }
-
-			    if (tzd_exp_len <= 1 || tzd_exp_len > TZD_MAX_EXPECTED_LEN)
-			      {
-				goto conversion_error;
-			      }
-
-			    start_tzd = i;
-			    len_tzd = parse_tzd (sstr + i, tzd_exp_len);
-			    if (len_tzd < 0)
-			      {
-				error_status = ER_OBJ_INVALID_ARGUMENTS;
-				er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, error_status, 0);
-				goto error;
-			      }
-			    i += len_tzd;
-			    /* skip 'ZD[number]', leading 'T' is skipped by loop common code */
-			    j += 2 + frmt_len_spec;
-			  }
-			  break;
-
-			case 'H':
-			case 'M':
-			  {
-			    int *p = NULL;
-
-			    if (format_s[j + 2] == 'H')
-			      {
-				p = &tzh;
-				set_tzh = true;
-			      }
-			    else
-			      {
-				p = &tzm;
-				set_tzm = true;
-			      }
-
-			    /* Get the timezone hour offset */
-			    if (sstr[i] == '+' || sstr[i] == '-')
-			      {
-				if (format_s[j + 2] == 'M')
-				  {
-				    error_status = ER_OBJ_INVALID_ARGUMENTS;
-				    er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, error_status, 0);
-				    goto error;
-				  }
-				if (sstr[i] == '-')
-				  {
-				    is_negative_tzd = true;
-				  }
-				else
-				  {
-				    is_negative_tzd = false;
-				  }
-				i++;
-			      }
-
-			    k = parse_digits (sstr + i, p, 2);
-			    if (k <= 0)
-			      {
-				goto conversion_error;
-			      }
-			    i += k;
-			    j += 2;
-			  }
-			  break;
-
-			default:
-			  error_status = ER_OBJ_INVALID_ARGUMENTS;
-			  er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, error_status, 0);
-			  goto error;
-			}
-		    }
-
-		  break;
-
-		case 'U':
-		  /* %U Week (00..53), where Sunday is the first day of the week */
-		  k = parse_digits (sstr + i, &U, 2);
-		  if (k <= 0)
-		    {
-		      goto conversion_error;
-		    }
-		  i += k;
-		  break;
-
-		case 'u':
-		  /* %u Week (00..53), where Monday is the first day of the week */
-		  k = parse_digits (sstr + i, &u, 2);
-		  if (k <= 0)
-		    {
-		      goto conversion_error;
-		    }
-		  i += k;
-		  break;
-
-		case 'V':
-		  /* %V Week (01..53), where Sunday is the first day of the week; used with %X */
-		  k = parse_digits (sstr + i, &V, 2);
-		  if (k <= 0)
-		    {
-		      goto conversion_error;
-		    }
-		  i += k;
-		  _v = 1;
-		  break;
-
-		case 'v':
-		  /* %v Week (01..53), where Monday is the first day of the week; used with %x */
-		  k = parse_digits (sstr + i, &v, 2);
-		  if (k <= 0)
-		    {
-		      goto conversion_error;
-		    }
-		  i += k;
-		  _v = 2;
-		  break;
-
-		case 'W':
-		  /* %W Weekday name (Sunday..Saturday) */
-		  error_status = get_string_date_token_id (SDT_DAY, date_lang_id, sstr + i, codeset, &dow, &token_size);
-		  if (error_status != NO_ERROR)
-		    {
-		      goto conversion_error;
-		    }
-
-		  i += token_size;
-
-		  if (dow == 0)	/* not found - error */
-		    {
-		      goto conversion_error;
-		    }
-		  dow = dow - 1;
-		  break;
-
-		case 'w':
-		  /* %w Day of the week (0=Sunday..6=Saturday) */
-		  k = parse_digits (sstr + i, &dow, 1);
-		  if (k <= 0)
-		    {
-		      goto conversion_error;
-		    }
-		  i += k;
-		  break;
-
-		case 'X':
-		  /* %X Year for the week where Sunday is the first day of the week, numeric, four digits; used with %V
-		   */
-		  k = parse_digits (sstr + i, &y, 4);
-		  if (k <= 0)
-		    {
-		      goto conversion_error;
-		    }
-		  i += k;
-		  _x = 1;
-		  break;
-
-		case 'x':
-		  /* %x Year for the week, where Monday is the first day of the week, numeric, four digits; used with
-		   * %v */
-		  k = parse_digits (sstr + i, &y, 4);
-		  if (k <= 0)
-		    {
-		      goto conversion_error;
-		    }
-		  i += k;
-		  _x = 2;
-		  break;
-
-		case 'Y':
-		  /* %Y Year, numeric, four digits */
-		  k = parse_digits (sstr + i, &y, 4);
-		  if (k <= 0)
-		    {
-		      goto conversion_error;
-		    }
-		  i += k;
-		  break;
-
-		case 'y':
-		  /* %y Year, numeric (two digits) */
-		  k = parse_digits (sstr + i, &y, 2);
-		  if (k <= 0)
-		    {
-		      goto conversion_error;
-		    }
-		  i += k;
-
-		  /* TODO: 70 convention always available? */
-		  if (y < 70)
-		    {
-		      y = 2000 + y;
-		    }
-		  else
-		    {
-		      y = 1900 + y;
-		    }
-
-		  break;
-
-		default:
-		  goto conversion_error;
-		  break;
-		}
-	    }
-	  else if (sstr[i] != format_s[j] && format_s[j] != '%')
-	    {
-	      if (prm_get_bool_value (PRM_ID_RETURN_NULL_ON_FUNCTION_ERRORS) == false)
-		{
-		  error_status = ER_OBJ_INVALID_ARGUMENTS;
-		  er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, error_status, 0);
-		}
-	      goto error;
-	    }
-	  else if (format_s[j] != '%')
-	    {
-	      i++;
-	    }
-
-	  /* when is a format specifier do not advance in sstr because we need the entire value */
-	  j++;
-	}
+      error = ER_OBJ_INVALID_ARGUMENTS;
+      goto set;
     }
-  while (0);
 
-  /* 2. Validations */
-  if (len_tzd > 0 || len_tzr > 0)
+  error = db_str_to_date_put (&work, text, &cell);
+  if (error == DB_NO_VALUE)
     {
-      if (set_tzh == true || set_tzm == true)
-	{
-	  error_status = ER_OBJ_INVALID_ARGUMENTS;
-	  er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, error_status, 0);
-	  goto error;
-	}
+      error = NO_ERROR;
     }
-  if (is_negative_tzd)
+  else if (error == NO_ERROR)
     {
-      tzh = -tzh;
-      tzm = -tzm;
+      switch (work.type)
+	{
+	case DB_TYPE_DATE:
+	  db_value_put_encoded_date (result, &cell.date);
+	  break;
+	case DB_TYPE_TIME:
+	  db_value_put_encoded_time (result, &cell.time);
+	  break;
+	case DB_TYPE_DATETIME:
+	  db_make_datetime (result, &cell.datetime);
+	  break;
+	default:
+	  db_make_datetimetz (result, &cell.datetimetz);
+	  break;
+	}
     }
+  goto end;
 
-  if (am != -1)			/* 24h time format and am/pm */
+set:
+  er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, error, 0);
+end:
+  if (text != stack_text)
     {
-      if (h24 == 1 || h == 0)
-	{
-	  goto conversion_error;
-	}
-
-      if (h == 12)
-	{
-	  h = 0;
-	}
+      db_private_free_and_init (NULL, text);
     }
-  if (h24 == 0 && h > 12)
+  if (copy != stack_copy)
     {
-      goto conversion_error;
+      db_private_free_and_init (NULL, copy);
     }
-
-  if (_x != _v && _x != -1)	/* accept %v only if %x and %V only if %X */
-    {
-      goto conversion_error;
-    }
-
-  days[2] += LEAP (y);
-
-  /*
-   * validations are done here because they are done just on the last memorized
-   * values (ie: if you supply a month 99 then a month 12 the 99 isn't validated
-   * because it's overwritten by 12 which is correct).
-   */
-
-  /*
-   * check only upper bounds, lower bounds will be checked later and
-   * will return error
-   */
-  if (res_type == DB_TYPE_DATE || res_type == DB_TYPE_DATETIME || res_type == DB_TYPE_DATETIMETZ)
-    {
-      /* replace invalid initial year with default year */
-      y = (y == -1) ? 1 : y;
-      /* year is validated because it's vital for m & d */
-      if (y > 9999)
-	{
-	  goto conversion_error;
-	}
-
-      if (m > 12)
-	{
-	  goto conversion_error;
-	}
-
-      /* because we do not support invalid dates ... */
-      if (m != -1 && d > days[m])
-	{
-	  goto conversion_error;
-	}
-
-      if (u > 53)
-	{
-	  goto conversion_error;
-	}
-
-      if (v > 53)
-	{
-	  goto conversion_error;
-	}
-
-      if (v == 0 || u > 53)
-	{
-	  goto conversion_error;
-	}
-
-      if (V == 0 || u > 53)
-	{
-	  goto conversion_error;
-	}
-
-      if (doy == 0 || doy > 365 + LEAP (y))
-	{
-	  goto conversion_error;
-	}
-
-      if (dow > 6)
-	{
-	  goto conversion_error;
-	}
-    }
-
-  if (res_type == DB_TYPE_TIME || res_type == DB_TYPE_DATETIME || res_type == DB_TYPE_DATETIMETZ)
-    {
-      if ((am != -1 && h > 12) || (am == -1 && h > 23))
-	{
-	  goto conversion_error;
-	}
-      if (am == 1 && h != -1)
-	{
-	  h += 12;
-	  /* reset AM flag */
-	  am = -1;
-	}
-
-      if (mi > 59)
-	{
-	  goto conversion_error;
-	}
-
-      if (s > 59)
-	{
-	  goto conversion_error;
-	}
-      /* mili does not need checking, it has all values from 0 to 999 */
-    }
-
-
-  /* 3. Try to compute a date according to the information from the format specifiers */
-
-  if (res_type == DB_TYPE_TIME)
-    {
-      /* --- no job to do --- */
-      goto write_results;
-    }
-
-  /* the year is fixed, compute the day and month from dow, doy, etc */
-  /*
-   * the day and month can be supplied specifically which supress all other
-   * informations or can be computed from dow and week or from doy
-   */
-
-  /* 3.1 - we have a valid day and month */
-  if (m >= 1 && m <= 12 && d >= 1 && d <= days[m])
-    {
-      /* --- no job to do --- */
-      goto write_results;
-    }
-
-  w = MAX (v, MAX (V, MAX (u, U)));
-  /* 3.2 - we have the day of week and a week */
-  if (dow != -1 && w != -1)
-    {
-      int dow2 = db_get_day_of_week (y, 1, 1);
-      int ld_fw, save_dow, dowdiff;
-
-      if (U == w || V == w)
-	{
-	  ld_fw = 7 - dow2;
-
-	  if (w == 0)
-	    {
-	      dowdiff = dow - dow2;
-	      d = dow2 == 0 ? 32 - (7 - dow) : dowdiff < 0 ? 32 + dowdiff : 1 + dowdiff;
-	      m = dow2 == 0 || dowdiff < 0 ? 12 : 1;
-	      y = dow2 == 0 || dowdiff < 0 ? y - 1 : y;
-	    }
-	  else
-	    {
-	      d = dow2 == 0 ? 1 : ld_fw + 1;
-	      m = 1;
-	      if (db_add_weeks_and_days_to_date (&d, &m, &y, w - 1, dow) == ER_FAILED)
-		{
-		  goto conversion_error;
-		}
-	    }
-	}
-      else if (u == w || v == w)
-	{
-	  ld_fw = dow2 == 0 ? 1 : 7 - dow2 + 1;
-	  if (w == 0 || w == 1)
-	    {
-	      save_dow = dow;
-	      dow = dow == 0 ? 7 : dow;
-	      dow2 = dow2 == 0 ? 7 : dow2;
-	      dowdiff = dow - dow2;
-
-	      if (dow2 >= 1 && dow2 <= 4)	/* start with week 1 */
-		{
-		  d = w == 0 ? 32 + dowdiff - 7 : dowdiff < 0 ? 32 + dowdiff : 1 + dowdiff;
-		  m = w == 0 || dowdiff < 0 ? 12 : 1;
-		  y = w == 0 || dowdiff < 0 ? y - 1 : y;
-		}
-	      else
-		{
-		  d = dowdiff < 0 ? (w == 0 ? 32 + dowdiff : ld_fw + dow) : (w == 0 ? 1 + dowdiff : 1 + dowdiff + 7);
-		  m = dowdiff < 0 && w == 0 ? 12 : 1;
-		  y = dowdiff < 0 && w == 0 ? y - 1 : y;
-		}
-	      dow = save_dow;
-	    }
-	  else
-	    {
-	      d = ld_fw + 1;
-	      m = 1;
-
-	      if (db_add_weeks_and_days_to_date (&d, &m, &y, dow2 >= 1 && dow2 <= 4 ? w - 2 : w - 1,
-						 dow == 0 ? 6 : dow - 1) == ER_FAILED)
-		{
-		  goto conversion_error;
-		}
-	    }
-	}
-      else
-	{
-	  goto conversion_error;	/* should not happen */
-	}
-    }
-  /* 3.3 - we have the day of year */
-  else if (doy != -1)
-    {
-      for (m = 1; doy > days[m] && m <= 12; m++)
-	{
-	  doy -= days[m];
-	}
-
-      d = doy;
-    }
-
-write_results:
-  /* last validations before writing results - we need only complete data info */
-
-  if (res_type == DB_TYPE_DATE || res_type == DB_TYPE_DATETIME || res_type == DB_TYPE_DATETIMETZ)
-    {
-      /* replace invalid initial date (-1,-1,-1) with default date (1,1,1) */
-      y = (y == -1) ? 1 : y;
-      m = (m == -1) ? 1 : m;
-      d = (d == -1) ? 1 : d;
-
-      if (y < 0 || m < 0 || d < 0)
-	{
-	  goto conversion_error;
-	}
-
-      if (d > days[m])
-	{
-	  goto conversion_error;
-	}
-    }
-
-  if (res_type == DB_TYPE_TIME || res_type == DB_TYPE_DATETIME || res_type == DB_TYPE_DATETIMETZ)
-    {
-      if (h < 0 || mi < 0 || s < 0)
-	{
-	  goto conversion_error;
-	}
-    }
-
-  if (res_type == DB_TYPE_DATE)
-    {
-      db_make_date (result, m, d, y);
-    }
-  else if (res_type == DB_TYPE_TIME)
-    {
-      db_make_time (result, h, mi, s);
-    }
-  else if (res_type == DB_TYPE_DATETIME)
-    {
-      DB_DATETIME db_datetime;
-
-      db_datetime_encode (&db_datetime, m, d, y, h, mi, s, ms);
-
-      db_make_datetime (result, &db_datetime);
-    }
-  else if (res_type == DB_TYPE_DATETIMETZ)
-    {
-      DB_DATETIME db_datetime;
-      DB_DATETIMETZ db_datetimetz;
-
-      db_datetime_encode (&db_datetime, m, d, y, h, mi, s, ms);
-
-      if (set_tzh == true || set_tzm == true)
-	{
-	  error_status = tz_create_datetimetz_from_offset (&db_datetime, tzh, tzm, &db_datetimetz);
-	  if (error_status != NO_ERROR)
-	    {
-	      goto conversion_error;
-	    }
-	}
-      else
-	{
-	  const char *dst = NULL;
-	  TZ_REGION session_tz_region;
-
-	  if (len_tzd > 0)
-	    {
-	      assert (start_tzd >= 0);
-	      dst = sstr + start_tzd;
-	    }
-	  tz_get_session_tz_region (&session_tz_region);
-	  error_status = tz_create_datetimetz_from_zoneid_and_tzd (&db_datetime, &session_tz_region, zone_id, dst,
-								   len_tzd, false, &db_datetimetz);
-	  if (error_status != NO_ERROR)
-	    {
-	      goto conversion_error;
-	    }
-	}
-
-      db_make_datetimetz (result, &db_datetimetz);
-    }
-
-error:
-  if (format_s)
-    {
-      db_private_free_and_init (NULL, format_s);
-    }
-  if (do_free_buf_str)
-    {
-      assert (initial_buf_str != NULL);
-      db_private_free (NULL, initial_buf_str);
-    }
-  return error_status;
-
-conversion_error:
-  if (do_free_buf_str)
-    {
-      assert (initial_buf_str != NULL);
-      db_private_free (NULL, initial_buf_str);
-    }
-  if (format_s)
-    {
-      db_private_free_and_init (NULL, format_s);
-    }
-
-  if (prm_get_bool_value (PRM_ID_RETURN_NULL_ON_FUNCTION_ERRORS))
-    {
-      er_clear ();
-      error_status = NO_ERROR;
-    }
-  else
-    {
-      error_status = ER_DATE_CONVERSION;
-      er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, error_status, 0);
-    }
-
-  db_make_null (result);
-  return error_status;
+  return error;
 }
 
 /*
@@ -28023,6 +24802,43 @@ is_valid_ip_slice (const char *ipslice)
 }
 
 /*
+ * db_date_unit_of_text () - the unit that TRUNC and ROUND of a date have as a format
+ *   return: NO_ERROR, also for a letter without a meaning, which gives DT_INVALID; or an error that is not set
+ *   text(in):
+ *   size(in):
+ *   codeset(in):
+ *   unit(out):
+ */
+int
+db_date_unit_of_text (const char *text, int size, INTL_CODESET codeset, TIMESTAMP_FORMAT * unit)
+{
+  char copy[DB_PARSE_COPY];
+  const char *from = copy, *next = NULL;
+  int unit_size;
+
+  *unit = DT_INVALID;
+  if (size == 0 || size > DB_PARSE_FORMAT_MAX)
+    {
+      return size == 0 ? ER_QSTR_EMPTY_STRING : ER_QSTR_SRC_TOO_LONG;
+    }
+  db_date_parse_trim (&text, &size);
+  size = MIN (size, DB_PARSE_COPY - 1);	/* no unit is that long: what is cut makes no difference */
+  memcpy (copy, text, size);
+  copy[size] = '\0';
+  while (*from != '\0' && strchr (WHITE_CHARS, *from))
+    {
+      from++;
+    }
+  *unit = get_next_format (from, codeset, DB_TYPE_DATETIME, &unit_size, &next);
+  if (next != NULL && *next != '\0')
+    {
+      *unit = DT_INVALID;
+      return ER_QSTR_INVALID_FORMAT;
+    }
+  return NO_ERROR;
+}
+
+/*
  * db_get_date_format () -
  * Returns: error number
  * format_str(in):
@@ -28032,84 +24848,23 @@ is_valid_ip_slice (const char *ipslice)
 int
 db_get_date_format (const DB_VALUE * format_str, TIMESTAMP_FORMAT * format)
 {
-  const char *fmt_str_ptr, *next_fmt_str_ptr, *last_fmt;
-  INTL_CODESET codeset;
-  char stack_buf_format[64];
-  char *initial_buf_format = NULL;
-  bool do_free_buf_format = false;
-  int format_size;
-  int error = NO_ERROR;
+  int error;
 
   assert (format_str != NULL);
   assert (format != NULL);
 
+  *format = DT_INVALID;
   if (DB_IS_NULL (format_str))
     {
-      *format = DT_INVALID;
-      goto end;
+      return NO_ERROR;
     }
-
-  if (is_char_string (format_str) == false)
-    {
-      error = ER_QSTR_INVALID_DATA_TYPE;
-      er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, error, 0);
-      *format = DT_INVALID;
-      goto end;
-    }
-
-  if (db_get_string_size (format_str) == 0)
-    {
-      error = ER_QSTR_EMPTY_STRING;
-      er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, error, 0);
-      *format = DT_INVALID;
-      goto end;
-    }
-
-  if (db_get_string_size (format_str) > MAX_TOKEN_SIZE)
-    {
-      error = ER_QSTR_SRC_TOO_LONG;
-      er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, error, 0);
-      *format = DT_INVALID;
-      goto end;
-    }
-
-  codeset = db_get_string_codeset (format_str);
-
-  error =
-    db_check_or_create_null_term_string (format_str, stack_buf_format, sizeof (stack_buf_format), true, true,
-					 &initial_buf_format, &do_free_buf_format);
+  error = !is_char_string (format_str) ? ER_QSTR_INVALID_DATA_TYPE
+    : db_date_unit_of_text (db_get_string (format_str), db_get_string_size (format_str),
+			    db_get_string_codeset (format_str), format);
   if (error != NO_ERROR)
     {
-      *format = DT_INVALID;
-      goto end;
-    }
-
-  fmt_str_ptr = initial_buf_format;
-  last_fmt = fmt_str_ptr + strlen (fmt_str_ptr);
-  /* Skip space, tab, CR */
-  while (fmt_str_ptr < last_fmt && strchr (WHITE_CHARS, *fmt_str_ptr))
-    {
-      fmt_str_ptr++;
-    }
-
-  next_fmt_str_ptr = NULL;
-  *format = get_next_format (fmt_str_ptr, codeset, DB_TYPE_DATETIME, &format_size, &next_fmt_str_ptr);
-
-  if (next_fmt_str_ptr != NULL && *next_fmt_str_ptr != 0)
-    {
-      error = ER_QSTR_INVALID_FORMAT;
       er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, error, 0);
-      *format = DT_INVALID;
-      goto end;
     }
-
-end:
-  if (do_free_buf_format)
-    {
-      assert (initial_buf_format != NULL);
-      db_private_free (NULL, initial_buf_format);
-    }
-
   return error;
 }
 

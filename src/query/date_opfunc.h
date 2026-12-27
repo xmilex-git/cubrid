@@ -33,9 +33,12 @@
 #include "db_date_status.h"
 #include "dbtype_def.h"
 #include "error_code.h"
+#include "intl_support.h"
+#include "language_support.h"
 #include "numeric_opfunc.h"
 #include "object_representation.h"
 #include "string_opfunc.h"
+#include "tz_support.h"
 
 /* the first day of the Gregorian calendar, October 15, 1582. The day before it is October 4 */
 #define DB_DATE_GREGORIAN  2299161
@@ -685,5 +688,313 @@ db_time_from_seconds (int seconds, DB_TIME * result)
   *result = (DB_TIME) seconds;
   return __builtin_expect ((unsigned int) seconds >= SECONDS_OF_ONE_DAY, 0) ? ER_TIME_CONVERSION : NO_ERROR;
 }
+
+/******************************************************************************
+ * TO_CHAR. The bodies are in string_opfunc.c
+ ******************************************************************************/
+
+/* a name that TO_CHAR writes: of a month, of a day or of a half of the day, in its case and with its blanks */
+typedef struct db_format_name DB_FORMAT_NAME;
+struct db_format_name
+{
+  int size;			/* -1: not made yet */
+  char text[124];		/* LOC_DATA_MONTH_WIDE_SIZE is the most */
+};
+#define DB_FORMAT_NAMES  12	/* the most that a part can have */
+
+/* a part of a format. A format has at most one part for each byte */
+typedef struct db_format_part DB_FORMAT_PART;
+struct db_format_part
+{
+  short kind;			/* TIMESTAMP_FORMAT; what is copied from the format is DT_TEXT */
+  short name_mode;		/* of a month or a day: 0 as it is, 1 lower case, 2 upper case; of AM and PM: the name of the morning */
+  int length;			/* of text */
+  const char *text;
+  DB_FORMAT_NAME *names;	/* DB_FORMAT_NAMES of them, kept for a batch; NULL: a name is made each time */
+};
+
+/* a format for the values of one type */
+typedef struct db_to_char_format DB_TO_CHAR_FORMAT;
+struct db_to_char_format
+{
+  DB_FORMAT_PART *parts;
+  int cnt;
+  int length;			/* the characters of the format */
+  int tzr_cnt, tzd_cnt;
+  bool needs_zone;
+  INTL_LANG lang;
+  INTL_CODESET codeset;		/* of the result */
+};
+
+/* a time zone as a format can write it */
+typedef struct db_zone_text DB_ZONE_TEXT;
+struct db_zone_text
+{
+  char region[TZR_SIZE + 1];
+  char daylight[TZ_DS_STRING_SIZE + 1];
+  int region_length, daylight_length;
+  int hours, minutes;
+};
+
+#define DB_DEFAULT_TEXT  DATETIMETZ_BUF_SIZE	/* the most that db_date_default_text () writes */
+#define DB_TO_CHAR_PAD  8	/* what db_to_char_put () can write behind its room */
+
+extern int db_to_char_language (int flag, INTL_LANG * lang, bool * has_format);
+extern int db_to_char_prepare (const char *text, int size, INTL_CODESET format_codeset, DB_TYPE type, char *copy,
+			       DB_FORMAT_PART * parts, DB_TO_CHAR_FORMAT * format);
+extern int db_to_char_value (DB_TYPE type, const void *cell, bool needs_zone, DB_DATETIME * local, DB_ZONE_TEXT * zone);
+extern int db_to_char_room (const DB_TO_CHAR_FORMAT * format, const DB_ZONE_TEXT * zone, int *room);
+extern int db_to_char_put (const DB_TO_CHAR_FORMAT * format, const DB_DATETIME & local, const DB_ZONE_TEXT * zone,
+			   int room, char *to, int *length);
+extern int db_date_default_text (DB_TYPE type, const void *cell, char *text, int *length);
+
+/******************************************************************************
+ * DATE_FORMAT, TIME_FORMAT. The bodies are in string_opfunc.c
+ ******************************************************************************/
+
+/* a format for the values of one type. A part has the letter behind the % as its kind, or 0 for what is copied */
+typedef struct db_date_format DB_DATE_FORMAT;
+struct db_date_format
+{
+  DB_FORMAT_PART *parts;
+  int cnt;
+  int room;			/* the bytes that a result can have */
+  bool has_nul;			/* a NUL in the format ends the result */
+  bool needs_zone;
+  bool is_english;
+  const LANG_LOCALE_DATA *locale;
+};
+
+extern int db_date_format_locale (int flag, INTL_CODESET codeset, DB_DATE_FORMAT * format);
+extern int db_date_format_part_cnt (const char *text, int size);
+extern void db_date_format_prepare (const char *text, int size, bool is_date, DB_FORMAT_PART * parts,
+				    DB_DATE_FORMAT * format);
+extern int db_date_format_put (const DB_DATE_FORMAT * format, const DB_DATETIME & local, const DB_ZONE_TEXT * zone,
+			       char *to);
+
+/******************************************************************************
+ * TO_DATE, TO_TIME, TO_TIMESTAMP, TO_DATETIME and those with a time zone. The bodies are in string_opfunc.c
+ ******************************************************************************/
+
+/* a format that a string is read by. The kinds of its parts are those of TO_CHAR; the first that is not right is its last */
+typedef struct db_parse_format DB_PARSE_FORMAT;
+struct db_parse_format
+{
+  DB_TYPE type;			/* of the result */
+  INTL_LANG lang;
+  INTL_CODESET codeset;		/* of the strings */
+  bool is_codeset_same;		/* the format has it too */
+  DB_FORMAT_PART *parts;	/* name_mode: 1 when the format has such a part before */
+  int cnt;
+  int year, month;		/* of now, for what the format does not have; -1: no clock */
+};
+
+#define DB_PARSE_FORMAT_MAX  16000	/* the bytes of a string or of a format */
+#define DB_PARSE_COPY  64	/* a string below this size keeps its blanks */
+
+extern int db_date_parse_locale (INTL_LANG lang, INTL_CODESET codeset);
+extern int db_date_parse_size (int size);
+extern void db_date_parse_trim (const char **text, int *size);
+extern int db_date_parse_prepare (const char *text, int size, INTL_CODESET format_codeset, char *copy,
+				  DB_FORMAT_PART * parts, DB_PARSE_FORMAT * format);
+extern int db_date_parse_language_format (const DB_PARSE_FORMAT * format, const char **text,
+					  INTL_CODESET * format_codeset);
+extern bool db_date_parse_default (DB_TYPE type, INTL_CODESET codeset, const char *text, void *cell);
+extern int db_date_parse_put (const DB_PARSE_FORMAT * format, const char *text, void *cell);
+
+/******************************************************************************
+ * STR_TO_DATE. The bodies are in string_opfunc.c
+ ******************************************************************************/
+
+typedef struct db_str_to_date_format DB_STR_TO_DATE_FORMAT;
+struct db_str_to_date_format
+{
+  DB_TYPE type;			/* of the result: DATE, TIME, DATETIME or DATETIMETZ */
+  INTL_LANG lang;
+  INTL_CODESET codeset;		/* of the strings */
+  bool is_null;			/* a string that does not fit is a NULL */
+  char *text;			/* the format without blanks, with a NUL at its end */
+  int length;
+};
+#define DB_NO_VALUE  1		/* the result is NULL; no error */
+
+extern int db_str_to_date_prepare (const char *text, int size, char *copy, DB_STR_TO_DATE_FORMAT * format);
+extern int db_str_to_date_put (const DB_STR_TO_DATE_FORMAT * format, const char *text, void *cell);
+
+/******************************************************************************
+ * TRUNC, ROUND of a date. An error is not set
+ ******************************************************************************/
+
+/* moves a month, day and year by some days */
+static inline int
+db_date_move_split (int *month, int *day, int *year, int days)
+{
+  DB_DATE date;
+  const int error = *year > 9999 ? ER_DATE_CONVERSION : db_date_join (*month, *day, *year, &date);
+
+  if (error == NO_ERROR)
+    {
+      db_date_split (date + days, month, day, year);
+    }
+  return error;
+}
+
+/* the first day of the year, quarter, month or week of a date */
+static inline int
+db_date_truncate (TIMESTAMP_FORMAT unit, DB_DATE from, DB_DATE * date)
+{
+  int month, day, year;
+
+  switch (unit)
+    {
+    case DT_DD:
+    case DT_HH24:
+    case DT_HH12:
+    case DT_HH:
+    case DT_H:
+    case DT_MI:
+    case DT_SS:
+    case DT_MS:
+      *date = from;
+      return NO_ERROR;
+
+    case DT_YYYY:
+    case DT_YY:
+      db_date_split (from, &month, &day, &year);
+      return db_date_join (1, 1, year, date);
+    case DT_Q:
+      db_date_split (from, &month, &day, &year);
+      return db_date_join ((month - 1) / 3 * 3 + 1, 1, year, date);
+    case DT_MONTH:
+    case DT_MON:
+    case DT_MM:
+      db_date_split (from, &month, &day, &year);
+      return db_date_join (month, 1, year, date);
+
+    case DT_DAY:
+    case DT_DY:
+    case DT_D:
+      {
+	const int weekday = day_of_week (from);	/* Sunday is the first day of a week */
+
+	if (__builtin_expect (from >= DB_DATE_GREGORIAN + 31, 1))
+	  {
+	    *date = from - weekday;
+	    return NO_ERROR;
+	  }
+	/* the days are counted in the month, also in that of the change of the calendar */
+	db_date_split (from, &month, &day, &year);
+	day -= weekday;
+	if (day < 1)
+	  {
+	    month--;
+	    if (month < 1)
+	      {
+		year--;
+		month = 12;
+	      }
+	    /* the leap years of the Gregorian calendar, for every year */
+	    day += month != 2 ? db_last_day_of_month (month, year)
+	      : 28 + (year % 4 == 0 && (year % 100 != 0 || year % 400 == 0));
+	  }
+	return db_date_join (month, day, year, date);
+      }
+
+    default:
+      return ER_QSTR_INVALID_FORMAT;
+    }
+}
+
+/* the nearest first day of a year, quarter, month or week, or the nearest day */
+static inline int
+db_local_round (TIMESTAMP_FORMAT unit, const DB_DATETIME & local, DB_DATE * date)
+{
+  const bool is_week = unit == DT_DAY || unit == DT_DY || unit == DT_D;
+  unsigned int next_day = MILLISECONDS_OF_ONE_DAY / 2;	/* the time from which the next day is nearer */
+  int month, day, year, weekday, error = NO_ERROR;
+
+  switch (unit)
+    {
+    case DT_YYYY:
+    case DT_YY:
+      db_date_split (local.date, &month, &day, &year);
+      return year == 9999 && month >= 7 ? ER_IT_DATA_OVERFLOW : db_date_join (1, 1, year + (month >= 7), date);
+    case DT_Q:
+    case DT_MONTH:
+    case DT_MON:
+    case DT_MM:
+      db_date_split (local.date, &month, &day, &year);
+      if (unit == DT_Q)
+	{
+	  /* the second month of a quarter goes up from its 16th day, the third always */
+	  month += month % 3 == 0 || (month % 3 == 2 && day >= 16) ? 3 : 0;
+	  month = (month - 1) / 3 * 3 + 1;
+	}
+      else
+	{
+	  month += day >= 16;
+	}
+      if (month > 12)
+	{
+	  month = 1;
+	  year++;
+	}
+      return year > 9999 ? ER_IT_DATA_OVERFLOW : db_date_join (month, 1, year, date);
+
+    case DT_HH24:
+    case DT_HH12:
+    case DT_HH:
+    case DT_H:
+      next_day = MILLISECONDS_OF_ONE_DAY - 30 * 60 * 1000;
+      break;
+    case DT_MI:
+      next_day = MILLISECONDS_OF_ONE_DAY - 30 * 1000;
+      break;
+    case DT_SS:
+      next_day = MILLISECONDS_OF_ONE_DAY - 500;
+      break;
+    case DT_MS:
+      next_day = MILLISECONDS_OF_ONE_DAY;
+      break;
+    case DT_DD:
+    case DT_DAY:
+    case DT_DY:
+    case DT_D:
+      break;
+
+    default:
+      return ER_QSTR_INVALID_FORMAT;
+    }
+
+  if (__builtin_expect (local.date >= DB_DATE_GREGORIAN + 31 && local.date <= DB_DATE_MAX - 7, 1))
+    {
+      *date = local.date + (local.time >= next_day);
+      if (is_week)
+	{
+	  weekday = day_of_week (*date);
+	  *date += weekday < 4 ? -weekday : 7 - weekday;
+	}
+      return NO_ERROR;
+    }
+
+  /* at the ends of the calendar each step is checked */
+  db_date_split (local.date, &month, &day, &year);
+  if (local.time >= next_day)
+    {
+      error = db_date_move_split (&month, &day, &year, 1);
+    }
+  if (error == NO_ERROR && is_week)
+    {
+      weekday = day_of_week (julian_encode (month, day, year));
+      error = db_date_move_split (&month, &day, &year, weekday < 4 ? -weekday : 7 - weekday);
+    }
+  if (error != NO_ERROR)
+    {
+      return error;
+    }
+  return year > 9999 ? ER_IT_DATA_OVERFLOW : db_date_join (month, day, year, date);
+}
+
+extern int db_date_unit_of_text (const char *text, int size, INTL_CODESET codeset, TIMESTAMP_FORMAT * unit);
 
 #endif /* _DATE_OPFUNC_H_ */

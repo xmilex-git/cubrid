@@ -760,6 +760,608 @@ rfn_from_unixtime (ROWSET_FN_CALL *call)
 }
 
 /******************************************************************************
+ * TO_CHAR
+ ******************************************************************************/
+
+/* the format of a batch, or that of a row when it is no constant. What it needs is taken from the arena, and taken again only for
+ * a longer format */
+struct rfn_to_char
+{
+  ROWSET_ARENA *arena;
+  const ROWSET_COL *texts;
+  DB_TYPE type;
+  int size;			/* of the longest format that copy and parts can take; -1: none */
+  char *copy;
+  DB_FORMAT_PART *parts;
+  int room;			/* of buffer */
+  char *buffer;
+  DB_TO_CHAR_FORMAT format;
+
+  /* ER_OUT_OF_VIRTUAL_MEMORY is set, any other error is not */
+  int prepare (uint32_t row)
+  {
+    const ROWSET_SLICE *const s = rowset_slice (texts, row);
+
+    if ((int) s->len > size)
+      {
+	size = (int) s->len;
+	copy = (char *) rowset_arena_alloc (arena, size + 1);
+	parts = (DB_FORMAT_PART *) rowset_arena_alloc (arena, (size + 1) * sizeof (DB_FORMAT_PART));
+	if (copy == NULL || parts == NULL)
+	  {
+	    return ER_OUT_OF_VIRTUAL_MEMORY;
+	  }
+      }
+    return db_to_char_prepare (s->ptr, (int) s->len, TP_DOMAIN_CODESET (texts->domain), type, copy, parts, &format);
+  }
+
+  /* the names of a format that many rows use are made one time each */
+  int keep_names ()
+  {
+    for (int i = 0; i < format.cnt; i++)
+      {
+	const int kind = format.parts[i].kind;
+
+	if (kind == DT_MONTH || kind == DT_MON || kind == DT_DAY || kind == DT_DY || kind == DT_AM)
+	  {
+	    DB_FORMAT_NAME *const names = (DB_FORMAT_NAME *) rowset_arena_alloc (arena, DB_FORMAT_NAMES * sizeof (DB_FORMAT_NAME));
+
+	    if (names == NULL)
+	      {
+		return ER_OUT_OF_VIRTUAL_MEMORY;
+	      }
+	    for (int id = 0; id < DB_FORMAT_NAMES; id++)
+	      {
+		names[id].size = -1;
+	      }
+	    format.parts[i].names = names;
+	  }
+      }
+    return NO_ERROR;
+  }
+};
+
+/* the text of a row: in the buffer first, for its size is known only at its end */
+static int
+rfn_put_text (ROWSET_FN_CALL *call, uint32_t row, const char *text, int length)
+{
+  char *const copy = (char *) rowset_arena_alloc (call->arena, length);
+
+  if (copy == NULL)
+    {
+      return ER_OUT_OF_VIRTUAL_MEMORY;
+    }
+  memcpy (copy, text, length);
+  rowset_fn_put_bytes (call->dst, row, copy, (uint32_t) length, false);
+  return NO_ERROR;
+}
+
+/* without a format. A NULL type for the format says so, or that the format is NULL */
+template <int TYPE>
+static int
+rfn_to_char_default (ROWSET_FN_CALL *call)
+{
+  const rfn_cells<TYPE> from (call->args[0]);
+  INTL_LANG lang;
+  bool has_format = false;
+  const int lang_error = db_to_char_language (*(const int *) rowset_fixed (call->args[2], 0), &lang, &has_format);
+
+  return rfn_each_value (call, call->args[0], NULL, [=] (uint32_t row) -> int
+    {
+      char text[DB_DEFAULT_TEXT];
+      int length, error = lang_error;
+
+      if (error == NO_ERROR && has_format)
+	{
+	  rowset_fn_put_null (call->dst, row);
+	  return NO_ERROR;
+	}
+      if (error == NO_ERROR)
+	{
+	  error = db_date_default_text ((DB_TYPE) TYPE, &from[row], text, &length);
+	}
+      return error == NO_ERROR ? rfn_put_text (call, row, text, length) : rfn_no_value (call->dst, row, error, false);
+    });
+}
+
+template <int TYPE>
+static int
+rfn_to_char_format (ROWSET_FN_CALL *call)
+{
+  const rfn_local<TYPE> from (call->args[0]);
+  const rfn_cells<TYPE> cells (call->args[0]);
+  const ROWSET_COL *const texts = call->args[1];
+  const bool is_once = (texts->flags & RCOL_FLAG_CONST) != 0 && !rowset_is_null (texts, 0);
+  /* a value without a time zone has no other error than those of its format */
+  constexpr bool is_plain = TYPE == DB_TYPE_DATE || TYPE == DB_TYPE_TIME || TYPE == DB_TYPE_DATETIME || TYPE == DB_TYPE_TIMESTAMP;
+  rfn_to_char state = { call->arena, texts, (DB_TYPE) TYPE, -1, NULL, NULL, -1, NULL, { } };
+  rfn_to_char *const work = &state;
+  bool has_format = false;
+  const int lang_error = db_to_char_language (*(const int *) rowset_fixed (call->args[2], 0), &state.format.lang, &has_format);
+  int once_error = NO_ERROR;
+
+  assert (lang_error != NO_ERROR || has_format);	/* else the format has no type */
+  state.format.codeset = TP_DOMAIN_CODESET (call->dst->domain);
+  if (is_once)
+    {
+      once_error = state.prepare (0);
+      if (once_error == NO_ERROR && call->cnt > 16)
+	{
+	  once_error = state.keep_names ();
+	}
+    }
+
+  return rfn_each_value (call, call->args[0], lang_error == NO_ERROR ? texts : NULL, [=] (uint32_t row) -> int
+    {
+      date_conversion_error error_of_cell;
+      DB_DATETIME local;
+      DB_ZONE_TEXT zone;
+      int room, length, error = lang_error != NO_ERROR ? lang_error : is_once ? once_error : work->prepare (row);
+
+      if (__builtin_expect (error != NO_ERROR, 0))
+	{
+	  return error == ER_OUT_OF_VIRTUAL_MEMORY ? error : rfn_no_value (call->dst, row, error, false);
+	}
+      if (is_plain && !work->format.needs_zone)
+	{
+	  (void) from.read (row, &local, &error_of_cell);
+	}
+      else
+	{
+	  error = db_to_char_value ((DB_TYPE) TYPE, &cells[row], work->format.needs_zone, &local, &zone);
+	  if (error != NO_ERROR)
+	    {
+	      return error;
+	    }
+	}
+      error = db_to_char_room (&work->format, &zone, &room);
+      if (__builtin_expect (error != NO_ERROR, 0))
+	{
+	  return rfn_no_value (call->dst, row, error, false);
+	}
+      if (room > work->room)
+	{
+	  work->buffer = (char *) rowset_arena_alloc (call->arena, room + DB_TO_CHAR_PAD);
+	  if (work->buffer == NULL)
+	    {
+	      return ER_OUT_OF_VIRTUAL_MEMORY;
+	    }
+	  work->room = room;
+	}
+      error = db_to_char_put (&work->format, local, &zone, room, work->buffer, &length);
+      if (__builtin_expect (error == NO_ERROR, 1))
+	{
+	  return rfn_put_text (call, row, work->buffer, length);
+	}
+      if (error == ER_FAILED)
+	{
+	  rowset_fn_put_null (call->dst, row);	/* the zero date */
+	  return NO_ERROR;
+	}
+      return error;
+    });
+}
+
+/******************************************************************************
+ * DATE_FORMAT, TIME_FORMAT, FROM_UNIXTIME with a format
+ ******************************************************************************/
+
+/* IS_UNIX: the values are the seconds of FROM_UNIXTIME, whose errors can be a NULL */
+template <int TYPE, bool IS_DATE, bool IS_UNIX>
+static int
+rfn_date_format (ROWSET_FN_CALL *call)
+{
+  struct state
+  {
+    int part_cnt;		/* that parts can take; -1: none */
+    DB_FORMAT_PART *parts;
+    int room;			/* of buffer; -1: none */
+    char *buffer;
+    DB_DATE_FORMAT format;
+  };
+  const rfn_local<TYPE> from (call->args[0]);
+  const rfn_cells<TYPE> cells (call->args[0]);
+  const ROWSET_COL *const texts = call->args[1];
+  const TP_DOMAIN *const domain = call->dst->domain;
+  const INTL_CODESET codeset = TP_DOMAIN_CODESET (domain->collation_flag != TP_DOMAIN_COLL_LEAVE ? domain : texts->domain);
+  const int flag = rowset_is_null (call->args[2], 0) ? 0 : *(const int *) rowset_fixed (call->args[2], 0);
+  const bool is_once = (texts->flags & RCOL_FLAG_CONST) != 0;
+  const bool is_null = IS_UNIX && prm_get_bool_value (PRM_ID_RETURN_NULL_ON_FUNCTION_ERRORS);
+  /* a value without a time zone has no error */
+  constexpr bool is_plain = TYPE == DB_TYPE_DATE || TYPE == DB_TYPE_TIME || TYPE == DB_TYPE_DATETIME || TYPE == DB_TYPE_TIMESTAMP;
+  state batch = { -1, NULL, -1, NULL, { } };
+  state *const work = &batch;
+
+  /* the error of a language is that of the first row that has a value */
+  auto start = [=] () -> int
+    {
+      return work->format.locale != NULL ? NO_ERROR : db_date_format_locale (flag, codeset, &work->format);
+    };
+  auto prepare = [=] (uint32_t row) -> int
+    {
+      const ROWSET_SLICE *const s = rowset_slice (texts, row);
+
+      const int part_cnt = db_date_format_part_cnt (s->ptr, (int) s->len);
+
+      if (part_cnt > work->part_cnt)
+	{
+	  work->part_cnt = part_cnt;
+	  work->parts = (DB_FORMAT_PART *) rowset_arena_alloc (call->arena, part_cnt * sizeof (DB_FORMAT_PART));
+	  if (work->parts == NULL)
+	    {
+	      return ER_OUT_OF_VIRTUAL_MEMORY;
+	    }
+	}
+      db_date_format_prepare (s->ptr, (int) s->len, IS_DATE, work->parts, &work->format);
+      if (work->format.room > work->room)
+	{
+	  work->room = work->format.room;
+	  work->buffer = (char *) rowset_arena_alloc (call->arena, work->room + 1);
+	  if (work->buffer == NULL)
+	    {
+	      return ER_OUT_OF_VIRTUAL_MEMORY;
+	    }
+	}
+      return NO_ERROR;
+    };
+
+  return rfn_each_value (call, call->args[0], IS_UNIX ? NULL : texts, [=] (uint32_t row) -> int
+    {
+      date_conversion_error error_of_cell;
+      DB_DATETIME local;
+      DB_ZONE_TEXT zone;
+      int error;
+
+      if (IS_UNIX)
+	{
+	  if (__builtin_expect ((int) *(const DB_UTIME *) &cells[row] < 0, 0))
+	    {
+	      return rfn_no_value (call->dst, row, ER_TIMESTAMP_CONVERSION, is_null);
+	    }
+	  if (rowset_is_null (texts, row))
+	    {
+	      rowset_fn_put_null (call->dst, row);
+	      return NO_ERROR;
+	    }
+	}
+      if (!is_once || work->part_cnt < 0)
+	{
+	  error = start ();
+	  if (error == NO_ERROR)
+	    {
+	      error = prepare (row);
+	    }
+	  if (error != NO_ERROR)
+	    {
+	      if (is_null && error != ER_OUT_OF_VIRTUAL_MEMORY)
+		{
+		  er_clear ();
+		  rowset_fn_put_null (call->dst, row);
+		  return NO_ERROR;
+		}
+	      return error;
+	    }
+	}
+      if (is_plain && !work->format.needs_zone)
+	{
+	  (void) from.read (row, &local, &error_of_cell);
+	}
+      else if (TYPE == DB_TYPE_DATE)
+	{
+	  return rfn_no_value (call->dst, row, ER_QSTR_INVALID_DATA_TYPE, false);	/* a date has no zone */
+	}
+      else
+	{
+	  error = db_to_char_value ((DB_TYPE) TYPE, &cells[row], work->format.needs_zone, &local, &zone);
+	  if (error != NO_ERROR)
+	    {
+	      if (is_null)
+		{
+		  er_clear ();
+		  rowset_fn_put_null (call->dst, row);
+		  return NO_ERROR;
+		}
+	      return error;
+	    }
+	}
+      return rfn_put_text (call, row, work->buffer, db_date_format_put (&work->format, local, &zone, work->buffer));
+    });
+}
+
+/* the string of a row with a NUL behind it, as a core that reads digits and names needs it */
+struct rfn_terminated
+{
+  ROWSET_ARENA *arena;
+  int room;			/* the bytes that a string can have; 0: no memory yet */
+  char *text;
+
+  explicit rfn_terminated (ROWSET_ARENA *a) : arena (a), room (0), text (NULL) {}
+
+  /* NULL: no memory */
+  const char *copy (const char *from, int size)
+  {
+    db_date_parse_trim (&from, &size);
+    if (size >= room)
+      {
+	text = (char *) rowset_arena_alloc (arena, MAX (size + 1, DB_PARSE_COPY));
+	if (text == NULL)
+	  {
+	    return NULL;
+	  }
+	room = MAX (size + 1, DB_PARSE_COPY);
+      }
+    memcpy (text, from, size);
+    text[size] = '\0';
+    return text;
+  }
+};
+
+/******************************************************************************
+ * TO_DATE, TO_TIME, TO_TIMESTAMP, TO_DATETIME and those with a time zone
+ ******************************************************************************/
+
+template <int TYPE>
+static int
+rfn_parse_date (ROWSET_FN_CALL *call)
+{
+  struct state
+  {
+    int size;			/* of the longest format that copy and parts can take; -1: none */
+    char *copy;
+    DB_FORMAT_PART *parts;
+    rfn_terminated text;
+    bool is_locale_good, is_ready;
+    DB_PARSE_FORMAT format;
+  };
+  const ROWSET_COL *const from = call->args[0], *const texts = call->args[1];
+  typename rowset_type<TYPE>::cell *const d = (typename rowset_type<TYPE>::cell *) call->dst->data;
+  state batch = { -1, NULL, NULL, rfn_terminated (call->arena), false, false, { } };
+  state *const work = &batch;
+  bool has_format = false;
+  const int lang_error = db_to_char_language (*(const int *) rowset_fixed (call->args[2], 0), &batch.format.lang, &has_format);
+  const bool is_once = !has_format || (texts->flags & RCOL_FLAG_CONST) != 0;
+
+  batch.format.type = (DB_TYPE) TYPE;
+  batch.format.codeset = TP_DOMAIN_CODESET (from->domain);
+
+  /* the memory is set, any other error is not */
+  auto prepare = [=] (const char *text, int size, INTL_CODESET codeset) -> int
+    {
+      if (size > work->size && size <= DB_PARSE_FORMAT_MAX)
+	{
+	  work->size = size;
+	  work->copy = (char *) rowset_arena_alloc (call->arena, size + 1);
+	  work->parts = (DB_FORMAT_PART *) rowset_arena_alloc (call->arena, (size + 1) * sizeof (DB_FORMAT_PART));
+	  if (work->copy == NULL || work->parts == NULL)
+	    {
+	      return ER_OUT_OF_VIRTUAL_MEMORY;
+	    }
+	}
+      const int error = db_date_parse_prepare (text, size, codeset, work->copy, work->parts, &work->format);
+
+      work->is_ready = error == NO_ERROR && is_once;
+      return error;
+    };
+
+  return rfn_each_value (call, from, NULL, [=] (uint32_t row) -> int
+    {
+      const ROWSET_SLICE *const s = rowset_slice (from, row);
+      const int size = (int) s->len;
+      int error = lang_error != NO_ERROR ? lang_error : db_date_parse_size (size);
+
+      if (__builtin_expect (error != NO_ERROR, 0))
+	{
+	  return rfn_no_value (call->dst, row, error, false);
+	}
+      if (!work->is_locale_good)
+	{
+	  error = db_date_parse_locale (work->format.lang, work->format.codeset);
+	  if (error != NO_ERROR)
+	    {
+	      return error;
+	    }
+	  work->is_locale_good = true;
+	}
+
+      const char *const text = work->text.copy (s->ptr, size);
+
+      if (text == NULL)
+	{
+	  return ER_OUT_OF_VIRTUAL_MEMORY;
+	}
+
+      if (!has_format)
+	{
+	  if (db_date_parse_default ((DB_TYPE) TYPE, work->format.codeset, text, d + row))
+	    {
+	      return NO_ERROR;
+	    }
+	  if (!work->is_ready)
+	    {
+	      INTL_CODESET codeset;
+	      const char *of_language;
+
+	      error = db_date_parse_language_format (&work->format, &of_language, &codeset);
+	      if (error == NO_ERROR)
+		{
+		  error = prepare (of_language, (int) strlen (of_language), codeset);
+		}
+	    }
+	}
+      else if (rowset_is_null (texts, row))
+	{
+	  rowset_fn_put_null (call->dst, row);
+	  return NO_ERROR;
+	}
+      else if (!work->is_ready)
+	{
+	  const ROWSET_SLICE *const f = rowset_slice (texts, row);
+
+	  error = prepare (f->ptr, (int) f->len, TP_DOMAIN_CODESET (texts->domain));
+	}
+      if (__builtin_expect (error != NO_ERROR, 0))
+	{
+	  return error == ER_OUT_OF_VIRTUAL_MEMORY ? error : rfn_no_value (call->dst, row, error, false);
+	}
+      return db_date_parse_put (&work->format, text, d + row);
+    });
+}
+
+/******************************************************************************
+ * STR_TO_DATE
+ ******************************************************************************/
+
+template <int TYPE>
+static int
+rfn_str_to_date (ROWSET_FN_CALL *call)
+{
+  struct state
+  {
+    int size;			/* of the longest format that copy can take; -1: none */
+    char *copy;
+    rfn_terminated text;
+    bool is_locale_good, is_ready;
+    DB_STR_TO_DATE_FORMAT format;
+  };
+  const ROWSET_COL *const from = call->args[0], *const texts = call->args[1];
+  typename rowset_type<TYPE>::cell *const d = (typename rowset_type<TYPE>::cell *) call->dst->data;
+  const bool is_null = prm_get_bool_value (PRM_ID_RETURN_NULL_ON_FUNCTION_ERRORS);
+  const bool is_once = (texts->flags & RCOL_FLAG_CONST) != 0;
+  state batch = { -1, NULL, rfn_terminated (call->arena), false, false, { } };
+  state *const work = &batch;
+  bool dummy;
+
+  batch.format.type = (DB_TYPE) TYPE;
+  batch.format.lang = lang_get_lang_id_from_flag (*(const int *) rowset_fixed (call->args[2], 0), &dummy, &dummy);
+  batch.format.codeset = TP_DOMAIN_CODESET (from->domain);
+  batch.format.is_null = is_null;
+
+  return rfn_each_value (call, from, texts, [=] (uint32_t row) -> int
+    {
+      const ROWSET_SLICE *const s = rowset_slice (from, row);
+      int error;
+
+      if (!work->is_locale_good)
+	{
+	  error = db_date_parse_locale (work->format.lang, work->format.codeset);
+	  if (error != NO_ERROR)
+	    {
+	      return error;
+	    }
+	  work->is_locale_good = true;
+	}
+      const char *const text = work->text.copy (s->ptr, (int) s->len);
+
+      if (text == NULL)
+	{
+	  return ER_OUT_OF_VIRTUAL_MEMORY;
+	}
+      if (!work->is_ready)
+	{
+	  const ROWSET_SLICE *const f = rowset_slice (texts, row);
+
+	  if ((int) f->len > work->size)
+	    {
+	      work->size = (int) f->len;
+	      work->copy = (char *) rowset_arena_alloc (call->arena, work->size + 1);
+	      if (work->copy == NULL)
+		{
+		  return ER_OUT_OF_VIRTUAL_MEMORY;
+		}
+	    }
+	  error = db_str_to_date_prepare (f->ptr, (int) f->len, work->copy, &work->format);
+	  if (error != NO_ERROR)
+	    {
+	      return rfn_no_value (call->dst, row, error, is_null);
+	    }
+	  work->is_ready = is_once;
+	}
+
+      error = db_str_to_date_put (&work->format, text, d + row);
+      if (error == DB_NO_VALUE)
+	{
+	  rowset_fn_put_null (call->dst, row);
+	  return NO_ERROR;
+	}
+      return error;
+    });
+}
+
+/******************************************************************************
+ * TRUNC, ROUND of a date
+ ******************************************************************************/
+
+template <int TYPE, bool IS_ROUND>
+static int
+rfn_date_to_unit (ROWSET_FN_CALL *call)
+{
+  const rfn_local<TYPE> from (call->args[0]);
+  const rfn_cells<TYPE> cells (call->args[0]);
+  const ROWSET_COL *const texts = call->args[1];
+  DB_DATE *const d = (DB_DATE *) call->dst->data;
+  const INTL_CODESET codeset = TP_DOMAIN_CODESET (texts->domain);
+  /* the word for a day: a VARCHAR of TRUNC does not have it */
+  const bool has_default = IS_ROUND || TP_DOMAIN_TYPE (texts->domain) == DB_TYPE_CHAR;
+  const bool is_null = prm_get_bool_value (PRM_ID_RETURN_NULL_ON_FUNCTION_ERRORS);
+  const bool is_once = (texts->flags & RCOL_FLAG_CONST) != 0 && !rowset_is_null (texts, 0);
+  constexpr bool is_plain = TYPE == DB_TYPE_DATE || TYPE == DB_TYPE_DATETIME || TYPE == DB_TYPE_TIMESTAMP
+			    || TYPE == DB_TYPE_TIMESTAMPLTZ;
+  TIMESTAMP_FORMAT unit_of_all = DT_INVALID;
+
+  auto read_unit = [=] (uint32_t row, TIMESTAMP_FORMAT *unit) -> int
+    {
+      const ROWSET_SLICE *const s = rowset_slice (texts, row);
+
+      if (has_default && s->len == 7 && strncasecmp (s->ptr, "default", 7) == 0)
+	{
+	  *unit = DT_DD;
+	  return NO_ERROR;
+	}
+      return db_date_unit_of_text (s->ptr, (int) s->len, codeset, unit);
+    };
+  const int error_of_all = is_once ? read_unit (0, &unit_of_all) : NO_ERROR;
+
+  return rfn_each_value (call, call->args[0], texts, [=] (uint32_t row) -> int
+    {
+      date_conversion_error error_of_cell;
+      DB_DATETIME local;
+      TIMESTAMP_FORMAT unit = unit_of_all;
+      const int unit_error = is_once ? error_of_all : read_unit (row, &unit);
+      int error = IS_ROUND ? unit_error : NO_ERROR;
+
+      if (is_plain)
+	{
+	  (void) from.read (row, &local, &error_of_cell);
+	}
+      else if (error == NO_ERROR && db_to_char_value ((DB_TYPE) TYPE, &cells[row], false, &local, NULL) != NO_ERROR)
+	{
+	  if (!is_null)
+	    {
+	      return er_errid ();
+	    }
+	  er_clear ();
+	  rowset_fn_put_null (call->dst, row);
+	  return NO_ERROR;
+	}
+      error = error != NO_ERROR ? error : unit_error;
+      if (error == NO_ERROR)
+	{
+	  error = IS_ROUND ? db_local_round (unit, local, d + row) : db_date_truncate (unit, local.date, d + row);
+	}
+      if (__builtin_expect (error == NO_ERROR, 1))
+	{
+	  return NO_ERROR;
+	}
+      if (error == ER_IT_DATA_OVERFLOW && !is_null)
+	{
+	  er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, error, 1, pr_type_name (DB_TYPE_DATE));
+	  return error;
+	}
+      return rfn_no_value (call->dst, row, error, is_null);
+    });
+}
+
+/******************************************************************************
  * + and -
  ******************************************************************************/
 
@@ -908,6 +1510,28 @@ RFN_ARITH_CORE (rfn_datetime_date_difference, const DB_DATETIME &, DB_DATE, DB_B
 #define RFN_UNIX_ROW(type) \
   { T_UNIX_TIMESTAMP, DB_TYPE_INTEGER, { RFN_ABSENT, type, RFN_ABSENT }, rfn_unix_timestamp<type> }
 
+/* a format that is a NULL has no type */
+#define RFN_TO_CHAR_ROWS(type) \
+  { T_TO_CHAR, RFN_STRING, { type, RFN_STRING, DB_TYPE_INTEGER }, rfn_to_char_format<type> }, \
+  { T_TO_CHAR, RFN_STRING, { type, DB_TYPE_NULL, DB_TYPE_INTEGER }, rfn_to_char_default<type> }
+
+/* a string as the value has no row: its cast makes a DB_VALUE */
+#define RFN_DATE_FORMAT_ROW(type) \
+  { T_DATE_FORMAT, RFN_STRING, { type, RFN_STRING, DB_TYPE_INTEGER }, rfn_date_format<type, true, false> }
+#define RFN_TIME_FORMAT_ROW(type) \
+  { T_TIME_FORMAT, RFN_STRING, { type, RFN_STRING, DB_TYPE_INTEGER }, rfn_date_format<type, false, false> }
+
+#define RFN_PARSE_ROWS(opcode, type) \
+  { opcode, type, { RFN_STRING, RFN_STRING, DB_TYPE_INTEGER }, rfn_parse_date<type> }, \
+  { opcode, type, { RFN_STRING, DB_TYPE_NULL, DB_TYPE_INTEGER }, rfn_parse_date<type> }
+
+#define RFN_STR_TO_DATE_ROW(type) \
+  { T_STR_TO_DATE, type, { RFN_STRING, RFN_STRING, DB_TYPE_INTEGER }, rfn_str_to_date<type> }
+
+#define RFN_UNIT_ROWS(type) \
+  { T_TRUNC, DB_TYPE_DATE, { type, RFN_STRING, RFN_ABSENT }, rfn_date_to_unit<type, false> }, \
+  { T_ROUND, DB_TYPE_DATE, { type, RFN_STRING, RFN_ABSENT }, rfn_date_to_unit<type, true> }
+
 const ROWSET_FN_ENTRY rowset_fn_Dates[] =
 {
   RFN_DATE_ROWS (T_YEAR, DB_TYPE_INTEGER, RFN_YEAR),
@@ -1001,6 +1625,46 @@ const ROWSET_FN_ENTRY rowset_fn_Dates[] =
   RFN_UNIX_ROW (DB_TYPE_DATETIMELTZ),
   RFN_UNIX_ROW (DB_TYPE_DATETIMETZ),
   { T_FROM_UNIXTIME, DB_TYPE_TIMESTAMP, { DB_TYPE_INTEGER, RFN_ABSENT, DB_TYPE_INTEGER }, rfn_from_unixtime },
+  RFN_TO_CHAR_ROWS (DB_TYPE_DATE),
+  RFN_TO_CHAR_ROWS (DB_TYPE_TIME),
+  RFN_TO_CHAR_ROWS (DB_TYPE_DATETIME),
+  RFN_TO_CHAR_ROWS (DB_TYPE_TIMESTAMP),
+  RFN_TO_CHAR_ROWS (DB_TYPE_DATETIMELTZ),
+  RFN_TO_CHAR_ROWS (DB_TYPE_DATETIMETZ),
+  RFN_TO_CHAR_ROWS (DB_TYPE_TIMESTAMPLTZ),
+  RFN_TO_CHAR_ROWS (DB_TYPE_TIMESTAMPTZ),
+  RFN_DATE_FORMAT_ROW (DB_TYPE_DATE),
+  RFN_DATE_FORMAT_ROW (DB_TYPE_DATETIME),
+  RFN_DATE_FORMAT_ROW (DB_TYPE_TIMESTAMP),
+  RFN_DATE_FORMAT_ROW (DB_TYPE_DATETIMELTZ),
+  RFN_DATE_FORMAT_ROW (DB_TYPE_DATETIMETZ),
+  RFN_DATE_FORMAT_ROW (DB_TYPE_TIMESTAMPLTZ),
+  RFN_DATE_FORMAT_ROW (DB_TYPE_TIMESTAMPTZ),
+  RFN_TIME_FORMAT_ROW (DB_TYPE_TIME),
+  RFN_TIME_FORMAT_ROW (DB_TYPE_DATETIME),
+  RFN_TIME_FORMAT_ROW (DB_TYPE_TIMESTAMP),
+  RFN_TIME_FORMAT_ROW (DB_TYPE_DATETIMELTZ),
+  RFN_TIME_FORMAT_ROW (DB_TYPE_DATETIMETZ),
+  RFN_TIME_FORMAT_ROW (DB_TYPE_TIMESTAMPLTZ),
+  RFN_TIME_FORMAT_ROW (DB_TYPE_TIMESTAMPTZ),
+  { T_FROM_UNIXTIME, RFN_STRING, { DB_TYPE_INTEGER, RFN_STRING, DB_TYPE_INTEGER }, rfn_date_format<DB_TYPE_TIMESTAMP, true, true> },
+  RFN_PARSE_ROWS (T_TO_DATE, DB_TYPE_DATE),
+  RFN_PARSE_ROWS (T_TO_TIME, DB_TYPE_TIME),
+  RFN_PARSE_ROWS (T_TO_TIMESTAMP, DB_TYPE_TIMESTAMP),
+  RFN_PARSE_ROWS (T_TO_DATETIME, DB_TYPE_DATETIME),
+  RFN_PARSE_ROWS (T_TO_TIMESTAMP_TZ, DB_TYPE_TIMESTAMPTZ),
+  RFN_PARSE_ROWS (T_TO_DATETIME_TZ, DB_TYPE_DATETIMETZ),
+  RFN_STR_TO_DATE_ROW (DB_TYPE_DATE),
+  RFN_STR_TO_DATE_ROW (DB_TYPE_TIME),
+  RFN_STR_TO_DATE_ROW (DB_TYPE_DATETIME),
+  RFN_STR_TO_DATE_ROW (DB_TYPE_DATETIMETZ),
+  RFN_UNIT_ROWS (DB_TYPE_DATE),
+  RFN_UNIT_ROWS (DB_TYPE_DATETIME),
+  RFN_UNIT_ROWS (DB_TYPE_TIMESTAMP),
+  RFN_UNIT_ROWS (DB_TYPE_DATETIMELTZ),
+  RFN_UNIT_ROWS (DB_TYPE_DATETIMETZ),
+  RFN_UNIT_ROWS (DB_TYPE_TIMESTAMPLTZ),
+  RFN_UNIT_ROWS (DB_TYPE_TIMESTAMPTZ),
   { 0, RFN_ABSENT, { RFN_ABSENT, RFN_ABSENT, RFN_ABSENT }, NULL }
 };
 /* *INDENT-ON* */

@@ -38,6 +38,7 @@
 #include "object_representation.h"
 #include "string_opfunc.h"
 #include "tz_support.h"
+#include "date_opfunc.h"
 
 #include <algorithm>
 #include <assert.h>
@@ -78,12 +79,11 @@ static int db_mod_numeric (DB_VALUE * value, DB_VALUE * value1, DB_VALUE * value
 static int db_mod_monetary (DB_VALUE * value, DB_VALUE * value1, DB_VALUE * value2);
 static void db_make_floor_ceil_numeric (DB_VALUE * result, char *num_str, int scale);
 static double round_double (double num, double integer);
-static int move_n_days (int *monthp, int *dayp, int *yearp, const int interval);
 static int round_date (DB_VALUE * result, DB_VALUE * value1, DB_VALUE * value2);
 static double truncate_double (double num, double integer);
 static DB_BIGINT truncate_bigint (DB_BIGINT num, DB_BIGINT integer);
 static bool round_bigint (DB_BIGINT num, DB_BIGINT place, DB_BIGINT * result);
-static int truncate_date (DB_DATE * date, const DB_VALUE * format_str);
+static int date_as_local (const DB_VALUE * value, DB_DATETIME * local);
 static int get_number_dbval_as_double (double *d, const DB_VALUE * value);
 static int get_number_dbval_as_long_double (long double *ld, const DB_VALUE * value);
 static int db_width_bucket_calculate_numeric (double *result, const DB_VALUE * value1, const DB_VALUE * value2,
@@ -2101,31 +2101,13 @@ round_double (double num, double integer)
   return result;
 }
 
-/*
- * move_n_days () - move forward or backward n days from a given date,
- *
- *   return: error code
- *   yearp(in/out):
- *   monthp(in/out) :
- *   dayp(in/out) :
- *   interval(in) : how many days to move, negative number means back
- */
+/* a value of a date type as the date and time that the session sees. A timestamp that the zone cannot show is the zero date */
 static int
-move_n_days (int *monthp, int *dayp, int *yearp, const int interval)
+date_as_local (const DB_VALUE * value, DB_DATETIME * local)
 {
-  /* no need to judge if arguments are illegal as it has been done previously */
-  DB_DATE date;
-  int error;
+  const DB_TYPE type = DB_VALUE_DOMAIN_TYPE (value);
 
-  error = db_date_encode (&date, *monthp, *dayp, *yearp);
-  if (error != NO_ERROR)
-    {
-      return error;
-    }
-  date += interval;
-  db_date_decode (&date, monthp, dayp, yearp);
-
-  return NO_ERROR;
+  return db_to_char_value (type == DB_TYPE_TIMESTAMPLTZ ? DB_TYPE_TIMESTAMP : type, &value->data, false, local, NULL);
 }
 
 /*
@@ -2140,258 +2122,39 @@ move_n_days (int *monthp, int *dayp, int *yearp, const int interval)
 static int
 round_date (DB_VALUE * result, DB_VALUE * value1, DB_VALUE * value2)
 {
-  DB_DATETIME *pdatetime, local_dt;
-  DB_DATETIMETZ *pdatetimetz;
-  DB_TIMESTAMP *pstamp;
-  DB_TIMESTAMPTZ *pstamptz;
-  DB_DATE *pdate;
+  TIMESTAMP_FORMAT unit;
+  DB_DATETIME local;
   DB_DATE date;
-  DB_TIME time;
-  DB_TYPE type;
-  int year = 0, month = 0, day = 0, hour = 0, minute = 0, second = 0, millisecond = 0;
-  int weekday = 0;
-  int error = NO_ERROR;
-  TIMESTAMP_FORMAT format;
+  int error;
 
-  /* get format */
-  error = db_get_date_format (value2, &format);
-  if (error != NO_ERROR)
+  error = db_get_date_format (value2, &unit);
+  if (error == NO_ERROR)
     {
-      goto end;
+      error = date_as_local (value1, &local);
     }
-
-  /* get all values in the date */
-  type = DB_VALUE_DOMAIN_TYPE (value1);
-
-  if (type == DB_TYPE_TIMESTAMP || type == DB_TYPE_TIMESTAMPLTZ)
+  if (error == NO_ERROR)
     {
-      pstamp = db_get_timestamp (value1);
-      (void) db_timestamp_decode_ses (pstamp, &date, &time);
-      db_date_decode (&date, &month, &day, &year);
-      db_time_decode (&time, &hour, &minute, &second);
-    }
-  else if (type == DB_TYPE_TIMESTAMPTZ)
-    {
-      pstamptz = db_get_timestamptz (value1);
-      error = db_timestamp_decode_w_tz_id (&pstamptz->timestamp, &pstamptz->tz_id, &date, &time);
-      if (error != NO_ERROR)
+      error = db_local_round (unit, local, &date);
+      if (error == NO_ERROR)
 	{
-	  goto end;
+	  return db_value_put_encoded_date (result, &date);
 	}
-      db_date_decode (&date, &month, &day, &year);
-      db_time_decode (&time, &hour, &minute, &second);
-    }
-  else if (type == DB_TYPE_DATETIME)
-    {
-      pdatetime = db_get_datetime (value1);
-      db_datetime_decode (pdatetime, &month, &day, &year, &hour, &minute, &second, &millisecond);
-    }
-  else if (type == DB_TYPE_DATETIMELTZ)
-    {
-      pdatetime = db_get_datetime (value1);
-
-      error = tz_datetimeltz_to_local (pdatetime, &local_dt);
-      if (error != NO_ERROR)
+      if (error == ER_IT_DATA_OVERFLOW)
 	{
-	  goto end;
-	}
-
-      db_datetime_decode (&local_dt, &month, &day, &year, &hour, &minute, &second, &millisecond);
-    }
-  else if (type == DB_TYPE_DATETIMETZ)
-    {
-      pdatetimetz = db_get_datetimetz (value1);
-
-      error = tz_utc_datetimetz_to_local (&pdatetimetz->datetime, &pdatetimetz->tz_id, &local_dt);
-
-      if (error != NO_ERROR)
-	{
-	  goto end;
-	}
-
-      db_datetime_decode (&local_dt, &month, &day, &year, &hour, &minute, &second, &millisecond);
-    }
-  else if (type == DB_TYPE_DATE)
-    {
-      pdate = db_get_date (value1);
-      db_date_decode (pdate, &month, &day, &year);
-      hour = minute = second = millisecond = 0;
-    }
-  else
-    {
-      error = ER_QPROC_INVALID_DATATYPE;
-      goto end;
-    }
-
-  /* apply round according to format */
-  switch (format)
-    {
-    case DT_YYYY:
-    case DT_YY:
-      if (month >= 7)		/* rounds up on July 1 */
-	{
-	  year++;
-	}
-      month = 1;
-      day = 1;
-      break;
-    case DT_MONTH:
-    case DT_MON:
-    case DT_MM:
-      if (day >= 16)		/* rounds up on the 16th days */
-	{
-	  if (month == 12)
-	    {
-	      year++;
-	      month = 1;
-	    }
-	  else
-	    {
-	      month++;
-	    }
-	}
-      day = 1;
-      break;
-    case DT_DD:
-      if (hour >= 12)		/* rounds up on 12:00 AM */
-	{
-	  error = move_n_days (&month, &day, &year, 1);
-	  if (error != NO_ERROR)
-	    {
-	      goto end;
-	    }
-	}
-      break;
-    case DT_HH24:
-    case DT_HH12:
-    case DT_HH:
-    case DT_H:
-      if (minute >= 30)		/* rounds up on HH:30 */
-	{
-	  if (++hour == 24)	/* rounds up to next day */
-	    {
-	      error = move_n_days (&month, &day, &year, 1);
-	      if (error != NO_ERROR)
-		{
-		  goto end;
-		}
-	    }
-	}
-      break;
-    case DT_MI:
-      if (second >= 30)		/* rounds up on HH:MM:30 */
-	{
-	  if (++minute == 60)
-	    {
-	      if (++hour == 24)
-		{
-		  error = move_n_days (&month, &day, &year, 1);
-		  if (error != NO_ERROR)
-		    {
-		      goto end;
-		    }
-		}
-	    }
-	}
-      break;
-    case DT_SS:
-      if (millisecond >= 500)	/* rounds up on HH:MM:SS.500 */
-	{
-	  if (++second == 60)
-	    {
-	      if (++minute == 60)
-		{
-		  if (++hour == 24)
-		    {
-		      error = move_n_days (&month, &day, &year, 1);
-		      if (error != NO_ERROR)
-			{
-			  goto end;
-			}
-		    }
-		}
-	    }
-	}
-      break;
-    case DT_MS:		/* do nothing */
-      break;
-    case DT_Q:			/* quarter */
-      /* rounds up on the 16th day of the second month of the quarter */
-      if (month < 2 || (month == 2 && day < 16))
-	{
-	  month = 1;
-	}
-      else if (month < 5 || (month == 5 && day < 16))
-	{
-	  month = 4;
-	}
-      else if (month < 8 || (month == 8 && day < 16))
-	{
-	  month = 7;
-	}
-      else if (month < 11 || (month == 11 && day < 16))
-	{
-	  month = 10;
+	  er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, error, 1, pr_type_name (DB_TYPE_DATE));
 	}
       else
 	{
-	  month = 1;
-	  year++;
+	  er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, error, 0);
 	}
-      day = 1;
-      break;
-    case DT_DAY:
-    case DT_DY:		/* rounds up on thursday of a week */
-    case DT_D:
-      if (hour >= 12)		/* first round 'dd' */
-	{
-	  error = move_n_days (&month, &day, &year, 1);
-	  if (error != NO_ERROR)
-	    {
-	      goto end;
-	    }
-	}
-
-      weekday = day_of_week (julian_encode (month, day, year));
-      if (weekday < 4)
-	{
-	  error = move_n_days (&month, &day, &year, -weekday);
-	}
-      else
-	{
-	  error = move_n_days (&month, &day, &year, 7 - weekday);
-	}
-      if (error != NO_ERROR)
-	{
-	  goto end;
-	}
-      break;
-    case DT_CC:
-    default:
-      error = ER_QSTR_INVALID_FORMAT;
-      er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, error, 0);
-      goto end;
     }
 
-  /* check for boundary and throw overflow */
-  if (year < 0 || year > 9999)
+  if (prm_get_bool_value (PRM_ID_RETURN_NULL_ON_FUNCTION_ERRORS))
     {
-      error = ER_IT_DATA_OVERFLOW;
-      er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, error, 1, tp_Date_domain.type->name);
-      goto end;
-    }
-
-  /* re-create new date */
-  error = db_make_date (result, month, day, year);
-
-end:
-  if (error != NO_ERROR && prm_get_bool_value (PRM_ID_RETURN_NULL_ON_FUNCTION_ERRORS))
-    {
-      error = NO_ERROR;
       db_make_null (result);
       er_clear ();
+      return NO_ERROR;
     }
-
   return error;
 }
 
@@ -3431,106 +3194,6 @@ round_bigint (DB_BIGINT num, DB_BIGINT place, DB_BIGINT * result)
 }
 
 /*
- * truncate_date ()
- *   return: error or no error
- *   date(in)    :
- *   fmt(in):
- */
-static int
-truncate_date (DB_DATE * date, const DB_VALUE * format_str)
-{
-  int year, month, day;
-  int error = NO_ERROR;
-  TIMESTAMP_FORMAT format;
-  int weekday;
-  int days_months[13] = { 0, 31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31 };
-
-  assert (date != NULL);
-  assert (format_str != NULL);
-
-  error = db_get_date_format (format_str, &format);
-  if (error != NO_ERROR)
-    {
-      goto end;
-    }
-
-  if (format == DT_INVALID)
-    {
-      error = ER_QSTR_INVALID_FORMAT;
-      er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, error, 0);
-      goto end;
-    }
-
-  db_date_decode (date, &month, &day, &year);
-
-  /* truncate datetime according to format */
-  switch (format)
-    {
-    case DT_YYYY:
-    case DT_YY:
-      month = day = 1;
-      break;
-    case DT_MONTH:
-    case DT_MON:
-    case DT_MM:
-      day = 1;
-      break;
-    case DT_DD:
-    case DT_HH24:
-    case DT_HH12:
-    case DT_HH:
-    case DT_H:
-    case DT_MI:
-    case DT_SS:
-    case DT_MS:
-      /* do nothing */
-      break;
-    case DT_Q:			/* quarter */
-      month = (month - 1) / 3 * 3 + 1;
-      day = 1;
-      break;
-    case DT_DAY:		/* week day */
-    case DT_DY:
-    case DT_D:
-      weekday = day_of_week (*date);
-      day = day - weekday;	/* Sunday is the first day of a week */
-
-      /* need adjust */
-      if (day < 1)
-	{
-	  month = month - 1;
-	  if (month < 1)
-	    {
-	      year = year - 1;
-	      month = 12;
-	    }
-	  if (month == 2 && (year % 400 == 0 || (year % 100 != 0 && year % 4 == 0)))
-	    {
-	      days_months[2] = 29;
-	    }
-
-	  day = day + days_months[month];
-	}
-      break;
-    case DT_CC:		/* one greater than the first two digits of a four-digit year */
-    default:
-      error = ER_QSTR_INVALID_FORMAT;
-      er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, error, 0);
-      goto end;
-    }
-
-  error = db_date_encode (date, month, day, year);
-  if (error != NO_ERROR)
-    {
-      goto end;
-    }
-
-end:
-
-  return error;
-}
-
-/*
  * db_trunc_dbval () - return dbval1 truncated to dbval2 decimal places
  *
  * There are four overloads
@@ -3784,93 +3447,32 @@ db_trunc_dbval (DB_VALUE * result, DB_VALUE * value1, DB_VALUE * value2)
     case DB_TYPE_TIMESTAMP:
     case DB_TYPE_TIMESTAMPLTZ:
     case DB_TYPE_TIMESTAMPTZ:
-      if (type1 == DB_TYPE_DATE)
-	{
-	  date = *(db_get_date (value1));
-	}
-      else if (type1 == DB_TYPE_DATETIME)
-	{
-	  date = db_get_datetime (value1)->date;
-	}
-      else if (type1 == DB_TYPE_DATETIMELTZ)
-	{
-	  DB_DATETIME local_dt, *p_dt;
+      {
+	TIMESTAMP_FORMAT unit;
+	DB_DATETIME local;
 
-	  p_dt = db_get_datetime (value1);
-
-	  er_status = tz_datetimeltz_to_local (p_dt, &local_dt);
-	  if (er_status != NO_ERROR)
-	    {
-	      if (prm_get_bool_value (PRM_ID_RETURN_NULL_ON_FUNCTION_ERRORS) == true)
-		{
-		  er_clear ();
-		  db_make_null (result);
-		  er_status = NO_ERROR;
-		}
-	      goto end;
-	    }
-
-	  date = local_dt.date;
-	}
-      else if (type1 == DB_TYPE_DATETIMETZ)
-	{
-	  DB_DATETIME local_dt;
-	  DB_DATETIMETZ *p_dt_tz;
-
-	  p_dt_tz = db_get_datetimetz (value1);
-
-	  er_status = tz_utc_datetimetz_to_local (&p_dt_tz->datetime, &p_dt_tz->tz_id, &local_dt);
-
-	  if (er_status != NO_ERROR)
-	    {
-	      if (prm_get_bool_value (PRM_ID_RETURN_NULL_ON_FUNCTION_ERRORS) == true)
-		{
-		  er_clear ();
-		  db_make_null (result);
-		  er_status = NO_ERROR;
-		}
-	      goto end;
-	    }
-
-	  date = local_dt.date;
-	}
-      else if (type1 == DB_TYPE_TIMESTAMPTZ)
-	{
-	  DB_TIMESTAMPTZ *p_ts_tz;
-
-	  p_ts_tz = db_get_timestamptz (value1);
-	  er_status = db_timestamp_decode_w_tz_id (&p_ts_tz->timestamp, &p_ts_tz->tz_id, &date, NULL);
-	  if (er_status != NO_ERROR)
-	    {
-	      if (prm_get_bool_value (PRM_ID_RETURN_NULL_ON_FUNCTION_ERRORS) == true)
-		{
-		  er_clear ();
-		  db_make_null (result);
-		  er_status = NO_ERROR;
-		}
-	      goto end;
-	    }
-	}
-      else
-	{
-	  assert (type1 == DB_TYPE_TIMESTAMP || type1 == DB_TYPE_TIMESTAMPLTZ);
-	  (void) db_timestamp_decode_ses (db_get_timestamp (value1), &date, NULL);
-	}
-
-      er_status = truncate_date (&date, value2);
-      if (er_status != NO_ERROR)
-	{
-	  if (prm_get_bool_value (PRM_ID_RETURN_NULL_ON_FUNCTION_ERRORS) == true)
-	    {
-	      er_clear ();
-	      er_status = NO_ERROR;
-	    }
-	  goto end;
-	}
-      else
-	{
-	  db_value_put_encoded_date (result, &date);
-	}
+	er_status = date_as_local (value1, &local);
+	if (er_status == NO_ERROR)
+	  {
+	    er_status = db_get_date_format (value2, &unit);
+	    if (er_status == NO_ERROR)
+	      {
+		er_status = db_date_truncate (unit, local.date, &date);
+		if (er_status == NO_ERROR)
+		  {
+		    db_value_put_encoded_date (result, &date);
+		    break;
+		  }
+		er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, er_status, 0);
+	      }
+	  }
+	if (prm_get_bool_value (PRM_ID_RETURN_NULL_ON_FUNCTION_ERRORS))
+	  {
+	    er_clear ();
+	    db_make_null (result);
+	    er_status = NO_ERROR;
+	  }
+      }
       break;
     default:
       if (prm_get_bool_value (PRM_ID_RETURN_NULL_ON_FUNCTION_ERRORS) == false)

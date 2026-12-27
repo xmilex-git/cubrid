@@ -95,7 +95,7 @@ namespace
     // the ends of the calendar and of the integers, both sides of October 15, 1582, leap days, the ends of months, the hours
     // that a daylight saving time leaves out and has twice. z*: with the zero date
     {
-      "bd", "DATE", { "01/01/0001", "01/02/0001", "02/29/1500", "10/04/1582", "10/15/1582", "02/28/1900", "03/01/1900", "02/29/2000", "12/31/2023",
+      "bd", "DATE", { "01/11/2024", "02/12/2024", "03/13/2024", "01/01/2001", "12/31/2025", "01/01/0001", "01/02/0001", "02/29/1500", "10/04/1582", "10/15/1582", "02/28/1900", "03/01/1900", "02/29/2000", "12/31/2023",
 	"02/29/2024", "11/30/9999", "12/30/9999", "12/31/9999"
       }
     },
@@ -114,12 +114,12 @@ namespace
     { "zs", "TIMESTAMP", { "00/00/0000 00:00:00", "01/31/2024 01:02:03" } },
     { "bt", "TIME", { "00:00:00", "00:00:01", "12:00:00", "23:59:59" } },
     {
-      "bz", "DATETIMETZ", { "03/10/2024 01:59:59.999 America/New_York", "03/10/2024 03:00:00 America/New_York",
+      "bz", "DATETIMETZ", { "03/10/2024 01:59:59 -00:30", "03/10/2024 01:59:59.999 America/New_York", "03/10/2024 03:00:00 America/New_York",
 	"11/03/2024 01:30:00 America/New_York EDT", "11/03/2024 01:30:00 America/New_York EST", "01/01/2024 00:00:00 -12:00"
       }
     },
     {
-      "bx", "TIMESTAMPTZ", { "03/10/2024 01:59:59 America/New_York", "03/10/2024 03:00:00 America/New_York",
+      "bx", "TIMESTAMPTZ", { "03/10/2024 01:59:59 -00:30", "03/10/2024 01:59:59 America/New_York", "03/10/2024 03:00:00 America/New_York",
 	"11/03/2024 01:30:00 America/New_York EST", "01/01/2024 00:00:00 +14:00", "01/19/2038 03:14:07 UTC"
       }
     },
@@ -144,6 +144,83 @@ namespace
     {
       "bp", "VARCHAR (40)", { "", "1", "-1", " - 1", "1 2", "1-2", "-1 23:59:59.999", "0:0:0.05", "1:2:3:4:5:6", "99999999999999999999", "abc",
 	"12:34:56.7", "-10:20", ":5", "123456", "59:60", "9998-11", "3652424 0", "  "
+      }
+    },
+    // units of TRUNC and ROUND, and times at which ROUND changes the day, the week, the month, the quarter or the year
+    {
+      "bb", "VARCHAR (100)", { "", "default", "Default", "yyyy", "YY", "month", "mon", "MM",
+	"dd", "hh24", "hh12", "hh", "h", "mi", "ss", "ff",
+	"q", "day", "DY", "d", "cc", "am", "tzr", "x",
+	"-", "y", "yyyy-mm", " yyyy", "yyyy ", "   ", "\"q\"", "yyyyq",
+	"this unit is longer than the copy on the stack, so it is no unit at all"
+      }
+    },
+    {
+      "bu", "DATETIME", { "07/01/2024 00:00:00", "06/30/2024 23:59:59.999", "02/15/2024 11:59:59.999", "02/15/2024 12:00:00", "02/16/2024 00:00:00", "03/31/2024 12:00:00",
+	"11/15/2024 23:29:59.999", "11/16/2024 23:30:00", "12/16/2024 23:59:29.999", "12/15/2024 23:59:30", "12/31/2024 23:59:59.499", "12/31/2024 23:59:59.500",
+	"01/03/2024 11:00:00", "01/03/2024 12:00:00", "01/04/2024 00:00:00", "03/01/1500 10:00:00", "03/02/1500 12:00:00", "03/01/1400 00:00:00", "03/02/1300 00:00:00", "03/03/1100 00:00:00", "10/04/1582 12:00:00", "10/15/1582 12:00:00", "11/01/1582 00:00:00",
+	"11/14/1582 12:00:00", "11/15/1582 12:00:00", "01/01/0001 12:00:00", "01/05/0001 00:00:00", "00/00/0000 00:00:00", "12/24/9999 12:00:00", "12/25/9999 12:00:00", "12/30/9999 12:00:00",
+	"12/31/9999 11:59:59.999", "12/31/9999 12:00:00", "06/30/9999 00:00:00", "07/01/9999 00:00:00", "11/16/9999 00:00:00", "12/16/9999 00:00:00"
+      }
+    },
+    // the same for STR_TO_DATE
+    {
+      "bj", "VARCHAR (200)", { "5 60 2024", "3 0 2026", "5 1 2026", "2 1 2026", "2024-11-03 01:30:00 America/New_York EST", "2024-11-03 01:30:00 America/New_York EDT", "2024-02-29 13:14:15 EST America/New_York", "2024-02-29 13:14:15 Asia/Seoul +09", "2024-02-29", "2024-02-30", "24-02-29", "69-1-1", "70-1-1", "2024-13-01",
+	"2024-00-00", "0000-00-00", "0-1-1", "1582-10-10", "9999-12-31", "2023-02-29",
+	"29th 2 2024", "1st 1 2024", "3 rd", "Feb 29 2024", "february 29 2024", "2\xEC\x9B\x94 29 2024",
+	"Thu 9 2024", "Sunday 0 2024", "Sat 0 2023", "0 0 2023", "0 1 2023", "1 0 2023",
+	"1 1 2023", "3 0 2021", "5 1 2021", "0 53 2024", "6 53 9999", "6 99 2024",
+	"7 1 2024", "0 0 0", "1 0 1", "60 2024", "366 2024", "366 2023",
+	"367 2024", "0 2024", "13:14:15", "13 : 14 : 15", "1:2:3 PM", "12:00:00 AM",
+	"12:00:00 pm", "0:0:0 AM", "13:1:1 PM", "24:00:00", "23:60:00", "23:59:60",
+	"1:2", "2024-02-29 13:14:15.678", "2024-02-29 13:14:15 Asia/Seoul", "2024-02-29 13:14:15 America/New_York EST", "2024-02-29 13:14:15 +09:00", "2024-02-29 13:14:15 -05:30",
+	"2024-03-10 02:30:00 America/New_York", "2024-02-29 13:14:15 Nowhere", "  2024-02-29  ", "", " ", "                                        2024-02-29                              ",
+	"% 2024", "2024-02-29 this text is longer than the copy that is on the stack of it"
+      }
+    },
+    {
+      "bn", "VARCHAR (200)", { "%m %j %Y", "%Y-%m-%d %T %TZD3 %TZR", "%Y-%m-%d", "%y-%c-%e", "%D %m %Y", "%D", "%b %d %Y", "%M %d %Y",
+	"%a %U %Y", "%W %u %Y", "%w %U %Y", "%w %u %Y", "%w %V %X", "%w %v %x",
+	"%w %V %x", "%j %Y", "%Y", "%d", "%m", "%T",
+	"%H:%i:%s", "%h:%i:%S %p", "%r", "%T %p", "%k:%i", "%l:%i",
+	"%Y-%m-%d %T.%f", "%Y-%m-%d %T %TZR", "%Y-%m-%d %T %TZR %TZD", "%Y-%m-%d %T %TZR %TZD3", "%Y-%m-%d %T %TZH:%TZM", "%Y-%m-%d %T %TZR %TZH",
+	"%Y-%m-%d %T %TZM", "%Y-%m-%d %T %TZD99", "%Y-%m-%d %TZ", "%Y %Y %Y", "%%", "%% %Y",
+	"%Y %%d", "%q", "% Y", "%Y-%m-%d %", "", "no",
+	" %Y - %m - %d ", "%Y-%m-%d this text is longer than the copy that is on the stack of it"
+      }
+    },
+    // strings that TO_DATE and its kind read, and their formats: right, not right for the type, with a part two times, longer than 64 bytes
+    {
+      "bq", "VARCHAR (200)", { "2024-11-03 01:30:00 America/New_York EST", "2024-11-03 01:30:00 America/New_York EDT", "am 10", "2024-02-29 13:14:15 Asia/Seoul +09", "2024-02-29", "2024-02-30", "24-02-29", "02/29/2024", "February 29, 2024", "29 feb 2024",
+	"Thursday 02/29/2024", "THU 02/29/2024", "Friday 02/29/2024", "5 2024-02-29", "2024-02-29 13:14:15", "2024-02-29 01:14:15 PM",
+	"2024-02-29 01:14:15 a.m.", "2024-02-29 13:14:15.678", "2024-02-29 13:14:15.9996", "13:14:15", "01:14 PM", "24:00:00",
+	"12 AM", "12 pm", "7", "2024-02-29 13:14:15 Asia/Seoul", "2024-02-29 13:14:15 America/New_York EST", "2024-02-29 13:14:15 +09:00",
+	"2024-02-29 13:14:15 -05:30", "2024-03-10 02:30:00 America/New_York", "2024-02-29 13:14:15 Nowhere/At_All", "2024-02-29   ", "   2024-02-29", "2024",
+	"", " ", "\t\n", "0000-00-00", "00/00/0000", "00/00/0000 00:00:00",
+	"9999-12-31 23:59:59", "0001-01-01", "1582-10-10", "2024-13-01", "2024-02-32", "2024\xEB\x85\x84 02\xEC\x9B\x94",
+	"2024 2\xEC\x9B\x94 29", "of 2024", "                                        2024-02-29                              ", "2024-02-29 13:14:15 this text is longer than the copy that is on the stack"
+      }
+    },
+    {
+      "bk", "VARCHAR (200)", { "AM HH24", "YYYY-MM-DD", "yy-mm-dd", "MM/DD/YYYY", "MONTH DD, YYYY", "DD MON YYYY", "DAY MM/DD/YYYY",
+	"DY MM/DD/YYYY", "D YYYY-MM-DD", "YYYY-MM-DD HH24:MI:SS", "YYYY-MM-DD HH:MI:SS AM", "YYYY-MM-DD HH12:MI:SS p.m.", "YYYY-MM-DD HH24:MI:SS.FF",
+	"HH24:MI:SS", "HH:MI AM", "HH PM", "H", "YYYY-MM-DD HH24:MI:SS TZR", "YYYY-MM-DD HH24:MI:SS TZR TZD",
+	"YYYY-MM-DD HH24:MI:SS TZH:TZM", "YYYY-MM-DD HH24:MI:SS TZR TZH", "YYYY-MM-DD HH24:MI:SS TZM", "YYYY-MM-DD   ", "   YYYY-MM-DD", "YYYY",
+	"YYYY-YYYY", "MM MON", "HH24 AM", "HH24:HH", "MM", "CC",
+	"Q", "YYYYx", "\"of\" YYYY", "YYYY\"\xEB\x85\x84\" MM\"\xEC\x9B\x94\"", "YYYY MONTH DD", "YYYY MON DD",
+	"", "   ", "YYYY-MM-DD \"13:14:15 this text is longer than the copy that is on the stack\"", "                                        YYYY-MM-DD                              "
+      }
+    },
+    // formats of DATE_FORMAT: each kind of an end, a letter without a meaning, a zone, one of more than 32 bytes
+    {
+      "bg", "VARCHAR (200)", { "", "%", "%%", "%%%", "a%", "%Y", "%T", "%TZ", "%TZR", "%TZx%TZH:%TZM", "%q%z", "%Y%m%d %", "\xEA\xB0\x80%M", "%\xEA\xB0\x80",
+	"%Y-%m-%d %H:%i:%s.%f %p %W %M %j %a %b", "no part of a date is in this text of a format"
+      }
+    },
+    // formats of TO_CHAR: right for all types, for some, and for none; one of 64 bytes and more with blanks at its front
+    {
+      "bf", "VARCHAR (200)", { "", " ", "YYYY", "HH24", "FF", "TZR", "H", "\"a", "\"a\"", "x", "MM/DD", "DAY", "am", "CC Q D", "-:/,.;",
+	"   YYYY-MM-DD YYYY-MM-DD YYYY-MM-DD YYYY-MM-DD YYYY-MM-DD YYYY-MM-DD", "HH24:MI:SS HH24:MI:SS HH24:MI:SS HH24:MI:SS HH24:MI:SS HH24:MI:SS HH24:MI:SS"
       }
     },
   };
@@ -600,6 +677,124 @@ namespace
     return all;
   }
 
+  // TO_CHAR of each type with formats that have each part in each of its cases
+  std::vector<std::string> format_texts ()
+  {
+    std::vector<std::string> all;
+    for (const std::string date :
+	 { "bd", "zd", "bm", "zm", "bs", "zs", "bz", "bx", "bw", "tl", "bt"
+	 })
+      {
+	all.push_back ("TO_CHAR  (" + date + ")");
+	all.push_back ("TO_CHAR  (" + date + ", bf )");
+	all.push_back ("TO_CHAR  (" + date + ", NULL)");
+	for (const char *format :
+	     { "YYYY-MM-DD", "yy.mm.dd", "MONTH Month month MON Mon mon", "DAY Day day DY Dy dy D", "CC Q", "YYYY \"of\" MM CC",
+	       "HH24:MI:SS", "HH24:MI:SS.FF", "HH12:MI AM", "hh am Am PM pm Pm", "HH A.M. a.m. A.m. P.M. p.m. P.m.", "H HH",
+	       "TZR TZD TZH:TZM", "YYYY-MM-DD HH24:MI:SS.FF TZH:TZM", "TZM", "YYYY-MM-DD HH24:MI:SS"
+	     })
+	  {
+	    all.push_back ("TO_CHAR  (" + date + ", '" + format + "')");
+	  }
+	for (const char *lang :
+	     { "en_US", "ko_KR", "tr_TR"
+	     })
+	  {
+	    all.push_back ("TO_CHAR  (" + date + ", 'Month MON DAY Dy', '" + lang + "')");
+	    all.push_back ("TO_CHAR  (" + date + ", 'HH12 am A.M.', '" + lang + "')");
+	  }
+      }
+    // DATE_FORMAT, TIME_FORMAT: every letter, alone and with others
+    for (const char *date :
+	 { "bd", "zd", "bm", "zm", "bs", "zs", "bz", "bx", "bw", "tl", "bt", "sd", "bq"
+	 })
+      {
+	for (const char *name :
+	     { "DATE_FORMAT (", "TIME_FORMAT ("
+	     })
+	  {
+	    const std::string text = std::string (name) + date;
+	    all.push_back (text + ", bg )");
+	    all.push_back (text + ", NULL)");
+	    for (const char *format :
+		 { "%Y-%m-%d", "%y%m%c%d%e %D %j", "%a %W %w %b %M", "%U %u %V %v %X %x", "%H %h %I %i %k %l %p", "%r %T %S %s %f",
+		   "%TZR %TZD %TZH:%TZM", "%Y %TZM", "%%%Y%% %q", "%T%TZ", "a%"
+		 })
+	      {
+		all.push_back (text + ", '" + format + "')");
+	      }
+	    all.push_back (text + ", '%a %W %b %M %D %p %r')");
+	  }
+      }
+    for (const char *date :
+	 { "bd", "zd", "bu", "bm", "zm", "bs", "zs", "bz", "bx", "bw", "tl"
+	 })
+      {
+	for (const char *name :
+	     { "TRUNC (", "ROUND ("
+	     })
+	  {
+	    all.push_back (std::string (name) + date + ")");
+	    all.push_back (std::string (name) + date + ", bb )");
+	    all.push_back (std::string (name) + date + ", CAST ( bb AS CHAR (7)))");
+	    for (const char *unit :
+		 { "yyyy", "q", "month", "day", "dd", "hh", "mi", "ss", "cc", "x"
+		 })
+	      {
+		all.push_back (std::string (name) + date + ", '" + unit + "')");
+	      }
+	  }
+      }
+    for (const char *number :
+	 { "bi", "i", "j"
+	 })
+      {
+	all.push_back (std::string ("FROM_UNIXTIME (") + number + ", bg )");
+	all.push_back (std::string ("FROM_UNIXTIME (") + number + ", '%Y-%m-%d %H:%i:%s')");
+	all.push_back (std::string ("FROM_UNIXTIME (") + number + ", '%W %M %TZR')");
+      }
+    return all;
+  }
+
+  // TO_DATE and its kind: every string with every format, as a column and as a constant
+  std::vector<std::string> parse_texts ()
+  {
+    std::vector<std::string> all;
+    const column *formats = nullptr, *others = nullptr;
+    for (const column &c : columns)
+      {
+	formats = std::strcmp (c.name, "bk") == 0 ? &c : formats;
+	others = std::strcmp (c.name, "bn") == 0 ? &c : others;
+      }
+    for (const char *name :
+	 { "TO_DATE", "TO_TIME", "TO_TIMESTAMP", "TO_DATETIME", "TO_TIMESTAMP_TZ", "TO_DATETIME_TZ"
+	 })
+      {
+	const std::string text = std::string (name) + " (bq";
+	all.push_back (text + ")");
+	all.push_back (text + ", bk )");
+	all.push_back (text + ", NULL)");
+	for (const char *format : formats->texts)
+	  {
+	    all.push_back (text + ", '" + format + "')");
+	  }
+	for (const char *lang :
+	     { "ko_KR", "tr_TR"
+	     })
+	  {
+	    all.push_back (text + ", 'YYYY MONTH DD', '" + lang + "')");
+	    all.push_back (text + ", 'YYYY-MM-DD HH:MI:SS AM', '" + lang + "')");
+	  }
+      }
+    // the type of the result is that of a constant format; a format that has none is refused before a row
+    for (const char *format : others->texts)
+      {
+	all.push_back (std::string ("STR_TO_DATE (bj, '") + format + "')");
+      }
+    all.push_back ("STR_TO_DATE (bj, NULL)");
+    return all;
+  }
+
   // the two columns are where their names stand in the text
   std::vector<border> interval_borders (const std::vector<std::string> &texts)
   {
@@ -609,7 +804,8 @@ namespace
 	border one = { text.c_str (), nullptr, nullptr };
 	for (const column &c : columns)
 	  {
-	    one.a = text.compare (10, std::strlen (c.name) + 1, std::string (c.name) + ",") == 0 ? c.name : one.a;
+	    one.a = text.compare (text.find ('(') + 1, std::strlen (c.name) + 1, std::string (c.name) + ",") == 0
+		    || text.compare (text.find ('(') + 1, std::string::npos, std::string (c.name) + ")") == 0 ? c.name : one.a;
 	    one.b = text.find (std::string (" ") + c.name + " ") != std::string::npos ? c.name : one.b;
 	  }
 	all.push_back (one);
@@ -736,6 +932,76 @@ TEST_F (Functions, IntervalsAtTheBordersWithNullForAnError)
     }
 }
 
+TEST_F (Functions, FormatsAtTheBorders)
+{
+  const std::vector<std::string> texts = format_texts ();
+  for (const char *lang :
+       { "en_US", "ko_KR", "tr_TR"
+       })
+    {
+      const with_parameter parameter (PRM_ID_RETURN_NULL_ON_FUNCTION_ERRORS, std::strcmp (lang, "ko_KR") == 0);
+      EXPECT_EQ (run_sql ((std::string ("SET SYSTEM PARAMETERS 'intl_date_lang=") + lang + "'").c_str ()).error, NO_ERROR);
+      for (const border &one : interval_borders (texts))
+	{
+	  if (std::strcmp (lang, "tr_TR") != 0 || std::strstr (one.expression, "%a") != nullptr
+	      || std::strstr (one.expression, "%W") != nullptr)
+	    {
+	      all_pairs (one);
+	    }
+	}
+    }
+  EXPECT_EQ (run_sql ("SET SYSTEM PARAMETERS 'intl_date_lang=en_US'").error, NO_ERROR);
+}
+
+TEST_F (Functions, FormatsThatAreRead)
+{
+  const std::vector<std::string> texts = parse_texts ();
+  for (const char *lang :
+       { "en_US", "ko_KR"
+       })
+    {
+      const with_parameter parameter (PRM_ID_RETURN_NULL_ON_FUNCTION_ERRORS, std::strcmp (lang, "ko_KR") == 0);
+      EXPECT_EQ (run_sql ((std::string ("SET SYSTEM PARAMETERS 'intl_date_lang=") + lang + "'").c_str ()).error, NO_ERROR);
+      for (const border &one : interval_borders (texts))
+	{
+	  all_pairs (one);
+	}
+    }
+  EXPECT_EQ (run_sql ("SET SYSTEM PARAMETERS 'intl_date_lang=en_US'").error, NO_ERROR);
+}
+
+// the rows of a batch have their own formats, and strings below and above the size of the first
+TEST_F (Functions, FormatsOfEachRow)
+{
+  const std::string words =
+	  "the words of this text are more than the bytes that the string of the first row has, two times and more: ";
+  const std::string longer = words + words;
+  const std::string date = "CASE WHEN j > 4 THEN '2024-02-29' WHEN j > 1 THEN '02/28/2023' ELSE '" + longer +
+			   "2022-01-31' END";
+  same (("TO_DATE (" + date + ", CASE WHEN j > 4 THEN 'YYYY-MM-DD' WHEN j > 1 THEN 'MM/DD/YYYY' ELSE '\"" + longer
+	 + "\"YYYY-MM-DD' END)").c_str ());
+  same (("TO_DATETIME (" + date + ", CASE WHEN j > 4 THEN 'YYYY-MM-DD' WHEN j > 1 THEN 'MM/DD/YYYY' ELSE '\"" + longer
+	 + "\"YYYY-MM-DD' END)").c_str ());
+  same (("STR_TO_DATE (CASE WHEN j > 4 THEN '2024 02' ELSE '2024" + std::string (200,
+	 ' ') + "2' END, '%Y %m')").c_str ());
+}
+
+// more rows than those for which a name is made each time, and a row for each name
+TEST_F (Functions, FormatsKeepTheirNames)
+{
+  for (const char *expression :
+       {
+	       "TO_CHAR (bd + bh, 'MONTH Mon DAY dy')", "TO_CHAR (dt + i, 'Month DAY', 'ko_KR')", "TO_CHAR (tm + i, 'HH AM a.m.')",
+	       "TO_CHAR (dm, bf)",
+	       "TO_CHAR (dt + i, 'Day Day MONTH')", "TO_CHAR (dm, 'DAY HH12 PM Mon TZR')",
+	       "DATE_FORMAT (dm, bg)", "DATE_FORMAT (dt + i, '%W %M %D')", "TIME_FORMAT (tm + i, bg)",
+	       "DATE_FORMAT (tz, '%Y %TZR %TZD')"
+       })
+    {
+      same (expression);
+    }
+}
+
 // the values above are of Seoul: 15:59:59 and 16:00:00 there are both sides of the hour that New York leaves out in March
 TEST_F (Functions, DatesInAZoneWithSummerTime)
 {
@@ -753,6 +1019,23 @@ TEST_F (Functions, DatesInAZoneWithSummerTime)
     {
       const std::string column = one.a;
       if (column == "bs" || column == "bz" || column == "bw")
+	{
+	  all_pairs (one);
+	}
+    }
+  const std::vector<std::string> parsed = parse_texts ();
+  for (const border &one : interval_borders (parsed))
+    {
+      if (std::strstr (one.expression, "_TZ") != nullptr || std::strstr (one.expression, "TO_TIMESTAMP") != nullptr)
+	{
+	  all_pairs (one);
+	}
+    }
+  const std::vector<std::string> formats = format_texts ();
+  for (const border &one : interval_borders (formats))
+    {
+      const std::string column = one.a;
+      if (column == "bs" || column == "bz" || column == "bw" || column == "bx" || column == "bt")
 	{
 	  all_pairs (one);
 	}
@@ -845,6 +1128,13 @@ TEST_F (Functions, TheLoopsMakeNoDbValue)
     "CAST (CAST (f AS DOUBLE) AS FLOAT)",
     "CAST (h - 0.5 AS SMALLINT)", "CAST (n AS INT)", "CAST (n AS BIGINT)", "CAST (n AS FLOAT)", "CAST (w AS DOUBLE)", "n * d",
     "CAST (h AS VARCHAR (10))", "CAST (i AS VARCHAR (20))", "CAST (l AS VARCHAR (20))", "SUBSTR (i, 1, 2)", "UPPER (l)",
+    "TO_CHAR (dt)", "TO_CHAR (dm)", "TO_CHAR (tm)", "TO_CHAR (dt, 'YYYY-MM-DD')", "TO_CHAR (dm, 'YYYY-MM-DD HH24:MI:SS.FF')", "TO_CHAR (tm, 'HH24:MI')",
+    "TO_CHAR (ts, 'YYYY-MM-DD HH24:MI:SS')", "TO_CHAR (tz, 'YYYY TZR')", "TO_CHAR (tl, 'Month')", "TO_CHAR (sz, 'DAY')", "TO_CHAR (bw, 'HH AM')",
+    "DATE_FORMAT (dt, '%Y-%m-%d')", "DATE_FORMAT (dm, '%Y-%m-%d %H:%i:%s')", "DATE_FORMAT (ts, '%M %W')", "DATE_FORMAT (tz, '%TZR')", "DATE_FORMAT (tl, '%x %v')",
+    "DATE_FORMAT (sz, '%Y')", "DATE_FORMAT (bw, '%Y')", "TIME_FORMAT (tm, '%H:%i')", "TIME_FORMAT (dm, '%r')", "TIME_FORMAT (ts, '%T')", "FROM_UNIXTIME (j, '%Y')",
+    "TRUNC (dt, 'month')", "TRUNC (dm, 'yyyy')", "ROUND (dt, 'mm')", "ROUND (dm)", "TRUNC (ts, 'q')", "ROUND (tz, 'day')", "ROUND (tl, 'dd')", "TRUNC (sz, 'dy')", "TRUNC (bw)",
+    "TO_DATE (sd)", "TO_DATE (sd, 'MM/DD/YYYY')", "STR_TO_DATE (sd, '%m/%d/%Y')", "STR_TO_DATE (sd, '%H:%i')", "STR_TO_DATE (sd, '%m/%d/%Y %T')", "STR_TO_DATE (sd, '%m/%d/%Y %TZR')", "TO_TIME (sd, 'HH24:MI:SS')", "TO_TIMESTAMP (sd, 'YYYY-MM-DD HH24:MI:SS')", "TO_DATETIME (sd)",
+    "TO_DATETIME_TZ (sd, 'MM/DD/YYYY')", "TO_TIMESTAMP_TZ (sd)",
   };
   for (const char *expression : raw)
     {
