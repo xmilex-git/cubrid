@@ -223,3 +223,11 @@ exec_item(test_exec_rowset_expr_serial test_exec_rowset_expr_effects 60 "ExprEff
 exec_item(test_exec_rowset_expr_session test_exec_rowset_expr_effects 60 "ExprEffects.*Session*")
 exec_item(test_exec_rowset_expr_random test_exec_rowset_expr_effects 60 "ExprEffects.*Random*:ExprEffects.*File*")
 exec_item(test_exec_rowset_expr_flags test_exec_rowset_expr_effects 60 "ExprFlags.*")
+
+# range scans of a B-tree for the executor, foreign keys and checkdb against the heap (CBRD-28990); boots a database
+exec_binary(test_exec_btree_scan)
+exec_item(test_exec_btree_scan_ranges test_exec_btree_scan 60 "BtreeScan.Ranges*:BtreeScan.Collations*")
+exec_item(test_exec_btree_scan_filters test_exec_btree_scan 60 "BtreeScan.KeyFilters:BtreeScan.A*")
+exec_item(test_exec_btree_scan_kinds test_exec_btree_scan 60 "BtreeScan.Covering*:BtreeScan.KeyLimits*:BtreeScan.Skip*:BtreeScan.Groups*")
+exec_item(test_exec_btree_scan_fk test_exec_btree_scan 60 "BtreeScanFk.*")
+exec_item(test_exec_btree_scan_checkdb test_exec_btree_scan 60 "BtreeScanCheckdb.*")
