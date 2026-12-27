@@ -2205,6 +2205,11 @@ scan_index_read_key_values (THREAD_ENTRY * thread_p, BTREE_SCAN * bts, OID * oid
       regu_list = NULL;
     }
 
+  error = btree_scan_read_cur_key (thread_p, bts);
+  if (error != NO_ERROR)
+    {
+      return error;
+    }
   error = btree_attrinfo_read_dbvalues (thread_p, &(bts->cur_key), bts,
 					filter->btree_attr_ids, filter->btree_num_attrs, attr_info,
 					iscan_id->indx_cov.func_index_col_id, filter->matched_attid_idx_4_readval);
