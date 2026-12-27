@@ -202,3 +202,8 @@ exec_item(test_exec_stop_error test_exec_stop 60 "Stop.TheLook*:Stop.A*")
 # a statement raises the same statistics on both executors (CBRD-28985); boots a database for the statements
 exec_binary(test_exec_counters)
 exec_item(test_exec_counters test_exec_counters 60 "Counters.*")
+
+# which rows reach the parent and which error ends a statement: the rules of the row path (CBRD-28933); boots a database
+# for the statements
+exec_binary(test_exec_expr_rules)
+exec_item(test_exec_expr_rules test_exec_expr_rules 60 "ExprRules.*")
