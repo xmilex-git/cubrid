@@ -849,12 +849,19 @@ TEST_F (Functions, TheLoopsMakeNoDbValue)
   for (const char *expression : raw)
     {
       row_path path ("rf_t", std::string ("SELECT ") + expression + " FROM rf_t");
-      expr_rows program (path, "rf_t", 1024);
-      ASSERT_TRUE (program.native () && program.ok ()) << expression;
-      const std::vector<value_row> rows = random_rows (1024);
-      exec_test_reset_counts ();
-      (void) program.run (rows);
-      EXPECT_EQ (exec_test_get_count (EXEC_TEST_COUNTER_STEP_DBVAL), 0u) << expression;
+      // a batch, and a program that gets one row after the other
+      for (const int cap :
+	   {
+		   1024, 1
+	   })
+	{
+	  expr_rows program (path, "rf_t", (uint16_t) cap);
+	  ASSERT_TRUE (program.native () && program.ok ()) << expression;
+	  const std::vector<value_row> rows = random_rows (cap == 1 ? 16 : 1024);
+	  exec_test_reset_counts ();
+	  (void) program.run (rows);
+	  EXPECT_EQ (exec_test_get_count (EXEC_TEST_COUNTER_STEP_DBVAL), 0u) << expression << ", " << cap;
+	}
     }
 }
 

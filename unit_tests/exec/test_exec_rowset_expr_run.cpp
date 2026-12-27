@@ -1815,6 +1815,49 @@ TEST_F (ExprDamage, ABrokenRuleIsRefused)
     }
 }
 
+// a cast rounds 1.5; an operand that its consumer wants exactly has an error there
+TEST_F (ExprRun, AStrictOperandIsNoCast)
+{
+  for (const bool strict :
+       {
+	       false, true
+       })
+    {
+      emitted p (out_of ({ DB_TYPE_DOUBLE, DB_TYPE_INTEGER }, 64), [strict] (ROWSET_EXPR_EMIT *e)
+      {
+	const int a = rowset_expr_emit_column (e, 0, false, DOUBLE_D);
+	const int b = strict ? rowset_expr_emit_cast (e, REX_CALL_CONVERT, DOMAIN_CONVERT_OPERAND, INT_D, a)
+		      : rowset_expr_emit_cast (e, REX_CALL_CAST, REX_CAST_PLAIN, INT_D, a);
+	(void) rowset_expr_emit_to_column (e, b, 1, INT_D);
+      });
+      ASSERT_TRUE (p.ok ()) << p.refused ();
+      ASSERT_EQ (p.open (), NO_ERROR);
+      for (const double value :
+	   {
+		   2.0, 1.5
+	   })
+	{
+	  p.batch (3, [&] (uint32_t r)
+	  {
+	    DB_VALUE v;
+	    db_make_double (&v, value);
+	    p.put (0, r, DOUBLE_D, v);
+	  });
+	  ASSERT_EQ (p.run (), NO_ERROR);
+	  EXPECT_EQ (rowset_expr_has_error (p.x), strict && value == 1.5);
+	  if (rowset_expr_has_error (p.x))
+	    {
+	      EXPECT_EQ (rowset_expr_raise (p.x), RS_ERROR);
+	      er_clear ();
+	    }
+	  else
+	    {
+	      EXPECT_EQ (p.text (1, 2), "integer 2");
+	    }
+	}
+    }
+}
+
 TEST_F (ExprRun, AnEnumerationInAConstantCollectionKeepsItsIndex)
 {
   DB_VALUE elements, element;

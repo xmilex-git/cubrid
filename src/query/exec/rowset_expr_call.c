@@ -309,10 +309,15 @@ rowset_expr_cast_batch (ROWSET_EXPR_STATE * x, const ROWSET_EXPR_STEP * step, co
   uint64_t left[ROWSET_MASK_WORDS];
   const uint32_t words = rex_words (x);
   ROWSET_FN_CALL call = ROWSET_FN_CALL ();
+  const ROWSET_COL *const from = x->vals[step->a];
   uint32_t w;
 
+  if (TP_IS_CHAR_TYPE (from->type_id) && rex_has_encoded (from, rows, words))
+    {
+      return rex_each_row < rex_cast_one > (x, step, rows);
+    }
   memcpy (left, rows->active_bits, words * sizeof (*left));
-  call.args[0] = x->vals[step->a];
+  call.args[0] = from;
   call.dst = x->vals[step->dst];
   call.arena = rex_arena_of (x, call.dst);
   call.rows = left;
