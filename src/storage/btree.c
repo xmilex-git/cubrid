@@ -4578,6 +4578,24 @@ btree_read_record_in_leafpage (THREAD_ENTRY * thread_p, PAGE_PTR pgptr, int copy
   return NO_ERROR;
 }
 
+/*
+ * btree_scan_read_cur_key () - Make the value of the current key of a scan, if that is still to do. The leaf is fixed.
+ */
+int
+btree_scan_read_cur_key (THREAD_ENTRY * thread_p, BTREE_SCAN * bts)
+{
+  if (!bts->is_cur_key_unread)
+    {
+      return NO_ERROR;
+    }
+
+  assert (bts->C_page != NULL && TP_DOMAIN_TYPE (bts->btid_int.key_type) == DB_TYPE_NUMERIC);
+  bts->is_cur_key_unread = false;
+  return btree_read_record_without_decompression (thread_p, &bts->btid_int, &bts->key_record, &bts->cur_key,
+						  &bts->leaf_rec_info, BTREE_LEAF_NODE, &bts->clear_cur_key,
+						  &bts->offset, COPY_KEY_VALUE);
+}
+
 static void
 peek_key_to_copy_key (BTREE_SCAN * bts)
 {
@@ -4635,6 +4653,12 @@ btree_make_complete_key_including_prefix (BTREE_SCAN * bts, DB_VALUE * common_pr
 static void
 btree_check_decompress_key (BTREE_SCAN * bts)
 {
+  if (btree_scan_read_cur_key (NULL, bts) != NO_ERROR)
+    {
+      assert_release (false);
+      return;
+    }
+
   if (bts->is_cur_key_compressed)
     {
       if (bts->common_prefix_size > 0)
@@ -6770,6 +6794,7 @@ void
 btree_scan_clear_key (BTREE_SCAN * btree_scan)
 {
   btree_clear_key_value (&btree_scan->clear_cur_key, &btree_scan->cur_key);
+  btree_scan->is_cur_key_unread = false;
   btree_scan->is_cur_key_compressed = false;
   btree_reset_common_prefix_page_info (btree_scan);
 }
@@ -21658,6 +21683,11 @@ btree_apply_key_range_and_filter (THREAD_ENTRY * thread_p, BTREE_SCAN * bts, boo
 	}
       else
 	{
+	  ret = btree_scan_read_cur_key (thread_p, bts);
+	  if (ret != NO_ERROR)
+	    {
+	      goto exit_on_error;
+	    }
 	  c = btree_range_scan_compare_upper_key (bts, &bts->cur_key, bts->is_cur_key_compressed);
 	  if (c == DB_UNK)
 	    {
@@ -21778,6 +21808,11 @@ btree_apply_key_range_and_filter (THREAD_ENTRY * thread_p, BTREE_SCAN * bts, boo
 #if !defined (NDEBUG)
 	  const int held_pages = pgbuf_get_hold_count (thread_p);
 #endif
+	  ret = btree_scan_read_cur_key (thread_p, bts);
+	  if (ret != NO_ERROR)
+	    {
+	      goto exit_on_error;
+	    }
 	  ret = bts->args->key_filter (thread_p, bts, is_key_filter_satisfied);
 	  assert (pgbuf_get_hold_count (thread_p) == held_pages);
 	  if (ret != NO_ERROR)
@@ -22107,6 +22142,11 @@ btree_get_next_key_info (THREAD_ENTRY * thread_p, BTID * btid, BTREE_SCAN * bts,
 
   /* Get key */
   pr_clear_value (key_info[BTREE_KEY_INFO_KEY]);
+  error_code = btree_scan_read_cur_key (thread_p, bts);
+  if (error_code != NO_ERROR)
+    {
+      goto error;
+    }
   if (bts->is_cur_key_compressed)
     {
       check_validate (bts);
@@ -30529,6 +30569,7 @@ btree_range_scan_read_record (THREAD_ENTRY * thread_p, BTREE_SCAN * bts)
   btree_clear_key_value (&bts->clear_cur_key, &bts->cur_key);
 
   bts->is_cur_key_compressed = false;
+  bts->is_cur_key_unread = false;
 
   switch (TP_DOMAIN_TYPE (bts->btid_int.key_type))
     {
@@ -30548,6 +30589,23 @@ btree_range_scan_read_record (THREAD_ENTRY * thread_p, BTREE_SCAN * bts)
 	bts->is_cur_key_copied = bts->cur_key.need_clear;
 	return ret;
       }
+
+    case DB_TYPE_NUMERIC:
+      /* most keys of a range are never looked at, and the value costs more than the rest of the key. A descending scan
+       * looks up its last key after it left the leaf */
+      if (!bts->use_desc_index)
+	{
+	  int ret;
+
+	  db_make_null (&bts->cur_key);
+	  bts->is_cur_key_copied = true;
+	  ret = btree_read_record_without_decompression (thread_p, &bts->btid_int, &bts->key_record, NULL,
+							 &bts->leaf_rec_info, BTREE_LEAF_NODE, &bts->clear_cur_key,
+							 &bts->offset, PEEK_KEY_VALUE);
+	  bts->is_cur_key_unread = (ret == NO_ERROR);
+	  return ret;
+	}
+      break;
 
     default:
       break;
