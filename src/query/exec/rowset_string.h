@@ -21,10 +21,10 @@
  * Every operator settles the rule of its strings here once, before the rows, and gives it to each batch:
  *
  *   rowset_str_cmp_settle (compare, domain of a, domain of b, &rule)	how two columns compare and hash
- *   rowset_str_compare (&rule, op, a, b, rows, cnt, is_true, is_unknown)	a term of a condition
- *   rowset_str_hash (&rule, a, rows, cnt, hash)			a key of a hash table or of an IN list
+ *   rowset_str_compare (&rule, op, a, b, rows, cnt, is_true, is_unknown, &row)	a term of a condition
+ *   rowset_str_hash (&rule, a, rows, cnt, hash, &row)		a key of a hash table or of an IN list
  *   rowset_str_like_settle (domain of the string, domain of the pattern, &like)
- *   rowset_str_like (&like, string, pattern, escape, rows, cnt, is_true, is_unknown)
+ *   rowset_str_like (&like, string, pattern, escape, rows, cnt, is_true, is_unknown, &row)
  *
  * - The hash is the rule's, not the column's: strings the rule finds equal hash alike on both sides, whatever the
  *   collations of the columns are. It is what mht_valhash64 () gives for a value of the rule's collation.
@@ -33,7 +33,8 @@
  * - rows is the caller's mask, a part of the active rows: who evaluates OR or CASE for some of the rows keeps them in a
  *   mask of its own (rowset.h). The caller materializes a deferred column before.
  * - A result is two bitmaps, for UNKNOWN is not FALSE. The words of [0, cnt) are written; a row that is FALSE or not in
- *   rows has no bit in either. An error ends the batch at the first row that raises it, and the bitmaps are not read.
+ *   rows has no bit in either. An error ends the batch at the first row that raises it, which the call gives; the results
+ *   of the rows before it are written, for the caller can still need them.
  *
  * The domains are those of the values. A bind value can have another one than the compiler expected: a VARCHAR given
  * for a CHAR (n) stays a VARCHAR, so its trailing spaces count (with ignore_trailing_space off), though DOMAIN_COMPARE
@@ -56,7 +57,7 @@
 #include "intl_support.h"
 #include "rowset.h"
 #include "string_opfunc.h"
-#include "xasl_predicate.hpp"
+#include "xasl_rel_op.hpp"
 
 struct DOMAIN_COMPARE;
 struct lang_collation;
@@ -79,13 +80,16 @@ typedef struct rowset_str_like
 extern void rowset_str_cmp_settle (const DOMAIN_COMPARE * compare, const struct tp_domain *domain_a,
 				   const struct tp_domain *domain_b, ROWSET_STR_CMP * rule);
 extern int rowset_str_compare (const ROWSET_STR_CMP * rule, REL_OP op, const ROWSET_COL * a, const ROWSET_COL * b,
-			       const ROWSET_MASK * rows, uint32_t cnt, uint64_t * is_true, uint64_t * is_unknown);
+			       const ROWSET_MASK * rows, uint32_t cnt, uint64_t * is_true, uint64_t * is_unknown,
+			       uint32_t * error_row);
+extern int rowset_str_compare_row (const ROWSET_STR_CMP * rule, REL_OP op, const ROWSET_COL * a, const ROWSET_COL * b,
+				   uint64_t * is_true, uint64_t * is_unknown);
 extern int rowset_str_hash (const ROWSET_STR_CMP * rule, const ROWSET_COL * col, const ROWSET_MASK * rows,
-			    uint32_t cnt, uint64_t * hash);
+			    uint32_t cnt, uint64_t * hash, uint32_t * error_row);
 extern void rowset_str_like_settle (const struct tp_domain *src, const struct tp_domain *pattern,
 				    ROWSET_STR_LIKE * like);
 extern int rowset_str_like (const ROWSET_STR_LIKE * like, const ROWSET_COL * src, const ROWSET_COL * pattern,
 			    const ROWSET_COL * escape, const ROWSET_MASK * rows, uint32_t cnt, uint64_t * is_true,
-			    uint64_t * is_unknown);
+			    uint64_t * is_unknown, uint32_t * error_row);
 
 #endif /* _ROWSET_STRING_H_ */

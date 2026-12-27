@@ -203,6 +203,8 @@ namespace
     return mask;
   }
 
+  uint32_t error_row;	// where the last call failed
+
   bool bit (const uint64_t *bits, uint32_t r)
   {
     return (bits[r / 64] >> (r % 64)) & 1;
@@ -240,9 +242,19 @@ namespace
 	std::memset (is_true, 0xa5, sizeof (is_true));
 	std::memset (is_unknown, 0xa5, sizeof (is_unknown));
 	er_clear ();
-	const int error = rowset_str_compare (&rule, op, a, b, &rows, cnt, is_true, is_unknown);
+	const int error = rowset_str_compare (&rule, op, a, b, &rows, cnt, is_true, is_unknown, &error_row);
 	const int set = er_errid ();
 	int expected_error = NO_ERROR;
+	if (cnt == 1 && rows.active_cnt == 1)
+	  {
+	    uint64_t one_true = 7, one_unknown = 7;
+	    ASSERT_EQ (rowset_str_compare_row (&rule, op, a, b, &one_true, &one_unknown), error);
+	    if (error == NO_ERROR)
+	      {
+		ASSERT_EQ (one_true, is_true[0]) << "op " << op;
+		ASSERT_EQ (one_unknown, is_unknown[0]) << "op " << op;
+	      }
+	  }
 	for (uint32_t r = 0; r < (cnt + 63) / 64 * 64; r++)
 	  {
 	    if (r >= cnt || !bit (rows.active_bits, r))
@@ -265,12 +277,10 @@ namespace
 	    if (!can_compare)
 	      {
 		expected_error = er_errid ();
+		EXPECT_EQ (error_row, r);
 		break;
 	      }
-	    if (error != NO_ERROR)
-	      {
-		continue;
-	      }
+	    // also when a later row fails: the caller still needs the rows before it
 	    const DB_LOGICAL expected = reads (op, c, null_a, null_b);
 	    const DB_LOGICAL got = bit (is_true, r) ? V_TRUE : bit (is_unknown, r) ? V_UNKNOWN : V_FALSE;
 	    ASSERT_FALSE (bit (is_true, r) && bit (is_unknown, r)) << r;
@@ -292,10 +302,10 @@ namespace
   {
     uint64_t is_true[ROWSET_MASK_WORDS], is_unknown[ROWSET_MASK_WORDS], hash[2][ROWSET_MAX_CAP];
     ROWSET_COL *cols[2] = { a, b };
-    ASSERT_EQ (rowset_str_compare (&rule, R_EQ, a, b, &rows, cnt, is_true, is_unknown), NO_ERROR);
+    ASSERT_EQ (rowset_str_compare (&rule, R_EQ, a, b, &rows, cnt, is_true, is_unknown, &error_row), NO_ERROR);
     for (int side = 0; side < 2; side++)
       {
-	ASSERT_EQ (rowset_str_hash (&rule, cols[side], &rows, cnt, hash[side]), NO_ERROR);
+	ASSERT_EQ (rowset_str_hash (&rule, cols[side], &rows, cnt, hash[side], &error_row), NO_ERROR);
       }
     for (uint32_t r = 0; r < cnt; r++)
       {
@@ -398,6 +408,73 @@ TEST (StringBatch, EveryCollationAndTypeComparesAsTheRowPath)
 	}
     }
   EXPECT_GT (colls, LANG_COLL_BUILTIN_MAX);
+}
+
+// strings of every length up to more than one is compared in place, which differ in one place, or in two of which the first
+// weighs the same: a space and a NUL, or one letter in both cases
+TEST (StringBatch, EqualityFindsADifferenceInEachPlace)
+{
+  for (int id :
+       {
+	       LANG_COLL_ISO_BINARY, LANG_COLL_ISO_EN_CI, LANG_COLL_UTF8_BINARY, LANG_COLL_UTF8_EN_CI
+       })
+    {
+      TP_DOMAIN *const dom = string_domain (DB_TYPE_VARCHAR, id);
+      const DOMAIN_COMPARE compare = decide (dom, dom);
+      ROWSET_STR_CMP rule;
+      rowset_str_cmp_settle (&compare, dom, dom, &rule);
+      tally sum;
+      for (uint32_t len = 0; len <= 40; len++)
+	{
+	  std::string base;
+	  for (uint32_t i = 0; i < len; i++)
+	    {
+	      base += i % 5 == 4 ? ' ' : (char) ('a' + i % 20);
+	    }
+	  std::vector<std::string> others = { base, base + "x", base + " ", base.substr (0, len / 2) };
+	  for (uint32_t at = 0; at < len; at++)
+	    {
+	      std::string other = base;
+	      other[at] = 'z';
+	      others.push_back (other);
+	      other[at] = base[at] == ' ' ? '\0' : (char) (base[at] - 'a' + 'A');
+	      others.push_back (other);
+	      other[len - 1] = '#';
+	      others.push_back (other);
+	    }
+	  const auto text = [dom] (const std::string &s, DB_VALUE *v)
+	  {
+	    DB_VALUE peek;
+	    db_make_varchar (&peek, dom->precision, s.data (), (int) s.size (), TP_DOMAIN_CODESET (dom), TP_DOMAIN_COLLATION (dom));
+	    ASSERT_EQ (pr_clone_value (&peek, v), NO_ERROR);
+	  };
+	  const uint32_t cnt = (uint32_t) others.size ();
+	  const std::function<void (uint32_t, DB_VALUE *)> all = [&] (uint32_t r, DB_VALUE *v)
+	  {
+	    text (others[r], v);
+	  };
+	  const std::function<void (uint32_t, DB_VALUE *)> same = [&] (uint32_t, DB_VALUE *v)
+	  {
+	    text (base, v);
+	  };
+	  column strings_a (dom, cnt, 256, false, all), constant (dom, cnt, 256, true, same), column_b (dom, cnt, 256, false,
+	      same);
+	  const ROWSET_MASK &rows = strings_a.buffer->rs ()->mask;
+	  ASSERT_NO_FATAL_FAILURE (check_compare (rule, strings_a.col (), constant.col (), rows, cnt, sum)) << id << " " << len;
+	  ASSERT_NO_FATAL_FAILURE (check_compare (rule, constant.col (), strings_a.col (), rows, cnt, sum)) << id << " " << len;
+	  ASSERT_NO_FATAL_FAILURE (check_compare (rule, strings_a.col (), column_b.col (), rows, cnt, sum)) << id << " " << len;
+	  for (const std::string &other : others)
+	    {
+	      column one (dom, 1, 1, false, [&] (uint32_t, DB_VALUE *v)
+	      {
+		text (other, v);
+	      });
+	      ASSERT_NO_FATAL_FAILURE (check_compare (rule, one.col (), constant.col (), one.buffer->rs ()->mask, 1, sum));
+	    }
+	}
+      EXPECT_GT (sum.yes, 1000);
+      EXPECT_GT (sum.no, 1000);
+    }
 }
 
 TEST (StringBatch, OneCollationIsSettledForTwo)
@@ -607,7 +684,8 @@ TEST (StringBatch, TheMaximumStringIsAboveEveryOther)
       ASSERT_NO_FATAL_FAILURE (check_compare (rule, some.col (), bound.col (), rows, 200, sum));
       ASSERT_NO_FATAL_FAILURE (check_compare (rule, bound.col (), some.col (), rows, 200, sum));
       uint64_t is_true[ROWSET_MASK_WORDS], is_unknown[ROWSET_MASK_WORDS];
-      ASSERT_EQ (rowset_str_compare (&rule, R_LT, some.col (), bound.col (), &rows, 200, is_true, is_unknown), NO_ERROR);
+      ASSERT_EQ (rowset_str_compare (&rule, R_LT, some.col (), bound.col (), &rows, 200, is_true, is_unknown, &error_row),
+		 NO_ERROR);
       EXPECT_EQ (std::memcmp (is_true, rows.active_bits, 4 * sizeof (uint64_t)), 0);
     }
 }
@@ -809,7 +887,8 @@ TEST (StringBatch, LikeMatchesAsTheRowPath)
 	  const ROWSET_MASK rows = some_rows (cnt, rng);
 	  uint64_t is_true[ROWSET_MASK_WORDS], is_unknown[ROWSET_MASK_WORDS];
 	  er_clear ();
-	  const int error = rowset_str_like (&like, src.col (), pattern.col (), escape_col, &rows, cnt, is_true, is_unknown);
+	  const int error = rowset_str_like (&like, src.col (), pattern.col (), escape_col, &rows, cnt, is_true, is_unknown,
+					     &error_row);
 	  const int set = er_errid ();
 	  int expected_error = NO_ERROR;
 	  for (uint32_t r = 0; r < cnt && expected_error == NO_ERROR; r++)
@@ -868,11 +947,13 @@ TEST (StringBatch, ABatchOfStringsAllocatesNothing)
   const uint64_t before = heap_alloc_count;
   for (REL_OP op : every_op)
     {
-      ASSERT_EQ (rowset_str_compare (&rule, op, a.col (), b.col (), &a.buffer->rs ()->mask, 1024, is_true, is_unknown),
+      ASSERT_EQ (rowset_str_compare (&rule, op, a.col (), b.col (), &a.buffer->rs ()->mask, 1024, is_true, is_unknown,
+				     &error_row),
 		 NO_ERROR);
     }
-  ASSERT_EQ (rowset_str_hash (&rule, a.col (), &a.buffer->rs ()->mask, 1024, hash), NO_ERROR);
-  ASSERT_EQ (rowset_str_like (&like, a.col (), b.col (), nullptr, &a.buffer->rs ()->mask, 1024, is_true, is_unknown),
+  ASSERT_EQ (rowset_str_hash (&rule, a.col (), &a.buffer->rs ()->mask, 1024, hash, &error_row), NO_ERROR);
+  ASSERT_EQ (rowset_str_like (&like, a.col (), b.col (), nullptr, &a.buffer->rs ()->mask, 1024, is_true, is_unknown,
+			      &error_row),
 	     NO_ERROR);
   EXPECT_EQ (heap_alloc_count - before, 0u);
   EXPECT_EQ (exec_test_get_count (EXEC_TEST_COUNTER_PRIVATE_ALLOC), 0u);

@@ -23,6 +23,7 @@
 #ifndef _XASL_PREDICATE_HPP_
 #define _XASL_PREDICATE_HPP_
 
+#include "xasl_rel_op.hpp"
 #include "dbtype_def.h"             // DB_TYPE
 #include "string_regex.hpp"
 
@@ -52,38 +53,6 @@ typedef enum
   T_LIKE_EVAL_TERM,
   T_RLIKE_EVAL_TERM
 } TYPE_EVAL_TERM;
-
-typedef enum
-{
-  R_NONE = 0,
-  R_EQ = 1,
-  R_NE,
-  R_GT,
-  R_GE,
-  R_LT,
-  R_LE,
-  R_NULL,
-  R_EXISTS,
-  R_LIKE,
-  R_EQ_SOME,
-  R_NE_SOME,
-  R_GT_SOME,
-  R_GE_SOME,
-  R_LT_SOME,
-  R_LE_SOME,
-  R_EQ_ALL,
-  R_NE_ALL,
-  R_GT_ALL,
-  R_GE_ALL,
-  R_LT_ALL,
-  R_LE_ALL,
-  R_SUBSET,
-  R_SUPERSET,
-  R_SUBSETEQ,
-  R_SUPERSETEQ,
-  R_EQ_TORDER,
-  R_NULLSAFE_EQ
-} REL_OP;
 
 /* the OR term a scan filters a page of rows by (expr_pred_or_raw_leaves ()): its disjuncts, and the leaves of all of
  * them; xasl_generation.c builds the disjunctive normal form of a factor within the same bounds */

@@ -134,20 +134,192 @@ rs_compare_row (const ROWSET_STR_CMP * rule, REL_OP op, unsigned int wanted, con
   return error;
 }
 
+#define RS_SHORT_STRING 32U	/* up to here a comparison in place is cheaper than the call of memcmp () */
+
+/* the place in memory of the first of size bytes that is not 0 in the difference of two words of size bytes */
+static inline uint32_t
+rs_first_byte (uint64_t difference, uint32_t size)
+{
+#if __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__
+  return (uint32_t) __builtin_ctzll (difference) / 8;
+#else
+  return (uint32_t) __builtin_clzll (difference) / 8 - ((uint32_t) sizeof (difference) - size);
+#endif
+}
+
+/* the first byte in which two strings of len bytes differ, or len. The last word of a string overlaps the one before */
+static inline uint32_t
+rs_first_difference (const char *a, const char *b, uint32_t len)
+{
+  uint64_t a8, b8;
+  uint32_t a4, b4, at;
+
+  if (len >= sizeof (a8))
+    {
+      for (at = 0;; at = MIN (at + (uint32_t) sizeof (a8), len - (uint32_t) sizeof (a8)))
+	{
+	  memcpy (&a8, a + at, sizeof (a8));
+	  memcpy (&b8, b + at, sizeof (b8));
+	  if (a8 != b8)
+	    {
+	      return at + rs_first_byte (a8 ^ b8, sizeof (a8));
+	    }
+	  if (at + sizeof (a8) == len)
+	    {
+	      return len;
+	    }
+	}
+    }
+  if (len >= sizeof (a4))
+    {
+      memcpy (&a4, a, sizeof (a4));
+      memcpy (&b4, b, sizeof (b4));
+      if (a4 != b4)
+	{
+	  return rs_first_byte (a4 ^ b4, sizeof (a4));
+	}
+      at = len - (uint32_t) sizeof (a4);
+      memcpy (&a4, a + at, sizeof (a4));
+      memcpy (&b4, b + at, sizeof (b4));
+      return a4 != b4 ? at + rs_first_byte (a4 ^ b4, sizeof (a4)) : len;
+    }
+  for (at = 0; at < len && a[at] == b[at]; at++)
+    {
+      ;
+    }
+  return at;
+}
+
+/* whether a byte that differs makes two strings of a rule with length_tells unequal: lang_fastcmp_byte () weighs byte by
+ * byte, a space as 0, so two bytes of one weight are the only ones after which the strings can still be equal */
+static inline bool
+rs_bytes_weigh_the_same (const LANG_COLLATION * coll, unsigned char a, unsigned char b)
+{
+  return (a == ' ' ? 0 : coll->coll.weights[a]) == (b == ' ' ? 0 : coll->coll.weights[b]);
+}
+
+/*
+ * rs_equal_to_constant () - the rows of one word whose string is k, a constant of at most RS_SHORT_STRING bytes; the rule
+ *			     has length_tells
+ *   return: a bit for each row that is equal
+ *   slices(in): the strings of the word's rows
+ *   todo(in/out): the rows to compare; then those this loop did not decide, which it takes for unequal
+ *
+ * This is the filter every index-less lookup makes, so it has a loop of its own, small enough for the registers.
+ */
+static __attribute__ ((noinline)) uint64_t
+rs_equal_to_constant (const ROWSET_STR_CMP * rule, const ROWSET_SLICE * slices, const ROWSET_SLICE * k, uint64_t * todo)
+{
+  const char *const bytes = k->ptr;
+  const uint32_t len = k->len;
+  uint64_t yes = 0, undecided = 0, rest;
+
+  for (rest = *todo; rest != 0; rest &= rest - 1)
+    {
+      const ROWSET_SLICE *const slice = &slices[__builtin_ctzll (rest)];
+      uint32_t at;
+
+      if (unlikely (slice->flags != 0))
+	{
+	  undecided |= rest & (0 - rest);
+	  continue;
+	}
+      if (slice->len != len)
+	{
+	  continue;
+	}
+      at = rs_first_difference (slice->ptr, bytes, len);
+      if (at == len)
+	{
+	  yes |= rest & (0 - rest);
+	}
+      else if (rs_bytes_weigh_the_same (rule->coll, (unsigned char) slice->ptr[at], (unsigned char) bytes[at]))
+	{
+	  undecided |= rest & (0 - rest);
+	}
+    }
+  *todo = undecided;
+  return yes;
+}
+
+/* RS_LT, RS_EQ or RS_GT; for equality, which asks only whether two strings are equal, any of the first two for unequal */
+static inline __attribute__ ((always_inline))
+     unsigned int
+       rs_compare_slices (const ROWSET_STR_CMP * rule, const ROWSET_SLICE * a, const ROWSET_SLICE * b, bool equality)
+{
+  int c;
+
+  if (equality && rule->length_tells)
+    {
+      if (a->len != b->len)
+	{
+	  return RS_LT;
+	}
+      if (a->len <= RS_SHORT_STRING)
+	{
+	  const uint32_t at = rs_first_difference (a->ptr, b->ptr, a->len);
+
+	  if (at == a->len)
+	    {
+	      return RS_EQ;
+	    }
+	  if (!rs_bytes_weigh_the_same (rule->coll, (unsigned char) a->ptr[at], (unsigned char) b->ptr[at]))
+	    {
+	      return RS_LT;
+	    }
+	}
+    }
+  if (equality && a->len == b->len && memcmp (a->ptr, b->ptr, a->len) == 0)
+    {
+      return RS_EQ;
+    }
+  c = rule->coll->fastcmp (rule->coll, (const unsigned char *) a->ptr, (int) a->len, (const unsigned char *) b->ptr,
+			   (int) b->len, rule->ti);
+  return c < 0 ? RS_LT : c == 0 ? RS_EQ : RS_GT;
+}
+
+/* the results of a comparison that op is true for */
+static inline unsigned int
+rs_wanted (REL_OP op)
+{
+  switch (op)
+    {
+    case R_EQ:
+    case R_EQ_TORDER:
+    case R_NULLSAFE_EQ:
+      return RS_EQ;
+    case R_NE:
+      return RS_LT | RS_GT;
+    case R_LT:
+      return RS_LT;
+    case R_LE:
+      return RS_LT | RS_EQ;
+    case R_GT:
+      return RS_GT;
+    default:
+      assert (op == R_GE);
+      return RS_GT | RS_EQ;
+    }
+}
+
 /* the loop of rowset_str_compare (); equality and direct are constants of its callers. equality: the operator asks only
  * whether the strings are equal, which their bytes answer most of the time. direct: the rule has a collation */
 static inline __attribute__ ((always_inline))
      int
        rs_compare_rows (const ROWSET_STR_CMP * rule, REL_OP op, unsigned int wanted, const ROWSET_COL * a,
 			const ROWSET_COL * b, const ROWSET_MASK * rows, uint32_t cnt, uint64_t * is_true,
-			uint64_t * is_unknown, bool equality, bool direct)
+			uint64_t * is_unknown, uint32_t * error_row, bool equality, bool direct)
 {
-  const LANG_COLLATION *coll = rule->coll;
   const ROWSET_SLICE *slices_a = (const ROWSET_SLICE *) a->data;
   const ROWSET_SLICE *slices_b = (const ROWSET_SLICE *) b->data;
   const uint32_t mask_a = rs_cell_mask (a), mask_b = rs_cell_mask (b);
   const bool null_is_value = (op == R_EQ_TORDER || op == R_NULLSAFE_EQ);
-  const bool ti = rule->ti, length_tells = rule->length_tells;
+  /* the constant of an equality with one, and the strings of the other side */
+  const ROWSET_SLICE *const k = (mask_a != 0 && mask_b == 0) ? slices_b : (mask_a == 0
+									   && mask_b != 0) ? slices_a : NULL;
+  const ROWSET_SLICE *const strings = mask_a != 0 ? slices_a : slices_b;
+  const bool short_constant = equality && direct && rule->length_tells && k != NULL && k->flags == 0
+    && k->len <= RS_SHORT_STRING;
   uint32_t w, row;
 
   for (w = 0; w < RS_WORDS (cnt); w++)
@@ -157,32 +329,23 @@ static inline __attribute__ ((always_inline))
       uint64_t yes = null_is_value ? rows->active_bits[w] & null_a & null_b : 0;
       uint64_t unknown = null_is_value ? 0 : rows->active_bits[w] & (null_a | null_b);
 
+      if (short_constant && todo != 0)
+	{
+	  const uint64_t asked = todo;
+	  const uint64_t equal = rs_equal_to_constant (rule, strings + w * 64U, k, &todo);
+
+	  yes |= wanted == RS_EQ ? equal : asked & ~(equal | todo);
+	}
       for (; todo != 0; todo &= todo - 1)
 	{
 	  const uint64_t bit = todo & (0 - todo);
-	  uint64_t hit;
 
 	  row = w * 64U + (uint32_t) __builtin_ctzll (todo);
 	  if (direct && likely ((slices_a[row & mask_a].flags | slices_b[row & mask_b].flags) == 0))
 	    {
 	      const ROWSET_SLICE *sa = &slices_a[row & mask_a], *sb = &slices_b[row & mask_b];
 
-	      if (equality && sa->len == sb->len && memcmp (sa->ptr, sb->ptr, sa->len) == 0)
-		{
-		  hit = wanted & RS_EQ;
-		}
-	      else if (equality && length_tells && sa->len != sb->len)
-		{
-		  hit = wanted & ~RS_EQ;
-		}
-	      else
-		{
-		  const int c = coll->fastcmp (coll, (const unsigned char *) sa->ptr, (int) sa->len,
-					       (const unsigned char *) sb->ptr, (int) sb->len, ti);
-
-		  hit = wanted & (c < 0 ? RS_LT : c == 0 ? RS_EQ : RS_GT);
-		}
-	      yes |= hit != 0 ? bit : 0;
+	      yes |= (wanted & rs_compare_slices (rule, sa, sb, equality)) != 0 ? bit : 0;
 	    }
 	  else
 	    {
@@ -191,6 +354,9 @@ static inline __attribute__ ((always_inline))
 
 	      if (error != NO_ERROR)
 		{
+		  is_true[w] = yes;
+		  is_unknown[w] = unknown;
+		  *error_row = row;
 		  return error;
 		}
 	      yes |= result == V_TRUE ? bit : 0;
@@ -211,50 +377,72 @@ static inline __attribute__ ((always_inline))
  *   a(in), b(in): the columns; each can be constant, shared, or of another rowset with the same rows
  *   rows(in): the rows to compare
  *   cnt(in): the rows of the batch
- *   is_true(out), is_unknown(out): a bit for each row
+ *   is_true(out), is_unknown(out): a bit for each row; after an error only the rows before error_row have theirs
+ *   error_row(out): the row of the error
  */
 int
 rowset_str_compare (const ROWSET_STR_CMP * rule, REL_OP op, const ROWSET_COL * a, const ROWSET_COL * b,
-		    const ROWSET_MASK * rows, uint32_t cnt, uint64_t * is_true, uint64_t * is_unknown)
+		    const ROWSET_MASK * rows, uint32_t cnt, uint64_t * is_true, uint64_t * is_unknown,
+		    uint32_t * error_row)
 {
-  unsigned int wanted;
+  const unsigned int wanted = rs_wanted (op);
 
   assert (rowset_col_ready (a->owner, a->pos) && rowset_col_ready (b->owner, b->pos));
-  switch (op)
-    {
-    case R_EQ:
-    case R_EQ_TORDER:
-    case R_NULLSAFE_EQ:
-      wanted = RS_EQ;
-      break;
-    case R_NE:
-      wanted = RS_LT | RS_GT;
-      break;
-    case R_LT:
-      wanted = RS_LT;
-      break;
-    case R_LE:
-      wanted = RS_LT | RS_EQ;
-      break;
-    case R_GT:
-      wanted = RS_GT;
-      break;
-    default:
-      assert (op == R_GE);
-      wanted = RS_GT | RS_EQ;
-      break;
-    }
-
   if (rule->coll == NULL)
     {
-      return rs_compare_rows (rule, op, wanted, a, b, rows, cnt, is_true, is_unknown, false, false);
+      return rs_compare_rows (rule, op, wanted, a, b, rows, cnt, is_true, is_unknown, error_row, false, false);
     }
   assert (a->fmt == RCOL_FMT_SLICE && b->fmt == RCOL_FMT_SLICE);
   if (wanted == RS_EQ || wanted == (RS_LT | RS_GT))
     {
-      return rs_compare_rows (rule, op, wanted, a, b, rows, cnt, is_true, is_unknown, true, true);
+      return rs_compare_rows (rule, op, wanted, a, b, rows, cnt, is_true, is_unknown, error_row, true, true);
     }
-  return rs_compare_rows (rule, op, wanted, a, b, rows, cnt, is_true, is_unknown, false, true);
+  return rs_compare_rows (rule, op, wanted, a, b, rows, cnt, is_true, is_unknown, error_row, false, true);
+}
+
+/*
+ * rowset_str_compare_row () - rowset_str_compare () for a batch of one row: cell 0 of both columns
+ *   return: NO_ERROR or the error
+ *   is_true(out), is_unknown(out): 0 or 1
+ */
+int
+rowset_str_compare_row (const ROWSET_STR_CMP * rule, REL_OP op, const ROWSET_COL * a, const ROWSET_COL * b,
+			uint64_t * is_true, uint64_t * is_unknown)
+{
+  const ROWSET_SLICE *const sa = (const ROWSET_SLICE *) a->data, *const sb = (const ROWSET_SLICE *) b->data;
+  const uint64_t null_a = a->null_bits[0] & 1, null_b = b->null_bits[0] & 1;
+  const unsigned int wanted = rs_wanted (op);
+
+  assert (rowset_col_ready (a->owner, a->pos) && rowset_col_ready (b->owner, b->pos));
+  if (null_a | null_b)
+    {
+      const bool null_is_value = (op == R_EQ_TORDER || op == R_NULLSAFE_EQ);
+
+      *is_true = null_is_value ? null_a & null_b : 0;
+      *is_unknown = null_is_value ? 0 : 1;
+      return NO_ERROR;
+    }
+  if (rule->coll != NULL && likely ((sa->flags | sb->flags) == 0))
+    {
+      const unsigned int c = (wanted == RS_EQ || wanted == (RS_LT | RS_GT))
+	? rs_compare_slices (rule, sa, sb, true) : rs_compare_slices (rule, sa, sb, false);
+
+      *is_true = (wanted & c) != 0;
+      *is_unknown = 0;
+    }
+  else
+    {
+      DB_LOGICAL result = V_ERROR;
+      const int error = rs_compare_row (rule, op, wanted, a, b, 0, &result);
+
+      if (error != NO_ERROR)
+	{
+	  return error;
+	}
+      *is_true = result == V_TRUE;
+      *is_unknown = result == V_UNKNOWN;
+    }
+  return NO_ERROR;
 }
 
 /*
@@ -265,10 +453,11 @@ rowset_str_compare (const ROWSET_STR_CMP * rule, REL_OP op, const ROWSET_COL * a
  *   rows(in): the rows to hash
  *   cnt(in): the rows of the batch
  *   hash(out): hash[r] for each of the rows, 0 for NULL; combined with that of another column by mht_combinehash64 ()
+ *   error_row(out): the row of the error; the rows before it have their hash
  */
 int
 rowset_str_hash (const ROWSET_STR_CMP * rule, const ROWSET_COL * col, const ROWSET_MASK * rows, uint32_t cnt,
-		 uint64_t * hash)
+		 uint64_t * hash, uint32_t * error_row)
 {
   const LANG_COLLATION *coll = rule->coll;
   const ROWSET_SLICE *slices = (const ROWSET_SLICE *) col->data;
@@ -312,6 +501,7 @@ rowset_str_hash (const ROWSET_STR_CMP * rule, const ROWSET_COL * col, const ROWS
 	      pr_clear_value (&value);
 	      if (error != NO_ERROR)
 		{
+		  *error_row = row;
 		  return error;
 		}
 	    }
@@ -383,12 +573,13 @@ rs_like_row (const ROWSET_COL * src, const ROWSET_COL * pattern, const ROWSET_CO
  *   escape(in): the column of the escape character, NULL for a LIKE without one; a NULL in it is the implicit escape
  *   rows(in): the rows to match
  *   cnt(in): the rows of the batch
- *   is_true(out), is_unknown(out): a bit for each row
+ *   is_true(out), is_unknown(out): a bit for each row; after an error only the rows before error_row have theirs
+ *   error_row(out): the row of the error
  */
 int
 rowset_str_like (const ROWSET_STR_LIKE * like, const ROWSET_COL * src, const ROWSET_COL * pattern,
 		 const ROWSET_COL * escape, const ROWSET_MASK * rows, uint32_t cnt, uint64_t * is_true,
-		 uint64_t * is_unknown)
+		 uint64_t * is_unknown, uint32_t * error_row)
 {
   const ROWSET_SLICE *strings = (const ROWSET_SLICE *) src->data;
   const ROWSET_SLICE *patterns = (const ROWSET_SLICE *) pattern->data;
@@ -427,6 +618,9 @@ rowset_str_like (const ROWSET_STR_LIKE * like, const ROWSET_COL * src, const ROW
 	    }
 	  if (unlikely (error != NO_ERROR))
 	    {
+	      is_true[w] = yes;
+	      is_unknown[w] = rows->active_bits[w] & nulls;
+	      *error_row = row;
 	      return error;
 	    }
 	  yes |= result == V_TRUE ? todo & (0 - todo) : 0;
