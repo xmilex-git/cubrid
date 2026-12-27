@@ -167,11 +167,24 @@ typedef struct rs_legacy_bridge_state
 
 /* what a row source type does; a NULL entry does nothing and succeeds. The sizes of its state and its spec are the
  * client's too (xasl_plan_rs_size ()) */
+/* a number that a row source type counts itself */
+typedef struct rs_trace_stat
+{
+  const char *name;		/* "Rows Read"; the key in JSON is made of it: rows_read */
+  bool is_bytes;		/* a size: K is 1024, else 1000 */
+} RS_TRACE_STAT;
+
 /* what a trace shows of a row source type beside what it counts for every node */
 typedef struct rs_trace_desc
 {
-  const char *const *stats;	/* the names of the numbers the type counts itself (QEXEC_TRACE_ADD ()) */
+  const RS_TRACE_STAT *stats;	/* what the type counts itself (QEXEC_TRACE_ADD ()): only what the numbers of every node do
+				 * not tell */
   uint32_t stat_cnt;
+
+  /* the name of the class or the index that a node of the type reads or writes; NULL for a type without one. Runs after
+   * the release of the execution, on the thread that prints its trace */
+  void (*object_name) (THREAD_ENTRY * thread_p, const QUERY_EXEC_CTX * ctx, const ROW_SOURCE * node, char *name,
+		       size_t size);
 } RS_TRACE_DESC;
 
 struct row_source_vtable

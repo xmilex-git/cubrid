@@ -33,6 +33,11 @@
  * The memory of a node is the most that one of its work areas held, and its temporary space what all its spills wrote to
  * files. The node is the one that acquired the area or opened the spill, whoever gives it back.
  *
+ * The text is a table: the statement, then a line for each node in pre-order, its operation indented by the depth. Under it
+ * stand the conditions, and the numbers that the types count themselves, by the Id of the line. A column that no line has a
+ * number for is left out. The numbers are short: at most five digits and K, M, G or T. The JSON is an object for each line
+ * with those below it in an array; every number in it is exact and there, 0 or not.
+ *
  * A parallel worker runs on a context of its own and so counts into a block of its own, of the same plan. The leader adds
  * the blocks to its own after the workers ended: every number is a sum, but memory_bytes, a maximum (CBRD-28948).
  */
@@ -43,6 +48,7 @@
 #include <stdint.h>
 
 #include "qexec_ctx.h"
+#include "string_buffer.hpp"
 
 typedef struct qexec_node_stats
 {
@@ -78,6 +84,12 @@ struct qexec_trace
 extern int qexec_trace_begin (THREAD_ENTRY * thread_p, QUERY_EXEC_CTX * ctx);
 extern void qexec_trace_end (QUERY_EXEC_CTX * ctx);
 extern QEXEC_NODE_STATS *qexec_trace_running (THREAD_ENTRY * thread_p);
+
+extern void qexec_trace_print_text (THREAD_ENTRY * thread_p, const QUERY_EXEC_CTX * ctx, string_buffer & out);
+extern void qexec_trace_print_json (THREAD_ENTRY * thread_p, const QUERY_EXEC_CTX * ctx, string_buffer & out);
+#if defined (SERVER_MODE)
+extern void qexec_trace_to_session (THREAD_ENTRY * thread_p, const QUERY_EXEC_CTX * ctx);
+#endif
 
 extern int qexec_rs_open_traced (THREAD_ENTRY * thread_p, QUERY_EXEC_CTX * ctx, ROW_SOURCE_STATE * state);
 

@@ -30,6 +30,8 @@
 #include <string>
 #include <vector>
 
+#include "json_builder.h"
+#include "language_support.h"
 #include "page_buffer.h"
 #include "qexec_ctx.h"
 #include "qexec_trace.h"
@@ -344,8 +346,8 @@ namespace
     exec_mem_area_release (ctx, area);
   }
 
-  const char *const holder_stats[] = { "first", "second" };
-  const RS_TRACE_DESC holder_desc = { holder_stats, 2 };
+  const RS_TRACE_STAT holder_stats[] = { { "First", false }, { "Second", false } };
+  const RS_TRACE_DESC holder_desc = { holder_stats, 2, nullptr };
   const ROW_SOURCE_VTABLE holder_vtable = { holder_open, holder_next, nullptr, nullptr, &holder_desc };
   const ROW_SOURCE_VTABLE giver_vtable = { giver_open, giver_next, nullptr, giver_release, nullptr };
 }
@@ -376,6 +378,232 @@ TEST (TraceMemory, GoesToTheNodeThatAcquiredTheAreaWhoeverGivesItBack)
     EXPECT_EQ (holder_of (run.ctx->root->first_child)->area.trace_peak, nullptr);
   }
   register_mocks ();
+}
+
+namespace
+{
+  const RS_TRACE_STAT reader_stats[] = { { "Rows Read", false }, { "Total Size of (Pages)", true } };
+
+  void reader_name (THREAD_ENTRY *, const QUERY_EXEC_CTX *, const ROW_SOURCE *node, char *name, size_t size)
+  {
+    snprintf (name, size, "%s", node->node_id == 2 ? "dba.t" : "dba.\xea\xb0\x80\xeb\x82\x98");
+  }
+
+  const RS_TRACE_DESC reader_desc = { reader_stats, 2, reader_name };
+  const ROW_SOURCE_VTABLE reader_vtable = { nullptr, nullptr, nullptr, nullptr, &reader_desc };
+
+  std::string text_of (const execution &run)
+  {
+    string_buffer out;
+    qexec_trace_print_text (run.thread_p, run.ctx, out);
+    return out.get_buffer ();
+  }
+
+  std::string json_of (const execution &run)
+  {
+    string_buffer out;
+    qexec_trace_print_json (run.thread_p, run.ctx, out);
+    return out.get_buffer ();
+  }
+
+  // 1 (2 (3, 4), 5): the numbers of the nodes are set, nothing runs
+  class TraceOutput : public ::testing::Test
+  {
+    protected:
+      void SetUp () override
+      {
+	register_mocks ();
+	exec_test_set_rs_vtable (RS_MOCK_VALUES, &reader_vtable);
+	m_codeset = lang_charset ();
+	(void) lang_set_charset (INTL_CODESET_UTF8);
+      }
+      void TearDown () override
+      {
+	(void) lang_set_charset (m_codeset);
+	register_mocks ();
+      }
+
+    private:
+      INTL_CODESET m_codeset;
+  };
+
+  plan_blob output_plan ()
+  {
+    return build_plan (explained (capture ({ capture ({ explained (values (1), 12500, "[t].[a]= ?:0 ", "[t].[s]<>'\"\\'"),
+					   values (1) }), explained (values (1), 0.5, "", "[u].[b]>1") }), 151000));
+  }
+
+  void set (execution &run, uint32_t node_id, std::vector<uint64_t> n)
+  {
+    QEXEC_NODE_STATS &s = run.ctx->trace->nodes[node_id];
+    n.resize (11);
+    s.starts = n[0];
+    s.rows = n[1];
+    s.time_us = n[2];
+    s.buffers = n[3];
+    s.reads = n[4];
+    s.memory_bytes = n[5];
+    s.temp_bytes = n[6];
+    s.calls = n[7];
+    s.batches = n[8];
+    if (s.own != nullptr)
+      {
+	s.own[0] = n[9];
+	s.own[1] = n[10];
+      }
+  }
+}
+
+TEST_F (TraceOutput, TextIsATableWithConditionsAndTuningInfoBelow)
+{
+  plan_blob plan = output_plan ();
+  execution run (plan, true);
+  set (run, 0, { 1, 306999, 980000, 8241, 3, 2193 * 1024, 9437184 });
+  set (run, 1, { 1, 1122000, 970000, 8131, 3, 2048 });
+  set (run, 2, { 1, 12500, 4000, 110, 0, 0, 0, 14, 13, 50000, 983040 });
+  set (run, 3, { 299, 0, 4000, 9 });
+  set (run, 4, { 0, 0, 0, 0, 0, 0, 0, 0, 0, 1234567 });
+  EXPECT_EQ (text_of (run),
+	     "---------------------------------------------------------------------------------------------------------------------\n"
+	     "| Id  | Operation        | Name     | Starts | E-Rows | A-Rows |   A-Time   | Buffers | Reads  | Used-Mem | Used-Tmp|\n"
+	     "---------------------------------------------------------------------------------------------------------------------\n"
+	     "|   0 | SELECT STATEMENT |          |      1 |        |    306K|00:00:00.98 |    8241 |      3 |          |         |\n"
+	     "|   1 |  CAPTURE         |          |      1 |    151K|    306K|00:00:00.98 |    8241 |      3 | 2193K    |    9216K|\n"
+	     "|   2 |   CAPTURE        |          |      1 |        |   1122K|00:00:00.97 |    8131 |      3 | 2048     |         |\n"
+	     "|*  3 |    MOCK VALUES   | dba.t    |      1 |  12500 |  12500 |00:00:00.01 |     110 |      0 |          |         |\n"
+	     "|   4 |    MOCK VALUES   | dba.\xea\xb0\x80\xeb\x82\x98 |    299 |        |      0 |00:00:00.01 |       9 |"
+	     "      0 |          |         |\n"
+	     "|*  5 |   MOCK VALUES    | dba.\xea\xb0\x80\xeb\x82\x98 |      0 |      1 |      0 |00:00:00.01 |       0 |"
+	     "      0 |          |         |\n"
+	     "---------------------------------------------------------------------------------------------------------------------\n"
+	     "\n"
+	     "Predicate Information (identified by operation id):\n"
+	     "---------------------------------------------------\n"
+	     "\n"
+	     "   3 - access([t].[a]= ?:0 )\n"
+	     "       filter([t].[s]<>'\"\\')\n"
+	     "   5 - filter([u].[b]>1)\n"
+	     "\n"
+	     "Tuning Info (identified by operation id):\n"
+	     "==================================================================\n"
+	     "|  Id |  Operation  |   Name   |       Statistic       |  Value  |\n"
+	     "==================================================================\n"
+	     "|   3 | MOCK VALUES | dba.t    | Rows Read             |   50000 |\n"
+	     "|     |             |          | Total Size of (Pages) |     960K|\n"
+	     "|   5 | MOCK VALUES | dba.\xea\xb0\x80\xeb\x82\x98 | Rows Read             |    1234K|\n"
+	     "==================================================================\n");
+}
+
+TEST_F (TraceOutput, AColumnWithoutANumberAndASectionWithoutALineAreLeftOut)
+{
+  register_mocks ();	// no name and no numbers of their own
+  plan_blob plan = build_plan (values (1));
+  execution run (plan, true);
+  set (run, 0, { 1, 0, 1500 });
+  EXPECT_EQ (text_of (run),
+	     "----------------------------------------------------------------\n"
+	     "| Id  | Operation        | Name | Starts | A-Rows |   A-Time   |\n"
+	     "----------------------------------------------------------------\n"
+	     "|   0 | SELECT STATEMENT |      |      1 |      0 |00:00:00.01 |\n"
+	     "|   1 |  MOCK VALUES     |      |      1 |      0 |00:00:00.01 |\n"
+	     "----------------------------------------------------------------\n");
+}
+
+// where a unit ends: cut for a count and a size, rounded for the time
+TEST_F (TraceOutput, NumbersAreShort)
+{
+  const struct
+  {
+    uint64_t number;
+    const char *count, *size, *time;
+  } cases[] =
+  {
+    { 1, "1 ", "1 ", "00:00:00.01" },
+    { 1024, "1024 ", "1024 ", "00:00:00.01" },
+    { 99999, "99999 ", "99999 ", "00:00:00.10" },
+    { 100000, "100K", "97K", "00:00:00.10" },
+    { 100501, "100K", "98K", "00:00:00.10" },
+    { 999999, "999K", "976K", "00:00:01.00" },
+    { 1023999, "1023K", "999K", "00:00:01.02" },
+    { 1048576, "1048K", "1024K", "00:00:01.05" },
+    { 9999999, "9999K", "9765K", "00:00:10.00" },
+    { 10000000, "10M", "9765K", "00:00:10.00" },
+    { 10485759, "10M", "9M", "00:00:10.49" },
+    { 10485760, "10M", "10M", "00:00:10.49" },
+    { 104857600, "104M", "100M", "00:01:44.86" },
+    { 1048576000, "1048M", "1000M", "00:17:28.58" },
+    { 9999999999, "9999M", "9536M", "02:46:40.00" },
+    { 10000000000, "10G", "9536M", "02:46:40.00" },
+    { 10737418240, "10G", "10G", "02:58:57.42" },
+    { 102400000000, "102G", "95G", "28:26:40.00" },
+    { 1099511627776, "1099G", "1024G", "305:25:11.63" },
+    { 10995116277760, "10T", "10T", nullptr },
+  };
+  plan_blob plan = build_plan (values (1));
+  execution run (plan, true);
+  for (const auto &c : cases)
+    {
+      const std::string count = std::string (7 - std::string (c.count).size () + 1, ' ') + c.count + "|";
+      const uint64_t n = c.number;
+      set (run, 0, { n, n, n, n, n, n, n });
+      const std::string text = text_of (run);
+      const std::string line = text.substr (text.find ("|   1 |"));
+      EXPECT_NE (line.find ("|" + count + count), std::string::npos) << n << "\n" << line;
+      if (c.time != nullptr)
+	{
+	  EXPECT_NE (line.find (std::string ("|") + c.time), std::string::npos) << n << "\n" << line;
+	}
+      EXPECT_NE (line.find (std::string (c.size) + "    |"), std::string::npos) << n << "\n" << line;
+      EXPECT_NE (line.find (" " + std::string (c.size) + "|\n"), std::string::npos) << n << "\n" << line;
+    }
+}
+
+TEST_F (TraceOutput, JsonHasEveryNumberAndIsValid)
+{
+  plan_blob plan = output_plan ();
+  execution run (plan, true);
+  set (run, 0, { 1, 306999, 980000, 8241, 3, 2245632, 9437184, 5, 4 });
+  set (run, 2, { 1, 12500, 4000, 110, 0, 0, 0, 14, 13, 50000, 0 });
+  const std::string text = json_of (run);
+
+  trace_json_t *parsed = trace_json_loads (text.c_str ());
+  ASSERT_NE (parsed, nullptr) << text;
+  trace_json_decref (parsed);
+  EXPECT_EQ (
+	  text.find ("{\n  \"id\": 0,\n  \"operation\": \"SELECT STATEMENT\",\n  \"starts\": 1,\n  \"a_rows\": 306999,"), 0u)
+      << text;
+  for (const char *part :
+       {
+	       "\"id\": 1,\n      \"operation\": \"CAPTURE\",\n      \"e_rows\": 151000,\n      \"starts\": 1,\n"
+	       "      \"a_rows\": 306999,\n      \"calls\": 5,\n      \"batches\": 4,\n      \"a_time_us\": 980000,\n"
+	       "      \"buffers\": 8241,\n      \"reads\": 3,\n      \"used_mem\": 2245632,\n      \"used_tmp\": 9437184,\n"
+	       "      \"children\": [",
+	       "\"operation\": \"MOCK\",", "\"options\": \"VALUES\",", "\"object_name\": \"dba.t\",",
+	       "\"access_predicates\": \"[t].[a]= ?:0 \",", "\"filter_predicates\": \"[t].[s]<>'\\\"\\\\'\",",
+	       "\"tuning_info\": {", "\"rows_read\": 50000,", "\"total_size_of_pages\": 0\n", "\"reads\": 0,"
+       })
+    {
+      EXPECT_NE (text.find (part), std::string::npos) << part << "\nis not in\n" << text;
+    }
+  // every line one time, in pre-order
+  size_t at = 0;
+  for (int id = 0; id <= 5; id++)
+    {
+      at = text.find ("\"id\": " + std::to_string (id) + ",", at);
+      ASSERT_NE (at, std::string::npos) << id << "\n" << text;
+    }
+}
+
+TEST_F (TraceOutput, JsonLeavesOutATextThatIsNoUtf8)
+{
+  plan_blob plan = build_plan (explained (values (1), 0, "a='\xb0\xa1'", "tab\there"));
+  execution run (plan, true);
+  const std::string text = json_of (run);
+  trace_json_t *parsed = trace_json_loads (text.c_str ());
+  ASSERT_NE (parsed, nullptr) << text;
+  trace_json_decref (parsed);
+  EXPECT_EQ (text.find ("access_predicates"), std::string::npos);
+  EXPECT_NE (text.find ("\"filter_predicates\": \"tab\\u0009here\""), std::string::npos) << text;
 }
 
 int
