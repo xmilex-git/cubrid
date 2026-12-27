@@ -22,14 +22,17 @@
  *   Structure.NoFileIncludesALayerAbove	the layers, in one direction
  *   Structure.DbValuesStayWhereTheyAre		the files that still name DB_VALUE or a kind of it; the list only gets shorter
  *   Structure.EachLoopIsOfAnOperatorWithABody	the two tables of the operators agree
+ *   Structure.TheProofStillApplies		structure_proof.patch
  *
- * structure_proof.patch beside this file shows what a new part takes. It adds a function, a step and a row source, each with
- * what its table asks for.
+ * The patch shows what a new part takes: a function is a loop and a row in the file of its family; a step or a row source is a
+ * file, a row in its table, a declaration and a line in the two lists of sources. It has a check of its own for each. After a
+ * change that it does not fit any more: put it on the new structure, build, run its checks (*Proof*), and save it again.
  */
 
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <cstdlib>
 #include <fstream>
 #include <map>
 #include <regex>
@@ -190,6 +193,14 @@ TEST (Structure, EachLoopIsOfAnOperatorWithABody)
 	  EXPECT_EQ (arith_op_program ((OPERATOR_TYPE) entry->opcode), ARITH_PROGRAM_BODY) << "operator " << entry->opcode;
 	}
     }
+}
+
+TEST (Structure, TheProofStillApplies)
+{
+  const std::string root = EXEC_SOURCE_DIR "/../../..";
+  const std::string command = "patch -p1 -F0 --dry-run --force --silent -d " + root + " -i " + root
+			      + "/unit_tests/exec/structure_proof.patch 1>&2";
+  EXPECT_EQ (std::system (command.c_str ()), 0);
 }
 
 int
