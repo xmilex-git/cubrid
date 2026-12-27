@@ -31,8 +31,8 @@
  *   facts	REX_STEP_*
  *   effects	what it does beside computing (ROWSET_EXPR_*). An operator or a function says it itself (REX_CALL)
  *   check	whether the types of its values fit it: a function of rowset_expr_plan.c
- *   loops	what runs it: REX_LOOPS (batch, row) for a step that runs one way, else a function that chooses by the types.
- *		A step without a loop for one row names rowset_expr_row_by_batch
+ *   loops	what runs it: REX_LOOPS (batch, row) for a step that runs one way, rowset_expr_row_by_batch when it has no loop
+ *		for one row; else the function that chooses the loops by the types
  *
  * To add a step: its row here, its loops in the file of its family, and what emits it (rowset_expr_emit.h). A check that no
  * other step has goes into rowset_expr_plan.c.
@@ -56,14 +56,14 @@
 /* *INDENT-OFF* */
 #if defined (CUBRID_UNIT_TEST_ENABLED)
 #define ROWSET_EXPR_TEST_STEPS(X) \
-  X (TEST, VALUE, VALUE, NO, ANY, 0xFF, REX_STEP_CONSTANT, 0, rex_check_any, REX_LOOPS (rex_test, rowset_expr_row_by_batch))
+  X (TEST, VALUE, VALUE, NO, ANY, 0xFF, REX_STEP_CONSTANT, 0, rex_check_any, rex_test_loops)
 #else
 #define ROWSET_EXPR_TEST_STEPS(X)
 #endif
 
 /*   name, dst, a, b, aux, flags, facts, effects, check, loops */
 #define ROWSET_EXPR_STEPS(X) \
-  X (INVALID, NO, NO, NO, NO, 0, 0, 0, rex_check_any, REX_LOOPS (rowset_expr_no_step, rowset_expr_row_by_batch)) \
+  X (INVALID, NO, NO, NO, NO, 0, 0, 0, rex_check_any, REX_LOOPS (rex_no_step, rowset_expr_row_by_batch)) \
   /* the rows; each jumps when no row is left */ \
   X (FILTER_PART, BITS, BITS, NO, NO, REX_FLAG_FIRST, REX_STEP_ROWS | REX_STEP_FILTER, 0, rex_check_any, REX_LOOPS (rex_filter_part, rex_row_filter_part)) \
   X (FILTER_LAST, NO, BITS, BITS_OR_NONE, NO, 0, REX_STEP_ROWS | REX_STEP_FILTER, 0, rex_check_any, REX_LOOPS (rex_filter_last, rex_row_filter_last)) \
@@ -82,44 +82,44 @@
   X (XOR, BITS, BITS, NO, NO, 0, REX_STEP_IN_PLACE, 0, rex_check_any, REX_LOOPS (rex_xor, rex_row_xor)) \
   X (IS, BITS, BITS, NO, CODE, 0, 0, 0, rex_check_is, REX_LOOPS (rex_is, rowset_expr_row_by_batch)) \
   X (IS_NULL, BITS, VALUE, NO, NO, 0, 0, 0, rex_check_any, REX_LOOPS (rex_is_null, rex_row_is_null)) \
-  X (IS_NULL_OBJECT, BITS, VALUE, NO, NO, 0, 0, ROWSET_EXPR_NO_PAGE, rex_check_object, REX_LOOPS (rex_is_null_object, rex_is_null_object_row)) \
-  X (EXISTS, BITS, VALUE, NO, NO, 0, 0, 0, rex_check_set_a, REX_LOOPS (rex_exists, rex_exists_row)) \
-  X (SUBSET, BITS, VALUE, VALUE, CODE, 0, 0, 0, rex_check_subset, REX_LOOPS (rex_subset, rex_subset_row)) \
-  X (SOME, BITS, VALUE, VALUE, COMPARISON, 0, 0, 0, rex_check_set_b, REX_LOOPS (rex_some, rex_some_row)) \
+  X (IS_NULL_OBJECT, BITS, VALUE, NO, NO, 0, 0, ROWSET_EXPR_NO_PAGE, rex_check_object, rex_is_null_object_loops) \
+  X (EXISTS, BITS, VALUE, NO, NO, 0, 0, 0, rex_check_set_a, rex_exists_loops) \
+  X (SUBSET, BITS, VALUE, VALUE, CODE, 0, 0, 0, rex_check_subset, rex_subset_loops) \
+  X (SOME, BITS, VALUE, VALUE, COMPARISON, 0, 0, 0, rex_check_set_b, rex_some_loops) \
   X (LIKE, BITS, VALUE, VALUE, COMPARISON, 0, 0, 0, rex_check_like, REX_LOOPS (rex_like, rowset_expr_row_by_batch)) \
-  X (RLIKE, BITS, VALUE, VALUE, REGEX, REX_FLAG_CASE, 0, 0, rex_check_any, REX_LOOPS (rex_rlike, rex_rlike_row)) \
-  X (EQ, BITS, VALUE, VALUE, NO, 0, REX_STEP_TYPED | REX_STEP_NUMBERS, 0, rex_check_compared, rex_loops_eq) \
-  X (NE, BITS, VALUE, VALUE, NO, 0, REX_STEP_TYPED | REX_STEP_NUMBERS, 0, rex_check_compared, rex_loops_ne) \
-  X (LT, BITS, VALUE, VALUE, NO, 0, REX_STEP_TYPED | REX_STEP_NUMBERS, 0, rex_check_compared, rex_loops_lt) \
-  X (LE, BITS, VALUE, VALUE, NO, 0, REX_STEP_TYPED | REX_STEP_NUMBERS, 0, rex_check_compared, rex_loops_le) \
-  X (NULLSAFE_EQ, BITS, VALUE, VALUE, NO, 0, REX_STEP_TYPED | REX_STEP_NUMBERS, 0, rex_check_compared, rex_loops_eq) \
+  X (RLIKE, BITS, VALUE, VALUE, REGEX, REX_FLAG_CASE, 0, 0, rex_check_any, rex_rlike_loops) \
+  X (EQ, BITS, VALUE, VALUE, NO, 0, REX_STEP_TYPED | REX_STEP_NUMBERS, 0, rex_check_compared, rex_compare_loops<rowset_is_eq>) \
+  X (NE, BITS, VALUE, VALUE, NO, 0, REX_STEP_TYPED | REX_STEP_NUMBERS, 0, rex_check_compared, rex_compare_loops<rowset_is_ne>) \
+  X (LT, BITS, VALUE, VALUE, NO, 0, REX_STEP_TYPED | REX_STEP_NUMBERS, 0, rex_check_compared, rex_compare_loops<rowset_is_lt>) \
+  X (LE, BITS, VALUE, VALUE, NO, 0, REX_STEP_TYPED | REX_STEP_NUMBERS, 0, rex_check_compared, rex_compare_loops<rowset_is_le>) \
+  X (NULLSAFE_EQ, BITS, VALUE, VALUE, NO, 0, REX_STEP_TYPED | REX_STEP_NUMBERS, 0, rex_check_compared, rex_compare_loops<rowset_is_eq>) \
   X (COMPARE, BITS, VALUE, VALUE, COMPARISON, 0, 0, 0, rex_check_decided, REX_LOOPS (rex_compare, rex_row_compare)) \
   X (NAME_ERROR, NO, NO, NO, CODE, 0, 0, 0, rex_check_name_error, REX_LOOPS (rex_name_error, rex_name_error_row)) \
   /* values: into the value dst */ \
   X (LOAD, NO, VALUE, NO, NO, 0, 0, 0, rex_check_load, REX_LOOPS (rex_load, rowset_expr_row_by_batch)) \
   X (SET_NULL, VALUE, NO, NO, NO, 0, 0, 0, rex_check_any, REX_LOOPS (rex_set_null, rowset_expr_row_by_batch)) \
   X (COPY, VALUE, VALUE, NO, NO, 0, REX_STEP_COMPUTES, 0, rex_check_copy, REX_LOOPS (rex_copy, rowset_expr_row_by_batch)) \
-  X (WIDEN, VALUE, VALUE, NO, NO, 0, REX_STEP_TYPED | REX_STEP_NUMBERS | REX_STEP_COMPUTES | REX_STEP_CONSTANT, 0, rex_check_widen, rex_loops_widen) \
-  X (ADD, VALUE, VALUE, VALUE, NO, 0, REX_STEP_TYPED | REX_STEP_NUMBERS | REX_STEP_COMPUTES | REX_STEP_CONSTANT, 0, rex_check_arith, rex_loops_add) \
-  X (SUB, VALUE, VALUE, VALUE, NO, 0, REX_STEP_TYPED | REX_STEP_NUMBERS | REX_STEP_COMPUTES | REX_STEP_CONSTANT, 0, rex_check_arith, rex_loops_sub) \
-  X (MUL, VALUE, VALUE, VALUE, NO, 0, REX_STEP_TYPED | REX_STEP_NUMBERS | REX_STEP_COMPUTES | REX_STEP_CONSTANT, 0, rex_check_arith, rex_loops_mul) \
-  X (DIV, VALUE, VALUE, VALUE, NO, 0, REX_STEP_TYPED | REX_STEP_NUMBERS | REX_STEP_COMPUTES | REX_STEP_CONSTANT, 0, rex_check_arith, rex_loops_div) \
+  X (WIDEN, VALUE, VALUE, NO, NO, 0, REX_STEP_TYPED | REX_STEP_NUMBERS | REX_STEP_COMPUTES | REX_STEP_CONSTANT, 0, rex_check_widen, rex_widen_loops) \
+  X (ADD, VALUE, VALUE, VALUE, NO, 0, REX_STEP_TYPED | REX_STEP_NUMBERS | REX_STEP_COMPUTES | REX_STEP_CONSTANT, 0, rex_check_arith, rex_arith_loops<rex_add>) \
+  X (SUB, VALUE, VALUE, VALUE, NO, 0, REX_STEP_TYPED | REX_STEP_NUMBERS | REX_STEP_COMPUTES | REX_STEP_CONSTANT, 0, rex_check_arith, rex_arith_loops<rex_sub>) \
+  X (MUL, VALUE, VALUE, VALUE, NO, 0, REX_STEP_TYPED | REX_STEP_NUMBERS | REX_STEP_COMPUTES | REX_STEP_CONSTANT, 0, rex_check_arith, rex_arith_loops<rex_mul>) \
+  X (DIV, VALUE, VALUE, VALUE, NO, 0, REX_STEP_TYPED | REX_STEP_NUMBERS | REX_STEP_COMPUTES | REX_STEP_CONSTANT, 0, rex_check_arith, rex_arith_loops<rex_div>) \
   X (BOOLEAN, VALUE, BITS, NO, NO, 0, 0, 0, rex_check_integer, REX_LOOPS (rex_boolean, rex_row_boolean)) \
-  X (CAST, VALUE, VALUE, NO, CALLED, 0, REX_STEP_COMPUTES | REX_STEP_CONSTANT, 0, rex_check_cast, REX_LOOPS (rex_cast, rowset_expr_row_by_batch)) \
-  X (COLLECTION, VALUE, OPERANDS, OPERANDS, NO, REX_FLAG_SORTED, REX_STEP_OPERANDS | REX_STEP_CONSTANT, 0, rex_check_set_dst, REX_LOOPS (rex_collection, rowset_expr_row_by_batch)) \
+  X (CAST, VALUE, VALUE, NO, CALLED, 0, REX_STEP_COMPUTES | REX_STEP_CONSTANT, 0, rex_check_cast, rex_cast_loops) \
+  X (COLLECTION, VALUE, OPERANDS, OPERANDS, NO, REX_FLAG_SORTED, REX_STEP_OPERANDS | REX_STEP_CONSTANT, 0, rex_check_set_dst, rex_collection_loops) \
   X (CALL, VALUE, OPERANDS, OPERANDS, CALLED, REX_FLAG_CONCAT, REX_STEP_OPERANDS | REX_STEP_CONSTANT, 0, rex_check_called, REX_LOOPS (rex_call, rowset_expr_row_by_batch)) \
   /* values that are not made from the operands alone */ \
-  X (NEXT_VALUE, VALUE, VALUE, VALUE, VALUE, 0, REX_STEP_CONSTANT, ROWSET_EXPR_ROW_ORDER | ROWSET_EXPR_NO_PAGE, rex_check_next_value, REX_LOOPS (rex_serial, rowset_expr_row_by_batch)) \
-  X (CURRENT_VALUE, VALUE, VALUE, VALUE, NO, 0, REX_STEP_CONSTANT, ROWSET_EXPR_ROW_ORDER | ROWSET_EXPR_NO_PAGE, rex_check_serial, REX_LOOPS (rex_serial, rowset_expr_row_by_batch)) \
-  X (SET_VARIABLE, VALUE, VALUE, VALUE, NO, 0, REX_STEP_CONSTANT, ROWSET_EXPR_ROW_ORDER | ROWSET_EXPR_SESSION, rex_check_set_variable, REX_LOOPS (rex_set_variable, rowset_expr_row_by_batch)) \
-  X (GET_VARIABLE, VALUE, VALUE, NO, NO, 0, REX_STEP_STATEMENT | REX_STEP_CONSTANT, ROWSET_EXPR_ROW_ORDER | ROWSET_EXPR_SESSION, rex_check_get_variable, REX_LOOPS (rex_get_variable, rowset_expr_row_by_batch)) \
-  X (ROW_COUNT, VALUE, NO, NO, NO, 0, REX_STEP_STATEMENT | REX_STEP_CONSTANT, ROWSET_EXPR_ROW_ORDER | ROWSET_EXPR_SESSION, rex_check_integer, REX_LOOPS (rex_session, rowset_expr_row_by_batch)) \
-  X (LAST_INSERT_ID, VALUE, NO, NO, NO, 0, REX_STEP_STATEMENT | REX_STEP_CONSTANT, ROWSET_EXPR_ROW_ORDER | ROWSET_EXPR_SESSION, rex_check_numeric, REX_LOOPS (rex_session, rowset_expr_row_by_batch)) \
-  X (RAND_ONCE, VALUE, NO, NO, NO, 0, REX_STEP_STATEMENT | REX_STEP_CONSTANT, 0, rex_check_rand_once, REX_LOOPS (rex_rand, rowset_expr_row_by_batch)) \
-  X (RAND, VALUE, VALUE_OR_NONE, NO, NO, REX_FLAG_NULL_IS_RAND, REX_STEP_CONSTANT, 0, rex_check_rand, REX_LOOPS (rex_rand, rowset_expr_row_by_batch)) \
-  X (RAND_SEQUENCE, VALUE, VALUE, NO, GENERATOR, REX_FLAG_NULL_IS_RAND, REX_STEP_CONSTANT, ROWSET_EXPR_ROW_ORDER, rex_check_rand, REX_LOOPS (rex_rand, rowset_expr_row_by_batch)) \
-  X (SYS_GUID, VALUE, NO, NO, NO, 0, REX_STEP_CONSTANT, 0, rex_check_varchar, REX_LOOPS (rex_sys_guid, rowset_expr_row_by_batch)) \
-  X (MAKE_FILE, VALUE, VALUE, NO, NO, 0, REX_STEP_CONSTANT, ROWSET_EXPR_ROW_ORDER, rex_check_file, REX_LOOPS (rex_make_file, rowset_expr_row_by_batch)) \
+  X (NEXT_VALUE, VALUE, VALUE, VALUE, VALUE, 0, REX_STEP_CONSTANT, ROWSET_EXPR_ROW_ORDER | ROWSET_EXPR_NO_PAGE, rex_check_next_value, rex_serial_loops) \
+  X (CURRENT_VALUE, VALUE, VALUE, VALUE, NO, 0, REX_STEP_CONSTANT, ROWSET_EXPR_ROW_ORDER | ROWSET_EXPR_NO_PAGE, rex_check_serial, rex_serial_loops) \
+  X (SET_VARIABLE, VALUE, VALUE, VALUE, NO, 0, REX_STEP_CONSTANT, ROWSET_EXPR_ROW_ORDER | ROWSET_EXPR_SESSION, rex_check_set_variable, rex_set_variable_loops) \
+  X (GET_VARIABLE, VALUE, VALUE, NO, NO, 0, REX_STEP_STATEMENT | REX_STEP_CONSTANT, ROWSET_EXPR_ROW_ORDER | ROWSET_EXPR_SESSION, rex_check_get_variable, rex_get_variable_loops) \
+  X (ROW_COUNT, VALUE, NO, NO, NO, 0, REX_STEP_STATEMENT | REX_STEP_CONSTANT, ROWSET_EXPR_ROW_ORDER | ROWSET_EXPR_SESSION, rex_check_integer, rex_session_loops) \
+  X (LAST_INSERT_ID, VALUE, NO, NO, NO, 0, REX_STEP_STATEMENT | REX_STEP_CONSTANT, ROWSET_EXPR_ROW_ORDER | ROWSET_EXPR_SESSION, rex_check_numeric, rex_session_loops) \
+  X (RAND_ONCE, VALUE, NO, NO, NO, 0, REX_STEP_STATEMENT | REX_STEP_CONSTANT, 0, rex_check_rand_once, rex_rand_loops) \
+  X (RAND, VALUE, VALUE_OR_NONE, NO, NO, REX_FLAG_NULL_IS_RAND, REX_STEP_CONSTANT, 0, rex_check_rand, rex_rand_loops) \
+  X (RAND_SEQUENCE, VALUE, VALUE, NO, GENERATOR, REX_FLAG_NULL_IS_RAND, REX_STEP_CONSTANT, ROWSET_EXPR_ROW_ORDER, rex_check_rand, rex_rand_loops) \
+  X (SYS_GUID, VALUE, NO, NO, NO, 0, REX_STEP_CONSTANT, 0, rex_check_varchar, rex_sys_guid_loops) \
+  X (MAKE_FILE, VALUE, VALUE, NO, NO, 0, REX_STEP_CONSTANT, ROWSET_EXPR_ROW_ORDER, rex_check_file, rex_make_file_loops) \
   ROWSET_EXPR_TEST_STEPS (X)
 /* *INDENT-ON* */
 

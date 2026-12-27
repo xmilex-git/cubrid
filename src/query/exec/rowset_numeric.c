@@ -39,11 +39,6 @@ typedef unsigned __int128 rn_uint128;
 #define RN_MAX_DIGITS_128  38
 #define RN_WORDS(cnt)      (((cnt) + 63U) / 64U)
 
-#define RN_FOR_EACH(row, wanted, cnt) \
-  for (uint32_t w_ = 0; w_ < RN_WORDS (cnt); w_++) \
-    for (uint64_t todo_ = (wanted)[w_]; todo_ != 0; todo_ &= todo_ - 1) \
-      for (uint32_t row = w_ * 64U + (uint32_t) __builtin_ctzll (todo_), once_ = 1; once_ != 0; once_ = 0)
-
 static inline int
 rn_header_scale (const unsigned char *bytes)
 {
@@ -94,8 +89,10 @@ rn_load_integers (const ROWSET_SLICE *slices, T *values, int scale, const uint64
 {
   const int max_digits = sizeof (T) == sizeof (int64_t) ? RN_MAX_DIGITS_64 : RN_MAX_DIGITS_128;
 
-  RN_FOR_EACH (row, wanted, cnt)
-  {
+  uint32_t row;
+
+  return (RN_FIT) rowset_each_row (wanted, cnt, &row, [=] (uint32_t row)
+{
     const unsigned char *const bytes = (const unsigned char *) slices[row].ptr;
     const int up = scale - rn_header_scale (bytes);
     T value;
@@ -114,8 +111,8 @@ rn_load_integers (const ROWSET_SLICE *slices, T *values, int scale, const uint64
 	value *= (T) numeric_pow10_u128.value[up];
       }
     values[row] = (bytes[0] & NUMERIC_VALUE_SIGN_BIT_MASK) ? -value : value;
-  }
-  return RN_FITS;
+    return RN_FITS;
+  });
 }
 
 /* the values as T with one scale, that of the first or the greatest */
@@ -133,13 +130,13 @@ rn_try_integers (ROWSET_NUM *num, T *values, const ROWSET_SLICE *slices, const u
 	  return fit;
 	}
       num->is_mixed = true;
-      RN_FOR_EACH (row, wanted, cnt)
-      {
+      rowset_each_row (wanted, cnt, [&] (uint32_t row)
+{
 	const int scale = rn_header_scale ((const unsigned char *) slices[row].ptr);
 
 	rowset_num_scales (num)[row] = (int16_t) scale;
 	num->scale = (int16_t) MAX (num->scale, scale);
-      }
+      });
     }
   return rn_load_integers<T, true> (slices, values, num->scale, wanted, cnt);
 }
@@ -148,16 +145,13 @@ rn_try_integers (ROWSET_NUM *num, T *values, const ROWSET_SLICE *slices, const u
 static void
 rn_load_raw (const ROWSET_SLICE * slices, NUMERIC_RAW * values, const uint64_t * wanted, uint32_t cnt)
 {
-  RN_FOR_EACH (row, wanted, cnt)
-  {
-    const unsigned char *const bytes = (const unsigned char *) slices[row].ptr;
-    NUMERIC_RAW *const raw = &values[row];
-
-    (void) numeric_repr_read_disk (raw->digits, bytes + NUMERIC_HEADER_SIZE, bytes[0] & 0x7F);
-    raw->is_negative = (bytes[0] & NUMERIC_VALUE_SIGN_BIT_MASK) != 0;
-    raw->precision = bytes[1] & 0x7F;
-    raw->scale = (int16_t) rn_header_scale (bytes);
-  }
+  rowset_each_row (wanted, cnt,[&](uint32_t row)
+		   {
+		   const unsigned char *const bytes = (const unsigned char *) slices[row].ptr;
+		   NUMERIC_RAW * const raw = &values[row];
+		   (void) numeric_repr_read_disk (raw->digits, bytes + NUMERIC_HEADER_SIZE, bytes[0] & 0x7F);
+		   raw->is_negative = (bytes[0] & NUMERIC_VALUE_SIGN_BIT_MASK) != 0;
+		   raw->precision = bytes[1] & 0x7F; raw->scale = (int16_t) rn_header_scale (bytes);});
 }
 
 /*
@@ -184,11 +178,11 @@ rowset_num_load (ROWSET_NUM * num, const ROWSET_COL * col, const uint64_t * want
   if (col->type_id != DB_TYPE_NUMERIC || w == RN_WORDS (cnt))
     {
       memset (values, 0, cnt * sizeof (*values));
-      RN_FOR_EACH (row, wanted, cnt)
-      {
-	values[row] = col->type_id == DB_TYPE_INTEGER ? ((const int *) col->data)[row]
-	  : col->type_id == DB_TYPE_BIGINT ? ((const DB_BIGINT *) col->data)[row] : ((const short *) col->data)[row];
-      }
+      rowset_each_row (wanted, cnt,[&](uint32_t row)
+		       {
+		       values[row] = col->type_id == DB_TYPE_INTEGER ? ((const int *) col->data)[row]
+		       : col->type_id ==
+		       DB_TYPE_BIGINT ? ((const DB_BIGINT *) col->data)[row] : ((const short *) col->data)[row];});
       return;
     }
 
@@ -293,32 +287,28 @@ rn_compute_raw (ROWSET_NUM_OP op, const ROWSET_NUM * a, uint32_t a_mask, const R
 
   dst->form = RNUM_RAW;
   dst->is_mixed = false;
-  RN_FOR_EACH (row, wanted, cnt)
-  {
-    const NUMERIC_VIEW x = rn_view (a, row & a_mask, room[0]), y = rn_view (b, row & b_mask, room[1]);
-    int error;
-
-    if (op == RNUM_DIV && y.precision == 1 && y.digits[DB_NUMERIC_BUF_SIZE - 1] == 0)
-      {
-	*error_row = row;
-	return ER_QPROC_ZERO_DIVIDE;
-      }
-    error =
-      op == RNUM_MUL ? numeric_raw_mul (&x, &y, &values[row]) : op == RNUM_DIV ? numeric_raw_div (&x, &y,
-												  &values[row]) :
-      numeric_raw_add (&x, &y, op == RNUM_SUB, &values[row]);
-    if (error != NO_ERROR)
-      {
-	er_clear ();		/* a warning */
-	*error_row = row;
-	return errors[op];
-      }
-    if (values[row].scale < DB_MIN_NUMERIC_SCALE)
-      {
-	nulls[row / 64U] |= (uint64_t) 1 << (row % 64U);	/* as float_numeric_db_value_mul () */
-      }
-  }
-  return NO_ERROR;
+  return rowset_each_row (wanted, cnt, error_row,[&](uint32_t row)->int
+			  {
+			  const NUMERIC_VIEW x = rn_view (a, row & a_mask, room[0]), y =
+			  rn_view (b, row & b_mask, room[1]); int error;
+			  if (op == RNUM_DIV && y.precision == 1 && y.digits[DB_NUMERIC_BUF_SIZE - 1] == 0)
+			  {
+			  return ER_QPROC_ZERO_DIVIDE;}
+			  error =
+			  op == RNUM_MUL ? numeric_raw_mul (&x, &y,
+							    &values[row]) : op == RNUM_DIV ? numeric_raw_div (&x, &y,
+													      &values
+													      [row]) :
+			  numeric_raw_add (&x, &y, op == RNUM_SUB, &values[row]); if (error != NO_ERROR)
+			  {
+			  er_clear ();	/* a warning */
+			  return errors[op];}
+			  if (values[row].scale < DB_MIN_NUMERIC_SCALE)
+			  {
+			  nulls[row / 64U] |= (uint64_t) 1 << (row % 64U);	/* as float_numeric_db_value_mul () */
+			  }
+			  return NO_ERROR;}
+  );
 }
 
 /* *INDENT-OFF* */
@@ -395,26 +385,26 @@ rn_settle_scales (ROWSET_NUM_OP op, const ROWSET_NUM * a, uint32_t a_mask, const
 
   if (op == RNUM_MUL)
     {
-      RN_FOR_EACH (row, wanted, cnt)
-      {
-	has_zero |= (dst->form == RNUM_INT64 ? rowset_num_int64 (dst)[row] == 0 : rowset_num_int128 (dst)[row] == 0);
-      }
+      rowset_each_row (wanted, cnt,[&](uint32_t row)
+		       {
+		       has_zero |=
+		       (dst->form == RNUM_INT64 ? rowset_num_int64 (dst)[row] == 0 : rowset_num_int128 (dst)[row] ==
+			0);}
+      );
     }
   dst->is_mixed = a->is_mixed || b->is_mixed || has_zero;
   if (!dst->is_mixed)
     {
       return true;
     }
-  RN_FOR_EACH (row, wanted, cnt)
-  {
-    const int x = a->is_mixed ? rowset_num_scales (a)[row & a_mask] : a->scale;
-    const int y = b->is_mixed ? rowset_num_scales (b)[row & b_mask] : b->scale;
-    const bool is_zero = dst->form == RNUM_INT64 ? rowset_num_int64 (dst)[row] == 0 : rowset_num_int128 (dst)[row] == 0;
-    const int scale = op != RNUM_MUL ? MAX (x, y) : is_zero ? 0 : x + y;
-
-    scales[row] = (int16_t) scale;
-    least = MIN (least, scale);
-  }
+  rowset_each_row (wanted, cnt,[&](uint32_t row)
+		   {
+		   const int x = a->is_mixed ? rowset_num_scales (a)[row & a_mask] : a->scale;
+		   const int y = b->is_mixed ? rowset_num_scales (b)[row & b_mask] : b->scale;
+		   const bool is_zero =
+		   dst->form == RNUM_INT64 ? rowset_num_int64 (dst)[row] == 0 : rowset_num_int128 (dst)[row] == 0;
+		   const int scale = op != RNUM_MUL ? MAX (x, y) : is_zero ? 0 : x + y; scales[row] = (int16_t) scale;
+		   least = MIN (least, scale);});
   return !(has_zero && dst->scale < 0) && least >= DB_MIN_NUMERIC_SCALE;
 }
 
@@ -538,14 +528,12 @@ rowset_num_compare (const ROWSET_NUM * a, bool a_is_const, const ROWSET_NUM * b,
     }
   memset (less, 0, RN_WORDS (cnt) * sizeof (*less));
   memset (equal, 0, RN_WORDS (cnt) * sizeof (*equal));
-  RN_FOR_EACH (row, wanted, cnt)
-  {
-    const NUMERIC_VIEW x = rn_view (a, row & a_mask, room[0]), y = rn_view (b, row & b_mask, room[1]);
-    const int order = numeric_raw_compare (&x, &y);
-
-    less[row / 64U] |= (uint64_t) (order < 0) << (row % 64U);
-    equal[row / 64U] |= (uint64_t) (order == 0) << (row % 64U);
-  }
+  rowset_each_row (wanted, cnt,[&](uint32_t row)
+		   {
+		   const NUMERIC_VIEW x = rn_view (a, row & a_mask, room[0]), y = rn_view (b, row & b_mask, room[1]);
+		   const int order = numeric_raw_compare (&x, &y);
+		   less[row / 64U] |= (uint64_t) (order < 0) << (row % 64U);
+		   equal[row / 64U] |= (uint64_t) (order == 0) << (row % 64U);});
 }
 
 /*
@@ -570,19 +558,14 @@ rowset_num_store (const ROWSET_NUM * num, ROWSET_ARENA * arena, ROWSET_SLICE * s
     {
       return ER_OUT_OF_VIRTUAL_MEMORY;
     }
-  RN_FOR_EACH (row, wanted, cnt)
-  {
-    const NUMERIC_VIEW view = rn_view (num, row, room);
-    const int size = numeric_repr_disk_size_by_precision (view.precision);
-
-    bytes[0] = (char) (size | (view.is_negative ? NUMERIC_VALUE_SIGN_BIT_MASK : 0));
-    bytes[1] = (char) (view.precision | (view.scale < 0 ? NUMERIC_HEADER_SCALE_SIGN_BIT_MASK : 0));
-    bytes[2] = (char) (view.scale < 0 ? -view.scale : view.scale);
-    numeric_repr_write_disk ((unsigned char *) bytes + NUMERIC_HEADER_SIZE, view.digits, size);
-    slices[row].ptr = bytes;
-    slices[row].len = (uint32_t) size;
-    slices[row].flags = 0;
-    bytes += size;
-  }
+  rowset_each_row (wanted, cnt,[&](uint32_t row)
+		   {
+		   const NUMERIC_VIEW view = rn_view (num, row, room);
+		   const int size = numeric_repr_disk_size_by_precision (view.precision);
+		   bytes[0] = (char) (size | (view.is_negative ? NUMERIC_VALUE_SIGN_BIT_MASK : 0));
+		   bytes[1] = (char) (view.precision | (view.scale < 0 ? NUMERIC_HEADER_SCALE_SIGN_BIT_MASK : 0));
+		   bytes[2] = (char) (view.scale < 0 ? -view.scale : view.scale);
+		   numeric_repr_write_disk ((unsigned char *) bytes + NUMERIC_HEADER_SIZE, view.digits, size);
+		   slices[row].ptr = bytes; slices[row].len = (uint32_t) size; slices[row].flags = 0; bytes += size;});
   return NO_ERROR;
 }

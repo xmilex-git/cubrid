@@ -125,6 +125,18 @@ typedef struct rowset_slice
   uint32_t flags;		/* RCOL_SLICE_* */
 } ROWSET_SLICE;
 
+/* the head of the data of an RCOL_FMT_NUMBERS column; the values follow it, then a scale for each */
+typedef struct rowset_num
+{
+  uint8_t form;			/* ROWSET_NUM_FORM (rowset_numeric.h) */
+  bool is_mixed;		/* integers: scales[] is set */
+  int16_t scale;		/* integers: that of all values */
+  uint32_t cap;
+} ROWSET_NUM;
+
+#define ROWSET_NUM_HEAD       64U	/* the values begin at a cache line */
+#define ROWSET_NUM_VALUE      32U	/* the room of a value in the widest form */
+
 typedef struct rowset ROWSET;
 
 typedef struct rowset_col
@@ -343,6 +355,52 @@ rowset_is_null (const ROWSET_COL * col, uint32_t row)
 
   return (col->null_bits[cell / 64U] >> (cell % 64U)) & 1;
 }
+
+/* *INDENT-OFF* */
+/*
+ * rowset_each_row () - the one walk over the wanted rows of a batch: f (row) for each in their order
+ *   return: NO_ERROR, or the first other value that f returned; the walk ends there
+ *   wanted(in): no bit at or past cnt is set
+ *   error_row(out): the row of that value; not written without one
+ *
+ * f is compiled into the walk. (A range for a for statement was measured: 2 to 10 instructions more for a row.)
+ */
+template <typename F>
+static inline __attribute__ ((always_inline)) int
+rowset_each_row (const uint64_t * wanted, uint32_t cnt, uint32_t * error_row, F f)
+{
+  const uint32_t words = (cnt + 63U) / 64U;
+  uint32_t w;
+
+  for (w = 0; w < words; w++)
+    {
+      uint64_t todo;
+
+      for (todo = wanted[w]; todo != 0; todo &= todo - 1)
+	{
+	  const uint32_t row = w * 64U + (uint32_t) __builtin_ctzll (todo);
+	  const int error = f (row);
+
+	  if (__builtin_expect (error != 0, 0))
+	    {
+	      *error_row = row;
+	      return error;
+	    }
+	}
+    }
+  return 0;
+}
+
+/* ... of a body that cannot fail */
+template <typename F>
+static inline __attribute__ ((always_inline)) void
+rowset_each_row (const uint64_t * wanted, uint32_t cnt, F f)
+{
+  uint32_t row;
+
+  (void) rowset_each_row (wanted, cnt, &row, [&] (uint32_t row) { f (row); return 0; });
+}
+/* *INDENT-ON* */
 
 static inline const void *
 rowset_fixed (const ROWSET_COL * col, uint32_t row)

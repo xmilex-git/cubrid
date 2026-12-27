@@ -20,7 +20,7 @@
  *
  * rowset_unpack () decodes a batch of tuples column by column with the list file's own walker
  * (qfile_slot_get_column_data). The kernel that runs is chosen once per batch from the rowset and the input, among
- * the variants rowset_unpack_impl.i compiles. A deferred column is only positioned: each row keeps where its walk
+ * the instances of ru_unpack (). A deferred column is only positioned: each row keeps where its walk
  * stands (ROWSET_DELAY_CTX), and rowset_materialize_col () goes on from there for the rows still active.
  *
  * A value a rowset points at lives as long as the batch: in the input when its tuple lies in the input's stable
@@ -28,6 +28,7 @@
  */
 
 #include "rowset.h"
+#include "rowset_type.h"
 
 #include <assert.h>
 #include <string.h>
@@ -75,60 +76,17 @@ ru_stable_bytes (ROWSET * rs, const char *bytes, size_t len, bool stable)
 static inline void
 ru_decode_fixed (const ROWSET_COL * col, uint32_t cell, const char *body)
 {
-  char *dst = (char *) col->data + (size_t) cell * col->elem_size;
+  char *const dst = (char *) col->data + (size_t) cell * col->elem_size;
 
-  switch (col->type_id)
+  /* *INDENT-OFF* */
+  rowset_visit_type (col->type_id, [=] (auto type)
     {
-    case DB_TYPE_SHORT:
-      *(short *) dst = OR_GET_SHORT (body);
-      break;
-    case DB_TYPE_INTEGER:
-      *(int *) dst = OR_GET_INT (body);
-      break;
-    case DB_TYPE_BIGINT:
-      OR_GET_BIGINT (body, dst);
-      break;
-    case DB_TYPE_FLOAT:
-      OR_GET_FLOAT (body, (float *) dst);
-      break;
-    case DB_TYPE_DOUBLE:
-      OR_GET_DOUBLE (body, (double *) dst);
-      break;
-    case DB_TYPE_DATE:
-      OR_GET_DATE (body, dst);
-      break;
-    case DB_TYPE_TIME:
-      OR_GET_TIME (body, dst);
-      break;
-    case DB_TYPE_TIMESTAMP:
-    case DB_TYPE_TIMESTAMPLTZ:
-      OR_GET_UTIME (body, dst);
-      break;
-    case DB_TYPE_DATETIME:
-    case DB_TYPE_DATETIMELTZ:
-      OR_GET_DATETIME (body, (DB_DATETIME *) dst);
-      break;
-    case DB_TYPE_TIMESTAMPTZ:
-      OR_GET_TIMESTAMPTZ (body, (DB_TIMESTAMPTZ *) dst);
-      break;
-    case DB_TYPE_DATETIMETZ:
-      OR_GET_DATETIMETZ (body, (DB_DATETIMETZ *) dst);
-      break;
-    case DB_TYPE_MONETARY:
-      OR_GET_MONETARY (body, (DB_MONETARY *) dst);
-      break;
-    case DB_TYPE_OID:
-      OR_GET_OID (body, (OID *) dst);
-      break;
-    case DB_TYPE_ENUMERATION:
-      *(unsigned short *) dst = (unsigned short) OR_GET_SHORT (body);
-      break;
-    case DB_TYPE_NULL:
-      break;
-    default:
-      assert (false);
-      break;
-    }
+      if constexpr (decltype (type)::is_fixed)
+	{
+	  decltype (type)::read (body, (typename decltype (type)::cell *) dst);
+	}
+    });
+  /* *INDENT-ON* */
 }
 
 /* a string's characters: in place when it is stored plain, decompressed into the arena otherwise */
@@ -295,90 +253,99 @@ ru_resume (QFILE_TUPLE_RECORD * slot, const ROWSET_DELAY_CTX * delay, uint32_t r
     }
 }
 
-/* the kernels: every combination of the axes, key only with a deferred region alone; rowset_unpack_impl.i undefines
- * the axes and the name at its end */
 /* *INDENT-OFF* */
-#define RU_SINGLE_ROW 0
-#define RU_HAS_DELAYED 0
-#define RU_ZERO_COPY 0
-#define RU_KEY_ONLY 0
-#define RU_NAME ru_unpack_0000
-#include "rowset_unpack_impl.i"
-#define RU_SINGLE_ROW 0
-#define RU_HAS_DELAYED 0
-#define RU_ZERO_COPY 1
-#define RU_KEY_ONLY 0
-#define RU_NAME ru_unpack_0010
-#include "rowset_unpack_impl.i"
-#define RU_SINGLE_ROW 0
-#define RU_HAS_DELAYED 1
-#define RU_ZERO_COPY 0
-#define RU_KEY_ONLY 0
-#define RU_NAME ru_unpack_0100
-#include "rowset_unpack_impl.i"
-#define RU_SINGLE_ROW 0
-#define RU_HAS_DELAYED 1
-#define RU_ZERO_COPY 0
-#define RU_KEY_ONLY 1
-#define RU_NAME ru_unpack_0101
-#include "rowset_unpack_impl.i"
-#define RU_SINGLE_ROW 0
-#define RU_HAS_DELAYED 1
-#define RU_ZERO_COPY 1
-#define RU_KEY_ONLY 0
-#define RU_NAME ru_unpack_0110
-#include "rowset_unpack_impl.i"
-#define RU_SINGLE_ROW 0
-#define RU_HAS_DELAYED 1
-#define RU_ZERO_COPY 1
-#define RU_KEY_ONLY 1
-#define RU_NAME ru_unpack_0111
-#include "rowset_unpack_impl.i"
-#define RU_SINGLE_ROW 1
-#define RU_HAS_DELAYED 0
-#define RU_ZERO_COPY 0
-#define RU_KEY_ONLY 0
-#define RU_NAME ru_unpack_1000
-#include "rowset_unpack_impl.i"
-#define RU_SINGLE_ROW 1
-#define RU_HAS_DELAYED 0
-#define RU_ZERO_COPY 1
-#define RU_KEY_ONLY 0
-#define RU_NAME ru_unpack_1010
-#include "rowset_unpack_impl.i"
-#define RU_SINGLE_ROW 1
-#define RU_HAS_DELAYED 1
-#define RU_ZERO_COPY 0
-#define RU_KEY_ONLY 0
-#define RU_NAME ru_unpack_1100
-#include "rowset_unpack_impl.i"
-#define RU_SINGLE_ROW 1
-#define RU_HAS_DELAYED 1
-#define RU_ZERO_COPY 0
-#define RU_KEY_ONLY 1
-#define RU_NAME ru_unpack_1101
-#include "rowset_unpack_impl.i"
-#define RU_SINGLE_ROW 1
-#define RU_HAS_DELAYED 1
-#define RU_ZERO_COPY 1
-#define RU_KEY_ONLY 0
-#define RU_NAME ru_unpack_1110
-#include "rowset_unpack_impl.i"
-#define RU_SINGLE_ROW 1
-#define RU_HAS_DELAYED 1
-#define RU_ZERO_COPY 1
-#define RU_KEY_ONLY 1
-#define RU_NAME ru_unpack_1111
-#include "rowset_unpack_impl.i"
-/* *INDENT-ON* */
+/*
+ * ru_unpack () - rowset_unpack () for one kind of rowset and input; its tests of the kind fold away
+ *   SINGLE_ROW	the rowset's cap is 1: one tuple, no row loop
+ *   HAS_DELAYED	the rowset has a deferred region: columns [du_start, du_end) are only positioned
+ *   ZERO_COPY	the input names a stable range: a value of a tuple inside it is pointed at, not copied
+ *   KEY_ONLY	only columns [0, du_start) are decoded; nothing is kept for the others (with HAS_DELAYED)
+ */
+template <bool SINGLE_ROW, bool HAS_DELAYED, bool ZERO_COPY, bool KEY_ONLY>
+static int
+ru_unpack (ROWSET * rs, const ROWSET_INPUT * in)
+{
+  const QFILE_TUPLE_VALUE_TYPE_LIST *layout = in->layout;
+  const uint32_t rows = SINGLE_ROW ? 1 : in->tuple_cnt;
+  const uint32_t eager_end = (HAS_DELAYED || KEY_ONLY) ? rs->delay->du_start : rs->col_cnt;
+  QFILE_TUPLE_RECORD slot = QFILE_TUPLE_RECORD_INITIALIZER;
+  const char *tpl;
+  uint32_t r, c;
+  int error;
+  bool stable;
 
-/* by variant: single row << 3 | deferred region << 2 | stable range << 1 | key only; key only without a deferred
- * region is the plain kernel */
+  for (r = 0; r < rows; r++)
+    {
+      /* counted before its values, so a reset after a failure clears the DBVAL cells this row filled */
+      rs->cnt = (uint16_t) (r + 1);
+      tpl = in->tuples[r];
+      stable = ZERO_COPY && tpl >= in->stable_lo && tpl + QFILE_GET_TUPLE_LENGTH (tpl) <= in->stable_hi;
+      if (HAS_DELAYED && !KEY_ONLY && !stable)
+	{
+	  /* the deferred values are decoded after the input has moved on: the tuple goes into the arena first */
+	  tpl = ru_stable_bytes (rs, tpl, QFILE_GET_TUPLE_LENGTH (tpl), false);
+	  if (tpl == NULL)
+	    {
+	      return ER_OUT_OF_VIRTUAL_MEMORY;
+	    }
+	  stable = true;
+	}
+      qfile_slot_set_tuple_ptr_and_layout (&slot, (char *) tpl, 0, layout);
+
+      for (c = 0; c < eager_end; c++)
+	{
+	  error = ru_unpack_col (rs, &slot, c, r, r == 0, stable);
+	  if (error != NO_ERROR)
+	    {
+	      return error;
+	    }
+	}
+
+      if (HAS_DELAYED && !KEY_ONLY)
+	{
+	  rs->delay->tuples[r] = tpl;
+	  rs->delay->next_off[r] = ru_cursor (&slot, rs->delay->du_start);
+	  for (c = rs->delay->du_end; c < rs->col_cnt; c++)
+	    {
+	      error = ru_unpack_col (rs, &slot, c, r, r == 0, stable);
+	      if (error != NO_ERROR)
+		{
+		  return error;
+		}
+	    }
+	}
+    }
+
+  if (HAS_DELAYED)
+    {
+      /* a key-only batch keeps no tuples, so its deferred columns cannot be materialized */
+      rs->delay->layout = KEY_ONLY ? NULL : layout;
+    }
+  rowset_mask_fill (rs);
+  return NO_ERROR;
+}
+
+/* by kind: single row << 3 | deferred region << 2 | stable range << 1 | key only, which without a deferred region is the
+ * plain one */
 static const RU_KERNEL ru_Kernels[16] = {
-  ru_unpack_0000, ru_unpack_0000, ru_unpack_0010, ru_unpack_0010, ru_unpack_0100, ru_unpack_0101, ru_unpack_0110,
-  ru_unpack_0111, ru_unpack_1000, ru_unpack_1000, ru_unpack_1010, ru_unpack_1010, ru_unpack_1100, ru_unpack_1101,
-  ru_unpack_1110, ru_unpack_1111
+  ru_unpack<false, false, false, false>,
+  ru_unpack<false, false, false, false>,
+  ru_unpack<false, false, true, false>,
+  ru_unpack<false, false, true, false>,
+  ru_unpack<false, true, false, false>,
+  ru_unpack<false, true, false, true>,
+  ru_unpack<false, true, true, false>,
+  ru_unpack<false, true, true, true>,
+  ru_unpack<true, false, false, false>,
+  ru_unpack<true, false, false, false>,
+  ru_unpack<true, false, true, false>,
+  ru_unpack<true, false, true, false>,
+  ru_unpack<true, true, false, false>,
+  ru_unpack<true, true, false, true>,
+  ru_unpack<true, true, true, false>,
+  ru_unpack<true, true, true, true>
 };
+/* *INDENT-ON* */
 
 /* every column of the rowset, none of them shared, reads the input's column of the same position, in the format its type
  * gives it */
@@ -540,18 +507,18 @@ rowset_materialize_col (ROWSET * rs, uint32_t col)
     }
   else
     {
-      for (w = 0; w < (rs->cnt + 63U) / 64U; w++)
+      /* *INDENT-OFF* */
+      error = rowset_each_row (rs->mask.active_bits, rs->cnt, &r, [&] (uint32_t row)
 	{
-	  for (bits = rs->mask.active_bits[w]; bits != 0; bits &= bits - 1)
-	    {
-	      r = w * 64U + (uint32_t) __builtin_ctzll (bits);
-	      error = ru_expand_row (owner, r, pos, first);
-	      if (error != NO_ERROR)
-		{
-		  return error;
-		}
-	      first = false;
-	    }
+	  const bool is_first = first;
+
+	  first = false;
+	  return ru_expand_row (owner, row, pos, is_first);
+	});
+      /* *INDENT-ON* */
+      if (error != NO_ERROR)
+	{
+	  return error;
 	}
     }
   owner->delay->expanded_up_to = (uint16_t) (pos + 1);
@@ -634,7 +601,6 @@ rowset_get_dbval (const ROWSET * rs, uint32_t col, uint32_t row, DB_VALUE * out)
 {
   const ROWSET_COL *c = rs->cols[col];
   const TP_DOMAIN *dom = c->domain;
-  const void *p;
 
   assert (rowset_col_ready (rs, col) && row < rs->cnt);
   if (rowset_is_null (c, row))
@@ -646,45 +612,23 @@ rowset_get_dbval (const ROWSET * rs, uint32_t col, uint32_t row, DB_VALUE * out)
   switch (c->fmt)
     {
     case RCOL_FMT_FIXED:
-      p = rowset_fixed (c, row);
-      switch (c->type_id)
+      if (c->type_id == DB_TYPE_ENUMERATION)
 	{
-	case DB_TYPE_SHORT:
-	  return db_make_short (out, *(const short *) p);
-	case DB_TYPE_INTEGER:
-	  return db_make_int (out, *(const int *) p);
-	case DB_TYPE_BIGINT:
-	  return db_make_bigint (out, *(const DB_BIGINT *) p);
-	case DB_TYPE_FLOAT:
-	  return db_make_float (out, *(const float *) p);
-	case DB_TYPE_DOUBLE:
-	  return db_make_double (out, *(const double *) p);
-	case DB_TYPE_DATE:
-	  return db_value_put_encoded_date (out, (const DB_DATE *) p);
-	case DB_TYPE_TIME:
-	  return db_value_put_encoded_time (out, (const DB_TIME *) p);
-	case DB_TYPE_TIMESTAMP:
-	  return db_make_timestamp (out, *(const DB_UTIME *) p);
-	case DB_TYPE_TIMESTAMPLTZ:
-	  return db_make_timestampltz (out, *(const DB_UTIME *) p);
-	case DB_TYPE_DATETIME:
-	  return db_make_datetime (out, (const DB_DATETIME *) p);
-	case DB_TYPE_DATETIMELTZ:
-	  return db_make_datetimeltz (out, (const DB_DATETIME *) p);
-	case DB_TYPE_TIMESTAMPTZ:
-	  return db_make_timestamptz (out, (const DB_TIMESTAMPTZ *) p);
-	case DB_TYPE_DATETIMETZ:
-	  return db_make_datetimetz (out, (const DB_DATETIMETZ *) p);
-	case DB_TYPE_MONETARY:
-	  return db_make_monetary (out, ((const DB_MONETARY *) p)->type, ((const DB_MONETARY *) p)->amount);
-	case DB_TYPE_OID:
-	  return db_make_oid (out, (const OID *) p);
-	case DB_TYPE_ENUMERATION:
-	  return rowset_enum_dbval (dom, *(const unsigned short *) p, out);
-	default:
+	  return rowset_enum_dbval (dom, *(const unsigned short *) rowset_fixed (c, row), out);
+	}
+      /* *INDENT-OFF* */
+      return rowset_visit_type (c->type_id, [=] (auto type) -> int
+	{
+	  typedef decltype (type) TYPE;
+
+	  if constexpr (TYPE::elem_size != 0 && !std::is_same<TYPE, rowset_type<DB_TYPE_ENUMERATION>>::value)
+	    {
+	      return TYPE::to_dbval ((const typename TYPE::cell *) rowset_fixed (c, row), out);
+	    }
 	  assert (false);
 	  return ER_FAILED;
-	}
+	});
+      /* *INDENT-ON* */
 
     case RCOL_FMT_SLICE:
       return rowset_slice_dbval (c->type_id, dom, rowset_slice (c, row), out);

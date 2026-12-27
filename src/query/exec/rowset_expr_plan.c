@@ -20,6 +20,7 @@
  */
 
 #include "rowset_expr_plan.h"
+#include "rowset_type.h"
 
 #include <assert.h>
 #include <string.h>
@@ -100,57 +101,33 @@ static int rex_check_prog (const XASL_PLAN_BLOB * plan, const ROWSET_EXPR_PROG *
 bool
 rowset_expr_type_has_kernels (int type_id)
 {
-  switch (type_id)
-    {
-    case DB_TYPE_SHORT:
-    case DB_TYPE_INTEGER:
-    case DB_TYPE_BIGINT:
-    case DB_TYPE_FLOAT:
-    case DB_TYPE_DOUBLE:
-    case DB_TYPE_DATE:
-    case DB_TYPE_TIME:
-    case DB_TYPE_TIMESTAMP:
-    case DB_TYPE_TIMESTAMPLTZ:
-    case DB_TYPE_TIMESTAMPTZ:
-    case DB_TYPE_DATETIME:
-    case DB_TYPE_DATETIMELTZ:
-    case DB_TYPE_DATETIMETZ:
-    case ROWSET_TYPE_NUMBERS:
-      return true;
-    default:
-      return false;
-    }
+  return type_id == ROWSET_TYPE_NUMBERS || rowset_visit_type (type_id,[](auto type)
+							      {
+							      return decltype (type)::has_order;
+							      }
+  );
 }
 
 bool
 rowset_expr_type_is_number (int type_id)
 {
-  return type_id == DB_TYPE_SHORT || type_id == DB_TYPE_INTEGER || type_id == DB_TYPE_BIGINT || type_id == DB_TYPE_FLOAT
-    || type_id == DB_TYPE_DOUBLE || type_id == ROWSET_TYPE_NUMBERS;
+  return type_id == ROWSET_TYPE_NUMBERS || rowset_type_rank (type_id) != 0;
 }
 
-/* a number of from is one of to by a conversion of C that cannot fail, the one the row path makes */
+/* a number of from is one of to by a conversion of C that cannot fail, the one the row path makes; or an exact one and
+ * NUMERIC values as numbers, and numbers in their stored form */
 bool
 rowset_expr_widens (int from, int to)
 {
-  switch (from)
+  if (to == ROWSET_TYPE_NUMBERS)
     {
-    case DB_TYPE_SHORT:
-      return to == DB_TYPE_INTEGER || to == DB_TYPE_BIGINT || to == DB_TYPE_FLOAT || to == DB_TYPE_DOUBLE
-	|| to == ROWSET_TYPE_NUMBERS;
-    case DB_TYPE_INTEGER:
-      return to == DB_TYPE_BIGINT || to == DB_TYPE_FLOAT || to == DB_TYPE_DOUBLE || to == ROWSET_TYPE_NUMBERS;
-    case DB_TYPE_BIGINT:
-      return to == DB_TYPE_FLOAT || to == DB_TYPE_DOUBLE || to == ROWSET_TYPE_NUMBERS;
-    case DB_TYPE_FLOAT:
-      return to == DB_TYPE_DOUBLE;
-    case DB_TYPE_NUMERIC:
-      return to == ROWSET_TYPE_NUMBERS;
-    case ROWSET_TYPE_NUMBERS:
-      return to == DB_TYPE_NUMERIC;	/* its stored form */
-    default:
-      return false;
+      return from == DB_TYPE_SHORT || from == DB_TYPE_INTEGER || from == DB_TYPE_BIGINT || from == DB_TYPE_NUMERIC;
     }
+  if (from == ROWSET_TYPE_NUMBERS)
+    {
+      return to == DB_TYPE_NUMERIC;
+    }
+  return rowset_type_rank (from) != 0 && rowset_type_rank (from) < rowset_type_rank (to);
 }
 
 /* a type whose values a plan can carry as literals; a collection if its elements are of such types */

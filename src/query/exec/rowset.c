@@ -25,7 +25,7 @@
 #include "error_manager.h"
 #include "object_primitive.h"
 #include "object_representation.h"
-#include "rowset_numeric.h"
+#include "rowset_type.h"
 #include "runtime_memory.h"
 
 // XXX: SHOULD BE THE LAST INCLUDE HEADER
@@ -54,72 +54,28 @@ struct rowset_arena_chunk
 ROWSET_COL_FMT
 rowset_col_fmt_of_type (int type_id, uint16_t * elem_size)
 {
-  switch (type_id)
+  const bool is_fixed = rowset_visit_type (type_id,[elem_size] (auto type) {
+					   *elem_size = decltype (type)::elem_size;
+					   return decltype (type)::is_fixed;}
+  );
+
+  if (is_fixed)
     {
-    case DB_TYPE_SHORT:
-      *elem_size = sizeof (short);
       return RCOL_FMT_FIXED;
-    case DB_TYPE_INTEGER:
-      *elem_size = sizeof (int);
-      return RCOL_FMT_FIXED;
-    case DB_TYPE_BIGINT:
-      *elem_size = sizeof (DB_BIGINT);
-      return RCOL_FMT_FIXED;
-    case DB_TYPE_FLOAT:
-      *elem_size = sizeof (float);
-      return RCOL_FMT_FIXED;
-    case DB_TYPE_DOUBLE:
-      *elem_size = sizeof (double);
-      return RCOL_FMT_FIXED;
-    case DB_TYPE_DATE:
-      *elem_size = sizeof (DB_DATE);
-      return RCOL_FMT_FIXED;
-    case DB_TYPE_TIME:
-      *elem_size = sizeof (DB_TIME);
-      return RCOL_FMT_FIXED;
-    case DB_TYPE_TIMESTAMP:
-    case DB_TYPE_TIMESTAMPLTZ:
-      *elem_size = sizeof (DB_UTIME);
-      return RCOL_FMT_FIXED;
-    case DB_TYPE_DATETIME:
-    case DB_TYPE_DATETIMELTZ:
-      *elem_size = sizeof (DB_DATETIME);
-      return RCOL_FMT_FIXED;
-    case DB_TYPE_TIMESTAMPTZ:
-      *elem_size = sizeof (DB_TIMESTAMPTZ);
-      return RCOL_FMT_FIXED;
-    case DB_TYPE_DATETIMETZ:
-      *elem_size = sizeof (DB_DATETIMETZ);
-      return RCOL_FMT_FIXED;
-    case DB_TYPE_MONETARY:
-      *elem_size = sizeof (DB_MONETARY);
-      return RCOL_FMT_FIXED;
-    case DB_TYPE_OID:
-      *elem_size = sizeof (OID);
-      return RCOL_FMT_FIXED;
-    case DB_TYPE_ENUMERATION:
-      *elem_size = sizeof (unsigned short);
-      return RCOL_FMT_FIXED;
-    case DB_TYPE_NULL:
-      *elem_size = 0;
-      return RCOL_FMT_FIXED;
-    case DB_TYPE_NUMERIC:
-    case DB_TYPE_BIT:
-    case DB_TYPE_VARBIT:
-    case DB_TYPE_JSON:
-    case DB_TYPE_CHAR:
-    case DB_TYPE_VARCHAR:
-    case DB_TYPE_NCHAR_DEPRECATED:
-    case DB_TYPE_VARNCHAR_DEPRECATED:
-      *elem_size = sizeof (ROWSET_SLICE);
-      return RCOL_FMT_SLICE;
-    case ROWSET_TYPE_NUMBERS:
+    }
+  if (type_id == ROWSET_TYPE_NUMBERS)
+    {
       *elem_size = ROWSET_NUM_VALUE + sizeof (int16_t);
       return RCOL_FMT_NUMBERS;
-    default:
-      *elem_size = sizeof (DB_VALUE);
-      return RCOL_FMT_DBVAL;
     }
+  if (type_id == DB_TYPE_NUMERIC || type_id == DB_TYPE_JSON || rowset_type_is_bits (type_id)
+      || TP_IS_CHAR_TYPE (type_id))
+    {
+      *elem_size = sizeof (ROWSET_SLICE);
+      return RCOL_FMT_SLICE;
+    }
+  *elem_size = sizeof (DB_VALUE);
+  return RCOL_FMT_DBVAL;
 }
 
 /* the bytes rowset_pack_dbval () writes for a value of a SLICE column that is not NULL */

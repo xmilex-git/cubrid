@@ -75,11 +75,15 @@ extern const ROWSET_FN_ENTRY rowset_fn_Strings[];
 
 extern ROWSET_FN rowset_fn_find (int opcode, int result, const int *types);
 
-/* the rows of call as `row`, a word of the mask at a time */
-#define ROWSET_FN_FOR_EACH(row, call) \
-  for (uint32_t w_ = 0; w_ < ((call)->cnt + 63U) / 64U; w_++) \
-    for (uint64_t todo_ = (call)->rows[w_]; todo_ != 0; todo_ &= todo_ - 1) \
-      for (uint32_t row = w_ * 64U + (uint32_t) __builtin_ctzll (todo_), once_ = 1; once_ != 0; once_ = 0)
+/* *INDENT-OFF* */
+/* f (row) for the wanted rows of the call; an error that it returns is that of the call, at that row */
+template <typename F>
+static inline __attribute__ ((always_inline)) int
+rowset_fn_each_row (ROWSET_FN_CALL * call, F f)
+{
+  return rowset_each_row (call->rows, call->cnt, &call->error_row, f);
+}
+/* *INDENT-ON* */
 
 static inline void
 rowset_fn_put_null (ROWSET_COL * dst, uint32_t row)

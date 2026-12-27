@@ -60,31 +60,30 @@ rfn_letter_case (ROWSET_FN_CALL *call)
   const INTL_CODESET codeset = TP_DOMAIN_CODESET (from->domain);
   const bool empty_is_null = prm_get_bool_value (PRM_ID_ORACLE_STYLE_EMPTY_STRING);
 
-  ROWSET_FN_FOR_EACH (row, call)
+  return rowset_fn_each_row (call, [=] (uint32_t row) -> int
   {
-    const ROWSET_SLICE *const s = rfn_slice (from, row);
-    const unsigned char *src;
-    unsigned char *bytes;
-    int chars, size;
+      const ROWSET_SLICE *const s = rfn_slice (from, row);
+      const unsigned char *src;
+      unsigned char *bytes;
+      int chars, size;
 
-    if (!rfn_has (from, row))
-      {
-	rowset_fn_put_null (call->dst, row);
-	continue;
-      }
-    src = (const unsigned char *) s->ptr;
-    (void) intl_char_count (src, (int) s->len, codeset, &chars);
-    size = SIZE (alphabet, src, (int) s->len, chars);
-    bytes = (unsigned char *) rowset_arena_alloc (call->arena, (size_t) size);
-    if (bytes == NULL)
-      {
-	call->error_row = row;
-	return ER_OUT_OF_VIRTUAL_MEMORY;
-      }
-    (void) CONVERT (alphabet, src, bytes, chars);
-    rowset_fn_put_bytes (call->dst, row, (const char *) bytes, (uint32_t) size, empty_is_null);
-  }
-  return NO_ERROR;
+      if (!rfn_has (from, row))
+        {
+  	rowset_fn_put_null (call->dst, row);
+  	return NO_ERROR;
+        }
+      src = (const unsigned char *) s->ptr;
+      (void) intl_char_count (src, (int) s->len, codeset, &chars);
+      size = SIZE (alphabet, src, (int) s->len, chars);
+      bytes = (unsigned char *) rowset_arena_alloc (call->arena, (size_t) size);
+      if (bytes == NULL)
+        {
+  	return ER_OUT_OF_VIRTUAL_MEMORY;
+        }
+      (void) CONVERT (alphabet, src, bytes, chars);
+      rowset_fn_put_bytes (call->dst, row, (const char *) bytes, (uint32_t) size, empty_is_null);
+      return NO_ERROR;
+    });
 }
 /* *INDENT-ON* */
 
@@ -97,24 +96,25 @@ rfn_substring (ROWSET_FN_CALL * call)
   const bool empty_is_null = prm_get_bool_value (PRM_ID_ORACLE_STYLE_EMPTY_STRING);
   const bool is_mysql = prm_get_integer_value (PRM_ID_COMPAT_MODE) == COMPAT_MYSQL;
 
-  ROWSET_FN_FOR_EACH (row, call)
-  {
-    const ROWSET_SLICE *const s = rfn_slice (from, row);
-    const unsigned char *sub;
-    int size;
-
-    if (!rfn_has (from, row) || !rfn_has (start, row) || (length != NULL && !rfn_has (length, row))
-	|| !qstr_substring_raw ((MISC_OPERAND) call->misc, is_mysql, (const unsigned char *) s->ptr, (int) s->len,
-				codeset, ((const int *) start->data)[rowset_cell (start, row)], length != NULL,
-				length != NULL ? ((const int *) length->data)[rowset_cell (length, row)] : 0, &sub,
-				&size))
-      {
-	rowset_fn_put_null (call->dst, row);
-	continue;
-      }
-    rowset_fn_put_bytes (call->dst, row, (const char *) sub, (uint32_t) size, empty_is_null);
-  }
-  return NO_ERROR;
+  return rowset_fn_each_row (call,[ =] (uint32_t row)->int
+			     {
+			     const ROWSET_SLICE * const s = rfn_slice (from, row);
+			     const unsigned char *sub;
+			     int size;
+			     if (!rfn_has (from, row) || !rfn_has (start, row)
+				 || (length != NULL && !rfn_has (length, row))
+				 || !qstr_substring_raw ((MISC_OPERAND) call->misc, is_mysql,
+							 (const unsigned char *) s->ptr, (int) s->len, codeset,
+							 ((const int *) start->data)[rowset_cell (start, row)],
+							 length != NULL,
+							 length !=
+							 NULL ? ((const int *) length->
+								 data)[rowset_cell (length, row)] : 0, &sub, &size))
+			     {
+			     rowset_fn_put_null (call->dst, row); return NO_ERROR;}
+			     rowset_fn_put_bytes (call->dst, row, (const char *) sub, (uint32_t) size, empty_is_null);
+			     return NO_ERROR;}
+  );
 }
 
 /* *INDENT-OFF* */

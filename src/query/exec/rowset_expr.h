@@ -44,7 +44,7 @@
  *   (rowset_expr_status ()). The next open and the release drop it.
  * - What has to end the statement is no error of a row: a step returns it, and the batch is lost.
  *
- * Steps have two forms, and the link chooses the functions (rowset_expr_kernels.c):
+ * Steps have two forms, and the link chooses the functions (rowset_expr_loops.h):
  * - the batch form, fn (x, step, rows), for the rows of a mask. It may compute other rows too when that is cheaper and
  *   cannot be seen: the columns' cells of a row that is not in rows are not read by anybody. At its first row with an error
  *   it calls rowset_expr_row_error () and returns NO_ERROR; its results for the rows before are complete.

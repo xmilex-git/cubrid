@@ -327,9 +327,16 @@ set(QUERY_SOURCES
   ${QUERY_DIR}/exec/qexec_trace.c
   ${QUERY_DIR}/exec/rowset.c
   ${QUERY_DIR}/exec/rowset_expr.c
+  ${QUERY_DIR}/exec/rowset_expr_arith.c
+  ${QUERY_DIR}/exec/rowset_expr_call.c
+  ${QUERY_DIR}/exec/rowset_expr_collection.c
+  ${QUERY_DIR}/exec/rowset_expr_compare.c
+  ${QUERY_DIR}/exec/rowset_expr_match.c
+  ${QUERY_DIR}/exec/rowset_expr_rows.c
+  ${QUERY_DIR}/exec/rowset_expr_session.c
+  ${QUERY_DIR}/exec/rowset_expr_value.c
   ${QUERY_DIR}/exec/rowset_expr_compile.c
   ${QUERY_DIR}/exec/rowset_expr_emit.c
-  ${QUERY_DIR}/exec/rowset_expr_kernels.c
   ${QUERY_DIR}/exec/rowset_expr_plan.c
   ${QUERY_DIR}/exec/rowset_fn_number.c
   ${QUERY_DIR}/exec/rowset_fn_string.c

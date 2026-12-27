@@ -59,18 +59,6 @@ typedef enum rowset_num_op
   RNUM_DIV
 } ROWSET_NUM_OP;
 
-/* the head of the data of a column of numbers; the values follow it, then the scales */
-typedef struct rowset_num
-{
-  uint8_t form;			/* ROWSET_NUM_FORM */
-  bool is_mixed;		/* integers: scales[] is set */
-  int16_t scale;		/* integers: that of all values */
-  uint32_t cap;
-} ROWSET_NUM;
-
-#define ROWSET_NUM_HEAD       64U	/* the values begin at a cache line */
-#define ROWSET_NUM_VALUE      32U	/* the room of a value in the widest form */
-
 /* the bytes of a column of numbers for cap rows */
 static inline size_t
 rowset_num_bytes (uint32_t cap)
