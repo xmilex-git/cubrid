@@ -30,7 +30,9 @@
  *   rowset_expr_emit_end (e)
  *
  * An operation that was made before for at least the same rows is not made again: its value is given. That is so when the
- * block it was made in is around the block of the moment. (A CASE is made again: its value has more than one step.)
+ * block it was made in is around the block of the moment. (A CASE is made again: its value has more than one step.) What
+ * rowset_expr_emit_read () makes is made again too, for each place reads or changes something of its own; but for what is
+ * read once for the execution.
  *
  * The memory is the private one of the caller, until rowset_expr_emit_clear ().
  */
@@ -61,6 +63,8 @@ extern int rowset_expr_emit_outer (ROWSET_EXPR_EMIT * e, uint32_t node_id, uint3
 extern int rowset_expr_emit_bind (ROWSET_EXPR_EMIT * e, uint32_t position, struct tp_domain *domain);
 extern int rowset_expr_emit_literal (ROWSET_EXPR_EMIT * e, const DB_VALUE * value, struct tp_domain *domain);
 extern int rowset_expr_emit_op (ROWSET_EXPR_EMIT * e, ROWSET_EXPR_OP op, struct tp_domain *domain, int a, int b);
+extern int rowset_expr_emit_read (ROWSET_EXPR_EMIT * e, ROWSET_EXPR_OP op, struct tp_domain *domain, int a, int b,
+				  int aux, uint8_t flags, bool once);
 extern int rowset_expr_emit_case (ROWSET_EXPR_EMIT * e, struct tp_domain *domain);
 extern int rowset_expr_emit_copy (ROWSET_EXPR_EMIT * e, int dst, int a);
 extern int rowset_expr_emit_boolean (ROWSET_EXPR_EMIT * e, int bits, struct tp_domain *domain);
@@ -78,11 +82,10 @@ extern void rowset_expr_emit_end (ROWSET_EXPR_EMIT * e, int right_operand);
 extern void rowset_expr_emit_filter (ROWSET_EXPR_EMIT * e, int bits, int *unknown_so_far, bool last);
 
 extern int rowset_expr_emit_type (const ROWSET_EXPR_EMIT * e, int value);
-extern void rowset_expr_emit_row_order (ROWSET_EXPR_EMIT * e);
 extern int rowset_expr_emit_write (ROWSET_EXPR_EMIT * e, XASL_BLOB_BUILDER * builder, uint32_t * index);
 
 #if defined (CUBRID_UNIT_TEST_ENABLED)
-extern int rowset_expr_emit_test (ROWSET_EXPR_EMIT * e, struct tp_domain *domain, int a, int aux);
+extern int rowset_expr_emit_test (ROWSET_EXPR_EMIT * e, struct tp_domain *domain, int a, int aux, uint32_t flags = 0);
 #endif
 
 #endif /* _ROWSET_EXPR_EMIT_H_ */

@@ -66,49 +66,6 @@ static int get_date_weekday (const DB_VALUE * src_date, OPERATOR_TYPE op, DB_VAL
 STATIC_INLINE int fetch_arith_binary (ARITH_TYPE * arithptr, DB_VALUE * left, DB_VALUE * right, TP_DOMAIN * domain)
   __attribute__ ((ALWAYS_INLINE));
 
-/*
- * fetch_session_read_value () - CBRD-27583: a session variable read's value in the type the compilation gave
- *   the read: the type the statement's assignments give the variable, else the type of its value when the statement
- *   was compiled
- *   return: NO_ERROR, or ER_SES_VARIABLE_TYPE_FIXED for a value of another type
- *
- * A value of another type is one the variable held before the statement's first assignment to it, or one a writer the
- * compilation did not see stored (a SET VARIABLE in a stored procedure the statement calls). A string has one type per
- * codeset: a value of another collation, or a fixed-length one, converts into the read's domain.
- */
-static int
-fetch_session_read_value (ARITH_TYPE * arithptr, const DB_VALUE * name)
-{
-  DB_VALUE *value = arithptr->value;
-  const TP_DOMAIN *type = arithptr->domain;
-  if (DB_IS_NULL (value) || type == NULL || TP_DOMAIN_TYPE (type) == DB_TYPE_VARIABLE)
-    {
-      return NO_ERROR;
-    }
-  const DB_TYPE value_type = DB_VALUE_DOMAIN_TYPE (value);
-  const DB_TYPE read_type = TP_DOMAIN_TYPE (type);
-  if (TP_IS_CHAR_TYPE (value_type) && TP_IS_CHAR_TYPE (read_type)
-      && db_get_string_codeset (value) == TP_DOMAIN_CODESET (type))
-    {
-      /* a string of another collation or kind converts into the read's domain */
-      if ((value_type == read_type && db_get_string_collation (value) == TP_DOMAIN_COLLATION (type))
-	  || tp_value_cast (value, value, type, false) == DOMAIN_COMPATIBLE)
-	{
-	  return NO_ERROR;
-	}
-      if (er_errid () == ER_OUT_OF_VIRTUAL_MEMORY)
-	{
-	  return ER_OUT_OF_VIRTUAL_MEMORY;
-	}
-    }
-  else if (value_type == read_type)
-    {
-      return NO_ERROR;
-    }
-  return domain_session_variable_type_error (db_get_string (name), read_type, TP_DOMAIN_CODESET (type), value_type,
-					     TP_IS_CHAR_TYPE (value_type) ? db_get_string_codeset (value) : 0);
-}
-
 /* The comparison k an arithmetic node makes of two values, which the unpack decided for every such node */
 static inline DB_VALUE_COMPARE_RESULT
 fetch_arith_compare (THREAD_ENTRY * thread_p, const ARITH_TYPE * arithptr, int k, val_descr * vd,
@@ -4657,7 +4614,7 @@ fetch_op_evaluate_variable (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
     {
       return ER_FAILED;
     }
-  if (fetch_session_read_value (arithptr, peek_right) != NO_ERROR)
+  if (domain_session_variable_value (arithptr->value, arithptr->domain, db_get_string (peek_right)) != NO_ERROR)
     {
       return ER_FAILED;
     }

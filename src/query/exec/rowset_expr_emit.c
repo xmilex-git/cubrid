@@ -48,7 +48,7 @@ typedef struct rex_made
 {
   ROWSET_EXPR_VALUE value;
   TP_DOMAIN *domain;
-  const DB_VALUE *literal;	/* the caller's, until the program is written */
+  DB_VALUE literal;		/* what it points at is the caller's, until the program is written */
   bool is_const;		/* the same for all rows of a batch */
   /* the operation it is the result of; op 0 for none that can be found again */
   uint16_t op;
@@ -76,6 +76,7 @@ struct rowset_expr_emit
   uint16_t start_cnt;
   uint16_t compare_cnt;
   uint16_t mask_cnt;
+  uint16_t rand_cnt;
   uint16_t block_cnt;
   uint16_t bits_cnt;		/* the most that were in use */
   uint64_t bits_used;		/* bit n: number n is in use */
@@ -91,6 +92,7 @@ struct rowset_expr_emit
 static int rex_fail (ROWSET_EXPR_EMIT * e);
 static bool rex_is_around (const ROWSET_EXPR_EMIT * e, uint16_t region);
 static ROWSET_EXPR_STEP *rex_new_step (ROWSET_EXPR_EMIT * e, ROWSET_EXPR_OP op);
+static ROWSET_EXPR_STEP *rex_new_start_step (ROWSET_EXPR_EMIT * e, ROWSET_EXPR_OP op);
 static void rex_read (ROWSET_EXPR_EMIT * e, int value);
 static int rex_new_value (ROWSET_EXPR_EMIT * e, ROWSET_EXPR_VALUE_KIND kind, TP_DOMAIN * domain);
 static int rex_new_bits (ROWSET_EXPR_EMIT * e);
@@ -161,13 +163,6 @@ rowset_expr_emit_level (ROWSET_EXPR_EMIT * e, int level)
   e->max_level = MAX (e->max_level, e->level);
 }
 
-/* a step with a side effect that others see: the node works on one row at a time */
-void
-rowset_expr_emit_row_order (ROWSET_EXPR_EMIT * e)
-{
-  e->flags |= ROWSET_EXPR_ROW_ORDER;
-}
-
 int
 rowset_expr_emit_type (const ROWSET_EXPR_EMIT * e, int value)
 {
@@ -202,6 +197,24 @@ rex_new_step (ROWSET_EXPR_EMIT * e, ROWSET_EXPR_OP op)
   step->op = (uint16_t) op;
   step->level = e->level;
   step->rows = (uint8_t) e->regions[e->region].mask;
+  return step;
+}
+
+/* a step that runs at the start of an execution, before any row */
+static ROWSET_EXPR_STEP *
+rex_new_start_step (ROWSET_EXPR_EMIT * e, ROWSET_EXPR_OP op)
+{
+  ROWSET_EXPR_STEP *step;
+
+  if (e->step_cnt + e->start_cnt >= ROWSET_EXPR_MAX_STEPS)
+    {
+      (void) rex_fail (e);
+      return NULL;
+    }
+  step = &e->start_steps[e->start_cnt++];
+  memset (step, 0, sizeof (*step));
+  step->op = (uint16_t) op;
+  step->level = 1;
   return step;
 }
 
@@ -382,7 +395,7 @@ rowset_expr_emit_literal (ROWSET_EXPR_EMIT * e, const DB_VALUE * value, TP_DOMAI
   for (v = 0; v < e->value_cnt; v++)
     {
       if (e->made[v].value.kind == REX_LITERAL && e->made[v].domain == domain
-	  && rex_same_literal (e->made[v].literal, value))
+	  && rex_same_literal (&e->made[v].literal, value))
 	{
 	  return v;
 	}
@@ -390,7 +403,7 @@ rowset_expr_emit_literal (ROWSET_EXPR_EMIT * e, const DB_VALUE * value, TP_DOMAI
   v = rex_new_value (e, REX_LITERAL, domain);
   if (v != REX_NOTHING)
     {
-      e->made[v].literal = value;
+      e->made[v].literal = *value;
     }
   return v;
 }
@@ -472,31 +485,86 @@ rowset_expr_emit_op (ROWSET_EXPR_EMIT * e, ROWSET_EXPR_OP op, TP_DOMAIN * domain
 
   if (kind == REX_ONCE && op == REX_WIDEN)
     {
-      if (e->step_cnt + e->start_cnt >= ROWSET_EXPR_MAX_STEPS)
-	{
-	  return rex_fail (e);
-	}
-      step = &e->start_steps[e->start_cnt++];
-      memset (step, 0, sizeof (*step));
-      step->op = (uint16_t) op;
-      step->level = 1;
+      step = rex_new_start_step (e, op);
       e->made[v].region = 0;	/* there from the start */
     }
   else
     {
       step = rex_new_step (e, op);
-      if (step == NULL)
-	{
-	  return REX_NOTHING;
-	}
       rex_read (e, a);
       rex_read (e, b);
       rex_read (e, v);
+    }
+  if (step == NULL)
+    {
+      return REX_NOTHING;
     }
   step->type_id = (uint8_t) type_id;
   step->dst = (uint16_t) v;
   step->a = (uint16_t) a;
   step->b = b == REX_NOTHING ? 0 : (uint16_t) b;
+  return v;
+}
+
+/*
+ * rowset_expr_emit_read () - a value of domain by a step from REX_NEXT_VALUE on
+ *   return: its number
+ *   a(in), b(in), aux(in): the values the step names, REX_NOTHING for none; a generator gets its number here
+ *   once(in): no part of the statement changes what it reads, so it is read once, when the first row needs it
+ */
+int
+rowset_expr_emit_read (ROWSET_EXPR_EMIT * e, ROWSET_EXPR_OP op, TP_DOMAIN * domain, int a, int b, int aux,
+		       uint8_t flags, bool once)
+{
+  uint16_t elem_size;
+  ROWSET_EXPR_STEP *step;
+  int v;
+
+  /* what is computed once owns no memory (rowset_expr.h) */
+  once = once && (TP_DOMAIN_TYPE (domain) == DB_TYPE_NUMERIC
+		  || rowset_col_fmt_of_type (TP_DOMAIN_TYPE (domain), &elem_size) != RCOL_FMT_DBVAL);
+  for (v = 0; once && v < e->value_cnt; v++)
+    {
+      const REX_MADE *made = &e->made[v];
+
+      if (made->op == op && made->a == a && made->domain == domain && rex_is_around (e, made->region))
+	{
+	  return v;
+	}
+    }
+  v = rex_new_value (e, once ? REX_ONCE : REX_TEMP, domain);
+  if (v == REX_NOTHING)
+    {
+      return REX_NOTHING;
+    }
+  if (once)
+    {
+      e->made[v].op = (uint16_t) op;
+      e->made[v].a = a;
+    }
+  if (op == REX_RAND_ONCE)
+    {
+      step = rex_new_start_step (e, op);
+      e->made[v].region = 0;
+    }
+  else
+    {
+      step = rex_new_step (e, op);
+      rex_read (e, a);
+      rex_read (e, b);
+      rex_read (e, aux);
+      rex_read (e, v);
+    }
+  if (step == NULL)
+    {
+      return REX_NOTHING;
+    }
+  step->flags = flags;
+  step->dst = (uint16_t) v;
+  step->a = a != REX_NOTHING ? (uint16_t) a : op == REX_RAND ? ROWSET_EXPR_NONE : 0;
+  step->b = b != REX_NOTHING ? (uint16_t) b : 0;
+  step->aux = op == REX_RAND_SEQUENCE ? e->rand_cnt++ : aux != REX_NOTHING ? (uint16_t) aux : 0;
+  e->flags |= rowset_expr_step_flags (step, e->made[v].value.kind);
   return v;
 }
 
@@ -556,7 +624,7 @@ rowset_expr_emit_boolean (ROWSET_EXPR_EMIT * e, int bits, TP_DOMAIN * domain)
 
 #if defined (CUBRID_UNIT_TEST_ENABLED)
 int
-rowset_expr_emit_test (ROWSET_EXPR_EMIT * e, TP_DOMAIN * domain, int a, int aux)
+rowset_expr_emit_test (ROWSET_EXPR_EMIT * e, TP_DOMAIN * domain, int a, int aux, uint32_t flags)
 {
   const int v = a == REX_NOTHING ? rex_fail (e) : rex_new_value (e, REX_TEMP, domain);
   ROWSET_EXPR_STEP *step = v == REX_NOTHING ? NULL : rex_new_step (e, REX_TEST);
@@ -568,6 +636,8 @@ rowset_expr_emit_test (ROWSET_EXPR_EMIT * e, TP_DOMAIN * domain, int a, int aux)
   step->dst = (uint16_t) v;
   step->a = (uint16_t) a;
   step->aux = (uint16_t) aux;
+  step->flags = (uint8_t) flags;
+  e->flags |= flags;
   rex_read (e, a);
   rex_read (e, v);
   return v;
@@ -824,8 +894,9 @@ rowset_expr_emit_filter (ROWSET_EXPR_EMIT * e, int bits, int *unknown_so_far, bo
 static uint32_t
 rex_write_literal (XASL_BLOB_BUILDER * builder, const REX_MADE * made)
 {
-  const DB_VALUE *value = made->literal;
+  const DB_VALUE *value = &made->literal;
   ROWSET_EXPR_LITERAL head = { 0, 0, 0, 0 };
+  size_t size;
   DB_VALUE number;
   const void *bytes = NULL;
   uint16_t elem_size;
@@ -861,19 +932,21 @@ rex_write_literal (XASL_BLOB_BUILDER * builder, const REX_MADE * made)
 	  break;
 	}
     }
-  buf = (char *) db_private_alloc (NULL, sizeof (head) + head.size);
+  size = sizeof (head) + head.size + 1;	/* with the NUL of a string */
+  buf = (char *) db_private_alloc (NULL, size);
   if (buf == NULL)
     {
       builder->error = ER_OUT_OF_VIRTUAL_MEMORY;
-      er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, ER_OUT_OF_VIRTUAL_MEMORY, 1, sizeof (head) + head.size);
+      er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, ER_OUT_OF_VIRTUAL_MEMORY, 1, size);
       return 0;
     }
+  buf[size - 1] = '\0';
   memcpy (buf, &head, sizeof (head));
   if (head.size > 0)
     {
       memcpy (buf + sizeof (head), bytes, head.size);
     }
-  off = xasl_blob_builder_put (builder, buf, sizeof (head) + head.size);
+  off = xasl_blob_builder_put (builder, buf, size);
   db_private_free (NULL, buf);
   return off;
 }
@@ -1032,6 +1105,7 @@ rowset_expr_emit_write (ROWSET_EXPR_EMIT * e, XASL_BLOB_BUILDER * builder, uint3
   prog.mask_cnt = e->mask_cnt;
   prog.bits_cnt = e->bits_cnt;
   prog.max_level = e->max_level;
+  prog.rand_cnt = e->rand_cnt;
   *index = xasl_blob_builder_expr (builder, &prog);
   return builder->error;
 }

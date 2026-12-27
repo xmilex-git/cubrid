@@ -591,8 +591,7 @@ TEST_F (ExprRun, SideEffectsGoRowByRow)
     const int first = rowset_expr_emit_test (e, INT_D, a, 0);
     rowset_expr_emit_filter (e, rowset_expr_emit_compare (e, REX_LT, rowset_expr_emit_literal (e, &zero, INT_D), first),
 			     &unknown, true);
-    (void) rowset_expr_emit_to_column (e, rowset_expr_emit_test (e, INT_D, a, 2), 2, INT_D);
-    rowset_expr_emit_row_order (e);
+    (void) rowset_expr_emit_to_column (e, rowset_expr_emit_test (e, INT_D, a, 2, ROWSET_EXPR_ROW_ORDER), 2, INT_D);
   };
   emitted p (out_of ({ DB_TYPE_INTEGER, DB_TYPE_INTEGER, DB_TYPE_INTEGER }, 64), body);
   ASSERT_TRUE (p.ok ()) << p.refused ();
@@ -1233,9 +1232,9 @@ TEST_F (ExprDamage, ABrokenRuleIsRefused)
       }
     },
     {
-      "a reserved field", [] (P, G g, S, V)
+      "more generators than steps", [] (P, G g, S, V)
       {
-	g->reserved = 1;
+	g->rand_cnt = g->step_cnt + 1;
       }
     },
     {

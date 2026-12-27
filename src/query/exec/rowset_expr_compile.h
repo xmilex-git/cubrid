@@ -21,6 +21,15 @@
  *
  * This is the only part of the engine of batch expressions that knows REGU_VARIABLE and PRED_EXPR. Another source of
  * expressions brings a walk of its own and calls the same rowset_expr_emit.h.
+ *
+ * session_is_fixed: @name, ROW_COUNT () and LAST_INSERT_ID () are then read once for the execution, and the node keeps its
+ * batches. Only who has the whole statement can say it, for another node can change what this one reads: that node's row
+ * comes between two rows of this one. The statement, with every subquery and every block of it, has
+ * - no assignment of a session variable (@name := ..), of whatever name;
+ * - no stored procedure, function or method: it can run a SET, an INSERT or another statement of the session;
+ * - no INSERT, UPDATE, DELETE or MERGE, whose AUTO_INCREMENT and triggers do the same;
+ * - no EXEC_STATS () or TRACE_STATS ().
+ * In doubt it is false, the safe value and that of a source filled with zeros: each row reads the session, one row at a time.
  */
 
 #ifndef _ROWSET_EXPR_COMPILE_H_
@@ -48,6 +57,7 @@ typedef struct rowset_expr_source
   REGU_VARIABLE *const *values;	/* values[i] goes into the column value_cols[i] of the rowset, in this order */
   const uint32_t *value_cols;
   int value_cnt;
+  bool session_is_fixed;	/* the statement does not change what it reads of the session (see above) */
   const ROWSET_DESC *rowset;	/* the output rowset of the node */
     bool (*find_column) (void *arg, const REGU_VARIABLE * leaf, ROWSET_EXPR_COLUMN * column);	/* false: it has none */
   void *arg;

@@ -258,6 +258,7 @@ DB_TYPE domain_classify_value (DOMAIN_CTX context, int opcode, int arg_index, co
  * names its codeset, which may be all that differs. */
 int domain_session_variable_type_error (const char *name, DB_TYPE type, int codeset, DB_TYPE other_type,
 					int other_codeset);
+int domain_session_variable_value (DB_VALUE * value, const TP_DOMAIN * type, const char *name);
 
 /*
  * The character result of a node the compiler typed but whose collation it left to the values (LEAVE) or enforced

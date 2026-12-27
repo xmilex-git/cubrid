@@ -27,12 +27,13 @@
 #include <assert.h>
 #include <string.h>
 
+#include "db.h"
 #include "dbtype.h"
 #include "domain_rules.h"
 #include "error_manager.h"
-#include "expr_compile.h"
 #include "object_domain.h"
 #include "object_primitive.h"
+#include "oid.h"
 #include "rowset_expr_emit.h"
 
 // XXX: SHOULD BE THE LAST INCLUDE HEADER
@@ -51,10 +52,13 @@ typedef struct rex_walk
 } REX_WALK;
 
 static int rex_regu (REX_WALK * w, const REGU_VARIABLE * regu, int level);
-static int rex_root (REX_WALK * w, const REGU_VARIABLE * regu, int level);
 static int rex_leaf (REX_WALK * w, const REGU_VARIABLE * regu, TP_DOMAIN * domain);
 static int rex_arith (REX_WALK * w, const ARITH_TYPE * arith, int level);
 static int rex_case (REX_WALK * w, const ARITH_TYPE * arith, int level);
+static int rex_constant (REX_WALK * w, const REGU_VARIABLE * regu, DB_TYPE type);
+static int rex_serial (REX_WALK * w, const ARITH_TYPE * arith, int level);
+static int rex_variable (REX_WALK * w, const ARITH_TYPE * arith, int level);
+static int rex_rand (REX_WALK * w, const ARITH_TYPE * arith, int level);
 static int rex_widen (REX_WALK * w, int value, TP_DOMAIN * domain);
 static int rex_widen_other (REX_WALK * w, int value, TP_DOMAIN * domain);
 static int rex_right (REX_WALK * w, const REGU_VARIABLE * left, int left_value, const REGU_VARIABLE * regu,
@@ -147,17 +151,6 @@ rex_regu (REX_WALK * w, const REGU_VARIABLE * regu, int level)
       value = rex_leaf (w, regu, domain);
     }
   return converts ? rex_widen (w, value, regu->domain) : value;
-}
-
-/* an expression that no other is around but a condition */
-static int
-rex_root (REX_WALK * w, const REGU_VARIABLE * regu, int level)
-{
-  if (regu != NULL && expr_regu_has_side_effect (regu))
-    {
-      rowset_expr_emit_row_order (w->e);
-    }
-  return rex_regu (w, regu, level);
 }
 
 /*
@@ -283,6 +276,119 @@ rex_case (REX_WALK * w, const ARITH_TYPE * arith, int level)
   return result;
 }
 
+/* a constant of the statement that is not NULL */
+static int
+rex_constant (REX_WALK * w, const REGU_VARIABLE * regu, DB_TYPE type)
+{
+  const DB_VALUE *value = regu != NULL && regu->type == TYPE_DBVAL ? &regu->value.dbval : NULL;
+
+  return value == NULL || DB_IS_NULL (value) || DB_VALUE_DOMAIN_TYPE (value) != type || regu->domain == NULL
+    || TP_DOMAIN_TYPE (regu->domain) != type ? REX_NOTHING : rex_leaf (w, regu, regu->domain);
+}
+
+/* NEXT_VALUE and CURRENT_VALUE. The client has the serial as an object, a tree that was unpacked as its OID */
+static int
+rex_serial (REX_WALK * w, const ARITH_TYPE * arith, int level)
+{
+  const DB_VALUE *serial = arith->leftptr != NULL && arith->leftptr->type == TYPE_DBVAL
+    ? &arith->leftptr->value.dbval : NULL;
+  const int cached_num = rex_constant (w, arith->rightptr, DB_TYPE_INTEGER);
+  const OID *oid = NULL;
+  DB_VALUE value;
+  int a, how_many = REX_NOTHING;
+
+  if (serial != NULL && !DB_IS_NULL (serial))
+    {
+      oid = DB_VALUE_DOMAIN_TYPE (serial) == DB_TYPE_OBJECT ? db_identifier (db_get_object (serial))
+	: DB_VALUE_DOMAIN_TYPE (serial) == DB_TYPE_OID ? db_get_oid (serial) : NULL;
+    }
+  if (oid == NULL || OID_ISNULL (oid) || OID_ISTEMP (oid) || cached_num == REX_NOTHING)
+    {
+      return REX_NOTHING;
+    }
+  db_make_oid (&value, oid);
+  a = rowset_expr_emit_literal (w->e, &value, &tp_Oid_domain);
+  if (arith->opcode == T_CURRENT_VALUE)
+    {
+      return rowset_expr_emit_read (w->e, REX_CURRENT_VALUE, arith->domain, a, cached_num, REX_NOTHING, 0, false);
+    }
+  if (arith->thirdptr == NULL || arith->thirdptr->domain == NULL
+      || TP_DOMAIN_TYPE (arith->thirdptr->domain) != DB_TYPE_INTEGER)
+    {
+      return REX_NOTHING;
+    }
+  how_many = rex_regu (w, arith->thirdptr, level + 1);
+  rowset_expr_emit_level (w->e, level);
+  return how_many == REX_NOTHING ? REX_NOTHING
+    : rowset_expr_emit_read (w->e, REX_NEXT_VALUE, arith->domain, a, cached_num, how_many, 0, false);
+}
+
+/* @name := value, whose value is the one assigned, and @name */
+static int
+rex_variable (REX_WALK * w, const ARITH_TYPE * arith, int level)
+{
+  const bool assigns = arith->opcode == T_DEFINE_VARIABLE;
+  const int name = rex_constant (w, assigns ? arith->leftptr : arith->rightptr, DB_TYPE_CHAR);
+  const DB_TYPE type = TP_DOMAIN_TYPE (arith->domain);
+  int value;
+
+  if (name == REX_NOTHING || type == DB_TYPE_NULL || !domain_fixes_values (arith->domain))
+    {
+      return REX_NOTHING;
+    }
+  if (!assigns)
+    {
+      /* a fixed-length string is read with the length of its domain: the value must be the one the compiler saw */
+      return type == DB_TYPE_CHAR && arith->domain->precision != TP_FLOATING_PRECISION_VALUE
+	&& !w->source->session_is_fixed ? REX_NOTHING
+	: rowset_expr_emit_read (w->e, REX_GET_VARIABLE, arith->domain, name, REX_NOTHING, REX_NOTHING, 0,
+				 w->source->session_is_fixed);
+    }
+  if (arith->rightptr == NULL || arith->rightptr->domain == NULL || TP_DOMAIN_TYPE (arith->rightptr->domain) != type
+      || (TP_IS_CHAR_TYPE (type)
+	  && TP_DOMAIN_COLLATION (arith->rightptr->domain) != TP_DOMAIN_COLLATION (arith->domain)))
+    {
+      return REX_NOTHING;
+    }
+  value = rex_regu (w, arith->rightptr, level + 1);
+  rowset_expr_emit_level (w->e, level);
+  return value == REX_NOTHING ? REX_NOTHING
+    : rowset_expr_emit_read (w->e, REX_SET_VARIABLE, arith->domain, name, value, REX_NOTHING, 0, false);
+}
+
+/* RAND, DRAND, RANDOM and DRANDOM: the third operand says whether the seed can change from row to row
+ * (pt_make_regu_rand ()) */
+static int
+rex_rand (REX_WALK * w, const ARITH_TYPE * arith, int level)
+{
+  const REGU_VARIABLE *const seed = arith->rightptr, *const reseeds = arith->thirdptr;
+  const bool one_value = arith->opcode == T_RAND || arith->opcode == T_DRAND;
+  const DB_TYPE type = TP_DOMAIN_TYPE (arith->domain);
+  bool sequence;
+  int a;
+
+  if (seed == NULL || type != (arith->opcode == T_RAND || arith->opcode == T_RANDOM ? DB_TYPE_INTEGER : DB_TYPE_DOUBLE))
+    {
+      return REX_NOTHING;
+    }
+  if (seed->type == TYPE_DBVAL && DB_IS_NULL (&seed->value.dbval))
+    {
+      return rowset_expr_emit_read (w->e, one_value ? REX_RAND_ONCE : REX_RAND, arith->domain, REX_NOTHING,
+				    REX_NOTHING, REX_NOTHING, 0, one_value);
+    }
+  if (reseeds == NULL || reseeds->type != TYPE_DBVAL || seed->domain == NULL
+      || TP_DOMAIN_TYPE (seed->domain) != DB_TYPE_INTEGER)
+    {
+      return REX_NOTHING;
+    }
+  sequence = DB_IS_NULL (&reseeds->value.dbval) || db_get_int (&reseeds->value.dbval) == 0;
+  a = rex_regu (w, seed, level + 1);
+  rowset_expr_emit_level (w->e, level);
+  return a == REX_NOTHING ? REX_NOTHING
+    : rowset_expr_emit_read (w->e, sequence ? REX_RAND_SEQUENCE : REX_RAND, arith->domain, a, REX_NOTHING,
+			     REX_NOTHING, one_value ? REX_FLAG_NULL_IS_RAND : 0, false);
+}
+
 static int
 rex_arith (REX_WALK * w, const ARITH_TYPE * arith, int level)
 {
@@ -321,6 +427,38 @@ rex_arith (REX_WALK * w, const ARITH_TYPE * arith, int level)
       rowset_expr_emit_level (w->e, level);
       return rex_same_values (arith->rightptr->domain, arith->domain) ? value : rex_widen_other (w, value,
 												 arith->domain);
+    case T_NEXT_VALUE:
+    case T_CURRENT_VALUE:
+      return rex_serial (w, arith, level);
+    case T_DEFINE_VARIABLE:
+    case T_EVALUATE_VARIABLE:
+      return rex_variable (w, arith, level);
+    case T_ROW_COUNT:
+      return rowset_expr_emit_read (w->e, REX_ROW_COUNT, arith->domain, REX_NOTHING, REX_NOTHING, REX_NOTHING, 0,
+				    w->source->session_is_fixed);
+    case T_LAST_INSERT_ID:
+      return rowset_expr_emit_read (w->e, REX_LAST_INSERT_ID, arith->domain, REX_NOTHING, REX_NOTHING, REX_NOTHING, 0,
+				    w->source->session_is_fixed);
+    case T_RAND:
+    case T_DRAND:
+    case T_RANDOM:
+    case T_DRANDOM:
+      return rex_rand (w, arith, level);
+    case T_SYS_GUID:
+      return rowset_expr_emit_read (w->e, REX_SYS_GUID, arith->domain, REX_NOTHING, REX_NOTHING, REX_NOTHING, 0, false);
+    case T_BIT_TO_BFILE:
+    case T_CHAR_TO_CFILE:
+    case T_BLOB_TO_BFILE:
+    case T_CLOB_TO_CFILE:
+      if (arith->leftptr == NULL || arith->leftptr->domain == NULL
+	  || !rowset_expr_makes_file (TP_DOMAIN_TYPE (arith->leftptr->domain), TP_DOMAIN_TYPE (arith->domain)))
+	{
+	  return REX_NOTHING;
+	}
+      value = rex_regu (w, arith->leftptr, level + 1);
+      rowset_expr_emit_level (w->e, level);
+      return value == REX_NOTHING ? REX_NOTHING
+	: rowset_expr_emit_read (w->e, REX_MAKE_FILE, arith->domain, value, REX_NOTHING, REX_NOTHING, 0, false);
     case T_ADD:
       op = REX_ADD;
       break;
@@ -460,13 +598,9 @@ rex_comparison (REX_WALK * w, const COMP_EVAL_TERM * term, int level)
       common = typed ? common : NULL;
     }
 
-  a = rex_root (w, term->lhs, level + 1);
+  a = rex_regu (w, term->lhs, level + 1);
   rowset_expr_emit_level (w->e, level);
   a = common != NULL ? rex_widen (w, a, common) : a;
-  if (expr_regu_has_side_effect (term->rhs))
-    {
-      rowset_expr_emit_row_order (w->e);
-    }
   b = rex_right (w, term->lhs, a, term->rhs, common, level + 1, level, nulls_compare);
   if (b == REX_NOTHING)
     {
@@ -552,7 +686,7 @@ rex_pred (REX_WALK * w, const PRED_EXPR * pr, int level)
 	    {
 	      return REX_NOTHING;	/* an object that was deleted is NULL too */
 	    }
-	  a = rex_root (w, term->lhs, level + 1);
+	  a = rex_regu (w, term->lhs, level + 1);
 	  rowset_expr_emit_level (w->e, level);
 	  return rowset_expr_emit_is_null (w->e, a);
 	case R_EQ:
@@ -629,7 +763,7 @@ rowset_expr_compile (const ROWSET_EXPR_SOURCE * source, XASL_BLOB_BUILDER * buil
     {
       const REGU_VARIABLE *const regu = source->values[i];
 
-      value = rex_root (&w, regu, 1);
+      value = rex_regu (&w, regu, 1);
       rowset_expr_emit_level (w.e, 1);
       (void) rowset_expr_emit_to_column (w.e, value, source->value_cols[i], value == REX_NOTHING ? NULL : regu->domain);
     }

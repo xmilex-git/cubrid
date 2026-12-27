@@ -22,6 +22,7 @@
 #include "rowset_expr.h"
 
 #include <assert.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "dbtype.h"
@@ -31,6 +32,7 @@
 #include "numeric_opfunc.h"
 #include "object_domain.h"
 #include "object_primitive.h"
+#include "page_buffer.h"
 #include "runtime_memory.h"
 #include "system_parameter.h"
 #include "thread_entry.hpp"
@@ -387,7 +389,7 @@ rowset_expr_link (const XASL_PLAN_BLOB * plan, TP_DOMAIN ** domains, struct rtme
 /* the parts of a state, each aligned to a cache line */
 typedef struct rex_state_parts
 {
-  size_t tables;		/* pointers and marks */
+  size_t tables;		/* pointers, marks and generators */
   size_t bits;
   size_t masks;
   size_t rowsets[3];		/* fixed, pass, temps */
@@ -407,7 +409,8 @@ rex_state_parts (const XASL_PLAN_BLOB * plan, const ROWSET_EXPR_PROG * prog, REX
       node = xasl_plan_next_node (plan, node);
     }
   parts->tables = REX_ALIGN (sizeof (ROWSET_EXPR_STATE), ROWSET_ARRAY_ALIGN);
-  size = parts->tables + prog->value_cnt * (sizeof (ROWSET_COL *) + sizeof (ROWSET *) + sizeof (uint32_t))
+  size = parts->tables + prog->rand_cnt * sizeof (struct drand48_data)
+    + prog->value_cnt * (sizeof (ROWSET_COL *) + sizeof (ROWSET *) + sizeof (uint32_t))
     + prog->mask_cnt * sizeof (ROWSET_MASK *) + prog->compare_cnt * (sizeof (ROWSET_STR_CMP *) +
 								     sizeof (ROWSET_STR_CMP));
   parts->bits = REX_ALIGN (size, ROWSET_ARRAY_ALIGN);
@@ -487,7 +490,8 @@ rowset_expr_layout (QUERY_EXEC_CTX * ctx, const ROWSET_EXPR_LINK * links, char *
       x->error_row = ROWSET_EXPR_NO_ROW;
       x->row_of_once = ROWSET_EXPR_NO_ROW;
 
-      x->vals = (ROWSET_COL **) (base + parts.tables);
+      x->rands = (struct drand48_data *) (base + parts.tables);
+      x->vals = (ROWSET_COL **) (x->rands + prog->rand_cnt);
       x->outer = (ROWSET **) (x->vals + prog->value_cnt);
       x->masks = (ROWSET_MASK **) (x->outer + prog->value_cnt);
       x->rules = (const ROWSET_STR_CMP **) (x->masks + prog->mask_cnt);
@@ -745,10 +749,10 @@ rowset_expr_open (THREAD_ENTRY * thread_p, QUERY_EXEC_CTX * ctx, ROWSET_EXPR_STA
     }
   if (++x->pass == 0)
     {
-      /* the number has gone round: 0 is not done and 1 the execution's */
+      /* the number has gone round: 0 is not done and 1 the execution's, also of a generator with a seed */
       for (v = 0; v < x->prog->value_cnt; v++)
 	{
-	  x->done[v] = x->values[v].kind == REX_ONCE ? x->done[v] : 0;
+	  x->done[v] = x->values[v].kind == REX_PASS ? 0 : x->done[v];
 	}
       x->pass = 2;
     }
@@ -930,6 +934,8 @@ rowset_expr_run (THREAD_ENTRY * thread_p, ROWSET_EXPR_STATE * x)
   int rc = NO_ERROR;
 
   assert (x->opened && x->error_row == ROWSET_EXPR_NO_ROW);
+  assert (cnt <= 1 || !(x->prog->flags & ROWSET_EXPR_ROW_ORDER));
+  assert (!(x->prog->flags & ROWSET_EXPR_NO_PAGE) || !pgbuf_holds_heap_or_btree_page (thread_p));
   if (rs->mask.active_cnt == 0)
     {
       return NO_ERROR;

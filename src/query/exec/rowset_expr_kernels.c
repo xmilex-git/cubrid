@@ -21,7 +21,8 @@
  * The forms of a step and what they keep to are in rowset_expr.h. A step for each type of a number, a date or a time is
  * made from one macro, in both forms. The batch form of a comparison or an addition computes all rows of a word when one of
  * them is wanted: the loop has no branch then, and what it computes for the others is thrown away by the mask. A division
- * takes the wanted rows one by one, for a zero divisor must not be divided by.
+ * takes the wanted rows one by one, for a zero divisor must not be divided by. So do the steps that do more than compute
+ * (REX_NEXT_VALUE and what follows it): they call what the row path calls.
  */
 
 #include "rowset_expr.h"
@@ -30,13 +31,21 @@
 #include <float.h>
 #include <limits.h>
 #include <math.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "dbtype.h"
+#include "domain_rules.h"
 #include "error_manager.h"
 #include "exec_test_hooks.h"
+#include "numeric_opfunc.h"
 #include "object_primitive.h"
 #include "object_representation.h"
+#include "query_manager.h"
+#include "serial.h"
+#include "server_interface.h"
+#include "session.h"
+#include "string_opfunc.h"
 
 // XXX: SHOULD BE THE LAST INCLUDE HEADER
 #include "memory_wrapper.hpp"
@@ -832,6 +841,291 @@ rex_row_boolean (ROWSET_EXPR_STATE * x, const ROWSET_EXPR_STEP * step)
   return NO_ERROR;
 }
 
+/******************************************************************************
+ * values that are not made from the operands alone
+ ******************************************************************************/
+
+REX_INLINE int
+rex_get_value (const ROWSET_COL * col, uint32_t row, DB_VALUE * value)
+{
+  return rowset_get_dbval (col->owner, col->pos, rowset_cell (col, row), value);
+}
+
+/* the value into the cell of a row, which takes it over */
+static int
+rex_put_value (ROWSET_EXPR_STATE * x, ROWSET_COL * dst, uint32_t row, DB_VALUE * value)
+{
+  const uint32_t cell = rowset_cell (dst, row);
+  const uint64_t bit = (uint64_t) 1 << (cell % 64U);
+  uint32_t len;
+  char *bytes;
+
+  if (DB_IS_NULL (value))
+    {
+      dst->null_bits[cell / 64U] |= bit;
+      return NO_ERROR;
+    }
+  dst->null_bits[cell / 64U] &= ~bit;
+  switch (dst->fmt)
+    {
+    case RCOL_FMT_FIXED:
+      memcpy ((char *) dst->data + (size_t) cell * dst->elem_size, &value->data, dst->elem_size);
+      return NO_ERROR;
+    case RCOL_FMT_SLICE:
+      /* a temporary string can be copied into a column of the batch as it is, so it lives as long as the batch */
+      len = (uint32_t) db_get_string_size (value);
+      bytes = (char *) rowset_arena_alloc (&(dst->owner == x->temps ? x->rs : dst->owner)->arena, len);
+      if (bytes != NULL)
+	{
+	  memcpy (bytes, db_get_string (value), len);
+	  ((ROWSET_SLICE *) dst->data)[cell] = ROWSET_SLICE
+	  {
+	  bytes, len, 0};
+	}
+      (void) pr_clear_value (value);
+      return bytes != NULL ? NO_ERROR : ER_OUT_OF_VIRTUAL_MEMORY;
+    default:
+      numeric_db_value_to_float_domain (value, dst->domain);
+      ((DB_VALUE *) dst->data)[cell] = *value;
+      return NO_ERROR;
+    }
+}
+
+REX_INLINE int
+rex_get_int (const ROWSET_COL * col, uint32_t row)
+{
+  return *(const int *) rowset_fixed (col, row);
+}
+
+/* NEXT_VALUE and CURRENT_VALUE; without a number of values to draw there is none */
+static int
+rex_serial_one (ROWSET_EXPR_STATE * x, const ROWSET_EXPR_STEP * step, uint32_t row)
+{
+  const OID *const serial = (const OID *) rowset_fixed (x->vals[step->a], row);
+  const int cached_num = rex_get_int (x->vals[step->b], row);
+  DB_VALUE value;
+  int error = NO_ERROR;
+
+  db_make_null (&value);
+  if (step->op == REX_CURRENT_VALUE)
+    {
+      error = xserial_get_current_value (x->thread_p, &value, serial, cached_num);
+    }
+  else if (!rowset_is_null (x->vals[step->aux], row))
+    {
+      error = xserial_get_next_value (x->thread_p, &value, serial, cached_num, rex_get_int (x->vals[step->aux], row),
+				      GENERATE_SERIAL, false);
+    }
+  return error == NO_ERROR ? rex_put_value (x, x->vals[step->dst], row, &value) : error;
+}
+
+static int
+rex_set_variable_one (ROWSET_EXPR_STATE * x, const ROWSET_EXPR_STEP * step, uint32_t row)
+{
+  DB_VALUE name, value, result;
+  int error;
+
+  db_make_null (&result);
+  error = rex_get_value (x->vals[step->a], row, &name);
+  if (error == NO_ERROR)
+    {
+      error = rex_get_value (x->vals[step->b], row, &value);
+    }
+  if (error != NO_ERROR)
+    {
+      return error;
+    }
+  error = session_define_variable (x->thread_p, &name, &value, &result);
+  (void) pr_clear_value (&value);
+  return error == NO_ERROR ? rex_put_value (x, x->vals[step->dst], row, &result) : error;
+}
+
+static int
+rex_get_variable_one (ROWSET_EXPR_STATE * x, const ROWSET_EXPR_STEP * step, uint32_t row)
+{
+  ROWSET_COL *const dst = x->vals[step->dst];
+  DB_VALUE name, value;
+  int error;
+
+  db_make_null (&value);
+  error = rex_get_value (x->vals[step->a], row, &name);
+  if (error == NO_ERROR)
+    {
+      error = session_get_variable (x->thread_p, &name, &value);
+    }
+  if (error == NO_ERROR)
+    {
+      error = domain_session_variable_value (&value, dst->domain, db_get_string (&name));
+    }
+  if (error != NO_ERROR)
+    {
+      (void) pr_clear_value (&value);
+      return error;
+    }
+  return rex_put_value (x, dst, row, &value);
+}
+
+static int
+rex_session_one (ROWSET_EXPR_STATE * x, const ROWSET_EXPR_STEP * step, uint32_t row)
+{
+  DB_VALUE value;
+  int error, row_count = -1;
+
+  db_make_null (&value);
+  if (step->op == REX_ROW_COUNT)
+    {
+      error = session_get_row_count (x->thread_p, &row_count);
+      db_make_int (&value, row_count);
+    }
+  else
+    {
+      error = session_get_last_insert_id (x->thread_p, &value, true);
+    }
+  return error == NO_ERROR ? rex_put_value (x, x->vals[step->dst], row, &value) : error;
+}
+
+/* the RAND family. A seed gives a generator of its own: one for the row, or one that the rows of the execution share */
+static int
+rex_rand_one (ROWSET_EXPR_STATE * x, const ROWSET_EXPR_STEP * step, uint32_t row)
+{
+  const ROWSET_COL *const seed = step->op == REX_RAND_ONCE || step->a == ROWSET_EXPR_NONE ? NULL : x->vals[step->a];
+  const bool has_seed = seed != NULL && !rowset_is_null (seed, row);
+  ROWSET_COL *const dst = x->vals[step->dst];
+  const uint32_t cell = rowset_cell (dst, row);
+  struct drand48_data of_row, *from = &of_row;
+  long number;
+  double real;
+
+  dst->null_bits[cell / 64U] &= ~((uint64_t) 1 << (cell % 64U));
+  if (step->op == REX_RAND_ONCE || (!has_seed && (step->flags & REX_FLAG_NULL_IS_RAND)))
+    {
+      number = x->ctx->stmt_const.lrand;
+      real = x->ctx->stmt_const.drand;
+    }
+  else
+    {
+      if (!has_seed)
+	{
+	  from = qmgr_get_rand_buf (x->thread_p);
+	}
+      else if (step->op == REX_RAND)
+	{
+	  srand48_r ((long) rex_get_int (seed, row), from);
+	}
+      else
+	{
+	  from = &x->rands[step->aux];
+	  if (x->done[step->dst] == 0)
+	    {
+	      srand48_r ((long) rex_get_int (seed, row), from);
+	      x->done[step->dst] = 1;
+	    }
+	}
+      if (dst->type_id == DB_TYPE_DOUBLE)
+	{
+	  drand48_r (from, &real);
+	}
+      else
+	{
+	  lrand48_r (from, &number);
+	}
+    }
+  if (dst->type_id == DB_TYPE_DOUBLE)
+    {
+      ((double *) dst->data)[cell] = real;
+    }
+  else
+    {
+      ((int *) dst->data)[cell] = (int) number;
+    }
+  return NO_ERROR;
+}
+
+static int
+rex_sys_guid_one (ROWSET_EXPR_STATE * x, const ROWSET_EXPR_STEP * step, uint32_t row)
+{
+  DB_VALUE value;
+  const int error = db_uuidv4 (&value);
+
+  return error == NO_ERROR ? rex_put_value (x, x->vals[step->dst], row, &value) : error;
+}
+
+/* the transaction owns the file: it is deleted at its end unless a row that was stored names it */
+static int
+rex_make_file_one (ROWSET_EXPR_STATE * x, const ROWSET_EXPR_STEP * step, uint32_t row)
+{
+  const ROWSET_COL *const from = x->vals[step->a];
+  ROWSET_COL *const dst = x->vals[step->dst];
+  DB_VALUE bytes, file;
+  int error;
+
+  db_make_null (&file);
+  if (rowset_is_null (from, row))
+    {
+      return rex_put_value (x, dst, row, &file);
+    }
+  error = rex_get_value (from, row, &bytes);
+  if (error != NO_ERROR)
+    {
+      return error;
+    }
+  switch (from->type_id)
+    {
+    case DB_TYPE_BIT:
+    case DB_TYPE_VARBIT:
+      error = db_bit_to_bfile (&bytes, &file);
+      break;
+    case DB_TYPE_BLOB:
+      error = db_blob_to_bfile (&bytes, &file);
+      break;
+    case DB_TYPE_CLOB:
+      error = db_clob_to_cfile (&bytes, &file);
+      break;
+    default:
+      error = dst->type_id == DB_TYPE_BFILE ? db_char_to_bfile (&bytes, &file) : db_char_to_cfile (&bytes, &file);
+      break;
+    }
+  (void) pr_clear_value (&bytes);
+  if (error != NO_ERROR)
+    {
+      (void) pr_clear_value (&file);
+      return error;
+    }
+  return rex_put_value (x, dst, row, &file);
+}
+
+/* the wanted rows in their order, up to the first with an error, which is set */
+#define REX_EACH_ROW(name) \
+static int \
+name (ROWSET_EXPR_STATE * x, const ROWSET_EXPR_STEP * step, const ROWSET_MASK * rows) \
+{ \
+  const uint32_t words = rex_words (x); \
+  uint32_t w; \
+  for (w = 0; w < words; w++) \
+    { \
+      uint64_t todo = rows->active_bits[w]; \
+      for (; todo != 0; todo &= todo - 1) \
+	{ \
+	  const uint32_t row = w * 64U + (uint32_t) __builtin_ctzll (todo); \
+	  if (__builtin_expect (name##_one (x, step, row) != NO_ERROR, 0)) \
+	    { \
+	      return rowset_expr_row_error_set (x, row); \
+	    } \
+	} \
+    } \
+  return NO_ERROR; \
+}
+
+/* *INDENT-OFF* */
+REX_EACH_ROW (rex_serial)
+REX_EACH_ROW (rex_set_variable)
+REX_EACH_ROW (rex_get_variable)
+REX_EACH_ROW (rex_session)
+REX_EACH_ROW (rex_rand)
+REX_EACH_ROW (rex_sys_guid)
+REX_EACH_ROW (rex_make_file)
+/* *INDENT-ON* */
+
 #if defined (CUBRID_UNIT_TEST_ENABLED)
 int (*rowset_expr_Test_fn) (ROWSET_EXPR_STATE * x, uint32_t aux, uint32_t row, const ROWSET_COL * a, ROWSET_COL * dst);
 
@@ -1025,6 +1319,24 @@ rex_forms (const ROWSET_EXPR_VALUE * values, const ROWSET_EXPR_STEP * step, ROWS
       return rex_arith_forms (step->op, step->type_id, row);
     case REX_BOOLEAN:
       REX_FORMS2 (rex_boolean, rex_row_boolean);
+    case REX_NEXT_VALUE:
+    case REX_CURRENT_VALUE:
+      return rex_serial;
+    case REX_SET_VARIABLE:
+      return rex_set_variable;
+    case REX_GET_VARIABLE:
+      return rex_get_variable;
+    case REX_ROW_COUNT:
+    case REX_LAST_INSERT_ID:
+      return rex_session;
+    case REX_RAND_ONCE:
+    case REX_RAND:
+    case REX_RAND_SEQUENCE:
+      return rex_rand;
+    case REX_SYS_GUID:
+      return rex_sys_guid;
+    case REX_MAKE_FILE:
+      return rex_make_file;
 #if defined (CUBRID_UNIT_TEST_ENABLED)
     case REX_TEST:
       return rex_test;

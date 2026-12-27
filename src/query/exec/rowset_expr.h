@@ -49,9 +49,22 @@
  *   reaches a step has the row. After an error it returns ROWSET_EXPR_END. A step without a row form is called in its
  *   batch form with a mask of one row.
  *
- * Side effects. A program with a step whose side effect others see (a serial, a session variable) has ROWSET_EXPR_ROW_ORDER.
- * Its node works on one row at a time and asks its child for one, so the steps of a row come before those of the next, and
- * no step runs for a row that nobody asks for: after an error, or behind a LIMIT.
+ * Beside computing. Some steps draw from a serial, change a variable, wait. The flags of a program say so
+ * (rowset_expr_step_flags ()), and who runs it only reads them:
+ * - ROWSET_EXPR_ROW_ORDER: others see how often a step runs, and before which one. The node works on one row at a time and
+ *   asks its child for one, so the steps of a row come before those of the next, and none runs for a row that nobody asks
+ *   for: after an error, or behind a LIMIT. The nodes above get their rows one by one too, so this holds for a statement:
+ *   what a node does with a row comes before the next row is made below it. No parallel worker runs the program, and its
+ *   statement ends before its first reply, for the client can stop fetching.
+ * - ROWSET_EXPR_NO_PAGE: a step reads a page of the heap or waits for a lock. The thread holds no page of a heap or an index
+ *   when the program runs, else two threads can wait for each other. So a scan that evaluates such a program on its rows
+ *   takes them out of the page and lets it go first; deferred columns are decoded from the copy. No parallel worker runs
+ *   it, as on the row path. A debug build checks the page.
+ * - ROWSET_EXPR_SESSION: a step reads or changes the session, which no lock guards: no parallel worker runs the program. An
+ *   execution that answers before its end reads it before that, for the next statement of the session changes it. A program
+ *   that reads it without ROWSET_EXPR_ROW_ORDER reads it once (session_is_fixed in rowset_expr_compile.h).
+ * A step that needs no order runs for the rows of its mask, and for no others. So a parent that can stop before the end of a
+ * pass asks for no more rows than it takes.
  *
  * What a value lives in, and how long:
  * - a column of the node's rowset: as rowset.h says. A cell that is copied into it is its own; a string of it lies in the
@@ -79,6 +92,7 @@
 #include "rowset_expr_plan.h"
 #include "rowset_string.h"
 
+struct drand48_data;
 struct rtmem_arena;
 struct tp_domain;
 
@@ -132,6 +146,7 @@ struct rowset_expr_state
   ROWSET_STR_CMP *own_rules;	/* those with a bind value */
   uint32_t *done;		/* done[v]: a value computed once: the pass that did it (1 for the execution), 0 for not yet */
   uint32_t pass;		/* the number of the open, from 2 */
+  struct drand48_data *rands;	/* the generators; done[dst] of its step tells that one has its seed */
   ROWSET *fixed;
   ROWSET *pass_rs;
   ROWSET **outer;		/* outer[v]: the rowset an outer value is read from */

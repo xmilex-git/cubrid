@@ -216,3 +216,10 @@ exec_item(test_exec_rowset_expr_trees test_exec_rowset_expr 60 "ExprTrees.*")
 exec_binary(test_exec_rowset_expr_run)
 exec_item(test_exec_rowset_expr_run test_exec_rowset_expr_run 60 "ExprRun.*")
 exec_item(test_exec_rowset_expr_damage test_exec_rowset_expr_run 60 "ExprDamage.*")
+
+# expressions that do more than compute: serials, session variables, random numbers, files (CBRD-28988); boots a database
+exec_binary(test_exec_rowset_expr_effects)
+exec_item(test_exec_rowset_expr_serial test_exec_rowset_expr_effects 60 "ExprEffects.*Serial*")
+exec_item(test_exec_rowset_expr_session test_exec_rowset_expr_effects 60 "ExprEffects.*Session*")
+exec_item(test_exec_rowset_expr_random test_exec_rowset_expr_effects 60 "ExprEffects.*Random*:ExprEffects.*File*")
+exec_item(test_exec_rowset_expr_flags test_exec_rowset_expr_effects 60 "ExprFlags.*")

@@ -78,7 +78,7 @@ typedef struct rowset_expr_value
 } ROWSET_EXPR_VALUE;
 
 /* a literal; its size bytes follow. A type of a fixed size: the element; a string: its bytes; NUMERIC: the DB_VALUE, which
- * points at nothing. Other types have no literal but NULL */
+ * points at nothing. Other types have no literal but NULL. A NUL that size does not count follows a string */
 typedef struct rowset_expr_literal
 {
   uint32_t size;
@@ -121,6 +121,19 @@ typedef enum rowset_expr_op
   REX_MUL,
   REX_DIV,
   REX_BOOLEAN,			/* the bits a as an INTEGER: 1, 0 or NULL */
+
+  /* values that are not made from the operands alone: what a program with one of them says is in rowset_expr_step_flags () */
+  REX_NEXT_VALUE,		/* the serial a (an OID), its cached_num b: aux values are drawn, the last one is given */
+  REX_CURRENT_VALUE,		/* ... its value of the moment */
+  REX_SET_VARIABLE,		/* the session variable of the name a gets the value b, which is given */
+  REX_GET_VARIABLE,		/* the session variable of the name a, in the type of dst */
+  REX_ROW_COUNT,		/* of the session's last statement */
+  REX_LAST_INSERT_ID,
+  REX_RAND_ONCE,		/* RAND () and DRAND () without a seed: a constant of the execution */
+  REX_RAND,			/* a number of the thread's generator; with a seed a, the first one of that seed */
+  REX_RAND_SEQUENCE,		/* the next number of the generator aux, which the first seed a starts */
+  REX_SYS_GUID,
+  REX_MAKE_FILE,		/* the bytes of a in a new file outside of the database: BFILE or CFILE */
 #if defined (CUBRID_UNIT_TEST_ENABLED)
   REX_TEST,			/* unit_tests/exec: dst from a, by a function of the test */
 #endif
@@ -128,6 +141,8 @@ typedef enum rowset_expr_op
 } ROWSET_EXPR_OP;
 
 #define REX_FLAG_FIRST        0x1	/* REX_FILTER_PART: dst has nothing yet */
+#define REX_FLAG_NULL_IS_RAND 0x2	/* REX_RAND, REX_RAND_SEQUENCE: with a NULL seed the value of REX_RAND_ONCE, else one of
+					 * the thread's generator */
 
 typedef struct rowset_expr_step
 {
@@ -139,7 +154,8 @@ typedef struct rowset_expr_step
   uint16_t dst;
   uint16_t a;
   uint16_t b;
-  uint16_t aux;			/* REX_COMPARE: its ROWSET_EXPR_COMPARE; else 0 */
+  uint16_t aux;			/* REX_COMPARE: its ROWSET_EXPR_COMPARE; REX_NEXT_VALUE: the value how many;
+				 * REX_RAND_SEQUENCE: its generator; else 0 */
   uint16_t jump;		/* a step of the rows: the step behind its block; else 0 */
 } ROWSET_EXPR_STEP;
 
@@ -159,12 +175,17 @@ typedef struct rowset_expr_compare
   uint32_t target;		/* an index in the plan's domain table; 0 when converts is 0 */
 } ROWSET_EXPR_COMPARE;
 
-#define ROWSET_EXPR_ROW_ORDER  0x1	/* a step has a side effect: the node works on one row at a time (rowset_expr_max_rows ()) */
+/* what a program does beside computing, for who runs it (rowset_expr.h): what its steps say, rowset_expr_step_flags (), no
+ * more and no less */
+#define ROWSET_EXPR_ROW_ORDER  0x1	/* rowset_expr_max_rows (): the node works on one row at a time */
+#define ROWSET_EXPR_NO_PAGE    0x2	/* rowset_expr_run (): the thread holds no heap or index page */
+#define ROWSET_EXPR_SESSION    0x4	/* it reads or changes the session */
+#define ROWSET_EXPR_FLAGS_ALL  0x7
 
 typedef struct rowset_expr_prog
 {
   uint32_t node_id;		/* the node it belongs to */
-  uint32_t flags;		/* ROWSET_EXPR_ROW_ORDER */
+  uint32_t flags;		/* ROWSET_EXPR_* */
   uint32_t step_off;		/* ROWSET_EXPR_STEP[step_cnt] */
   uint32_t value_off;		/* ROWSET_EXPR_VALUE[value_cnt] */
   uint32_t compare_off;		/* ROWSET_EXPR_COMPARE[compare_cnt], XASL_PLAN_NULL_OFF for none */
@@ -179,7 +200,7 @@ typedef struct rowset_expr_prog
   uint16_t mask_cnt;		/* mask 0 included */
   uint16_t bits_cnt;		/* pairs of bitmaps */
   uint16_t max_level;
-  uint16_t reserved;		/* 0 */
+  uint16_t rand_cnt;		/* generators */
   uint32_t reserved2;		/* 0; keeps a program a multiple of XASL_PLAN_ALIGN */
 } ROWSET_EXPR_PROG;
 
@@ -217,6 +238,8 @@ extern bool rowset_expr_type_has_kernels (int type_id);
 extern bool rowset_expr_type_is_number (int type_id);
 extern bool rowset_expr_widens (int from, int to);
 extern bool rowset_expr_literal_type (int type_id);
+extern bool rowset_expr_makes_file (int from, int to);
+extern uint32_t rowset_expr_step_flags (const ROWSET_EXPR_STEP * step, uint32_t dst_kind);
 extern int rowset_expr_validate (const XASL_PLAN_BLOB * plan);
 
 #endif /* _ROWSET_EXPR_PLAN_H_ */

@@ -77,6 +77,7 @@ namespace exec_test
     std::vector<TP_DOMAIN *> domains;
     size_t next = 0;
     uint32_t runs = 0;		// of the program
+    std::function<void ()> after_batch;	// what another part of the statement does then
   };
   inline expr_feed feed;
 
@@ -155,8 +156,8 @@ namespace exec_test
   {
     public:
       // with_list false: the condition alone
-      expr_rows (row_path &path, const std::string &table, uint16_t cap, bool with_list = true)
-	: m_path (path), m_with_list (with_list)
+      expr_rows (row_path &path, const std::string &table, uint16_t cap, bool with_list = true, bool session_is_fixed = false)
+	: m_path (path), m_with_list (with_list), m_session_is_fixed (session_is_fixed)
       {
 	for (DB_ATTRIBUTE *attr = db_get_attributes (db_find_class (table.c_str ())); attr != nullptr;
 	     attr = db_attribute_next (attr))
@@ -232,6 +233,10 @@ namespace exec_test
 			take (out, root->out, r);
 		      }
 		  }
+		if (feed.after_batch)
+		  {
+		    feed.after_batch ();
+		  }
 	      }
 	    while (status == RS_MORE && (most == 0 || out.rows.size () < most));
 	  }
@@ -298,8 +303,8 @@ namespace exec_test
 	  }
 	std::vector<uint64_t> desc = rowset_desc_words (out_of (types, cap));
 	const ROWSET_DESC *rowset = reinterpret_cast<const ROWSET_DESC *> (desc.data ());
-	const ROWSET_EXPR_SOURCE source = { m_path.where (), values.data (), value_cols.data (), (int) values.size (), rowset,
-					    find_column, this
+	const ROWSET_EXPR_SOURCE source = { m_path.where (), values.data (), value_cols.data (), (int) values.size (),
+					    m_session_is_fixed, rowset, find_column, this
 					  };
 	XASL_BLOB_BUILDER builder;
 	uint64_t spec = 0;
@@ -323,6 +328,7 @@ namespace exec_test
       THREAD_ENTRY *m_thread = thread_get_thread_entry_info ();
       row_path &m_path;
       bool m_with_list;
+      bool m_session_is_fixed;
       std::vector<TP_DOMAIN *> m_domains;
       bool m_native = false;
       XASL_PLAN_BLOB *m_plan = nullptr;

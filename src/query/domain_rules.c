@@ -4193,6 +4193,50 @@ domain_session_variable_type_error (const char *name, DB_TYPE type, int codeset,
 }
 
 /*
+ * domain_session_variable_value () - CBRD-27583: a session variable read's value in the type the compilation gave
+ *   the read: the type the statement's assignments give the variable, else the type of its value when the statement
+ *   was compiled
+ *   return: NO_ERROR, or ER_SES_VARIABLE_TYPE_FIXED for a value of another type
+ *   value(in/out): the variable's value
+ *   type(in): the domain of the read
+ *   name(in): of the variable
+ *
+ * A value of another type is one the variable held before the statement's first assignment to it, or one a writer the
+ * compilation did not see stored (a SET VARIABLE in a stored procedure the statement calls). A string has one type per
+ * codeset: a value of another collation, or a fixed-length one, converts into the read's domain.
+ */
+int
+domain_session_variable_value (DB_VALUE * value, const TP_DOMAIN * type, const char *name)
+{
+  if (DB_IS_NULL (value) || type == NULL || TP_DOMAIN_TYPE (type) == DB_TYPE_VARIABLE)
+    {
+      return NO_ERROR;
+    }
+  const DB_TYPE value_type = DB_VALUE_DOMAIN_TYPE (value);
+  const DB_TYPE read_type = TP_DOMAIN_TYPE (type);
+  if (TP_IS_CHAR_TYPE (value_type) && TP_IS_CHAR_TYPE (read_type)
+      && db_get_string_codeset (value) == TP_DOMAIN_CODESET (type))
+    {
+      /* a string of another collation or kind converts into the read's domain */
+      if ((value_type == read_type && db_get_string_collation (value) == TP_DOMAIN_COLLATION (type))
+	  || tp_value_cast (value, value, type, false) == DOMAIN_COMPATIBLE)
+	{
+	  return NO_ERROR;
+	}
+      if (er_errid () == ER_OUT_OF_VIRTUAL_MEMORY)
+	{
+	  return ER_OUT_OF_VIRTUAL_MEMORY;
+	}
+    }
+  else if (value_type == read_type)
+    {
+      return NO_ERROR;
+    }
+  return domain_session_variable_type_error (name, read_type, TP_DOMAIN_CODESET (type), value_type,
+					     TP_IS_CHAR_TYPE (value_type) ? db_get_string_codeset (value) : 0);
+}
+
+/*
  * the character results of compiled nodes whose collation the compiler left to the values (LEAVE) or enforced
  * over an operand it could not type (ENFORCE). Each rule is what the operator gives its value at execution
  * (string_opfunc.c, tp_value_cast_internal); XASL generation applies it once to the operands' domains, as

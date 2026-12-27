@@ -140,10 +140,18 @@ namespace exec_test
 	return m_row.data ();
       }
 
-      row_outcome run (const std::vector<value_row> &rows)
+      // what RAND () and DRAND () give in the execution
+      void set_constants (long lrand, double drand)
+      {
+	m_vd.lrand = lrand;
+	m_vd.drand = drand;
+      }
+
+      // most (0: all): the rows a LIMIT takes. A seeded random call goes on where the run before it ended
+      row_outcome run (const std::vector<value_row> &rows, size_t most = 0)
       {
 	row_outcome out;
-	for (size_t r = 0; r < rows.size (); r++)
+	for (size_t r = 0; r < rows.size () && (most == 0 || out.rows.size () < most); r++)
 	  {
 	    EXPECT_EQ (rows[r].size (), m_row.size ());
 	    std::copy (rows[r].begin (), rows[r].end (), m_row.begin ());	// the values stay the caller's
@@ -202,8 +210,11 @@ namespace exec_test
       void unpack ()
       {
 	XASL_UNPACK_INFO *const outer = m_thread->xasl_unpack_info_ptr;
+	const int inhibit = pr_Inhibit_oid_promotion;
+	pr_Inhibit_oid_promotion = 1;	// as on the server: an object is its OID
 	const int error = stx_map_stream_to_xasl (m_thread, &m_xasl, false, m_stream.data (), (int) m_stream.size (),
 			  &m_unpack);
+	pr_Inhibit_oid_promotion = inhibit;
 	m_thread->xasl_unpack_info_ptr = outer;
 	EXPECT_EQ (error, NO_ERROR) << er_msg ();
 	if (error != NO_ERROR || m_xasl->spec_list == nullptr || m_xasl->spec_list->next != nullptr)
