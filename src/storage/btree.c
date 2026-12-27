@@ -378,25 +378,6 @@ struct btree_search_key_helper
   { BTREE_KEY_NOTFOUND, NULL_SLOTID, btree_search_key_helper::NO_FENCE_KEY, DB_EQ, NULL }
 // *INDENT-ON*
 
-/* BTREE_IMAGE_SEARCH_KEY - CBRD-27862: a search key a node search compares with the key images of the records it
- * reads, without reading each key into a DB_VALUE. An index of one column of an integral type (SHORT, INTEGER,
- * BIGINT) keeps its keys as the type's native image (mr_index_writeval_short, _int, _bigint); a search key of that
- * type that compares as it is - a key of the index's own domain, or a bound whose comparison is the type's cmpval
- * without a conversion - orders as its value does, which the search compares with the image's.
- * The key of a NUMERIC index is the disk form of the value, whose size differs from key to key: the search key is kept
- * in that form too (numeric_compare_disk ()).
- */
-typedef struct btree_image_search_key BTREE_IMAGE_SEARCH_KEY;
-struct btree_image_search_key
-{
-  DB_BIGINT value;		/* the search key's value */
-  int size;			/* the size of a key image: OR_SHORT_SIZE, OR_INT_SIZE or OR_BIGINT_SIZE; 0 when the
-				 * search reads the keys as DB_VALUEs */
-  bool is_desc;			/* a descending index: its order is the values' reversed */
-  bool is_numeric;		/* compare numeric, not value; size is the least size of a disk value */
-  unsigned char numeric[NUMERIC_HEADER_SIZE + DB_NUMERIC_BUF_SIZE];	/* the search key in its disk form */
-};
-
 /* BTREE_REC_SATISFIES_SNAPSHOT_HELPER -
  * Structure used as helper for btree_record_satisfies_snapshot function.
  */
@@ -1547,6 +1528,7 @@ static int btree_record_satisfies_snapshot (THREAD_ENTRY * thread_p, BTID_INT * 
 
 static int btree_range_scan_read_record (THREAD_ENTRY * thread_p, BTREE_SCAN * bts);
 STATIC_INLINE int btree_range_scan_compare_upper_key (BTREE_SCAN * bts, DB_VALUE * key, bool is_compressed);
+static bool btree_range_scan_compare_upper_image (BTREE_SCAN * bts, int *c);
 static int btree_range_scan_compare_upper_key_at_slot (THREAD_ENTRY * thread_p, BTREE_SCAN * bts, int slot, int *c);
 /* called once per leaf: kept out of the per-key loop it is called from */
 static int btree_range_scan_find_upper_key_end (THREAD_ENTRY * thread_p, BTREE_SCAN * bts) __attribute__ ((noinline));
@@ -21526,6 +21508,32 @@ btree_range_scan_compare_upper_key (BTREE_SCAN * bts, DB_VALUE * key, bool is_co
 }
 
 /*
+ * btree_range_scan_compare_upper_image () - btree_range_scan_compare_upper_key () for a NUMERIC key that is not read: an
+ *					      ascending scan compares the stored bytes
+ *   return: false when the upper key compares otherwise than as a value of the index's type
+ */
+static bool
+btree_range_scan_compare_upper_image (BTREE_SCAN * bts, int *c)
+{
+  const DOMAIN_KEY_BOUND *bound = bts->key_range.upper_bound;
+
+  assert (bts->is_cur_key_unread && !bts->use_desc_index);
+  if (!bts->is_upper_image_settled)
+    {
+      bts->is_upper_image_settled = true;
+      (void) btree_image_search_key_init (&bts->btid_int, bts->btid_int.key_type, bts->key_range.upper_key,
+					  bound != NULL ? bound->compares : NULL, &bts->upper_image);
+    }
+  if (bts->upper_image.size == 0)
+    {
+      return false;
+    }
+  *c = btree_image_search_key_compare (&bts->upper_image, bts->key_record.data
+				       + btree_leaf_record_key_offset (&bts->btid_int, &bts->key_record));
+  return true;
+}
+
+/*
  * btree_range_scan_compare_upper_key_at_slot () - Compare the upper key of the range with the key in a slot of the
  *						    current leaf.
  *
@@ -21690,12 +21698,15 @@ btree_apply_key_range_and_filter (THREAD_ENTRY * thread_p, BTREE_SCAN * bts, boo
 	}
       else
 	{
-	  ret = btree_scan_read_cur_key (thread_p, bts);
-	  if (ret != NO_ERROR)
+	  if (!bts->is_cur_key_unread || !btree_range_scan_compare_upper_image (bts, &c))
 	    {
-	      goto exit_on_error;
+	      ret = btree_scan_read_cur_key (thread_p, bts);
+	      if (ret != NO_ERROR)
+		{
+		  goto exit_on_error;
+		}
+	      c = btree_range_scan_compare_upper_key (bts, &bts->cur_key, bts->is_cur_key_compressed);
 	    }
-	  c = btree_range_scan_compare_upper_key (bts, &bts->cur_key, bts->is_cur_key_compressed);
 	  if (c == DB_UNK)
 	    {
 	      /* error should have been set */
