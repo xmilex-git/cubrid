@@ -26,6 +26,7 @@
  */
 
 #include "rowset_expr.h"
+#include "rowset_numeric.h"
 
 #include <assert.h>
 #include <float.h>
@@ -64,6 +65,26 @@ REX_INLINE uint64_t
 rex_null_word (const ROWSET_COL * col, uint32_t w)
 {
   return (col->flags & RCOL_FLAG_CONST) ? (uint64_t) 0 - (col->null_bits[0] & 1) : col->null_bits[w];
+}
+
+/* the arena for the bytes of a value of dst: a temporary one can be copied into a column of the batch as it is, so its bytes live
+ * as long as the batch */
+REX_INLINE ROWSET_ARENA *
+rex_arena_of (const ROWSET_EXPR_STATE * x, const ROWSET_COL * dst)
+{
+  return &(dst->owner == x->temps ? x->rs : dst->owner)->arena;
+}
+
+REX_INLINE uint32_t
+rex_first_active (const ROWSET_MASK * rows)
+{
+  uint32_t w = 0;
+
+  while (rows->active_bits[w] == 0)
+    {
+      w++;
+    }
+  return w * 64U + (uint32_t) __builtin_ctzll (rows->active_bits[w]);
 }
 
 /* ANDed with a row it gives the row's cell */
@@ -1032,6 +1053,101 @@ REX_FLOATING_DIVIDE (rex_div_double, double, REX_DOUBLE_DIV_BAD)
 REX_NUMBER_TYPES (REX_ARITH_TYPE)
 /* *INDENT-ON* */
 
+/* NUMERIC: a batch of numbers (rowset_numeric.h) */
+
+REX_INLINE bool
+rex_is_const_col (const ROWSET_COL * col)
+{
+  return (col->flags & RCOL_FLAG_CONST) != 0;
+}
+
+/* the rows of the step in which a and b are not NULL. A constant column has row 0 alone */
+REX_INLINE uint32_t
+rex_rows_with (const ROWSET_EXPR_STATE * x, const ROWSET_COL * a, const ROWSET_COL * b, const ROWSET_MASK * rows,
+	       bool is_const, uint64_t * wanted, uint64_t * nulls)
+{
+  const uint32_t words = is_const ? 1 : rex_words (x);
+  uint32_t w;
+
+  for (w = 0; w < words; w++)
+    {
+      nulls[w] = rex_null_word (a, w) | rex_null_word (b, w);
+      wanted[w] = (is_const ? 1 : rows->active_bits[w]) & ~nulls[w];
+    }
+  return is_const ? 1 : x->cnt;
+}
+
+static int
+rex_numbers_load (ROWSET_EXPR_STATE * x, const ROWSET_EXPR_STEP * step, const ROWSET_MASK * rows)
+{
+  const ROWSET_COL *const from = x->vals[step->a];
+  ROWSET_COL *const to = x->vals[step->dst];
+  uint64_t wanted[ROWSET_MASK_WORDS];
+  const uint32_t cnt = rex_rows_with (x, from, from, rows, rex_is_const_col (from), wanted, to->null_bits);
+
+  assert (rex_is_const_col (from) == rex_is_const_col (to));
+  rowset_num_load ((ROWSET_NUM *) to->data, from, wanted, cnt);
+  return NO_ERROR;
+}
+
+static int
+rex_numbers_store (ROWSET_EXPR_STATE * x, const ROWSET_EXPR_STEP * step, const ROWSET_MASK * rows)
+{
+  const ROWSET_COL *const from = x->vals[step->a];
+  ROWSET_COL *const to = x->vals[step->dst];
+  uint64_t wanted[ROWSET_MASK_WORDS];
+  const uint32_t cnt = rex_rows_with (x, from, from, rows, rex_is_const_col (from), wanted, to->null_bits);
+
+  assert (rex_is_const_col (from) == rex_is_const_col (to));
+  return rowset_num_store ((const ROWSET_NUM *) from->data, rex_arena_of (x, to), (ROWSET_SLICE *) to->data, wanted,
+			   cnt);
+}
+
+static int
+rex_numbers_compute (ROWSET_EXPR_STATE * x, const ROWSET_EXPR_STEP * step, const ROWSET_MASK * rows)
+{
+  const ROWSET_NUM_OP op = step->op == REX_ADD ? RNUM_ADD : step->op == REX_SUB ? RNUM_SUB
+    : step->op == REX_MUL ? RNUM_MUL : RNUM_DIV;
+  const ROWSET_COL *const a = x->vals[step->a], *const b = x->vals[step->b];
+  ROWSET_COL *const to = x->vals[step->dst];
+  uint64_t wanted[ROWSET_MASK_WORDS];
+  const uint32_t cnt = rex_rows_with (x, a, b, rows, rex_is_const_col (to), wanted, to->null_bits);
+  uint32_t row = 0;
+  const int error = rowset_num_compute (op, (const ROWSET_NUM *) a->data, rex_is_const_col (a),
+					(const ROWSET_NUM *) b->data, rex_is_const_col (b), (ROWSET_NUM *) to->data,
+					wanted, cnt, to->null_bits, &row);
+
+  return __builtin_expect (error == NO_ERROR, 1) ? NO_ERROR
+    : rowset_expr_row_error (x, rex_is_const_col (to) ? rex_first_active (rows) : row, error);
+}
+
+static int
+rex_numbers_compare (ROWSET_EXPR_STATE * x, const ROWSET_EXPR_STEP * step, const ROWSET_MASK * rows)
+{
+  const ROWSET_COL *const a = x->vals[step->a], *const b = x->vals[step->b];
+  uint64_t *const t = REX_TRUE (x, step->dst), *const u = REX_UNKNOWN (x, step->dst);
+  uint64_t wanted[ROWSET_MASK_WORDS], nulls[ROWSET_MASK_WORDS], less[ROWSET_MASK_WORDS], equal[ROWSET_MASK_WORDS];
+  const uint32_t cnt = rex_rows_with (x, a, b, rows, false, wanted, nulls), words = rex_words (x);
+  uint32_t w;
+
+  rowset_num_compare ((const ROWSET_NUM *) a->data, rex_is_const_col (a), (const ROWSET_NUM *) b->data,
+		      rex_is_const_col (b), less, equal, wanted, cnt);
+  for (w = 0; w < words; w++)
+    {
+      const uint64_t active = rows->active_bits[w];
+
+      t[w] = wanted[w] & (step->op == REX_LT ? less[w] : step->op == REX_LE ? less[w] | equal[w]
+			  : step->op == REX_NE ? ~equal[w] : equal[w]);
+      u[w] = active & nulls[w];
+      if (step->op == REX_NULLSAFE_EQ)
+	{
+	  t[w] |= active & rex_null_word (a, w) & rex_null_word (b, w);
+	  u[w] = 0;
+	}
+    }
+  return NO_ERROR;
+}
+
 static int
 rex_boolean (ROWSET_EXPR_STATE * x, const ROWSET_EXPR_STEP * step, const ROWSET_MASK * rows)
 {
@@ -1066,6 +1182,7 @@ rex_row_boolean (ROWSET_EXPR_STATE * x, const ROWSET_EXPR_STEP * step)
 REX_INLINE int
 rex_get_value (const ROWSET_COL * col, uint32_t row, DB_VALUE * value)
 {
+  EXEC_TEST_COUNT (EXEC_TEST_COUNTER_STEP_DBVAL);
   return rowset_get_dbval (col->owner, col->pos, rowset_cell (col, row), value);
 }
 
@@ -1089,13 +1206,17 @@ rex_put_value (ROWSET_EXPR_STATE * x, ROWSET_COL * dst, uint32_t row, DB_VALUE *
   char *bytes;
   int error;
 
-  assert (DB_IS_NULL (value) || DB_VALUE_DOMAIN_TYPE (value) == (DB_TYPE) dst->type_id
-	  || (TP_IS_CHAR_TYPE (DB_VALUE_DOMAIN_TYPE (value)) && TP_IS_CHAR_TYPE (dst->type_id)));
-
+  EXEC_TEST_COUNT (EXEC_TEST_COUNTER_STEP_DBVAL);
   if (DB_IS_NULL (value))
     {
       dst->null_bits[cell / 64U] |= bit;
       return NO_ERROR;
+    }
+  if (__builtin_expect (DB_VALUE_DOMAIN_TYPE (value) != (DB_TYPE) dst->type_id, 0)
+      && !(TP_IS_CHAR_TYPE (DB_VALUE_DOMAIN_TYPE (value)) && TP_IS_CHAR_TYPE (dst->type_id)))
+    {
+      (void) pr_clear_value (value);
+      return xasl_plan_corrupt ("a call gives a value of another type");
     }
   dst->null_bits[cell / 64U] &= ~bit;
   switch (dst->fmt)
@@ -1110,9 +1231,8 @@ rex_put_value (ROWSET_EXPR_STATE * x, ROWSET_COL * dst, uint32_t row, DB_VALUE *
       memcpy ((char *) dst->data + (size_t) cell * dst->elem_size, &value->data, dst->elem_size);
       return NO_ERROR;
     case RCOL_FMT_SLICE:
-      /* a temporary value can be copied into a column of the batch as it is, so it lives as long as the batch */
       size = rowset_packed_size (value);
-      bytes = (char *) rowset_arena_alloc (&(dst->owner == x->temps ? x->rs : dst->owner)->arena, size);
+      bytes = (char *) rowset_arena_alloc (rex_arena_of (x, dst), size);
       error = bytes == NULL ? ER_OUT_OF_VIRTUAL_MEMORY
 	: rowset_pack_dbval (value, bytes, size, (ROWSET_SLICE *) dst->data + cell);
       (void) pr_clear_value (value);
@@ -1397,18 +1517,6 @@ rex_drop_bad_regex (cub_compiled_regex ** regex, bool suspected)
     }
 }
 
-REX_INLINE uint32_t
-rex_first_active (const ROWSET_MASK * rows)
-{
-  uint32_t w = 0;
-
-  while (rows->active_bits[w] == 0)
-    {
-      w++;
-    }
-  return w * 64U + (uint32_t) __builtin_ctzll (rows->active_bits[w]);
-}
-
 /******************************************************************************
  * the boundary to the bodies of the row path
  ******************************************************************************/
@@ -1661,6 +1769,29 @@ REX_EACH_ROW (rex_collection)
 REX_EACH_ROW (rex_cast)
 /* *INDENT-ON* */
 
+/* a string of the rows is stored in another way, or is the maximum one (RCOL_SLICE_*) */
+static bool
+rex_has_encoded (const ROWSET_COL * col, const ROWSET_MASK * rows, uint32_t words)
+{
+  const ROWSET_SLICE *const slices = (const ROWSET_SLICE *) col->data;
+  uint32_t w, flags = 0;
+
+  if (col->flags & RCOL_FLAG_CONST)
+    {
+      return !rowset_is_null (col, 0) && slices[0].flags != 0;
+    }
+  for (w = 0; w < words; w++)
+    {
+      uint64_t todo = rows->active_bits[w] & ~col->null_bits[w];
+
+      for (; todo != 0; todo &= todo - 1)
+	{
+	  flags |= slices[w * 64U + (uint32_t) __builtin_ctzll (todo)].flags;
+	}
+    }
+  return flags != 0;
+}
+
 static int
 rex_call (ROWSET_EXPR_STATE * x, const ROWSET_EXPR_STEP * step, const ROWSET_MASK * rows)
 {
@@ -1691,6 +1822,35 @@ rex_call (ROWSET_EXPR_STATE * x, const ROWSET_EXPR_STEP * step, const ROWSET_MAS
       er_clear ();		/* a body that gives a value for what it cannot read, as JSON_VALID, leaves its error behind */
     }
   return NO_ERROR;
+}
+
+/* the loop of an operator over the raw values of the batch (rowset_fn.h) */
+int
+rowset_expr_call_batch (ROWSET_EXPR_STATE * x, const ROWSET_EXPR_STEP * step, const ROWSET_MASK * rows)
+{
+  const ROWSET_EXPR_CALLED *const called = &x->link->calls[step->aux];
+  const uint16_t *const operands = rowset_expr_operands (x->ctx->plan, x->prog) + step->a;
+  ROWSET_FN_CALL call;
+  uint32_t i;
+  int error;
+
+  for (i = 0; i < ROWSET_FN_ARGS; i++)
+    {
+      call.args[i] = i < step->b && operands[i] != ROWSET_EXPR_NONE ? x->vals[operands[i]] : NULL;
+      if (call.args[i] != NULL && call.args[i]->fmt == RCOL_FMT_SLICE
+	  && rex_has_encoded (call.args[i], rows, rex_words (x)))
+	{
+	  return rex_call (x, step, rows);
+	}
+    }
+  call.dst = x->vals[step->dst];
+  call.arena = rex_arena_of (x, call.dst);
+  call.rows = rows->active_bits;
+  call.cnt = x->cnt;
+  call.misc = called->call->misc;
+  call.error_row = 0;
+  error = called->batch (&call);
+  return __builtin_expect (error == NO_ERROR, 1) ? NO_ERROR : rowset_expr_row_error_set (x, call.error_row);
 }
 
 /******************************************************************************
@@ -1949,6 +2109,8 @@ rex_compare_forms (uint32_t op, int type_id, ROWSET_EXPR_ROW_FN * row)
 {
   switch (type_id)
     {
+    case ROWSET_TYPE_NUMBERS:
+      return rex_numbers_compare;
     case DB_TYPE_SHORT:
       REX_COMPARE_CASES (short);
     case DB_TYPE_INTEGER:
@@ -1981,6 +2143,8 @@ rex_arith_forms (uint32_t op, int type_id, ROWSET_EXPR_ROW_FN * row)
 {
   switch (type_id)
     {
+    case ROWSET_TYPE_NUMBERS:
+      return rex_numbers_compute;
     case DB_TYPE_SHORT:
       REX_ARITH_CASES (short);
     case DB_TYPE_INTEGER:
@@ -1999,8 +2163,14 @@ rex_arith_forms (uint32_t op, int type_id, ROWSET_EXPR_ROW_FN * row)
 static ROWSET_EXPR_FN
 rex_widen_forms (int from, int to, ROWSET_EXPR_ROW_FN * row)
 {
+  if (to == ROWSET_TYPE_NUMBERS)
+    {
+      return rex_numbers_load;
+    }
   switch (from)
     {
+    case ROWSET_TYPE_NUMBERS:
+      return rex_numbers_store;
     case DB_TYPE_SHORT:
       switch (to)
 	{

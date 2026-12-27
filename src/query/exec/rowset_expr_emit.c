@@ -504,6 +504,9 @@ int
 rowset_expr_emit_op (ROWSET_EXPR_EMIT * e, ROWSET_EXPR_OP op, TP_DOMAIN * domain, int a, int b)
 {
   const int type_id = rowset_expr_emit_type (e, a);
+  /* what is made of or with a NUMERIC is numbers, but for the stored form of numbers */
+  const int to = TP_DOMAIN_TYPE (domain) == DB_TYPE_NUMERIC && op != REX_COPY
+    && !(op == REX_WIDEN && type_id == ROWSET_TYPE_NUMBERS) ? ROWSET_TYPE_NUMBERS : (int) TP_DOMAIN_TYPE (domain);
   ROWSET_EXPR_VALUE_KIND kind = REX_TEMP;
   ROWSET_EXPR_STEP *step;
   bool is_const;
@@ -518,8 +521,7 @@ rowset_expr_emit_op (ROWSET_EXPR_EMIT * e, ROWSET_EXPR_OP op, TP_DOMAIN * domain
       const REX_MADE *made = &e->made[v];
 
       if (made->op == op && made->type_id == type_id && made->a == a && made->b == b
-	  && made->value.type_id == TP_DOMAIN_TYPE (domain) && (op != REX_COPY || made->domain == domain)
-	  && rex_is_around (e, made->region))
+	  && made->value.type_id == to && (op != REX_COPY || made->domain == domain) && rex_is_around (e, made->region))
 	{
 	  return v;
 	}
@@ -536,13 +538,14 @@ rowset_expr_emit_op (ROWSET_EXPR_EMIT * e, ROWSET_EXPR_OP op, TP_DOMAIN * domain
     {
       return REX_NOTHING;
     }
+  e->made[v].value.type_id = (uint8_t) to;
   e->made[v].is_const = is_const;
   e->made[v].op = (uint16_t) op;
   e->made[v].type_id = (uint8_t) type_id;
   e->made[v].a = a;
   e->made[v].b = b;
 
-  if (kind == REX_ONCE && op == REX_WIDEN)
+  if (kind == REX_ONCE && op == REX_WIDEN && e->made[a].value.kind != REX_ONCE)
     {
       step = rex_new_start_step (e, op);
       e->made[v].region = 0;	/* there from the start */
@@ -1415,7 +1418,8 @@ rowset_expr_emit_write (ROWSET_EXPR_EMIT * e, XASL_BLOB_BUILDER * builder, uint3
 	      const REX_MADE *last = &e->made[owner[c]];
 
 	      /* a copy of a DB_VALUE points into the column it came from, until the end of the batch */
-	      if (last->last_step < step && last->domain == made->domain && last->is_const == made->is_const
+	      if (last->last_step < step && last->domain == made->domain
+		  && last->value.type_id == made->value.type_id && last->is_const == made->is_const
 		  && rowset_col_fmt_of_type (made->value.type_id, &elem_size) != RCOL_FMT_DBVAL)
 		{
 		  break;

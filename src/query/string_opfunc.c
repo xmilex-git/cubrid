@@ -369,8 +369,6 @@ static int qstr_position (const char *sub_string, const int sub_size, const int 
 static int qstr_bit_position (const unsigned char *sub_string, int sub_length, const unsigned char *src_string,
 			      int src_length, int *position);
 static int shift_left (unsigned char *bit_string, int bit_string_size);
-static int qstr_substring (const unsigned char *src, int src_length, int start, int length, INTL_CODESET codeset,
-			   unsigned char **r, int *r_length, int *r_size, QSTR_KEPT_BUFFER * kept);
 static int qstr_bit_substring (const unsigned char *src, int src_length, int start, int length, unsigned char **r,
 			       int *r_length);
 static void left_nshift (const unsigned char *bit_string, int bit_string_size, int shift_amount, unsigned char *r,
@@ -2172,6 +2170,62 @@ db_string_position (const DB_VALUE * sub_string, const DB_VALUE * src_string, DB
 }
 
 /*
+ * qstr_substring_raw () - the part of a string that SUBSTR, SUBSTRING or MID gives, inside of the string
+ *   return: false when the result is NULL
+ *   operand(in): SUBSTR counts a negative start from the end and has no result past the last character
+ *   is_mysql(in): the start and the length as compat_mode=mysql reads them
+ *   src(in), src_size(in): the string, in bytes
+ *   start(in), has_length(in), length(in): in characters, from 1
+ *   sub(out), sub_size(out): the part, in bytes
+ */
+bool
+qstr_substring_raw (MISC_OPERAND operand, bool is_mysql, const unsigned char *src, int src_size, INTL_CODESET codeset,
+		    int start, bool has_length, int length, const unsigned char **sub, int *sub_size)
+{
+  int chars, offset;
+
+  (void) intl_char_count (src, src_size, codeset, &chars);
+  if (is_mysql)
+    {
+      start = start < 0 ? start + chars + 1 : start;
+      start = MAX (start, 1);
+      length = MAX (length, 0);
+    }
+  if (!has_length)
+    {
+      length = chars;
+    }
+  if (operand == SUBSTR)
+    {
+      if (length < 0 || start < -chars || start > chars)
+	{
+	  return false;
+	}
+      if (start < 0)
+	{
+	  (void) intl_char_size (src, chars + start, codeset, &offset);
+	  src += offset;
+	  chars = -start;
+	}
+    }
+  /* what lies outside of the string is left out */
+  start = MAX (start, 1);
+  if (start > chars)
+    {
+      start = 1;
+      length = 0;
+    }
+  if (length < 0 || length > chars - start + 1)
+    {
+      length = chars - start + 1;
+    }
+  (void) intl_char_size (src, start - 1, codeset, &offset);
+  *sub = src + offset;
+  (void) intl_char_size (*sub, length, codeset, sub_size);
+  return true;
+}
+
+/*
  * db_string_substring
  *
  * Arguments:
@@ -2255,36 +2309,26 @@ db_string_substring (const MISC_OPERAND substr_operand, const DB_VALUE * src_str
 	  /* Initialize the memory manager of the substring */
 	  if (QSTR_IS_CHAR (src_type))
 	    {
-	      int sub_size = 0;
+	      const INTL_CODESET codeset = db_get_string_codeset (src_string);
+	      const unsigned char *part;
+	      int sub_size;
 
-	      const unsigned char *string = DB_GET_UCHAR (src_string);
-	      int start_offset = db_get_int (start_position);
-	      int string_len = db_get_string_length (src_string);
-
-	      if (extraction_length_is_null)
+	      /* compat_mode=mysql: the caller has changed the positions */
+	      if (!qstr_substring_raw
+		  (substr_operand, false, DB_GET_UCHAR (src_string), db_get_string_size (src_string), codeset,
+		   db_get_int (start_position), !extraction_length_is_null, extract_nchars, &part, &sub_size))
 		{
-		  extract_nchars = string_len;
+		  return error_status;
 		}
-
-	      if (substr_operand == SUBSTR)
+	      sub = qstr_alloc_result (kept, (size_t) sub_size + 1);
+	      if (sub == NULL)
 		{
-		  if (extract_nchars < 0 || string_len < ABS (start_offset))
-		    {
-		      return error_status;
-		    }
-
-		  if (start_offset < 0)
-		    {
-		      int byte_pos;
-		      (void) intl_char_size (string, string_len + start_offset, db_get_string_codeset (src_string),
-					     &byte_pos);
-		      string += byte_pos;
-		      string_len = -start_offset;
-		    }
+		  error_status = er_errid ();
 		}
-
-	      error_status = qstr_substring (string, string_len, start_offset, extract_nchars,
-					     db_get_string_codeset (src_string), &sub, &sub_length, &sub_size, kept);
+	      else
+		{
+		  (void) memcpy (sub, part, sub_size);
+		}
 	      if (error_status == NO_ERROR && sub != NULL)
 		{
 		  qstr_make_typed_string (result_type, sub_string, DB_VALUE_PRECISION (src_string), (char *) sub,
@@ -10765,92 +10809,6 @@ shift_left (unsigned char *bit_string, int bit_string_size)
     }
 
   return highest_bit;
-}
-
-/*
- * qstr_substring () -
- *
- * Arguments:
- *             src_string: Source string.
- *         start_position: Starting character position of sub-string.
- *      extraction_length: Length of sub-string.
- *             sub_string: Returned sub-string.
- *                   kept: Buffer the sub-string goes into when it fits, or NULL.
- *
- * Returns: void
- *
- * Errors:
- *
- * Note:
- *     Extract the sub-string from the source string.  The sub-string is
- *     specified by a starting position and length.
- *
- *     This functions works on character and national character strings.
- *
- */
-
-static int
-qstr_substring (const unsigned char *src, int src_length, int start, int length, INTL_CODESET codeset,
-		unsigned char **r, int *r_length, int *r_size, QSTR_KEPT_BUFFER * kept)
-{
-  int error_status = NO_ERROR;
-  const unsigned char *sub;
-  int src_size, leading_bytes;
-  *r_size = 0;
-
-  /* Get the size of the source string. */
-  intl_char_size ((unsigned char *) src, src_length, codeset, &src_size);
-
-  /*
-   * Perform some error chaecking.
-   * If the starting position is < 1, then set it to 1.
-   * If the starting position is after the end of the source string,
-   * then set the sub-string length to 0.
-   * If the sub-string length will extend beyond the end of the source string,
-   * then shorten the sub-string length to fit.
-   */
-  if (start < 1)
-    {
-      start = 1;
-    }
-
-  if (start > src_length)
-    {
-      start = 1;
-      length = 0;
-    }
-
-  if ((length < 0) || ((start + length - 1) > src_length))
-    {
-      length = src_length - start + 1;
-    }
-
-  *r_length = length;
-
-  /*
-   *  Get a pointer to the start of the sub-string and the
-   *  size of the sub-string.
-   *
-   *  Compute the starting byte of the sub-string.
-   *  Compute the length of the sub-string in bytes.
-   */
-  intl_char_size ((unsigned char *) src, (start - 1), codeset, &leading_bytes);
-  sub = &(src[leading_bytes]);
-  intl_char_size ((unsigned char *) sub, *r_length, codeset, r_size);
-
-  assert (!qstr_is_kept (kept, src));
-  *r = qstr_alloc_result (kept, (size_t) ((*r_size) + 1));
-  if (*r == NULL)
-    {
-      assert (er_errid () != NO_ERROR);
-      error_status = er_errid ();
-    }
-  else
-    {
-      (void) memcpy (*r, sub, *r_size);
-    }
-
-  return error_status;
 }
 
 /*

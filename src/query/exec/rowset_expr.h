@@ -69,7 +69,8 @@
  * A step that needs no order runs for the rows of its mask, and for no others. So a parent that can stop before the end of a
  * pass asks for no more rows than it takes.
  *
- * An operator without steps of its own (REX_CALL) calls the body that the row path calls. It gets the values of its operands as
+ * An operator without steps of its own (REX_CALL) runs its loop over raw values when it has one for its types (rowset_fn.h).
+ * Else it calls the body that the row path calls. It gets the values of its operands as
  * DB_VALUEs, which point into their cells, and its value goes into the cell of dst: a string into the arena, what else owns
  * memory of the thread's heap stays in the cell, which gives it back. What the body allocates for itself it frees itself, but
  * for a compiled regular expression (below) and the statistics of a class that an execution has read (val_descr), which the
@@ -109,6 +110,7 @@
 #include "query_opfunc.h"
 #include "rowset.h"
 #include "rowset_expr_plan.h"
+#include "rowset_fn.h"
 #include "rowset_string.h"
 
 struct drand48_data;
@@ -147,6 +149,7 @@ typedef struct rowset_expr_called
   ARITH_OP op;			/* its value and its kept buffer are of each run */
   FETCH_ARITH_OP body;		/* of an operator; NULL when it fails for every value */
   QDATA_VALUE_FUNCTION function;	/* of a function that needs no more than the values */
+  ROWSET_FN batch;		/* its loop over raw values (rowset_fn.h); NULL: the body, a row at a time */
   DOMAIN_COMPARE compares[2];	/* that op.decided names */
 } ROWSET_EXPR_CALLED;
 
@@ -236,6 +239,7 @@ extern size_t rowset_expr_collection_size (uint32_t cnt);
 extern DB_COLLECTION *rowset_expr_collection_init (char *base, DB_TYPE type, struct tp_domain *domain, uint32_t cnt);
 extern void rowset_expr_collection_sort (DB_COLLECTION * collection);
 
+extern int rowset_expr_call_batch (ROWSET_EXPR_STATE * x, const ROWSET_EXPR_STEP * step, const ROWSET_MASK * rows);
 extern ROWSET_EXPR_FN rowset_expr_fn (const ROWSET_EXPR_VALUE * values, const ROWSET_EXPR_STEP * step);
 extern ROWSET_EXPR_ROW_FN rowset_expr_row_fn (const ROWSET_EXPR_VALUE * values, const ROWSET_EXPR_STEP * step);
 

@@ -104,8 +104,11 @@ typedef enum rowset_col_fmt
 {
   RCOL_FMT_FIXED = 0,
   RCOL_FMT_SLICE = 1,
-  RCOL_FMT_DBVAL = 2
+  RCOL_FMT_DBVAL = 2,
+  RCOL_FMT_NUMBERS = 3		/* NUMERIC values that a program computes with (rowset_numeric.h); never a column of a node */
 } ROWSET_COL_FMT;
+
+#define ROWSET_TYPE_NUMBERS   0xFF	/* the type_id of an RCOL_FMT_NUMBERS column, whose domain is a NUMERIC */
 
 #define RCOL_FLAG_CONST       0x1	/* every row has the value of row 0: only row 0 is filled and read */
 #define RCOL_FLAG_SHARED      0x2	/* in the plan only: the column is one of a child's rowset */

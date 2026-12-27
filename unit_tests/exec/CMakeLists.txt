@@ -117,6 +117,10 @@ foreach(variant "" "_mc")
   set_property(TEST test_exec_rowset_string_ti${variant} APPEND PROPERTY ENVIRONMENT "CUBRID_IGNORE_TRAILING_SPACE=yes")
 endforeach()
 
+# NUMERIC arithmetic over a batch against the functions of the row path (CBRD-28986); boots a database for the domains
+exec_binary(test_exec_rowset_numeric)
+exec_item(test_exec_rowset_numeric test_exec_rowset_numeric 60 "NumericBatch.*")
+
 # operators in a chain: shared columns, the outer row of an inner side, the calls and copies for a row; boots a database
 # for the types and the page buffer
 exec_binary(test_exec_chain)
@@ -245,6 +249,7 @@ exec_item(test_exec_rowset_functions_strings test_exec_rowset_functions 60 "Func
 exec_item(test_exec_rowset_functions_dates test_exec_rowset_functions 60 "Functions.Dates")
 exec_item(test_exec_rowset_functions_others test_exec_rowset_functions 60 "Functions.Others")
 exec_item(test_exec_rowset_functions_null_for_an_error test_exec_rowset_functions 60 "Functions.NullForAnError")
+exec_item(test_exec_rowset_functions_raw test_exec_rowset_functions 60 "Functions.NumbersOfABatch*:Functions.TheLoops*")
 
 # ... what it does not compute, what it keeps and gives back, outer values, damaged programs
 exec_binary(test_exec_rowset_expr_run)

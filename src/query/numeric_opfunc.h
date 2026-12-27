@@ -314,6 +314,29 @@ struct numeric_agg_expr_val
   bool is_negative;		/* always false when coefficient is zero */
 };
 
+/* a NUMERIC value where it lies: a DB_VALUE, a row, a batch */
+typedef struct numeric_view
+{
+  const unsigned char *digits;	/* the coefficient, DB_NUMERIC_BUF_SIZE bytes, big endian */
+  int precision;		/* the decimal digits it has, 1 for zero */
+  int scale;
+  bool is_negative;
+} NUMERIC_VIEW;
+
+/* ... and one that an operation made */
+typedef struct numeric_raw
+{
+  unsigned char digits[DB_NUMERIC_BUF_SIZE];
+  bool is_negative;
+  uint8_t precision;
+  int16_t scale;
+} NUMERIC_RAW;
+
+extern int numeric_raw_add (const NUMERIC_VIEW * a, const NUMERIC_VIEW * b, bool subtract, NUMERIC_RAW * out);
+extern int numeric_raw_mul (const NUMERIC_VIEW * a, const NUMERIC_VIEW * b, NUMERIC_RAW * out);
+extern int numeric_raw_div (const NUMERIC_VIEW * a, const NUMERIC_VIEW * b, NUMERIC_RAW * out);
+extern int numeric_raw_compare (const NUMERIC_VIEW * a, const NUMERIC_VIEW * b);
+
 extern bool numeric_agg_expr_from_dbv (const DB_VALUE * dbv, NUMERIC_AGG_EXPR_VAL * out);
 extern bool numeric_agg_expr_from_int_dbv (const DB_VALUE * dbv, NUMERIC_AGG_EXPR_VAL * out);
 extern bool numeric_agg_expr_from_dbv_to_scale (const DB_VALUE * dbv, int scale, NUMERIC_AGG_EXPR_VAL * out,

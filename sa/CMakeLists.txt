@@ -331,6 +331,9 @@ set(QUERY_SOURCES
   ${QUERY_DIR}/exec/rowset_expr_emit.c
   ${QUERY_DIR}/exec/rowset_expr_kernels.c
   ${QUERY_DIR}/exec/rowset_expr_plan.c
+  ${QUERY_DIR}/exec/rowset_fn_number.c
+  ${QUERY_DIR}/exec/rowset_fn_string.c
+  ${QUERY_DIR}/exec/rowset_numeric.c
   ${QUERY_DIR}/exec/rowset_string.c
   ${QUERY_DIR}/exec/rowset_unpack.c
   ${QUERY_DIR}/exec/rs_legacy_bridge.c

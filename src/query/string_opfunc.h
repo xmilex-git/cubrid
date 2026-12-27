@@ -221,6 +221,9 @@ struct qstr_kept_buffer
 #ifdef __cplusplus		/* C has no default arguments; no C file calls these two */
 extern int db_string_concatenate (const DB_VALUE * string1, const DB_VALUE * string2, DB_VALUE * result,
 				  DB_DATA_STATUS * data_status, QSTR_KEPT_BUFFER * kept = NULL);
+extern bool qstr_substring_raw (MISC_OPERAND operand, bool is_mysql, const unsigned char *src, int src_size,
+				INTL_CODESET codeset, int start, bool has_length, int length,
+				const unsigned char **sub, int *sub_size);
 extern int db_string_substring (const MISC_OPERAND substr_operand, const DB_VALUE * src_string,
 				const DB_VALUE * start_position, const DB_VALUE * extraction_length,
 				DB_VALUE * sub_string, QSTR_KEPT_BUFFER * kept = NULL);

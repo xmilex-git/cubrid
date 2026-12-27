@@ -41,6 +41,8 @@ typedef enum
   EXEC_TEST_COUNTER_WORK_MEMORY_WRITE,	/* atomic writes of a work area's ask, a CAS that fails too */
   EXEC_TEST_COUNTER_HASH_GBY_SHRINK,	/* a hash GROUP BY's table gave work buffers back while it still took rows */
   EXEC_TEST_COUNTER_TRACE_CLOCK,	/* looks at the clock for the trace of a node */
+  EXEC_TEST_COUNTER_NUMBERS_MADE,	/* columns of a batch, and constants, that became numbers (rowset_numeric.h) */
+  EXEC_TEST_COUNTER_STEP_DBVAL,	/* cells that a step of a program read or wrote as a DB_VALUE */
   EXEC_TEST_COUNTER_COUNT
 } EXEC_TEST_COUNTER;
 

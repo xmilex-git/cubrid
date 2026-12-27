@@ -689,6 +689,10 @@ rowset_get_dbval (const ROWSET * rs, uint32_t col, uint32_t row, DB_VALUE * out)
     case RCOL_FMT_SLICE:
       return rowset_slice_dbval (c->type_id, dom, rowset_slice (c, row), out);
 
+    case RCOL_FMT_NUMBERS:
+      assert (false);		/* rex_takes_numbers () */
+      return ER_FAILED;
+
     default:
       *out = *rowset_dbval (c, row);
       out->need_clear = false;

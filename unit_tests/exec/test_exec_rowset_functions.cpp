@@ -37,6 +37,7 @@
 
 #include "db.h"
 #include "dbtype.h"
+#include "exec_test_hooks.h"
 #include "error_code.h"
 #include "memory_alloc.h"
 #include "object_domain.h"
@@ -307,6 +308,11 @@ namespace
     "GREATEST (i, 10 / j)", "NULLIF (i, j)", "NULLIF (n, 10 / j)", "FIELD (i, j, 1, 2)", "FIELD (v, p, 'a')", "WIDTH_BUCKET (i, 0, 10, 5)",
     "WIDTH_BUCKET (n, j, 100, 4)", "CRC32 (v)", "CONV (i, 10, 2)", "CONV (v, 16, 10)", "HEX (i)", "HEX (v)", "FORMAT (n, 1)", "BIN (i)",
     "TO_NUMBER (c)", "TO_NUMBER (v)", "TO_NUMBER ('1,234', '9,999')",
+    "n * w + i", "(n + 1) * (w - 2.5)", "u * u - n / w", "n * n + w * h", "(u + n) * l", "n * (w * (u + 1))", "n + NULL", "n - n",
+    "n + CASE WHEN i > 1 THEN NULL END", "CASE WHEN 10 / j > 1 THEN NULL END", "COALESCE (CASE WHEN i > 1 THEN NULL END, n)",
+    "CASE WHEN n > j THEN n END", "CASE WHEN l <= u THEN 1 END", "CASE WHEN w = 7 THEN 1 END", "CASE WHEN i <=> n THEN 1 END",
+    "CASE WHEN n > w THEN n ELSE u END", "CASE WHEN n * 2 = u + 1.5 THEN 1 ELSE 0 END", "CASE WHEN n <= i THEN n * i ELSE w - i END",
+    "CASE WHEN u <=> n THEN 1 ELSE 2 END", "CASE WHEN n <> 10 / j THEN n ELSE 0 END", "CASE WHEN l >= w THEN l + w END",
   };
   const char *const choices[] =
   {
@@ -333,6 +339,7 @@ namespace
   const char *const strings[] =
   {
     "v || p", "v || c", "v || i", "v + p", "CONCAT (v, p, c)", "CONCAT (v)", "CONCAT (v, 10 / j)", "CONCAT_WS (',', v, p)", "CONCAT_WS (p, v, c, v)",
+    "SUBSTR (v, j, i)", "SUBSTR (v, 2, 2147483647)", "SUBSTRING (v, 3, 2147483647)", "SUBSTR (v, -2147483647 - 1, 2)",
     "SUBSTR (v, 2)", "SUBSTR (v, 2, 3)", "SUBSTR (v, j, 2)", "SUBSTR (v, -3, 2)", "SUBSTR (v, 10 / j)", "SUBSTRING (v, 0, 2)", "SUBSTRING (v FROM 2)",
     "SUBSTRB (v, 2, 2)", "SUBSTRING_INDEX (v, p, 1)", "SUBSTRING_INDEX (v, ',', -1)", "UPPER (v)", "LOWER (v)", "UPPER (c)", "UPPER ('abc')",
     "TRIM (v)", "TRIM (LEADING p FROM v)", "TRIM (BOTH ' ' FROM c)", "LTRIM (v)", "RTRIM (v, p)", "LTRIM (v, 'aH')", "LENGTH (v)",
@@ -417,6 +424,65 @@ TEST_F (Functions, NullForAnError)
   const with_parameter null (PRM_ID_RETURN_NULL_ON_FUNCTION_ERRORS, true);
   EVERYWHERE (dates);
   EVERYWHERE (numbers);
+}
+
+// n and i are read by five operations and a condition: each becomes numbers one time for a batch, a constant one time for the
+// execution, and no step makes a DB_VALUE
+TEST_F (Functions, NumbersOfABatchAreMadeOneTime)
+{
+  row_path path ("rf_t", "SELECT n * n, n + 1, n - i, n * n + i FROM rf_t WHERE n + i > -100000");
+  expr_rows program (path, "rf_t", 1024);
+  ASSERT_TRUE (program.native () && program.ok ());
+  uint64_t made[2], values[2];
+  for (int batches = 1; batches <= 2; batches++)
+    {
+      std::vector<value_row> rows = random_rows (1024 * batches);
+      for (size_t r = 0; r < rows.size (); r++)
+	{
+	  for (size_t c = 0; c < columns.size (); c++)
+	    {
+	      if (std::string (columns[c].name) == "i")
+		{
+		  db_make_int (&rows[r][c], (int) (r % 100));
+		}
+	      else if (std::string (columns[c].name) == "n")
+		{
+		  rows[r][c] = pools[c][1 + r % 2];
+		  rows[r][c].need_clear = false;
+		}
+	    }
+	}
+      exec_test_reset_counts ();
+      EXPECT_EQ (program.run (rows).values.size (), rows.size ());
+      made[batches - 1] = exec_test_get_count (EXEC_TEST_COUNTER_NUMBERS_MADE);
+      values[batches - 1] = exec_test_get_count (EXEC_TEST_COUNTER_STEP_DBVAL);
+    }
+  // n and i for each batch; the two constants in the first run alone
+  EXPECT_EQ (made[0], 2u + 2u);
+  EXPECT_EQ (made[1], 2u * 2u);
+  EXPECT_EQ (values[0], 0u);
+  EXPECT_EQ (values[1], 0u);
+}
+
+// What computes over raw values: the list grows with each function that gets a loop, until all are here
+TEST_F (Functions, TheLoopsMakeNoDbValue)
+{
+  const char *const raw[] =
+  {
+    "n + w", "n - i", "u * n", "w / j", "n + 1.5", "l - u", "CASE WHEN n > w THEN 1 ELSE 2 END", "CASE WHEN n > j THEN 1 ELSE 2 END", "CASE WHEN n <=> u THEN 1 ELSE 2 END",
+    "FLOOR (h)", "FLOOR (i)", "FLOOR (l)", "FLOOR (f)", "FLOOR (d)", "CEIL (h)", "CEIL (i)", "CEIL (l)", "CEIL (f)", "CEIL (d)",
+    "UPPER (v)", "LOWER (v)", "UPPER (c)", "SUBSTR (v, 2)", "SUBSTR (v, 2, 3)", "SUBSTR (v, j, i)", "SUBSTRING (v, 2, 3)",
+  };
+  for (const char *expression : raw)
+    {
+      row_path path ("rf_t", std::string ("SELECT ") + expression + " FROM rf_t");
+      expr_rows program (path, "rf_t", 1024);
+      ASSERT_TRUE (program.native () && program.ok ()) << expression;
+      const std::vector<value_row> rows = random_rows (1024);
+      exec_test_reset_counts ();
+      (void) program.run (rows);
+      EXPECT_EQ (exec_test_get_count (EXEC_TEST_COUNTER_STEP_DBVAL), 0u) << expression;
+    }
 }
 
 // The row path takes the number of the row before for a NULL one, when an operator computed it

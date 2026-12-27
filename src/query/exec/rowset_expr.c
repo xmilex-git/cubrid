@@ -78,6 +78,13 @@ static int rex_check_depth (ROWSET_EXPR_STATE * x, const ROWSET_EXPR_STEP * step
  * steps that do not run for each row
  ******************************************************************************/
 
+static ROWSET_EXPR_FN
+rex_batch_form (const ROWSET_EXPR_LINK * link, const ROWSET_EXPR_VALUE * values, const ROWSET_EXPR_STEP * step)
+{
+  return step->op == REX_CALL && link->calls[step->aux].batch != NULL ? rowset_expr_call_batch
+    : rowset_expr_fn (values, step);
+}
+
 /* run a step on cell 0, for the row that needs it */
 static int
 rex_run_one (ROWSET_EXPR_STATE * x, const ROWSET_EXPR_STEP * step, uint32_t row)
@@ -87,7 +94,7 @@ rex_run_one (ROWSET_EXPR_STATE * x, const ROWSET_EXPR_STEP * step, uint32_t row)
 
   x->cnt = 1;
   x->row_of_once = row;
-  error = rowset_expr_fn (x->values, step) (x, step, &rex_One_row);
+  error = rex_batch_form (x->link, x->values, step) (x, step, &rex_One_row);
   x->row_of_once = ROWSET_EXPR_NO_ROW;
   x->cnt = cnt;
   return error;
@@ -585,6 +592,7 @@ rex_link_call (const XASL_PLAN_BLOB * plan, const ROWSET_EXPR_PROG * prog, TP_DO
   int k, error;
 
   called->call = call;
+  called->batch = NULL;
   called->op = ARITH_OP ();
   called->op.domain = domains[call->domain];
   switch (call->kind)
@@ -639,6 +647,17 @@ rex_link_call (const XASL_PLAN_BLOB * plan, const ROWSET_EXPR_PROG * prog, TP_DO
       called->op.decided.compares = called->compares;
     }
   fetch_arith_find_result_converter (&called->op);
+  if (called->op.conv[0] == NULL && called->op.conv[1] == NULL && called->op.conv[2] == NULL
+      && called->op.result_conv == NULL && step->b <= ROWSET_FN_ARGS)
+    {
+      int types[ROWSET_FN_ARGS];
+
+      for (k = 0; k < (int) ROWSET_FN_ARGS; k++)
+	{
+	  types[k] = sources[k] == NULL ? RFN_ABSENT : (int) TP_DOMAIN_TYPE (sources[k]);
+	}
+      called->batch = rowset_fn_find (call->code, rowset_expr_values (plan, prog)[step->dst].type_id, types);
+    }
   return NO_ERROR;
 }
 
@@ -670,7 +689,8 @@ rex_link_prog (const XASL_PLAN_BLOB * plan, const ROWSET_EXPR_PROG * prog, TP_DO
 
   for (i = 0; i < prog->value_cnt; i++)
     {
-      if (TP_DOMAIN_TYPE (domains[values[i].domain]) != (DB_TYPE) values[i].type_id)
+      if (TP_DOMAIN_TYPE (domains[values[i].domain])
+	  != (values[i].type_id == ROWSET_TYPE_NUMBERS ? DB_TYPE_NUMERIC : (DB_TYPE) values[i].type_id))
 	{
 	  return xasl_plan_corrupt ("a value of a program has a domain of another type");
 	}
@@ -731,7 +751,7 @@ rex_link_prog (const XASL_PLAN_BLOB * plan, const ROWSET_EXPR_PROG * prog, TP_DO
 	    }
 	}
       rex_sort_literals (plan, prog, step, link->literals);
-      fns[i] = rowset_expr_fn (values, step);
+      fns[i] = rex_batch_form (link, values, step);
       row_fns[i] = rowset_expr_row_fn (values, step);
       if (row_fns[i] == NULL)
 	{

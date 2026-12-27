@@ -191,6 +191,7 @@ rowset_expr_type_has_kernels (int type_id)
     case DB_TYPE_DATETIME:
     case DB_TYPE_DATETIMELTZ:
     case DB_TYPE_DATETIMETZ:
+    case ROWSET_TYPE_NUMBERS:
       return true;
     default:
       return false;
@@ -201,7 +202,7 @@ bool
 rowset_expr_type_is_number (int type_id)
 {
   return type_id == DB_TYPE_SHORT || type_id == DB_TYPE_INTEGER || type_id == DB_TYPE_BIGINT || type_id == DB_TYPE_FLOAT
-    || type_id == DB_TYPE_DOUBLE;
+    || type_id == DB_TYPE_DOUBLE || type_id == ROWSET_TYPE_NUMBERS;
 }
 
 /* a number of from is one of to by a conversion of C that cannot fail, the one the row path makes */
@@ -211,13 +212,18 @@ rowset_expr_widens (int from, int to)
   switch (from)
     {
     case DB_TYPE_SHORT:
-      return to == DB_TYPE_INTEGER || to == DB_TYPE_BIGINT || to == DB_TYPE_FLOAT || to == DB_TYPE_DOUBLE;
+      return to == DB_TYPE_INTEGER || to == DB_TYPE_BIGINT || to == DB_TYPE_FLOAT || to == DB_TYPE_DOUBLE
+	|| to == ROWSET_TYPE_NUMBERS;
     case DB_TYPE_INTEGER:
-      return to == DB_TYPE_BIGINT || to == DB_TYPE_FLOAT || to == DB_TYPE_DOUBLE;
+      return to == DB_TYPE_BIGINT || to == DB_TYPE_FLOAT || to == DB_TYPE_DOUBLE || to == ROWSET_TYPE_NUMBERS;
     case DB_TYPE_BIGINT:
-      return to == DB_TYPE_FLOAT || to == DB_TYPE_DOUBLE;
+      return to == DB_TYPE_FLOAT || to == DB_TYPE_DOUBLE || to == ROWSET_TYPE_NUMBERS;
     case DB_TYPE_FLOAT:
       return to == DB_TYPE_DOUBLE;
+    case DB_TYPE_NUMERIC:
+      return to == ROWSET_TYPE_NUMBERS;
+    case ROWSET_TYPE_NUMBERS:
+      return to == DB_TYPE_NUMERIC;	/* its stored form */
     default:
       return false;
     }
@@ -463,8 +469,11 @@ rex_check_value (const XASL_PLAN_BLOB * plan, const ROWSET_EXPR_PROG * prog, con
   const ROW_SOURCE *other, *end;
   const ROWSET_DESC *desc, *other_desc;
 
-  if (value->kind >= REX_VALUE_KIND_MAX || value->type_id > DB_TYPE_LAST || value->deferred > 1 || value->reserved != 0
-      || value->domain >= plan->domain_cnt)
+  if (value->kind >= REX_VALUE_KIND_MAX
+      || (value->type_id > DB_TYPE_LAST
+	  && !(value->type_id == ROWSET_TYPE_NUMBERS
+	       && (value->kind == REX_ONCE || value->kind == REX_PASS || value->kind == REX_TEMP)))
+      || value->deferred > 1 || value->reserved != 0 || value->domain >= plan->domain_cnt)
     {
       return xasl_plan_corrupt ("a value of a program is unknown");
     }
@@ -599,6 +608,10 @@ rex_check_call (const XASL_PLAN_BLOB * plan, const ROWSET_EXPR_PROG * prog, cons
     case REX_CALL_OPERATOR:
       ok = arith_op_program ((OPERATOR_TYPE) call->code) == ARITH_PROGRAM_BODY
 	|| ((call->code == T_CAST || call->code == T_CAST_NOFAIL) && (call->flags & REGU_VARIABLE_APPLY_COLLATION));
+      /* what the compiler gives an operator that rejects the types of its operands (pt_decide_node_domain ()) */
+      ok = ok && (call->fails == NO_ERROR || call->fails == ER_QPROC_INVALID_DATATYPE
+		  || call->fails == ER_QSTR_INVALID_DATA_TYPE || call->fails == ER_QSTR_INCOMPATIBLE_CODE_SETS
+		  || call->fails == ER_QSTR_INCOMPATIBLE_COLLATIONS);
       break;
     case REX_CALL_FUNCTION:
       ok = arith_function_program ((FUNC_CODE) call->code) == ARITH_PROGRAM_BODY
@@ -613,7 +626,8 @@ rex_check_call (const XASL_PLAN_BLOB * plan, const ROWSET_EXPR_PROG * prog, cons
     default:
       break;
     }
-  return ok && call->domain < plan->domain_cnt ? NO_ERROR : xasl_plan_corrupt ("a call of a program is unknown");
+  return ok && (call->fails == NO_ERROR || call->kind == REX_CALL_OPERATOR)
+    && call->domain < plan->domain_cnt ? NO_ERROR : xasl_plan_corrupt ("a call of a program is unknown");
 }
 
 /* the value is the same for every row of a batch */
@@ -694,6 +708,14 @@ rex_source_ok (const ROWSET_EXPR_VALUE * value, const ROWSET_EXPR_COMPARE * comp
     || (TP_IS_CHAR_TYPE (value->type_id) && TP_IS_CHAR_TYPE (source));
 }
 
+/* the steps that read or make an RCOL_FMT_NUMBERS column; those that look at its NULLs alone are among them */
+static bool
+rex_takes_numbers (uint32_t op)
+{
+  return op == REX_WIDEN || (op >= REX_ADD && op <= REX_DIV) || op == REX_EQ || op == REX_NE || op == REX_LT
+    || op == REX_LE || op == REX_NULLSAFE_EQ || op == REX_ROWS_NOT_NULL;
+}
+
 /* the types and the kinds of the values of a step whose operands are in range */
 static int
 rex_check_types (const REX_CHECK * c, const ROWSET_EXPR_STEP * step)
@@ -710,6 +732,20 @@ rex_check_types (const REX_CHECK * c, const ROWSET_EXPR_STEP * step)
   uint32_t i;
   bool ok = true;
 
+  if (!rex_takes_numbers (step->op)
+      && ((dst != NULL && dst->type_id == ROWSET_TYPE_NUMBERS) || (a != NULL && a->type_id == ROWSET_TYPE_NUMBERS)
+	  || (b != NULL && b->type_id == ROWSET_TYPE_NUMBERS)
+	  || (shape.aux == REX_VALUE && c->values[step->aux].type_id == ROWSET_TYPE_NUMBERS)))
+    {
+      return xasl_plan_corrupt ("a step of a program reads numbers as values");
+    }
+  for (i = 0; shape.a == REX_OPERANDS && i < step->b; i++)
+    {
+      if (operands[step->a + i] != ROWSET_EXPR_NONE && c->values[operands[step->a + i]].type_id == ROWSET_TYPE_NUMBERS)
+	{
+	  return xasl_plan_corrupt ("a call of a program reads numbers as values");
+	}
+    }
   if (compare != NULL && rex_compare_op (compare) != step->op)
     {
       return xasl_plan_corrupt ("a comparison is not one for its step");
@@ -732,7 +768,10 @@ rex_check_types (const REX_CHECK * c, const ROWSET_EXPR_STEP * step)
 	&& dst->type_id == step->type_id;
       break;
     case REX_WIDEN:
-      ok = a->type_id == step->type_id && rowset_expr_widens (step->type_id, dst->type_id);
+      /* numbers are made and stored for row 0 alone, or for each row, as their source has them */
+      ok = a->type_id == step->type_id && rowset_expr_widens (step->type_id, dst->type_id)
+	&& ((a->type_id != ROWSET_TYPE_NUMBERS && dst->type_id != ROWSET_TYPE_NUMBERS)
+	    || rex_is_const (a, c) == rex_is_const (dst, c));
       break;
     case REX_COPY:
       ok = step->type_id == 0 && a->type_id == dst->type_id;
@@ -929,6 +968,42 @@ rex_end_blocks (REX_CHECK * c, uint32_t i)
 	  rex_know (c, c->value_known, step->b, step->b);
 	}
     }
+}
+
+/* two values have one temporary column, or one that is computed once: the program computes them one after the other */
+static bool
+rex_is_same_column (const REX_CHECK * c, uint32_t v, uint32_t w)
+{
+  return c->values[v].kind == c->values[w].kind && c->values[v].col == c->values[w].col
+    && (c->values[v].kind == REX_TEMP || c->values[v].kind == REX_ONCE || c->values[v].kind == REX_PASS);
+}
+
+/* the column of dst gets a value: what it had before cannot be read any more, by this step neither */
+static int
+rex_take_column (REX_CHECK * c, const ROWSET_EXPR_STEP * step, REX_OP_SHAPE shape)
+{
+  const uint16_t *const operands = rowset_expr_operands (c->plan, c->prog);
+  uint32_t v;
+  bool ok = !(shape.a == REX_VALUE && rex_is_same_column (c, step->a, step->dst))
+    && !(shape.b == REX_VALUE && rex_is_same_column (c, step->b, step->dst));
+
+  for (v = 0; shape.a == REX_OPERANDS && v < step->b; v++)
+    {
+      ok = ok && (operands[step->a + v] == ROWSET_EXPR_NONE
+		  || !rex_is_same_column (c, operands[step->a + v], step->dst));
+    }
+  if (!ok)
+    {
+      return xasl_plan_corrupt ("a step writes the column that it reads");
+    }
+  for (v = 0; v < c->prog->value_cnt; v++)
+    {
+      if (v != step->dst && c->value_known[v] && rex_is_same_column (c, v, step->dst))
+	{
+	  c->value_known[v] = 0;
+	}
+    }
+  return NO_ERROR;
 }
 
 static int
@@ -1162,6 +1237,11 @@ rex_check_step (REX_CHECK * c, uint32_t i)
     }
   else if (shape.dst == REX_VALUE)
     {
+      error = rex_take_column (c, step, shape);
+      if (error != NO_ERROR)
+	{
+	  return error;
+	}
       rex_know (c, c->value_known, step->dst, step->dst);
     }
   else if (shape.dst == REX_BITS)

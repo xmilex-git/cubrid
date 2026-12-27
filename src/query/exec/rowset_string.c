@@ -26,6 +26,7 @@
 
 #include "dbtype.h"
 #include "domain_rules.h"
+#include "exec_test_hooks.h"
 #include "error_manager.h"
 #include "language_support.h"
 #include "memory_hash.h"
@@ -62,6 +63,7 @@ rs_cell_mask (const ROWSET_COL * col)
 static int
 rs_get_value (const ROWSET_COL * col, uint32_t row, DB_VALUE * value)
 {
+  EXEC_TEST_COUNT (EXEC_TEST_COUNTER_STEP_DBVAL);
   return rowset_get_dbval (col->owner, col->pos, rowset_cell (col, row), value);
 }
 

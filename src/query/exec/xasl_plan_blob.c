@@ -188,7 +188,7 @@ xasl_plan_check_rowset_shape (const XASL_PLAN_BLOB * plan, uint32_t desc_off)
   cols = rowset_desc_cols (desc);
   for (i = 0; i < desc->col_cnt; i++)
     {
-      if (cols[i].type_id > DB_TYPE_LAST || cols[i].reserved != 0
+      if ((cols[i].type_id > DB_TYPE_LAST && cols[i].type_id != ROWSET_TYPE_NUMBERS) || cols[i].reserved != 0
 	  || (cols[i].flags != 0 && cols[i].flags != RCOL_FLAG_CONST && cols[i].flags != RCOL_FLAG_SHARED))
 	{
 	  return xasl_plan_corrupt ("unknown rowset column type or flag");

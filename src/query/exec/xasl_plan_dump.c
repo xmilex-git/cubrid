@@ -59,7 +59,8 @@ dump_at (const PLAN_DUMP * d, uint32_t off, uint64_t cnt, size_t elem_size)
 static const char *
 dump_type (uint32_t type)
 {
-  return type <= DB_TYPE_LAST ? pr_type_name ((DB_TYPE) type) : "<unknown type>";
+  return type == ROWSET_TYPE_NUMBERS ? "numbers" : type <=
+    DB_TYPE_LAST ? pr_type_name ((DB_TYPE) type) : "<unknown type>";
 }
 
 static void

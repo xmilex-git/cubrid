@@ -25,6 +25,7 @@
 #include "error_manager.h"
 #include "object_primitive.h"
 #include "object_representation.h"
+#include "rowset_numeric.h"
 #include "runtime_memory.h"
 
 // XXX: SHOULD BE THE LAST INCLUDE HEADER
@@ -112,6 +113,9 @@ rowset_col_fmt_of_type (int type_id, uint16_t * elem_size)
     case DB_TYPE_VARNCHAR_DEPRECATED:
       *elem_size = sizeof (ROWSET_SLICE);
       return RCOL_FMT_SLICE;
+    case ROWSET_TYPE_NUMBERS:
+      *elem_size = ROWSET_NUM_VALUE + sizeof (int16_t);
+      return RCOL_FMT_NUMBERS;
     default:
       *elem_size = sizeof (DB_VALUE);
       return RCOL_FMT_DBVAL;
@@ -188,6 +192,7 @@ rowset_desc_has_values (const ROWSET_DESC * desc)
 {
   const ROWSET_COL_DESC *cdesc = rowset_desc_cols (desc);
   uint16_t elem_size;
+  ROWSET_COL_FMT fmt;
   uint32_t i;
 
   if (desc->du_start < desc->du_end)
@@ -196,8 +201,8 @@ rowset_desc_has_values (const ROWSET_DESC * desc)
     }
   for (i = 0; i < desc->col_cnt; i++)
     {
-      if (!(cdesc[i].flags & RCOL_FLAG_SHARED)
-	  && rowset_col_fmt_of_type (cdesc[i].type_id, &elem_size) != RCOL_FMT_FIXED)
+      fmt = rowset_col_fmt_of_type (cdesc[i].type_id, &elem_size);
+      if (!(cdesc[i].flags & RCOL_FLAG_SHARED) && (fmt == RCOL_FMT_SLICE || fmt == RCOL_FMT_DBVAL))
 	{
 	  return true;
 	}
@@ -294,7 +299,12 @@ rowset_layout (const ROWSET_DESC * desc, char *base)
 		  db_make_null ((DB_VALUE *) col->data + r);
 		}
 	    }
+	  else if (fmt == RCOL_FMT_NUMBERS)
+	    {
+	      ((ROWSET_NUM *) col->data)->cap = desc->cap;
+	    }
 	}
+      off += fmt == RCOL_FMT_NUMBERS ? ROWSET_NUM_HEAD : 0;
       off += (uint64_t) desc->cap * elem_size;
     }
 
