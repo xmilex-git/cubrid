@@ -974,6 +974,78 @@ TEST_F (ExprRun, AnExpressionOfOuterValuesRunsOnceForAnOpen)
     }
 }
 
+TEST_F (ExprRun, AnOperationOfConstantColumnsIsComputedOnceForABatch)
+{
+  // k is one value for all rows of a batch: a + 100 / k WHERE k * k > a
+  out_shape shape = out_of ({ DB_TYPE_INTEGER, DB_TYPE_INTEGER, DB_TYPE_INTEGER, DB_TYPE_INTEGER }, 65);
+  shape.cols[1].flags = RCOL_FLAG_CONST;
+  emitted p (shape, [] (ROWSET_EXPR_EMIT *e)
+  {
+    static const DB_VALUE hundred = int_value (100);
+    int unknown = REX_NOTHING;
+    const int a = rowset_expr_emit_column (e, 0, false, INT_D), k = rowset_expr_emit_column (e, 1, false, INT_D);
+    const int square = rowset_expr_emit_op (e, REX_MUL, INT_D, k, k);
+    rowset_expr_emit_filter (e, rowset_expr_emit_compare (e, REX_LT, a, square), &unknown, true);
+    const int quotient = rowset_expr_emit_op (e, REX_DIV, INT_D, rowset_expr_emit_literal (e, &hundred, INT_D), k);
+    (void) rowset_expr_emit_to_column (e, rowset_expr_emit_op (e, REX_ADD, INT_D, a, quotient), 2, INT_D);
+    (void) rowset_expr_emit_to_column (e, square, 3, INT_D);
+  });
+  ASSERT_TRUE (p.ok ()) << p.refused ();
+  ASSERT_EQ (p.open (), NO_ERROR);
+  for (uint32_t cnt :
+       {
+	       1, 65
+       })
+    {
+      for (int k :
+	   {
+		   5, 0, 4, 100000
+	   })	// another value for each batch; k * k is out of an INT for the last
+	{
+	  SCOPED_TRACE (std::to_string (cnt) + " rows, k = " + std::to_string (k));
+	  p.batch (cnt, [&] (uint32_t r)
+	  {
+	    p.put_int (0, r, (int) r - 1);
+	  });
+	  p.put_int (1, 0, k);
+	  if (cnt > 1)
+	    {
+	      rowset_mask_exclude (p.x->rs, 0);	// so the first row that asks is another one
+	    }
+	  ASSERT_EQ (p.run (), NO_ERROR);
+	  if (k == 0 || k == 100000)
+	    {
+	      // k = 0: only the row a = -1 passes, which is there when it is alone
+	      const bool fails = k != 0 || cnt == 1;
+	      EXPECT_EQ (p.active ().size (), 0U);
+	      ASSERT_EQ (rowset_expr_has_error (p.x), fails);
+	      if (fails)
+		{
+		  EXPECT_EQ (p.x->error_row, cnt == 1 ? 0U : 1U);	// the first row that asks for it
+		  EXPECT_EQ (rowset_expr_raise (p.x), RS_ERROR);
+		  EXPECT_EQ (er_errid (), k == 0 ? ER_QPROC_ZERO_DIVIDE : ER_QPROC_OVERFLOW_MULTIPLICATION);
+		  er_clear ();
+		}
+	      continue;
+	    }
+	  std::vector<uint32_t> want;
+	  for (uint32_t r = cnt == 1 ? 0 : 1; r < cnt; r++)
+	    {
+	      if ((int) r - 1 < k * k)
+		{
+		  want.push_back (r);
+		}
+	    }
+	  EXPECT_EQ (p.active (), want);
+	  for (uint32_t r : want)
+	    {
+	      EXPECT_EQ (p.text (2, r), "integer " + std::to_string ((int) r - 1 + 100 / k));
+	      EXPECT_EQ (p.text (3, r), "integer " + std::to_string (k * k));
+	    }
+	}
+    }
+}
+
 TEST_F (ExprRun, ABatchAllocatesNothing)
 {
   row_path path ("run_t",
