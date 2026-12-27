@@ -230,8 +230,7 @@ static int qdata_get_class_of_function (THREAD_ENTRY * thread_p, FUNCTION_TYPE *
 static int qdata_convert_table_to_set (THREAD_ENTRY * thread_p, DB_TYPE stype, REGU_VARIABLE * func,
 				       VAL_DESCR * val_desc_p);
 
-static int qdata_insert_substring_function (THREAD_ENTRY * thread_p, FUNCTION_TYPE * function_p, VAL_DESCR * val_desc_p,
-					    OID * obj_oid_p, QFILE_TUPLE_RECORD * tplrec);
+static int qdata_insert_substring (DB_VALUE * result, DB_VALUE * const *args, int const num_args);
 
 static int qdata_elt (THREAD_ENTRY * thread_p, FUNCTION_TYPE * function_p, VAL_DESCR * val_desc_p, OID * obj_oid_p,
 		      QFILE_TUPLE_RECORD * tplrec);
@@ -5205,7 +5204,7 @@ qdata_extract_dbval (const MISC_OPERAND extr_operand, DB_VALUE * dbval_p, DB_VAL
  */
 int
 qdata_strcat_dbval (DB_VALUE * dbval1_p, DB_VALUE * dbval2_p, DB_VALUE * result_p, tp_domain * domain_p,
-		    DB_TYPE planned, TP_VALUE_CONVERTER result_conv, ARITH_TYPE * arith)
+		    DB_TYPE planned, TP_VALUE_CONVERTER result_conv, ARITH_OP * arith)
 {
   DB_TYPE type1, type2;
   int error = NO_ERROR;
@@ -5733,65 +5732,166 @@ qdata_evaluate_generic_function (THREAD_ENTRY * thread_p, FUNCTION_TYPE * functi
 }
 
 /*
- * qdata_get_class_of_function () -
+ * qdata_make_vobj () - the object of an updatable view from the values it is made of, as qdata_convert_dbvals_to_set ()
  *   return: NO_ERROR, or ER_code
- *   funcp(in)  :
- *   vd(in)     :
- *   obj_oid(in)        :
- *   tpl(in)    :
- *
- * Note: This routine returns the class of its argument.
+ *   result(out): NULL when it has no object of a class behind it
  */
-static int
-qdata_get_class_of_function (THREAD_ENTRY * thread_p, FUNCTION_TYPE * function_p, VAL_DESCR * val_desc_p,
-			     OID * obj_oid_p, QFILE_TUPLE_RECORD * tplrec)
+int
+qdata_make_vobj (DB_VALUE * const *args, int num_args, DB_VALUE * result)
 {
-  OID class_oid;
-  OID *instance_oid_p;
-  DB_VALUE *val_p, element;
-  DB_TYPE type;
-  int err;
+  DB_COLLECTION *collection_p;
+  DB_VALUE element;
+  int i, error = NO_ERROR;
 
-  if (fetch_peek_dbval (thread_p, &function_p->operand->value, val_desc_p, NULL, obj_oid_p, tplrec, &val_p) != NO_ERROR)
+  if (num_args > 2 && DB_IS_NULL (args[2]))
+    {
+      return NO_ERROR;
+    }
+  collection_p = db_seq_create (NULL, NULL, num_args);
+  if (collection_p == NULL)
     {
       return ER_FAILED;
     }
-
-  if (DB_IS_NULL (val_p))
+  for (i = 0; i < num_args && error == NO_ERROR; i++)
     {
-      db_make_null (function_p->value);
+      error = pr_clone_value (args[i], &element);
+      if (error == NO_ERROR)
+	{
+	  error = setobj_put_value (collection_p->set, i, &element);	/* the element is the collection's now */
+	}
+    }
+  if (error != NO_ERROR)
+    {
+      set_free (collection_p);
+      return error;
+    }
+  set_make_collection (result, collection_p);
+  db_value_alter_type (result, DB_TYPE_VOBJ);
+  return NO_ERROR;
+}
+
+/*
+ * qdata_get_class_of () - the class of an object
+ *   return: NO_ERROR, or ER_code
+ *   value(in): its OID, or a VOBJ whose real one is taken
+ *   result(out): the OID of the class; NULL for NULL
+ */
+int
+qdata_get_class_of (THREAD_ENTRY * thread_p, const DB_VALUE * value, DB_VALUE * result)
+{
+  OID class_oid;
+  DB_VALUE element;
+  int err;
+
+  /* reads the object's heap page, as the operators of regu_opcode_may_wait () read what the row does not hold */
+  assert (!pgbuf_holds_heap_or_btree_page (thread_p));
+  if (DB_IS_NULL (value))
+    {
+      db_make_null (result);
       return NO_ERROR;
     }
 
-  type = DB_VALUE_DOMAIN_TYPE (val_p);
-  if (type == DB_TYPE_VOBJ)
+  if (DB_VALUE_DOMAIN_TYPE (value) == DB_TYPE_VOBJ)
     {
       /* grab the real oid */
-      if (db_seq_get (db_get_set (val_p), 2, &element) != NO_ERROR)
+      if (db_seq_get (db_get_set (value), 2, &element) != NO_ERROR)
 	{
 	  return ER_FAILED;
 	}
 
-      val_p = &element;
-      type = DB_VALUE_DOMAIN_TYPE (val_p);
+      value = &element;
     }
 
-  if (type != DB_TYPE_OID)
+  if (DB_VALUE_DOMAIN_TYPE (value) != DB_TYPE_OID)
     {
       return ER_FAILED;
     }
 
-  instance_oid_p = db_get_oid (val_p);
-  err = heap_get_class_oid (thread_p, instance_oid_p, &class_oid);
+  err = heap_get_class_oid (thread_p, db_get_oid (value), &class_oid);
   if (err != S_SUCCESS)
     {
       ASSERT_ERROR_AND_SET (err);
       return err;
     }
 
-  db_make_oid (function_p->value, &class_oid);
+  db_make_oid (result, &class_oid);
 
   return NO_ERROR;
+}
+
+static int
+qdata_get_class_of_function (THREAD_ENTRY * thread_p, FUNCTION_TYPE * function_p, VAL_DESCR * val_desc_p,
+			     OID * obj_oid_p, QFILE_TUPLE_RECORD * tplrec)
+{
+  DB_VALUE *val_p;
+
+  if (fetch_peek_dbval (thread_p, &function_p->operand->value, val_desc_p, NULL, obj_oid_p, tplrec, &val_p) != NO_ERROR)
+    {
+      return ER_FAILED;
+    }
+  return qdata_get_class_of (thread_p, val_p, function_p->value);
+}
+
+/*
+ * qdata_value_function () - the body of a function that needs only the values of its operands, which are all computed
+ *   return: NULL for another one
+ */
+QDATA_VALUE_FUNCTION
+qdata_value_function (FUNC_CODE code)
+{
+  switch (code)
+    {
+    case F_INSERT_SUBSTRING:
+      return qdata_insert_substring;
+    case F_JSON_ARRAY:
+      return db_evaluate_json_array;
+    case F_JSON_ARRAY_APPEND:
+      return db_evaluate_json_array_append;
+    case F_JSON_ARRAY_INSERT:
+      return db_evaluate_json_array_insert;
+    case F_JSON_CONTAINS:
+      return db_evaluate_json_contains;
+    case F_JSON_CONTAINS_PATH:
+      return db_evaluate_json_contains_path;
+    case F_JSON_DEPTH:
+      return db_evaluate_json_depth;
+    case F_JSON_EXTRACT:
+      return db_evaluate_json_extract;
+    case F_JSON_GET_ALL_PATHS:
+      return db_evaluate_json_get_all_paths;
+    case F_JSON_INSERT:
+      return db_evaluate_json_insert;
+    case F_JSON_KEYS:
+      return db_evaluate_json_keys;
+    case F_JSON_LENGTH:
+      return db_evaluate_json_length;
+    case F_JSON_MERGE:
+      return db_evaluate_json_merge_preserve;
+    case F_JSON_MERGE_PATCH:
+      return db_evaluate_json_merge_patch;
+    case F_JSON_OBJECT:
+      return db_evaluate_json_object;
+    case F_JSON_PRETTY:
+      return db_evaluate_json_pretty;
+    case F_JSON_QUOTE:
+      return db_evaluate_json_quote;
+    case F_JSON_REMOVE:
+      return db_evaluate_json_remove;
+    case F_JSON_REPLACE:
+      return db_evaluate_json_replace;
+    case F_JSON_SEARCH:
+      return db_evaluate_json_search;
+    case F_JSON_SET:
+      return db_evaluate_json_set;
+    case F_JSON_TYPE:
+      return db_evaluate_json_type_dbval;
+    case F_JSON_UNQUOTE:
+      return db_evaluate_json_unquote;
+    case F_JSON_VALID:
+      return db_evaluate_json_valid;
+    default:
+      return NULL;
+    }
 }
 
 /*
@@ -5808,14 +5908,18 @@ int
 qdata_evaluate_function (THREAD_ENTRY * thread_p, regu_variable_node * function_p, val_descr * val_desc_p,
 			 OID * obj_oid_p, QFILE_TUPLE_RECORD * tplrec)
 {
-  FUNCTION_TYPE *funcp;
+  FUNCTION_TYPE *const funcp = function_p->value.funcp;
+  const QDATA_VALUE_FUNCTION function = qdata_value_function (funcp->ftype);
 
   /* should sync with fetch_peek_dbval () */
 
-  funcp = function_p->value.funcp;
   /* clear any value from a previous iteration */
   pr_clear_value (funcp->value);
 
+  if (function != NULL)
+    {
+      return qdata_convert_operands_to_value_and_call (thread_p, funcp, val_desc_p, obj_oid_p, tplrec, function);
+    }
   switch (funcp->ftype)
     {
     case F_SET:
@@ -5843,110 +5947,13 @@ qdata_evaluate_function (THREAD_ENTRY * thread_p, regu_variable_node * function_
       return qdata_evaluate_generic_function (thread_p, funcp, val_desc_p, obj_oid_p, tplrec);
 
     case F_CLASS_OF:
-      /* reads the object's heap page, as the operators of regu_opcode_may_wait () read what the row does not hold */
-      assert (!pgbuf_holds_heap_or_btree_page (thread_p));
       return qdata_get_class_of_function (thread_p, funcp, val_desc_p, obj_oid_p, tplrec);
-
-    case F_INSERT_SUBSTRING:
-      return qdata_insert_substring_function (thread_p, funcp, val_desc_p, obj_oid_p, tplrec);
 
     case F_ELT:
       return qdata_elt (thread_p, funcp, val_desc_p, obj_oid_p, tplrec);
 
     case F_BENCHMARK:
       return qdata_benchmark (thread_p, funcp, val_desc_p, obj_oid_p, tplrec);
-
-    case F_JSON_ARRAY:
-      return qdata_convert_operands_to_value_and_call (thread_p, funcp, val_desc_p, obj_oid_p, tplrec,
-						       db_evaluate_json_array);
-
-    case F_JSON_ARRAY_APPEND:
-      return qdata_convert_operands_to_value_and_call (thread_p, funcp, val_desc_p, obj_oid_p, tplrec,
-						       db_evaluate_json_array_append);
-
-    case F_JSON_ARRAY_INSERT:
-      return qdata_convert_operands_to_value_and_call (thread_p, funcp, val_desc_p, obj_oid_p, tplrec,
-						       db_evaluate_json_array_insert);
-
-    case F_JSON_CONTAINS:
-      return qdata_convert_operands_to_value_and_call (thread_p, funcp, val_desc_p, obj_oid_p, tplrec,
-						       db_evaluate_json_contains);
-
-    case F_JSON_CONTAINS_PATH:
-      return qdata_convert_operands_to_value_and_call (thread_p, funcp, val_desc_p, obj_oid_p, tplrec,
-						       db_evaluate_json_contains_path);
-
-    case F_JSON_DEPTH:
-      return qdata_convert_operands_to_value_and_call (thread_p, funcp, val_desc_p, obj_oid_p, tplrec,
-						       db_evaluate_json_depth);
-
-    case F_JSON_EXTRACT:
-      return qdata_convert_operands_to_value_and_call (thread_p, funcp, val_desc_p, obj_oid_p, tplrec,
-						       db_evaluate_json_extract);
-
-    case F_JSON_GET_ALL_PATHS:
-      return qdata_convert_operands_to_value_and_call (thread_p, funcp, val_desc_p, obj_oid_p, tplrec,
-						       db_evaluate_json_get_all_paths);
-
-    case F_JSON_INSERT:
-      return qdata_convert_operands_to_value_and_call (thread_p, funcp, val_desc_p, obj_oid_p, tplrec,
-						       db_evaluate_json_insert);
-
-    case F_JSON_KEYS:
-      return qdata_convert_operands_to_value_and_call (thread_p, funcp, val_desc_p, obj_oid_p, tplrec,
-						       db_evaluate_json_keys);
-
-    case F_JSON_LENGTH:
-      return qdata_convert_operands_to_value_and_call (thread_p, funcp, val_desc_p, obj_oid_p, tplrec,
-						       db_evaluate_json_length);
-
-    case F_JSON_MERGE:
-      return qdata_convert_operands_to_value_and_call (thread_p, funcp, val_desc_p, obj_oid_p, tplrec,
-						       db_evaluate_json_merge_preserve);
-
-    case F_JSON_MERGE_PATCH:
-      return qdata_convert_operands_to_value_and_call (thread_p, funcp, val_desc_p, obj_oid_p, tplrec,
-						       db_evaluate_json_merge_patch);
-
-    case F_JSON_OBJECT:
-      return qdata_convert_operands_to_value_and_call (thread_p, funcp, val_desc_p, obj_oid_p, tplrec,
-						       db_evaluate_json_object);
-
-    case F_JSON_PRETTY:
-      return qdata_convert_operands_to_value_and_call (thread_p, funcp, val_desc_p, obj_oid_p, tplrec,
-						       db_evaluate_json_pretty);
-
-    case F_JSON_QUOTE:
-      return qdata_convert_operands_to_value_and_call (thread_p, funcp, val_desc_p, obj_oid_p, tplrec,
-						       db_evaluate_json_quote);
-
-    case F_JSON_REMOVE:
-      return qdata_convert_operands_to_value_and_call (thread_p, funcp, val_desc_p, obj_oid_p, tplrec,
-						       db_evaluate_json_remove);
-
-    case F_JSON_REPLACE:
-      return qdata_convert_operands_to_value_and_call (thread_p, funcp, val_desc_p, obj_oid_p, tplrec,
-						       db_evaluate_json_replace);
-
-    case F_JSON_SEARCH:
-      return qdata_convert_operands_to_value_and_call (thread_p, funcp, val_desc_p, obj_oid_p, tplrec,
-						       db_evaluate_json_search);
-
-    case F_JSON_SET:
-      return qdata_convert_operands_to_value_and_call (thread_p, funcp, val_desc_p, obj_oid_p, tplrec,
-						       db_evaluate_json_set);
-
-    case F_JSON_TYPE:
-      return qdata_convert_operands_to_value_and_call (thread_p, funcp, val_desc_p, obj_oid_p, tplrec,
-						       db_evaluate_json_type_dbval);
-
-    case F_JSON_UNQUOTE:
-      return qdata_convert_operands_to_value_and_call (thread_p, funcp, val_desc_p, obj_oid_p, tplrec,
-						       db_evaluate_json_unquote);
-
-    case F_JSON_VALID:
-      return qdata_convert_operands_to_value_and_call (thread_p, funcp, val_desc_p, obj_oid_p, tplrec,
-						       db_evaluate_json_valid);
 
     case F_REGEXP_COUNT:
     case F_REGEXP_INSTR:
@@ -7302,108 +7309,17 @@ error:
   return er_errid ();
 }
 
-/*
- * qdata_regu_list_to_regu_array () - extracts the regu variables from
- *				  function list to an array. Array must be
- *				  allocated by caller
- *   return: NO_ERROR, or ER_FAILED code
- *   funcp(in)		: function structure pointer
- *   array_size(in)     : max size of array (in number of entries)
- *   regu_array(out)    : array of pointers to regu-vars
- *   num_regu		: number of regu vars actually found in list
- */
-
-int
-qdata_regu_list_to_regu_array (function_node * function_p, const int array_size, regu_variable_node * regu_array[],
-			       int *num_regu)
-{
-  REGU_VARIABLE_LIST operand = function_p->operand;
-  int i, num_args = 0;
-
-
-  assert (array_size > 0);
-  assert (regu_array != NULL);
-  assert (function_p != NULL);
-  assert (num_regu != NULL);
-
-  *num_regu = 0;
-  /* initialize the argument array */
-  for (i = 0; i < array_size; i++)
-    {
-      regu_array[i] = NULL;
-    }
-
-  while (operand)
-    {
-      if (num_args >= array_size)
-	{
-	  return ER_FAILED;
-	}
-
-      regu_array[num_args] = &operand->value;
-      *num_regu = ++num_args;
-      operand = operand->next;
-    }
-  return NO_ERROR;
-}
-
-/*
- * qdata_insert_substring_function () - Evaluates insert() function.
- *   return: NO_ERROR, or ER_FAILED code
- *   thread_p   : thread context
- *   funcp(in)  : function structure pointer
- *   vd(in)     : value descriptor
- *   obj_oid(in): object identifier
- *   tpl(in)    : tuple
- */
+/* INSERT (string, position, length, substring) */
 static int
-qdata_insert_substring_function (THREAD_ENTRY * thread_p, FUNCTION_TYPE * function_p, VAL_DESCR * val_desc_p,
-				 OID * obj_oid_p, QFILE_TUPLE_RECORD * tplrec)
+qdata_insert_substring (DB_VALUE * result, DB_VALUE * const *args, int const num_args)
 {
-  DB_VALUE *args[NUM_F_INSERT_SUBSTRING_ARGS];
-  REGU_VARIABLE *regu_array[NUM_F_INSERT_SUBSTRING_ARGS];
-  int i, error_status = NO_ERROR;
-  int num_regu = 0;
-
-  /* initialize the argument array */
-  for (i = 0; i < NUM_F_INSERT_SUBSTRING_ARGS; i++)
-    {
-      args[i] = NULL;
-      regu_array[i] = NULL;
-    }
-
-  error_status = qdata_regu_list_to_regu_array (function_p, NUM_F_INSERT_SUBSTRING_ARGS, regu_array, &num_regu);
-  if (num_regu != NUM_F_INSERT_SUBSTRING_ARGS)
+  if (num_args != NUM_F_INSERT_SUBSTRING_ARGS)
     {
       assert (false);
       er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, ER_QPROC_GENERIC_FUNCTION_FAILURE, 0);
-      goto error;
+      return ER_QPROC_GENERIC_FUNCTION_FAILURE;
     }
-  if (error_status != NO_ERROR)
-    {
-      goto error;
-    }
-
-  for (i = 0; i < NUM_F_INSERT_SUBSTRING_ARGS; i++)
-    {
-      error_status = fetch_peek_dbval (thread_p, regu_array[i], val_desc_p, NULL, obj_oid_p, tplrec, &args[i]);
-      if (error_status != NO_ERROR)
-	{
-	  goto error;
-	}
-    }
-
-  error_status = db_string_insert_substring (args[0], args[1], args[2], args[3], function_p->value);
-  if (error_status != NO_ERROR)
-    {
-      goto error;
-    }
-
-  return NO_ERROR;
-
-error:
-  /* no error message set, keep message already set */
-  return ER_FAILED;
+  return db_string_insert_substring (args[0], args[1], args[2], args[3], result);
 }
 
 /*
@@ -7592,6 +7508,34 @@ qdata_benchmark (THREAD_ENTRY * thread_p, FUNCTION_TYPE * function_p, VAL_DESCR 
 }
 
 /*
+ * qdata_regexp () - a regular expression function over the values of its operands
+ *   return: NO_ERROR, or ER_code
+ *   regex(in/out): the object its pattern is compiled into, from the call before; NULL for none
+ */
+int
+qdata_regexp (FUNC_CODE code, DB_VALUE * result, DB_VALUE ** args, int num_args, cub_compiled_regex ** regex)
+{
+  if (*regex == NULL)
+    {
+      *regex = new cub_compiled_regex ();
+    }
+  switch (code)
+    {
+    case F_REGEXP_COUNT:
+      return db_string_regexp_count (result, args, num_args, regex);
+    case F_REGEXP_INSTR:
+      return db_string_regexp_instr (result, args, num_args, regex);
+    case F_REGEXP_LIKE:
+      return db_string_regexp_like (result, args, num_args, regex);
+    case F_REGEXP_REPLACE:
+      return db_string_regexp_replace (result, args, num_args, regex);
+    default:
+      assert (code == F_REGEXP_SUBSTR);
+      return db_string_regexp_substr (result, args, num_args, regex);
+    }
+}
+
+/*
  * qdata_regexp_function () - Evaluates regexp related functions.
  *   return: NO_ERROR, or ER_FAILED code
  *   thread_p   : thread context
@@ -7641,39 +7585,14 @@ qdata_regexp_function (THREAD_ENTRY * thread_p, FUNCTION_TYPE * function_p, VAL_
 
     assert (index == no_args);
 
-    // *INDENT-OFF*
-    std::function<int(DB_VALUE*, DB_VALUE*[], const int, cub_compiled_regex**)> regexp_func;
-    switch (function_p->ftype)
-    {
-      case F_REGEXP_COUNT:
-        regexp_func = db_string_regexp_count;
-        break;
-      case F_REGEXP_INSTR:
-        regexp_func = db_string_regexp_instr;
-        break;
-      case F_REGEXP_LIKE:
-        regexp_func = db_string_regexp_like;
-        break;
-      case F_REGEXP_REPLACE:
-        regexp_func = db_string_regexp_replace;
-        break;
-      case F_REGEXP_SUBSTR:
-        regexp_func = db_string_regexp_substr;
-        break;
-      default:
-        assert (false);
-        break;
-    }
-    // *INDENT-ON*
-
     if (function_p->tmp_obj == NULL)
       {
 	function_p->tmp_obj = new function_tmp_obj;
-	function_p->tmp_obj->compiled_regex = new cub_compiled_regex ();
+	function_p->tmp_obj->compiled_regex = NULL;
       }
 
-    cub_compiled_regex *&compiled_regex = function_p->tmp_obj->compiled_regex;
-    error_status = regexp_func (function_p->value, args, no_args, &compiled_regex);
+    error_status = qdata_regexp (function_p->ftype, function_p->value, args, no_args,
+				 &function_p->tmp_obj->compiled_regex);
     if (error_status != NO_ERROR)
       {
 	goto exit;

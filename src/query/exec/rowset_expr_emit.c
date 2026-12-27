@@ -28,6 +28,7 @@
 #include <assert.h>
 #include <string.h>
 
+#include "arith_op.hpp"
 #include "db.h"
 #include "dbtype.h"
 #include "error_manager.h"
@@ -57,7 +58,7 @@ typedef struct rex_made
   /* the operation it is the result of; op 0 for none that can be found again */
   uint16_t op;
   uint8_t type_id;
-  int a;
+  int a;			/* a value; of a REX_CALL and a REX_CAST the number of its call */
   int b;
   uint16_t region;		/* it was made for the rows of this region; REX_COLUMN: decoded for it */
   bool loaded;			/* REX_COLUMN: a REX_LOAD was made */
@@ -65,7 +66,7 @@ typedef struct rex_made
   uint16_t last_step;
 } REX_MADE;
 
-#define REX_MAX_OPERANDS 4096	/* of all collections of a program */
+#define REX_MAX_OPERANDS 4096	/* of all collections and calls of a program */
 
 struct rowset_expr_emit
 {
@@ -81,6 +82,7 @@ struct rowset_expr_emit
   uint16_t step_cnt;
   uint16_t start_cnt;
   uint16_t compare_cnt;
+  uint16_t call_cnt;
   uint16_t mask_cnt;
   uint16_t rand_cnt;
   uint16_t regex_cnt;
@@ -93,6 +95,9 @@ struct rowset_expr_emit
   REX_MADE made[ROWSET_EXPR_MAX_VALUES];
   ROWSET_EXPR_COMPARE compares[ROWSET_EXPR_MAX_VALUES];
   TP_DOMAIN *compare_targets[ROWSET_EXPR_MAX_VALUES];
+  ROWSET_EXPR_CALL calls[ROWSET_EXPR_MAX_VALUES];
+  TP_DOMAIN *call_domains[ROWSET_EXPR_MAX_VALUES];
+  uint16_t call_operands[ROWSET_EXPR_MAX_VALUES][2];	/* the place of the first one, and how many */
   uint16_t operands[REX_MAX_OPERANDS];
   REX_REGION regions[ROWSET_EXPR_MAX_STEPS + 1];
   uint16_t blocks[ROWSET_EXPR_MAX_STEPS];	/* the mask steps of the open blocks */
@@ -485,7 +490,7 @@ rex_kind_from (const ROWSET_EXPR_EMIT * e, ROWSET_EXPR_VALUE_KIND kind, int inpu
 }
 
 /*
- * rowset_expr_emit_op () - a value of domain from one or two values: REX_WIDEN, REX_ADD, REX_SUB, REX_MUL, REX_DIV
+ * rowset_expr_emit_op () - a value of domain from one or two values: REX_WIDEN, REX_COPY, REX_ADD, REX_SUB, REX_MUL, REX_DIV
  *   return: its number
  *   b(in): REX_NOTHING for an operation of one operand
  *
@@ -510,7 +515,8 @@ rowset_expr_emit_op (ROWSET_EXPR_EMIT * e, ROWSET_EXPR_OP op, TP_DOMAIN * domain
       const REX_MADE *made = &e->made[v];
 
       if (made->op == op && made->type_id == type_id && made->a == a && made->b == b
-	  && made->value.type_id == TP_DOMAIN_TYPE (domain) && rex_is_around (e, made->region))
+	  && made->value.type_id == TP_DOMAIN_TYPE (domain) && (op != REX_COPY || made->domain == domain)
+	  && rex_is_around (e, made->region))
 	{
 	  return v;
 	}
@@ -549,11 +555,128 @@ rowset_expr_emit_op (ROWSET_EXPR_EMIT * e, ROWSET_EXPR_OP op, TP_DOMAIN * domain
     {
       return REX_NOTHING;
     }
-  step->type_id = (uint8_t) type_id;
+  step->type_id = op == REX_COPY ? 0 : (uint8_t) type_id;
   step->dst = (uint16_t) v;
   step->a = (uint16_t) a;
   step->b = b == REX_NOTHING ? 0 : (uint16_t) b;
   return v;
+}
+
+/* they call the same; the number of a regular expression is given when the step is made */
+static bool
+rex_same_call (const ROWSET_EXPR_CALL * a, const ROWSET_EXPR_CALL * b)
+{
+  return a->kind == b->kind && a->lazy == b->lazy && a->code == b->code && a->flags == b->flags && a->fails == b->fails
+    && (a->misc == b->misc || a->kind == REX_CALL_FUNCTION);
+}
+
+/*
+ * rowset_expr_emit_call () - the value of domain that an operator or a function makes of cnt values
+ *   return: its number
+ *   call(in/out): what is called; its domain is set here from call_domain, the one the operator computes in
+ *   operands(in): the values, ROWSET_EXPR_NONE for one that the statement does not give
+ *   flags(in): REX_FLAG_CONCAT or none
+ *
+ * One with the same operands is not made again when it always gives the same value for them (rowset_expr_call_is_pure ()).
+ * From constants it is computed once, for the execution or for an open; one that owns memory for each batch, for what is
+ * computed once owns none (rowset_expr.h).
+ * shortcut: so a JSON value of bind values is made for each batch; keep it when a plan shows the cost.
+ */
+int
+rowset_expr_emit_call (ROWSET_EXPR_EMIT * e, ROWSET_EXPR_CALL * call, TP_DOMAIN * call_domain, TP_DOMAIN * domain,
+		       const uint16_t * operands, int cnt, uint8_t flags)
+{
+  const bool is_cast = call->kind >= REX_CALL_CAST;
+  const bool pure = rowset_expr_call_is_pure (call);
+  ROWSET_EXPR_VALUE_KIND kind = REX_ONCE;
+  ROWSET_EXPR_STEP *step;
+  bool is_const = pure;
+  int i, v;
+
+  if (e->failed || e->call_cnt >= ROWSET_EXPR_MAX_VALUES || e->operand_cnt + cnt > REX_MAX_OPERANDS)
+    {
+      return rex_fail (e);
+    }
+  call->domain = 0;
+  for (v = 0; pure && v < e->value_cnt; v++)
+    {
+      const REX_MADE *made = &e->made[v];
+
+      if ((made->op == REX_CALL || made->op == REX_CAST) && made->domain == domain
+	  && rex_same_call (&e->calls[made->a], call) && e->call_domains[made->a] == call_domain
+	  && e->call_operands[made->a][1] == cnt && rex_is_around (e, made->region)
+	  && memcmp (&e->operands[e->call_operands[made->a][0]], operands, cnt * sizeof (uint16_t)) == 0)
+	{
+	  return v;
+	}
+    }
+  for (i = 0; i < cnt; i++)
+    {
+      if (operands[i] != ROWSET_EXPR_NONE)
+	{
+	  is_const = is_const && e->made[operands[i]].is_const;
+	  kind = rex_kind_from (e, kind, operands[i]);
+	}
+    }
+  v = rex_new_value (e, is_const && rowset_expr_type_is_fixed_once (TP_DOMAIN_TYPE (domain)) ? kind : REX_TEMP, domain);
+  step = v == REX_NOTHING ? NULL : rex_new_step (e, is_cast ? REX_CAST : REX_CALL);
+  if (step == NULL)
+    {
+      return REX_NOTHING;
+    }
+  e->calls[e->call_cnt] = *call;
+  if (call->kind == REX_CALL_FUNCTION && call->code >= F_REGEXP_COUNT && call->code <= F_REGEXP_SUBSTR)
+    {
+      e->calls[e->call_cnt].misc = e->regex_cnt++;	/* each keeps the pattern it compiled */
+    }
+  e->call_domains[e->call_cnt] = call_domain;
+  e->call_operands[e->call_cnt][0] = e->operand_cnt;
+  e->call_operands[e->call_cnt][1] = (uint16_t) cnt;
+  e->made[v].is_const = is_const;
+  e->made[v].op = step->op;
+  e->made[v].a = e->call_cnt;
+  step->dst = (uint16_t) v;
+  step->flags = flags;
+  step->a = is_cast ? operands[0] : e->operand_cnt;
+  step->b = is_cast ? 0 : (uint16_t) cnt;
+  step->aux = e->call_cnt++;
+  for (i = 0; i < cnt; i++)
+    {
+      e->operands[e->operand_cnt++] = operands[i];
+      rex_read (e, operands[i] == ROWSET_EXPR_NONE ? REX_NOTHING : operands[i]);
+    }
+  rex_read (e, v);
+  e->flags |= rowset_expr_step_flags (step, e->made[v].value.kind, call);
+  return v;
+}
+
+/* the value a in domain. how(in): a ROWSET_EXPR_CAST, or the REGU_CONV_* of a REX_CALL_CONVERT */
+int
+rowset_expr_emit_cast (ROWSET_EXPR_EMIT * e, ROWSET_EXPR_CALL_KIND kind, int how, TP_DOMAIN * domain, int a)
+{
+  const uint16_t operand = (uint16_t) a;
+  ROWSET_EXPR_CALL call;
+
+  if (a == REX_NOTHING)
+    {
+      return rex_fail (e);
+    }
+  memset (&call, 0, sizeof (call));
+  call.kind = (uint8_t) kind;
+  call.code = (uint16_t) how;
+  return rowset_expr_emit_call (e, &call, domain, domain, &operand, 1, 0);
+}
+
+/* error(in): what each error is from here on, up to the same call with NO_ERROR. One at a time */
+void
+rowset_expr_emit_name_error (ROWSET_EXPR_EMIT * e, int error)
+{
+  ROWSET_EXPR_STEP *step = rex_new_step (e, REX_NAME_ERROR);
+
+  if (step != NULL)
+    {
+      step->aux = (uint16_t) - error;
+    }
 }
 
 /*
@@ -614,7 +737,7 @@ rowset_expr_emit_read (ROWSET_EXPR_EMIT * e, ROWSET_EXPR_OP op, TP_DOMAIN * doma
   step->a = a != REX_NOTHING ? (uint16_t) a : op == REX_RAND ? ROWSET_EXPR_NONE : 0;
   step->b = b != REX_NOTHING ? (uint16_t) b : 0;
   step->aux = op == REX_RAND_SEQUENCE ? e->rand_cnt++ : aux != REX_NOTHING ? (uint16_t) aux : 0;
-  e->flags |= rowset_expr_step_flags (step, e->made[v].value.kind);
+  e->flags |= rowset_expr_step_flags (step, e->made[v].value.kind, NULL);
   return v;
 }
 
@@ -866,7 +989,7 @@ rowset_expr_emit_test_of (ROWSET_EXPR_EMIT * e, ROWSET_EXPR_OP op, int a, int b,
   step->flags = flags;
   rex_read (e, a);
   rex_read (e, b);
-  e->flags |= rowset_expr_step_flags (step, REX_TEMP);
+  e->flags |= rowset_expr_step_flags (step, REX_TEMP, NULL);
   return bits;
 }
 
@@ -940,13 +1063,14 @@ rex_new_region (ROWSET_EXPR_EMIT * e, uint32_t mask)
 /*
  * rowset_expr_emit_begin () - what follows is for a part of the rows of the moment
  *   op(in): REX_ROWS_NOT_FALSE, REX_ROWS_NOT_TRUE or REX_ROWS_TRUE of the bits a, REX_ROWS_ALL or REX_ROWS_AGAIN with the
- *	     bits a (rowset_expr_emit_bits ()), or REX_ROWS_NOT_NULL or REX_ROWS_ELEMENTS of the value a
+ *	     bits a (rowset_expr_emit_bits ()), or REX_ROWS_NOT_NULL, REX_ROWS_NULL or REX_ROWS_ELEMENTS of the value a
+ *   flags(in): REX_ROWS_NOT_NULL: REX_FLAG_CONCAT or none
  *
  * A block straight in a block takes the mask of that one when the step after it does not need the larger rows any more: the
  * terms of an AND or an OR, whose blocks all end together.
  */
 void
-rowset_expr_emit_begin (ROWSET_EXPR_EMIT * e, ROWSET_EXPR_OP op, int a)
+rowset_expr_emit_begin (ROWSET_EXPR_EMIT * e, ROWSET_EXPR_OP op, int a, uint8_t flags)
 {
   const uint32_t mask = e->regions[e->region].mask;
   const bool same = e->block_cnt > 0 && e->steps[e->blocks[e->block_cnt - 1]].op == op
@@ -965,10 +1089,11 @@ rowset_expr_emit_begin (ROWSET_EXPR_EMIT * e, ROWSET_EXPR_OP op, int a)
       return;
     }
   step->dst = e->regions[e->region].mask;
-  if (op == REX_ROWS_NOT_NULL || op == REX_ROWS_ELEMENTS)
+  step->flags = flags;
+  if (op == REX_ROWS_NOT_NULL || op == REX_ROWS_ELEMENTS || op == REX_ROWS_NULL)
     {
       step->a = (uint16_t) a;
-      step->b = ROWSET_EXPR_NONE;
+      step->b = op == REX_ROWS_NULL ? 0 : ROWSET_EXPR_NONE;
       rex_read (e, a);
     }
   else
@@ -1325,6 +1450,12 @@ rowset_expr_emit_write (ROWSET_EXPR_EMIT * e, XASL_BLOB_BUILDER * builder, uint3
   prog.compare_off = xasl_blob_builder_put (builder, e->compares, e->compare_cnt * sizeof (ROWSET_EXPR_COMPARE));
   prog.operand_cnt = e->operand_cnt;
   prog.operand_off = xasl_blob_builder_put (builder, e->operands, e->operand_cnt * sizeof (uint16_t));
+  for (i = 0; i < e->call_cnt; i++)
+    {
+      e->calls[i].domain = xasl_blob_builder_domain (builder, e->call_domains[i]);
+    }
+  prog.call_cnt = e->call_cnt;
+  prog.call_off = xasl_blob_builder_put (builder, e->calls, e->call_cnt * sizeof (ROWSET_EXPR_CALL));
   prog.regex_cnt = e->regex_cnt;
   prog.literals_off = rex_write_rowset (builder, types[0], flags[0], cnt[0], 1);
   prog.fixed_off = rex_write_rowset (builder, types[1], flags[1], cnt[1], 1);

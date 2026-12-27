@@ -3027,7 +3027,10 @@ or_packed_domain_type (const char *ptr)
 
   if (type == DB_TYPE_NULL && (carrier & OR_DOMAIN_BUILTIN_FLAG))
     {
-      return (int) ((carrier & OR_DOMAIN_PRECISION_MASK) >> OR_DOMAIN_PRECISION_SHIFT) - 1;
+      const unsigned int index = ((carrier & OR_DOMAIN_PRECISION_MASK) >> OR_DOMAIN_PRECISION_SHIFT) - 1;
+
+      /* tp_Null_domain also stands in the spare places behind the last type, and has the index of the last of them */
+      return index == (unsigned int) tp_Null_domain.built_in_index - 1 ? DB_TYPE_NULL : (int) index;
     }
   return type;
 }

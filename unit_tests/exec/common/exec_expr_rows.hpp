@@ -60,7 +60,9 @@ namespace exec_test
 	std::memcpy ((char *) col->data + (size_t) row * col->elem_size, &value.data, col->elem_size);
 	break;
       case RCOL_FMT_SLICE:
-	((ROWSET_SLICE *) col->data)[row] = ROWSET_SLICE { db_get_string (&value), (uint32_t) db_get_string_size (&value), 0 };
+	((ROWSET_SLICE *) col->data)[row] = ROWSET_SLICE { db_get_string (&value) != nullptr ? db_get_string (&value) : "",
+							   (uint32_t) db_get_string_size (&value), 0
+							 };
 	break;
       default:
 	((DB_VALUE *) col->data)[row] = value;

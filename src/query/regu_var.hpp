@@ -23,6 +23,7 @@
 #ifndef _REGU_VAR_HPP_
 #define _REGU_VAR_HPP_
 
+#include "arith_op.hpp"
 #include "heap_attrinfo.h"
 #include "object_domain.h"
 #include "query_list.h"
@@ -158,46 +159,12 @@ struct valptr_list_node
 };
 
 typedef struct arith_list_node ARITH_TYPE;
-struct arith_list_node
+struct arith_list_node : public arith_op_node
 {
-  TP_DOMAIN *domain;		/* resultant domain */
-  DB_VALUE *value;		/* value of the subtree */
   REGU_VARIABLE *leftptr;	/* left operand */
   REGU_VARIABLE *rightptr;	/* right operand */
   REGU_VARIABLE *thirdptr;	/* third operand */
-  OPERATOR_TYPE opcode;		/* operator value */
-  MISC_OPERAND misc_operand;	/* currently used for trim qualifier and datetime extract field specifier */
   cubxasl::pred_expr *pred;		/* predicate expression */
-  /* CBRD-27583: the casts the operator's kernel makes of a value of operand i (left, right, third; a
-   * PREDICATE's truth value and a SYS_CONNECT_BY_PATH's path at 0): conv_type[i] the value's type, conv[i] its
-   * converter into the domain the kernel casts it into, found at unpack (stx_arith_cast_target); NULL where the kernel
-   * casts no value of operand i or the operand's domain is not fixed. Not serialized. */
-  TP_VALUE_CONVERTER conv[3] = {};
-  DB_TYPE conv_type[3] = {};
-  /* CBRD-27583: the error the operator raises where a row computes it over operands that are not NULL -
-   * XASL generation found it rejects their types (the node's domain is the NULL type) - or NO_ERROR */
-  int fails = NO_ERROR;
-  /* CBRD-27583: the decision the operator reads, which the compiler decided and the stream carries (a filter or
-   * function index stream, stored in the catalog: the unpack's). The opcode picks the member (arith_decided_arith,
-   * arith_decided_compares):
-   * - T_ADD, T_SUB, T_MUL, T_DIV: arith, what the operator makes of its operands' values, over the domains XASL
-   *   generation gave them (d2, domain_resolve_operand_coercion);
-   * - FIELD, NULLIF, LEAST, GREATEST: compares, the comparisons the node makes - [0] the left operand (FIELD: the third
-   *   against the left), [1] FIELD's third against the right. */
-  union
-  {
-    DOMAIN_ARITH arith;
-    const DOMAIN_COMPARE *compares;
-  } decided = {};
-  /* CBRD-27583: the converter of the operator's value into domain (qdata_coerce_result_to_domain) - an
-   * addition's, subtraction's, multiplication's or division's of decided.arith's type, a concatenation's of the
-   * domain's type - found at unpack; NULL converts nothing. Not serialized. */
-  TP_VALUE_CONVERTER result_conv = NULL;
-
-  /* NOTE: The following member is only used on server internally. */
-  struct drand48_data *rand_seed;	/* seed to be used to generate pseudo-random sequence */
-  QSTR_KEPT_BUFFER kept = {};	/* where a T_CONCAT, T_STRCAT or T_SUBSTRING puts its value; its size is set at unpack
-				 * (stx_arith_kept_size), and what clears value frees it (qexec_clear_arith_list) */
 };
 
 typedef struct function_node FUNCTION_TYPE;
@@ -343,13 +310,7 @@ inline void REGU_VARIABLE_CLEAR_FLAG (regu_variable_node *regu, int flag);
 inline DB_TYPE REGU_VARIABLE_GET_TYPE (const regu_variable_node *regu);
 inline bool regu_is_variable_pos (const regu_variable_node *regu);
 inline bool is_argument_wrapped_with_cast_op (const regu_variable_node *regu_var);
-inline bool fetch_opcode_caches (OPERATOR_TYPE opcode);
-inline bool regu_opcode_may_wait (OPERATOR_TYPE opcode);
 inline TP_DOMAIN *regu_produced_domain (const regu_variable_node *regu);
-inline bool arith_decides_arith (const arith_list_node *arith);
-inline const DOMAIN_ARITH *arith_decided_arith (const arith_list_node *arith);
-inline const DOMAIN_COMPARE *arith_decided_compares (const arith_list_node *arith);
-inline DB_TYPE arith_result_type (const arith_list_node *arith);
 
 //////////////////////////////////////////////////////////////////////////
 // inline/template implementation
@@ -409,128 +370,12 @@ is_argument_wrapped_with_cast_op (const regu_variable_node *regu_var)
   return false;
 }
 
-/* regu_opcode_may_wait () - an operator whose evaluation may wait for what the row does not hold: a serial's page, a
- * class lock and the catalog (the statistics functions).  A scan evaluates none of them with a heap or B-tree page
- * held: its block is compiled XASL_NO_FIXED_SCAN, its term is no key filter, the visits under a leaf latch and the
- * parallel scan workers refuse it.  SLEEP is not one: it waits for no page or lock, and a scan sleeps with the page
- * it holds.  Nor are INCR and DECR: the row's evaluation only copies the object's OID (fetch_op_incr ()), and the
- * lock and the update come after the scan (qexec_execute_selupd_list ()) */
-bool
-regu_opcode_may_wait (OPERATOR_TYPE opcode)
-{
-  switch (opcode)
-    {
-    case T_NEXT_VALUE:
-    case T_CURRENT_VALUE:
-    case T_CURRENT_VALUE_BY_OID:
-    case T_INDEX_CARDINALITY:
-    case T_ESTIMATED_TABLE_ROWS:
-    case T_ESTIMATED_AVG_ROW_LENGTH:
-    case T_ESTIMATED_DATA_LENGTH:
-    case T_ESTIMATED_DATA_FREE:
-    case T_CLASS_LAST_ANALYZED_BY_OID:
-    case T_CLASS_STATS_STRATEGY_BY_OID:
-    case T_SENSITIVITY_LABEL_GRADE_LEVEL:
-      return true;
-    default:
-      return false;
-    }
-}
-
-/* whether an arithmetic node over constant operands keeps its value for the rest of the execution by its operator
- * alone (fetch.c's fetch_arith_caches () adds the predicate): not an operator whose value changes without its operands
- * (a serial, a variable, a random number, a statistic, another tuple of the CONNECT BY list), and not the branch
- * operators CASE, DECODE, IF and PREDICATE, whose predicate the fetch does not analyze.  The expression compiler
- * computes a generic step once per execution by the same rule (expr_compile_generic ()), on the server and at XASL
- * generation */
-bool
-fetch_opcode_caches (OPERATOR_TYPE opcode)
-{
-  switch (opcode)
-    {
-    case T_INCR:
-    case T_DECR:
-    case T_CURRENT_VALUE:
-    case T_CURRENT_VALUE_BY_OID:
-    case T_NEXT_VALUE:
-    case T_CASE:
-    case T_DECODE:
-    case T_IF:
-    case T_PREDICATE:
-    case T_ROW_COUNT:
-    case T_LAST_INSERT_ID:
-    case T_EVALUATE_VARIABLE:
-    case T_DEFINE_VARIABLE:
-    case T_RAND:
-    case T_RANDOM:
-    case T_DRAND:
-    case T_DRANDOM:
-    case T_SYS_GUID:
-    case T_UUID:
-    case T_EXEC_STATS:
-    case T_TRACE_STATS:
-    case T_SLEEP:
-    case T_PRIOR:
-    case T_QPRIOR:
-    case T_CONNECT_BY_ROOT:
-    case T_SYS_CONNECT_BY_PATH:
-    case T_CLASS_LAST_ANALYZED_BY_OID:
-    case T_CLASS_STATS_STRATEGY_BY_OID:
-      return false;
-    default:
-      return true;
-    }
-}
-
 /* CBRD-27583: the domain a regu's own evaluation produces its value in; domain is the one it delivers to its consumer,
  * after the conversion */
 TP_DOMAIN *
 regu_produced_domain (const regu_variable_node *regu)
 {
   return regu->conv != NULL ? regu->original_domain : regu->domain;
-}
-
-/* CBRD-27583: whether a node's decision is its arith (T_ADD, T_SUB, T_MUL, T_DIV); else FIELD, NULLIF, LEAST and
- * GREATEST read compares */
-bool
-arith_decides_arith (const arith_list_node *arith)
-{
-  return arith->opcode == T_ADD || arith->opcode == T_SUB || arith->opcode == T_MUL || arith->opcode == T_DIV;
-}
-
-const DOMAIN_ARITH *
-arith_decided_arith (const arith_list_node *arith)
-{
-  assert (arith_decides_arith (arith));
-  return &arith->decided.arith;
-}
-
-const DOMAIN_COMPARE *
-arith_decided_compares (const arith_list_node *arith)
-{
-  assert (arith->opcode == T_FIELD || arith->opcode == T_NULLIF || arith->opcode == T_LEAST
-	  || arith->opcode == T_GREATEST);
-  return arith->decided.compares;
-}
-
-/* CBRD-27583: the type of the value an operator coerces into its domain, which its result converter is found
- * for (result_conv): an addition's, subtraction's, multiplication's or division's decided.arith type (a collection
- * operator's: its domain's), a concatenation's (T_CONCAT, T_CONCAT_WS, T_STRCAT) its domain's; DB_TYPE_NULL for an
- * operator that coerces no such value */
-DB_TYPE
-arith_result_type (const arith_list_node *arith)
-{
-  if (arith_decides_arith (arith))
-    {
-      /* a collection operator's value is of its domain's type, the arith type the default without one */
-      return arith->decided.arith.kind == DOMAIN_ARITH_COLLECTION && arith->domain != NULL
-	     ? TP_DOMAIN_TYPE (arith->domain) : arith->decided.arith.type;
-    }
-  if (arith->opcode == T_CONCAT || arith->opcode == T_CONCAT_WS || arith->opcode == T_STRCAT)
-    {
-      return TP_DOMAIN_TYPE (arith->domain);
-    }
-  return DB_TYPE_NULL;
 }
 
 #endif /* _REGU_VAR_HPP_ */

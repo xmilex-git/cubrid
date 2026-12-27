@@ -1754,8 +1754,11 @@ expr_k_generic (EXPR_STEP * step, EXPR_EVAL_CTX * ctx)
     {
       return NO_ERROR;
     }
+  ARITH_TYPE *const arithptr = step->regu->value.arithptr;
   a.regu_var = step->regu;
-  a.arithptr = step->regu->value.arithptr;
+  a.arithptr = arithptr;
+  a.flags = step->regu->flags;
+  a.has_right = arithptr->rightptr != NULL;
   a.vd = ctx->vd;
   a.obj_oid = ctx->obj_oid;
   a.tplrec = ctx->tpl;
@@ -1767,9 +1770,9 @@ expr_k_generic (EXPR_STEP * step, EXPR_EVAL_CTX * ctx)
   if (step->aux == EXPR_GENERIC_WIDTH_BUCKET)
     {
       /* the interpreter's order: the two bounds, then the bucket count (neither is a step) */
-      if (fetch_peek_min_max_value_of_width_bucket_func (ctx->thread_p, a.arithptr->rightptr, ctx->vd, ctx->obj_oid,
+      if (fetch_peek_min_max_value_of_width_bucket_func (ctx->thread_p, arithptr->rightptr, ctx->vd, ctx->obj_oid,
 							 ctx->tpl, &a.peek_right, &a.peek_third) != NO_ERROR
-	  || fetch_peek_dbval (ctx->thread_p, a.arithptr->thirdptr, ctx->vd, NULL, ctx->obj_oid, ctx->tpl,
+	  || fetch_peek_dbval (ctx->thread_p, arithptr->thirdptr, ctx->vd, NULL, ctx->obj_oid, ctx->tpl,
 			       &a.peek_fourth) != NO_ERROR)
 	{
 	  return ER_FAILED;
@@ -5861,315 +5864,18 @@ expr_emit_fetch (EXPR_BUILD_CTX * bctx, REGU_VARIABLE * regu, bool * compiled_so
   return cell;
 }
 
-/* The operand fetch rule of an opcode: which of leftptr (L), rightptr (R) and thirdptr (T) the interpreter fetches
- * before the operator (fetch_peek_arith ()'s fetch switch), in that order, as a string the emitter walks:
- *   L R T   fetched;  l r t   fetched only when the node has the operand (the interpreter tests the pointer)
- *   ?       what follows is fetched only for a non-NULL left operand (a check step jumps over those steps)
- *   !d  !t  a fetch error of a CAST-wrapped operand is replaced by ER_DATE_CONVERSION / ER_TIME_CONVERSION
- *   ^       WIDTH_BUCKET: left, the two bounds out of the PT_BETWEEN right operand (in the step), third as the fourth
- * T_ADD/T_STRCAT and T_CONCAT read oracle_style_empty_string, the former the node's domain too, as the interpreter
- * does on every row; the parameter cannot change inside an execution.  The groups are the fetch switch's label groups
- * (피연산자fetch-패턴-20261013.md). */
+/* The operand fetch rule of an opcode (arith_op_rule ()): which of leftptr, rightptr and thirdptr the interpreter fetches
+ * before the operator, in that order. The parameter cannot change inside an execution */
 static const char *
 expr_generic_operand_spec (OPERATOR_TYPE op, const TP_DOMAIN * exec_domain)
 {
-  switch (op)
+  if (prm_get_bool_value (PRM_ID_ORACLE_STYLE_EMPTY_STRING)
+      && arith_op_concatenates (op, exec_domain == NULL || TP_DOMAIN_TYPE (exec_domain) == DB_TYPE_VARIABLE
+				? DB_TYPE_VARCHAR : TP_DOMAIN_TYPE (exec_domain)))
     {
-      /* left; right, then third when the node has one, only for a non-NULL left (the string functions) */
-    case T_SUBSTRING:
-    case T_LPAD:
-    case T_RPAD:
-    case T_REPLACE:
-    case T_TRANSLATE:
-    case T_TO_CHAR:
-    case T_TO_DATE:
-    case T_TO_TIME:
-    case T_TO_TIMESTAMP:
-    case T_TO_DATETIME:
-    case T_TO_NUMBER:
-    case T_INSTR:
-    case T_MID:
-    case T_DATE_ADD:
-    case T_DATE_SUB:
-    case T_NEXT_VALUE:
-    case T_INDEX_PREFIX:
-    case T_TO_DATETIME_TZ:
-    case T_TO_TIMESTAMP_TZ:
-      return "L?Rt";
-
-      /* third first (no check), left, then right for a non-NULL left (the format functions) */
-    case T_STR_TO_DATE:
-    case T_DATE_FORMAT:
-    case T_TIME_FORMAT:
-    case T_FORMAT:
-      return "TL?R";
-
-      /* left, then right for a non-NULL left -- or always, for a string concatenation under oracle_style_empty_string (arithmetic, INCR/DECR, NULLIF, ...) */
-    case T_ADD:
-    case T_SUB:
-    case T_MUL:
-    case T_DIV:
-    case T_MOD:
-    case T_POSITION:
-    case T_FINDINSET:
-    case T_ADD_MONTHS:
-    case T_MONTHS_BETWEEN:
-    case T_AES_ENCRYPT:
-    case T_AES_DECRYPT:
-    case T_SHA_TWO:
-    case T_POWER:
-    case T_ROUND:
-    case T_LOG:
-    case T_TRUNC:
-    case T_STRCAT:
-    case T_NULLIF:
-    case T_INCR:
-    case T_DECR:
-    case T_BIT_AND:
-    case T_BIT_OR:
-    case T_BIT_XOR:
-    case T_BITSHIFT_LEFT:
-    case T_BITSHIFT_RIGHT:
-    case T_INTDIV:
-    case T_INTMOD:
-    case T_STRCMP:
-    case T_ATAN2:
-    case T_ADDDATE:
-    case T_SUBDATE:
-    case T_DATEDIFF:
-    case T_TIMEDIFF:
-    case T_CURRENT_VALUE:
-    case T_CHR:
-      /* a NULL left operand still fetches the right one when the node is really a string concatenation */
-      return (prm_get_bool_value (PRM_ID_ORACLE_STYLE_EMPTY_STRING) && (op == T_STRCAT || op == T_ADD)
-	      && (exec_domain == NULL || TP_DOMAIN_TYPE (exec_domain) == DB_TYPE_VARIABLE
-		  || QSTR_IS_ANY_CHAR_OR_BIT (TP_DOMAIN_TYPE (exec_domain)))) ? "LR" : "L?R";
-
-      /* left, then right when the node has one */
-    case T_TRIM:
-    case T_LTRIM:
-    case T_RTRIM:
-      return "Lr";
-
-      /* left, then right and third when the node has them */
-    case T_FROM_UNIXTIME:
-      return "Lrt";
-
-      /* left, right when the node has one, third */
-    case T_SUBSTRING_INDEX:
-    case T_CONCAT_WS:
-    case T_FIELD:
-    case T_INDEX_CARDINALITY:
-      return "LrT";
-
-      /* left, right and third */
-    case T_CONV:
-      return "LRT";
-
-      /* left and right, then third when the node has one */
-    case T_LOCATE:
-      return "LRt";
-
-      /* left, then right (when the node has one) for a non-NULL left -- or always under oracle_style_empty_string */
-    case T_CONCAT:
-      return prm_get_bool_value (PRM_ID_ORACLE_STYLE_EMPTY_STRING) ? "Lr" : "L?r";
-
-      /* left and right */
-    case T_REPEAT:
-    case T_LEAST:
-    case T_GREATEST:
-    case T_SYS_CONNECT_BY_PATH:
-    case T_LEFT:
-    case T_RIGHT:
-      return "LR";
-
-      /* left and right; a fetch error of a CAST-wrapped operand is a date conversion error */
-    case T_MAKEDATE:
-    case T_ADDTIME:
-    case T_WEEK:
-    case T_DEFINE_VARIABLE:
-    case T_FROM_TZ:
-      return "LR!d";
-
-      /* left, right and third; a fetch error of a CAST-wrapped operand is a time conversion error */
-    case T_MAKETIME:
-    case T_NEW_TIME:
-      return "LRT!t";
-
-      /* nothing to fetch, or a body that fetches its own operands (the CASE family) */
-    case T_CASE:
-    case T_DECODE:
-    case T_IF:
-    case T_IFNULL:
-    case T_NVL:
-    case T_PREDICATE:
-    case T_COALESCE:
-    case T_NVL2:
-      return "";
-
-      /* the right operand */
-    case T_LAST_DAY:
-    case T_UNMINUS:
-    case T_OCTET_LENGTH:
-    case T_BIT_LENGTH:
-    case T_CHAR_LENGTH:
-    case T_LOWER:
-    case T_UPPER:
-    case T_HEX:
-    case T_ASCII:
-    case T_SPACE:
-    case T_MD5:
-    case T_UUID_FORMAT:
-    case T_UUID:
-    case T_SHA_ONE:
-    case T_TO_BASE64:
-    case T_FROM_BASE64:
-    case T_BIN:
-    case T_CAST:
-    case T_CAST_NOFAIL:
-    case T_CAST_WRAP:
-    case T_EXTRACT:
-    case T_FLOOR:
-    case T_CEIL:
-    case T_SIGN:
-    case T_ABS:
-    case T_EXP:
-    case T_SQRT:
-    case T_PRIOR:
-    case T_BIT_NOT:
-    case T_REVERSE:
-    case T_DISK_SIZE:
-    case T_BIT_COUNT:
-    case T_ACOS:
-    case T_ASIN:
-    case T_SIN:
-    case T_COS:
-    case T_TAN:
-    case T_COT:
-    case T_DEGREES:
-    case T_RADIANS:
-    case T_LN:
-    case T_LOG2:
-    case T_LOG10:
-    case T_ATAN:
-    case T_DATE:
-    case T_TIME:
-    case T_ISNULL:
-    case T_TYPEOF:
-    case T_EXEC_STATS:
-    case T_INET_ATON:
-    case T_INET_NTOA:
-    case T_CHARSET:
-    case T_COLLATION:
-    case T_TZ_OFFSET:
-    case T_SLEEP:
-    case T_CRC32:
-    case T_CONV_TZ:
-    case T_ESTIMATED_TABLE_ROWS:
-    case T_ESTIMATED_AVG_ROW_LENGTH:
-    case T_ESTIMATED_DATA_LENGTH:
-    case T_ESTIMATED_DATA_FREE:
-    case T_CLASS_LAST_ANALYZED_BY_OID:
-    case T_CLASS_STATS_STRATEGY_BY_OID:
-    case T_SENSITIVITY_LABEL_GRADE_LEVEL:
-    case T_COLLECTION_TO_STRING:
-      return "R";
-
-      /* the seed, then for a seeded call whether every evaluation reseeds */
-    case T_RAND:
-    case T_DRAND:
-    case T_RANDOM:
-    case T_DRANDOM:
-      return "Rt";
-
-      /* the right operand; a fetch error of a CAST-wrapped operand is a date conversion error */
-    case T_YEAR:
-    case T_MONTH:
-    case T_DAY:
-    case T_QUARTER:
-    case T_WEEKDAY:
-    case T_DAYOFWEEK:
-    case T_DAYOFYEAR:
-    case T_TODAYS:
-    case T_FROMDAYS:
-    case T_EVALUATE_VARIABLE:
-      return "R!d";
-
-      /* the right operand; a fetch error of a CAST-wrapped operand is a time conversion error */
-    case T_HOUR:
-    case T_MINUTE:
-    case T_SECOND:
-    case T_TIMETOSEC:
-    case T_SECTOTIME:
-      return "R!t";
-
-      /* the right operand when the node has one */
-    case T_UNIX_TIMESTAMP:
-    case T_DEFAULT:
-      return "r";
-
-      /* left, then right when the node has one */
-    case T_TIMESTAMP:
-    case T_LIKE_LOWER_BOUND:
-    case T_LIKE_UPPER_BOUND:
-      return "Lr";
-
-      /* nothing to fetch */
-    case T_CONNECT_BY_ROOT:
-    case T_QPRIOR:
-    case T_SYS_DATE:
-    case T_SYS_TIME:
-    case T_SYS_TIMESTAMP:
-    case T_SYS_DATETIME:
-    case T_CURRENT_DATE:
-    case T_CURRENT_TIME:
-    case T_CURRENT_TIMESTAMP:
-    case T_CURRENT_DATETIME:
-    case T_UTC_TIME:
-    case T_UTC_DATE:
-    case T_LOCAL_TRANSACTION_ID:
-    case T_PI:
-    case T_ROW_COUNT:
-    case T_LAST_INSERT_ID:
-    case T_LIST_DBS:
-    case T_TRACE_STATS:
-    case T_DBTIMEZONE:
-    case T_SESSIONTIMEZONE:
-    case T_SYS_GUID:
-    case T_UTC_TIMESTAMP:
-      return "";
-
-      /* left, then right (when the node has one) for a non-NULL left (the LOB conversions) */
-    case T_BLOB_TO_BIT:
-    case T_CLOB_TO_CHAR:
-    case T_BFILE_TO_BIT:
-    case T_CFILE_TO_CHAR:
-      return "L?r";
-
-      /* the left operand */
-    case T_BIT_TO_BLOB:
-    case T_CHAR_TO_CLOB:
-    case T_LOB_LENGTH:
-    case T_CURRENT_VALUE_BY_OID:
-    case T_BIT_TO_BFILE:
-    case T_CHAR_TO_CFILE:
-    case T_LOBFILE_LENGTH:
-    case T_BFILE_TO_BLOB:
-    case T_BLOB_TO_BFILE:
-    case T_CFILE_TO_CLOB:
-    case T_CLOB_TO_CFILE:
-      return "L";
-
-      /* the right operand */
-    case T_TO_ENUMERATION_VALUE:
-      return "R";
-
-      /* left, the two bounds out of the PT_BETWEEN right operand, third as the fourth */
-    case T_WIDTH_BUCKET:
-      return "^";
-    default:
-      return NULL;
+      return op == T_CONCAT ? "Lr" : "LR";
     }
+  return op == T_UNPLUS ? NULL : arith_op_rule (op);
 }
 
 /* expr_generic_operand_fixed () for one cell; memo[c] keeps the answer of a cell already decided (-1: not yet), so a

@@ -280,7 +280,8 @@ rex_link_prog_size (const XASL_PLAN_BLOB * plan, const ROWSET_EXPR_PROG * prog)
   uint32_t v;
 
   size = REX_ALIGN (size, ROWSET_ARRAY_ALIGN) + prog->compare_cnt * sizeof (DOMAIN_COMPARE);
-  size = REX_ALIGN (size + prog->compare_cnt * sizeof (ROWSET_EXPR_RULE), ROWSET_ARRAY_ALIGN);
+  size += prog->compare_cnt * sizeof (ROWSET_EXPR_RULE);
+  size = REX_ALIGN (size + prog->call_cnt * sizeof (ROWSET_EXPR_CALLED), ROWSET_ARRAY_ALIGN);
   size += literals != NULL ? (size_t) rowset_layout (literals, NULL) : 0;
   for (v = 0; v < prog->value_cnt; v++)
     {
@@ -524,20 +525,102 @@ rex_sort_literals (const XASL_PLAN_BLOB * plan, const ROWSET_EXPR_PROG * prog, c
   const ROWSET_EXPR_VALUE *values = rowset_expr_values (plan, prog);
   const uint16_t *operands = rowset_expr_operands (plan, prog);
   const uint16_t names[2] = { step->a, step->b };
-  const uint16_t *read = step->op == REX_COLLECTION ? operands + step->a : names;
-  const uint32_t cnt = step->op == REX_COLLECTION ? step->b
+  const bool names_operands = step->op == REX_COLLECTION || step->op == REX_CALL;
+  const uint16_t *read = names_operands ? operands + step->a : names;
+  const uint32_t cnt = names_operands ? step->b
     : (step->op == REX_COMPARE || step->op == REX_SUBSET) ? 2 : step->op == REX_SOME ? 1 : 0;
   uint32_t i;
 
   for (i = 0; i < cnt; i++)
     {
-      DB_VALUE *const value = rex_constant_collection (values, read[i], literals);
+      DB_VALUE *const value = read[i] == ROWSET_EXPR_NONE ? NULL : rex_constant_collection (values, read[i], literals);
 
       if (value != NULL)
 	{
 	  rowset_expr_collection_sort (db_get_set (value));
 	}
     }
+}
+
+/* the domain of the operand i of a call; NULL for one that is not there */
+static const TP_DOMAIN *
+rex_operand_domain (const XASL_PLAN_BLOB * plan, const ROWSET_EXPR_PROG * prog, TP_DOMAIN ** domains,
+		    const ROWSET_EXPR_STEP * step, uint32_t i)
+{
+  const uint16_t operand = step->op == REX_CAST ? step->a : i < step->b
+    ? rowset_expr_operands (plan, prog)[step->a + i] : ROWSET_EXPR_NONE;
+
+  return operand == ROWSET_EXPR_NONE ? NULL : domains[rowset_expr_values (plan, prog)[operand].domain];
+}
+
+/* what the unpack of a tree finds for its node (stx_build_arith_type ()), for the call of a step */
+static int
+rex_link_call (const XASL_PLAN_BLOB * plan, const ROWSET_EXPR_PROG * prog, TP_DOMAIN ** domains,
+	       const ROWSET_EXPR_STEP * step, ROWSET_EXPR_CALLED * called)
+{
+  const ROWSET_EXPR_CALL *const call = &rowset_expr_calls (plan, prog)[step->aux];
+  const TP_DOMAIN *const sources[3] = { rex_operand_domain (plan, prog, domains, step, 0),
+    rex_operand_domain (plan, prog, domains, step, 1), rex_operand_domain (plan, prog, domains, step, 2)
+  };
+  const bool is_field = call->code == T_FIELD;
+  int k, error;
+
+  called->call = call;
+  called->op = ARITH_OP ();
+  called->op.domain = domains[call->domain];
+  switch (call->kind)
+    {
+    case REX_CALL_CAST:
+    case REX_CALL_CONVERT:
+      /* the converter of the operand (stx_build_regu_variable ()) or of the operator that casts it */
+      called->op.conv_type[0] = TP_DOMAIN_TYPE (sources[0]);
+      called->op.conv[0] = call->kind == REX_CALL_CAST
+	? tp_value_find_converter (TP_DOMAIN_TYPE (sources[0]), called->op.domain, DOMAIN_CONVERT_ASSIGN)
+	: fetch_find_operand_converter (sources[0], called->op.domain, call->code);
+      return NO_ERROR;
+    case REX_CALL_FUNCTION:
+      called->function = qdata_value_function ((FUNC_CODE) call->code);
+      return NO_ERROR;
+    default:
+      break;
+    }
+  called->op.opcode = (OPERATOR_TYPE) call->code;
+  called->op.misc_operand = (MISC_OPERAND) call->misc;
+  called->op.fails = call->fails;
+  if (call->fails != NO_ERROR)
+    {
+      return NO_ERROR;
+    }
+  called->body = fetch_arith_op (called->op.opcode);
+  fetch_arith_find_converters (&called->op, sources, sources[1] != NULL);
+  if (arith_decides_arith (&called->op))
+    {
+      const DOMAIN_OPERAND operands[2] = {
+	{sources[0], TP_DOMAIN_TYPE (sources[0]), -1, false}, {sources[1], TP_DOMAIN_TYPE (sources[1]), -1, false}
+      };
+      DOMAIN_OPERAND_COERCION coercion = DOMAIN_OPERAND_COERCION ();
+
+      domain_resolve_operand_coercion (called->op.opcode, operands, &coercion);
+      called->op.decided.arith = coercion.arith;
+    }
+  else if (is_field || call->code == T_NULLIF || call->code == T_LEAST || call->code == T_GREATEST)
+    {
+      for (k = 0; k < (is_field ? 2 : 1); k++)
+	{
+	  const TP_DOMAIN *const pair[2] = { sources[is_field ? 2 : 0], sources[is_field ? k : 1] };
+	  bool by_type;
+
+	  error = domain_decide_comparison (pair, &called->compares[k], &by_type);
+	  if (error != NO_ERROR || !by_type)
+	    {
+	      return error != NO_ERROR ? error : xasl_plan_corrupt ("an operator compares values of no fixed type");
+	    }
+	  domain_compare_set_operator_functions (&called->compares[k]);
+	}
+      called->op.decided.compares = called->compares;
+    }
+  fetch_arith_find_result_converter (&called->op);
+  return NO_ERROR;
 }
 
 static int
@@ -551,6 +634,7 @@ rex_link_prog (const XASL_PLAN_BLOB * plan, const ROWSET_EXPR_PROG * prog, TP_DO
   ROWSET_EXPR_ROW_FN *row_fns = (ROWSET_EXPR_ROW_FN *) (fns + prog->step_cnt);
   DOMAIN_COMPARE *compares;
   ROWSET_EXPR_RULE *rules;
+  ROWSET_EXPR_CALLED *calls;
   uint32_t i;
   int error;
 
@@ -560,6 +644,8 @@ rex_link_prog (const XASL_PLAN_BLOB * plan, const ROWSET_EXPR_PROG * prog, TP_DO
   link->row_fns = row_fns;
   link->compares = compares;
   link->rules = rules;
+  calls = (ROWSET_EXPR_CALLED *) (rules + prog->compare_cnt);
+  link->calls = calls;
   link->domains = domains;
   link->literals = NULL;
 
@@ -572,7 +658,7 @@ rex_link_prog (const XASL_PLAN_BLOB * plan, const ROWSET_EXPR_PROG * prog, TP_DO
     }
   if (literals != NULL)
     {
-      ROWSET *rs = (ROWSET *) (base + REX_ALIGN ((char *) (rules + prog->compare_cnt) - base, ROWSET_ARRAY_ALIGN));
+      ROWSET *rs = (ROWSET *) (base + REX_ALIGN ((char *) (calls + prog->call_cnt) - base, ROWSET_ARRAY_ALIGN));
       char *free = (char *) rs + rowset_layout (literals, (char *) rs);
 
       for (i = 0; i < prog->value_cnt; i++)
@@ -616,6 +702,14 @@ rex_link_prog (const XASL_PLAN_BLOB * plan, const ROWSET_EXPR_PROG * prog, TP_DO
 			   &compares[step->aux], domains[values[step->a].domain], domains[values[step->b].domain],
 			   step->op == REX_SOME ? rex_constant_collection (values, step->b, link->literals) : NULL,
 			   &rules[step->aux]);
+	}
+      if (step->op == REX_CALL || step->op == REX_CAST)
+	{
+	  error = rex_link_call (plan, prog, domains, step, &calls[step->aux]);
+	  if (error != NO_ERROR)
+	    {
+	      return error;
+	    }
 	}
       rex_sort_literals (plan, prog, step, link->literals);
       fns[i] = rowset_expr_fn (values, step);
@@ -691,6 +785,20 @@ rowset_expr_link (const XASL_PLAN_BLOB * plan, TP_DOMAIN ** domains, struct rtme
  * the state in the context
  ******************************************************************************/
 
+/* the operands of the call that has most */
+static uint32_t
+rex_max_args (const XASL_PLAN_BLOB * plan, const ROWSET_EXPR_PROG * prog)
+{
+  const ROWSET_EXPR_STEP *steps = rowset_expr_steps (plan, prog);
+  uint32_t i, most = 0;
+
+  for (i = 0; prog->call_cnt > 0 && i < prog->step_cnt; i++)
+    {
+      most = MAX (most, steps[i].op == REX_CAST ? 1U : steps[i].op == REX_CALL ? MAX (steps[i].b, 4U) : 0U);
+    }
+  return most;
+}
+
 /* the parts of a state, each aligned to a cache line */
 typedef struct rex_state_parts
 {
@@ -715,6 +823,7 @@ rex_state_parts (const XASL_PLAN_BLOB * plan, const ROWSET_EXPR_PROG * prog, REX
     }
   parts->tables = REX_ALIGN (sizeof (ROWSET_EXPR_STATE), ROWSET_ARRAY_ALIGN);
   size = parts->tables + prog->rand_cnt * sizeof (struct drand48_data)
+    + rex_max_args (plan, prog) * (sizeof (DB_VALUE) + sizeof (DB_VALUE *))
     + prog->value_cnt * (sizeof (ROWSET_COL *) + sizeof (ROWSET *) + sizeof (uint32_t))
     + prog->mask_cnt * sizeof (ROWSET_MASK *) + prog->regex_cnt * sizeof (cub_compiled_regex *)
     + prog->compare_cnt * (sizeof (ROWSET_EXPR_RULE *) + sizeof (ROWSET_EXPR_RULE));
@@ -796,7 +905,9 @@ rowset_expr_layout (QUERY_EXEC_CTX * ctx, const ROWSET_EXPR_LINK * links, char *
       x->row_of_once = ROWSET_EXPR_NO_ROW;
 
       x->rands = (struct drand48_data *) (base + parts.tables);
-      x->vals = (ROWSET_COL **) (x->rands + prog->rand_cnt);
+      x->args = (DB_VALUE *) (x->rands + prog->rand_cnt);
+      x->arg_ptrs = (DB_VALUE **) (x->args + rex_max_args (plan, prog));
+      x->vals = (ROWSET_COL **) (x->arg_ptrs + rex_max_args (plan, prog));
       x->outer = (ROWSET **) (x->vals + prog->value_cnt);
       x->masks = (ROWSET_MASK **) (x->outer + prog->value_cnt);
       x->regexes = (cub_compiled_regex **) (x->masks + prog->mask_cnt);
@@ -874,6 +985,7 @@ rowset_expr_release (ROWSET_EXPR_STATE * x)
 
       x->regexes[v] = NULL;
     }
+  qdata_free_class_stats_memo (&x->vd);
   if (x->fixed != NULL)
     {
       rowset_arena_reset (&x->fixed->arena);
@@ -947,7 +1059,8 @@ rex_bind_value (const DB_VALUE * value, ROWSET_COL * col, const TP_DOMAIN * doma
 	{
 	  *(ROWSET_SLICE *) col->data = ROWSET_SLICE
 	  {
-	  db_get_string (value), (uint32_t) db_get_string_size (value), 0};
+	    value->data.ch.medium.buf != NULL ? value->data.ch.medium.buf : "",	/* one without bytes is no NULL */
+	  (uint32_t) db_get_string_size (value), 0};
 	}
       if (DB_VALUE_DOMAIN_TYPE (value) != TP_DOMAIN_TYPE (domain)
 	  || db_get_string_collation (value) != TP_DOMAIN_COLLATION (domain))
@@ -1022,6 +1135,16 @@ rex_start (ROWSET_EXPR_STATE * x)
 	  rex_bind_value (value, x->vals[v], x->link->domains[x->values[v].domain]);
 	}
     }
+  if (prog->call_cnt > 0)
+    {
+      x->vd.dbval_ptr = x->ctx->dbvals;
+      x->vd.dbval_cnt = (int) x->ctx->dbval_cnt;
+      x->vd.sys_datetime = x->ctx->stmt_const.sys_datetime;
+      x->vd.sys_epochtime = x->ctx->stmt_const.sys_epochtime;
+      x->vd.sys_tz_offset_set = false;
+      x->vd.lrand = x->ctx->stmt_const.lrand;
+      x->vd.drand = x->ctx->stmt_const.drand;
+    }
   rex_settle_rules (x);
   for (i = 0; i < x->start_cnt; i++)
     {
@@ -1051,6 +1174,7 @@ rowset_expr_open (THREAD_ENTRY * thread_p, QUERY_EXEC_CTX * ctx, ROWSET_EXPR_STA
   assert (x->ctx == ctx);
   x->thread_p = thread_p;
   x->xor_depth = 0;		/* what ended the last pass can have come in the middle of one */
+  x->operand_error = NO_ERROR;
   rex_drop_error (x);
   if (!x->opened)
     {
@@ -1153,7 +1277,7 @@ __attribute__ ((cold))
   row = x->row_of_once != ROWSET_EXPR_NO_ROW ? x->row_of_once : row;
   assert (row < x->error_row || (row == x->error_row && x->xor_depth > 0));
   rex_drop_error (x);
-  x->error = error;
+  x->error = x->operand_error != NO_ERROR ? x->operand_error : error;
   x->error_cnt++;
   rex_keep_row (x, row);
   return NO_ERROR;
@@ -1177,7 +1301,12 @@ __attribute__ ((cold))
   char *message;
   int stop;
 
-  assert (error != NO_ERROR);
+  if (error == NO_ERROR)
+    {
+      /* some bodies refuse a value without a word; the row path ends the statement then too */
+      er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, ER_GENERIC_ERROR, 0);
+      return rowset_expr_row_error_set (x, row);
+    }
   if (error == ER_INTERRUPTED || error == ER_OUT_OF_VIRTUAL_MEMORY)
     {
       return error;
@@ -1186,6 +1315,11 @@ __attribute__ ((cold))
   if (stop != NO_ERROR)
     {
       return stop;
+    }
+  if (x->operand_error != NO_ERROR)
+    {
+      er_clear ();
+      return rowset_expr_row_error (x, row, error);	/* the one that takes its place has no arguments */
     }
   size = strlen (text) + 1;
   message = (char *) rtmem_alloc (x->ctx->heap_id, size);
@@ -1259,13 +1393,18 @@ static __attribute__ ((cold))
     {
       const ROWSET_EXPR_STEP *const step = &x->steps[s - 1];
 
-      if ((step->op == REX_ROWS_ALL || step->op == REX_ROWS_AGAIN) && step->jump > i)
+      if (step->op == REX_NAME_ERROR)
+	{
+	  x->operand_error = NO_ERROR;	/* its end is jumped over */
+	}
+      else if ((step->op == REX_ROWS_ALL || step->op == REX_ROWS_AGAIN) && step->jump > i)
 	{
 	  x->xor_failed |= 1U;
 	  return step->jump;
 	}
     }
   x->xor_depth = 0;
+  x->operand_error = NO_ERROR;
   rowset_expr_end_xor (x);
   return x->step_cnt;
 }

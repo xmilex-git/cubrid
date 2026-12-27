@@ -107,7 +107,7 @@ extern int qdata_unary_minus_dbval (DB_VALUE * res, DB_VALUE * dbval1);
 extern int qdata_extract_dbval (const MISC_OPERAND extr_operand, DB_VALUE * dbval, DB_VALUE * res, tp_domain * domain);
 /* CBRD-27583: planned = the type the concatenation's value has, result_conv its converter into domain_p */
 extern int qdata_strcat_dbval (DB_VALUE * dbval1, DB_VALUE * dbval2, DB_VALUE * res, tp_domain * domain_p,
-			       DB_TYPE planned, TP_VALUE_CONVERTER result_conv, ARITH_TYPE * arith);
+			       DB_TYPE planned, TP_VALUE_CONVERTER result_conv, ARITH_OP * arith);
 /* The error of an operand coercion that fails, as tp_value_auto_cast sets it */
 extern int qdata_operand_coercion_error (TP_DOMAIN_STATUS status, const DB_VALUE * value, const TP_DOMAIN * target);
 /* T_ADD, T_SUB, T_MUL or T_DIV over its operands' operand coercion, resolved before any row
@@ -122,6 +122,13 @@ extern int qdata_get_single_tuple_from_list_id (THREAD_ENTRY * thread_p, qfile_l
 						val_list_node * single_tuple);
 extern int qdata_get_valptr_type_list (THREAD_ENTRY * thread_p, valptr_list_node * valptr_list,
 				       qfile_tuple_value_type_list * type_list);
+typedef int (*QDATA_VALUE_FUNCTION) (DB_VALUE * result, DB_VALUE * const *args, int const num_args);
+
+extern QDATA_VALUE_FUNCTION qdata_value_function (FUNC_CODE code);
+extern int qdata_make_vobj (DB_VALUE * const *args, int num_args, DB_VALUE * result);
+extern int qdata_get_class_of (THREAD_ENTRY * thread_p, const DB_VALUE * value, DB_VALUE * result);
+extern int qdata_regexp (FUNC_CODE code, DB_VALUE * result, DB_VALUE ** args, int num_args,
+			 cub_compiled_regex ** regex);
 extern int qdata_evaluate_function (THREAD_ENTRY * thread_p, regu_variable_node * func, val_descr * vd, OID * obj_oid,
 				    QFILE_TUPLE_RECORD * tplrec);
 extern int qdata_get_val_list_type_list (THREAD_ENTRY * thread_p, VAL_LIST * val_list,

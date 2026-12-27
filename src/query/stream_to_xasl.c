@@ -38,6 +38,7 @@
 #include "error_manager.h"
 #include "memory_private_allocator.hpp"
 #include "fetch.h"
+#include "fetch_arith_ops.h"
 #include "set_object.h"
 #include "query_aggregate.hpp"
 #include "query_analytic.hpp"
@@ -7630,10 +7631,7 @@ stx_build_regu_variable (THREAD_ENTRY * thread_p, char *ptr, REGU_VARIABLE * reg
       ptr = stx_unpack_domain (thread_p, ptr, &regu_var->original_domain);
       ptr = or_unpack_int (ptr, &tmp);
       regu_var->conv_mode = (unsigned char) tmp;
-      regu_var->conv = (tmp & REGU_CONV_SELECTION) == REGU_CONV_ENUM_NAME ? domain_enumeration_name_converter ()
-	: (tmp & REGU_CONV_SELECTION) == REGU_CONV_CHAR_PREFIX ? domain_char_prefix_converter ()
-	: tp_value_find_converter (TP_DOMAIN_TYPE (regu_var->original_domain), regu_var->domain,
-				   (DOMAIN_CONVERT_MODE) (tmp & REGU_CONV_SELECTION));
+      regu_var->conv = fetch_find_operand_converter (regu_var->original_domain, regu_var->domain, tmp);
       assert (regu_var->conv != NULL);
     }
 
@@ -7909,84 +7907,6 @@ stx_build_pos_descr (char *ptr, QFILE_TUPLE_VALUE_POSITION * position_descr)
   return ptr;
 }
 
-/*
- * stx_arith_cast_target () - CBRD-27583: the domain an operator's kernel casts a value of operand i into
- *   (fetch_arith_ops.c, expr_compile.c)
- *   return: the domain; NULL where the kernel casts no value of operand i
- *   src_type(in): the value's type: the operand's, or the value the kernel makes (a PREDICATE's truth value, a
- *		   SYS_CONNECT_BY_PATH's path) or reads (a SYS_CONNECT_BY_PATH's argument, [1])
- */
-static const TP_DOMAIN *
-stx_arith_cast_target (const ARITH_TYPE * arith, int i, DB_TYPE src_type)
-{
-  switch (arith->opcode)
-    {
-    case T_CAST:
-    case T_CAST_WRAP:
-    case T_CAST_NOFAIL:
-      return i == 1 ? arith->domain : NULL;
-    case T_NVL:
-    case T_IFNULL:
-    case T_COALESCE:
-    case T_CASE:
-    case T_DECODE:
-    case T_IF:
-    case T_CONCAT_WS:
-    case T_LEAST:
-    case T_GREATEST:
-      return i < 2 ? arith->domain : NULL;
-    case T_NVL2:
-      return i > 0 ? arith->domain : NULL;
-    case T_NULLIF:
-    case T_PREDICATE:
-      return i == 0 ? arith->domain : NULL;
-    case T_SYS_CONNECT_BY_PATH:
-      /* its path into its domain; a value of its argument into a string */
-      return i == 0 ? arith->domain : i == 1 ? &tp_String_domain : NULL;
-    case T_CONCAT:
-      /* one operand casts; two concatenate as strings (qdata_strcat_dbval) */
-      return arith->rightptr == NULL ? (i == 0 ? arith->domain : NULL)
-	: i < 2 && src_type != DB_TYPE_VARIABLE ? arith->domain : NULL;
-    case T_STRCAT:
-    case T_ADD:
-      /* a concatenation's operand that is its value, the other being a NULL string (oracle_style_empty_string,
-       * qdata_strcat_dbval) */
-      return i < 2 && src_type != DB_TYPE_VARIABLE && arith->domain != NULL
-	&& TP_IS_CHAR_BIT_TYPE (TP_DOMAIN_TYPE (arith->domain)) ? arith->domain : NULL;
-    case T_OCTET_LENGTH:
-      return i != 1 || TP_IS_STRING_TYPE (src_type) ? NULL
-	: src_type == DB_TYPE_BFILE || src_type == DB_TYPE_BLOB ? &tp_VarBit_domain : &tp_Char_domain;
-    case T_BIT_LENGTH:
-      return i != 1 || TP_IS_CHAR_TYPE (src_type) || src_type == DB_TYPE_BIT || src_type == DB_TYPE_VARBIT ? NULL
-	: src_type == DB_TYPE_BFILE || src_type == DB_TYPE_BLOB ? &tp_VarBit_domain : &tp_Char_domain;
-    case T_TO_DATE:
-    case T_TO_TIME:
-    case T_TO_TIMESTAMP:
-    case T_TO_TIMESTAMP_TZ:
-    case T_TO_DATETIME:
-    case T_TO_DATETIME_TZ:
-      return i == 0 && !TP_IS_CHAR_TYPE (src_type) ? &tp_Char_domain : NULL;
-    case T_LEFT:
-    case T_RIGHT:
-      return i == 1 ? &tp_Integer_domain : NULL;
-    case T_HEX:
-      /* a number's digits are its BIGINT's, a value neither a number nor a string its CHAR's (db_hex) */
-      return i != 1 || TP_IS_CHAR_TYPE (src_type) || TP_IS_BIT_TYPE (src_type) ? NULL
-	: TP_IS_NUMERIC_TYPE (src_type) ? &tp_Bigint_domain : &tp_Char_domain;
-    case T_ASCII:
-      /* a number's or a date's first character is its CHAR's (db_ascii) */
-      return i == 1 && (TP_IS_NUMERIC_TYPE (src_type) || TP_IS_DATE_OR_TIME_TYPE (src_type)) ? &tp_Char_domain : NULL;
-    case T_TO_CHAR:
-      /* a string is coerced into the result's domain (db_to_char_with_converter) */
-      return i == 0 && TP_IS_CHAR_TYPE (src_type) ? arith->domain : NULL;
-    case T_TO_ENUMERATION_VALUE:
-      /* the value assigned to an ENUM is cast into its domain (db_value_to_enumeration_value) */
-      return i == 1 ? arith->domain : NULL;
-    default:
-      return NULL;
-    }
-}
-
 /* the bytes a string operand's value takes at most, as the plan tells: a node's own bound, else the declared length;
  * -1 where it tells none */
 static int
@@ -8168,46 +8088,34 @@ stx_build_arith_type (THREAD_ENTRY * thread_p, char *ptr, ARITH_TYPE * arith_typ
 
   /* CBRD-27583: the converters of the casts the operator's kernel makes, from its operands' domains, as an
    * assignment; a value of another type or a domain not fixed looks its converter up at the row (arith_cast_value) */
-  for (int i = 0; i < 3; i++)
-    {
-      const REGU_VARIABLE *operand =
-	i == 0 ? arith_type->leftptr : i == 1 ? arith_type->rightptr : arith_type->thirdptr;
-      const TP_DOMAIN *source = operand != NULL ? operand->domain : NULL;
-      if (arith_type->opcode == T_PREDICATE)
-	{
-	  source = &tp_Integer_domain;	/* its truth value */
-	}
-      else if (arith_type->opcode == T_SYS_CONNECT_BY_PATH)
-	{
-	  /* [0] its path; [1] its argument's value, which the kernel reads past the cast to a string generation put
-	   * over a column and casts itself (qdata_evaluate_sys_connect_by_path): an argument of no fixed domain looks
-	   * its converter up there */
-	  const REGU_VARIABLE *argument = arith_type->leftptr;
-	  if (argument != NULL && argument->type == TYPE_INARITH && argument->value.arithptr != NULL
-	      && argument->value.arithptr->opcode == T_CAST)
-	    {
-	      argument = argument->value.arithptr->rightptr;
-	    }
-	  source = i == 0 ? &tp_String_domain
-	    : i == 1 && argument != NULL && stx_domain_is_fixed (argument->domain) ? argument->domain : NULL;
-	}
-      const DB_TYPE src_type = source != NULL ? TP_DOMAIN_TYPE (source) : DB_TYPE_NULL;
-      const TP_DOMAIN *target = stx_arith_cast_target (arith_type, i, src_type);
+  {
+    const TP_DOMAIN *sources[3] = {
+      arith_type->leftptr != NULL ? arith_type->leftptr->domain : NULL,
+      arith_type->rightptr != NULL ? arith_type->rightptr->domain : NULL,
+      arith_type->thirdptr != NULL ? arith_type->thirdptr->domain : NULL
+    };
 
-      arith_type->conv[i] = NULL;
-      arith_type->conv_type[i] = DB_TYPE_NULL;
-      if (target == NULL || src_type == DB_TYPE_NULL)
-	{
-	  continue;
-	}
-      /* XASL generation fixed the type of every operand a kernel casts */
-      assert (src_type != DB_TYPE_VARIABLE);
-      if (stx_domain_is_fixed (source) && stx_domain_is_fixed (target))
-	{
-	  arith_type->conv[i] = tp_value_find_converter (src_type, target, DOMAIN_CONVERT_ASSIGN);
-	  arith_type->conv_type[i] = src_type;
-	}
-    }
+    if (arith_type->opcode == T_PREDICATE)
+      {
+	sources[0] = sources[1] = sources[2] = &tp_Integer_domain;	/* its truth value */
+      }
+    else if (arith_type->opcode == T_SYS_CONNECT_BY_PATH)
+      {
+	/* [0] its path; [1] its argument's value, which the kernel reads past the cast to a string generation put
+	 * over a column and casts itself (qdata_evaluate_sys_connect_by_path): an argument of no fixed domain looks
+	 * its converter up there */
+	const REGU_VARIABLE *argument = arith_type->leftptr;
+	if (argument != NULL && argument->type == TYPE_INARITH && argument->value.arithptr != NULL
+	    && argument->value.arithptr->opcode == T_CAST)
+	  {
+	    argument = argument->value.arithptr->rightptr;
+	  }
+	sources[0] = &tp_String_domain;
+	sources[1] = argument != NULL && stx_domain_is_fixed (argument->domain) ? argument->domain : NULL;
+	sources[2] = NULL;
+      }
+    fetch_arith_find_converters (arith_type, sources, arith_type->rightptr != NULL);
+  }
 
   /* CBRD-27583: an addition, subtraction, multiplication or division computes over its operands' domains, which
    * XASL generation fixed (an operand of another type converts at its regu); an operand of no fixed domain is the
@@ -8285,14 +8193,7 @@ stx_build_arith_type (THREAD_ENTRY * thread_p, char *ptr, ARITH_TYPE * arith_typ
       arith_type->decided.compares = compares;
     }
 
-  /* CBRD-27583: the converter of the operator's value into the node's domain (qdata_coerce_result_to_domain),
-   * looked up for the type the value has (arith_result_type) */
-  {
-    const DB_TYPE planned = arith_result_type (arith_type);
-    arith_type->result_conv = planned == DB_TYPE_NULL || arith_type->domain == NULL
-      || domain_is_variable (arith_type->domain) ? NULL
-      : tp_value_find_converter (planned, arith_type->domain, DOMAIN_CONVERT_IMPLICIT);
-  }
+  fetch_arith_find_result_converter (arith_type);
 
   return ptr;
 

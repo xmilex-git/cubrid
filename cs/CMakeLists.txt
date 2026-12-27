@@ -259,6 +259,7 @@ set(REWRITER_SOURCES
   )
 
 set(QUERY_SOURCES
+  ${QUERY_DIR}/arith_op.c
   ${QUERY_DIR}/arithmetic.c
   ${QUERY_DIR}/crypt_opfunc.c
   ${QUERY_DIR}/cursor.c

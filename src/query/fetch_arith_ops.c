@@ -63,12 +63,12 @@
 static int get_hour_minute_or_second (const DB_VALUE * datetime, OPERATOR_TYPE op_type, DB_VALUE * db_value);
 static int get_year_month_or_day (const DB_VALUE * src_date, OPERATOR_TYPE op, DB_VALUE * result);
 static int get_date_weekday (const DB_VALUE * src_date, OPERATOR_TYPE op, DB_VALUE * result);
-STATIC_INLINE int fetch_arith_binary (ARITH_TYPE * arithptr, DB_VALUE * left, DB_VALUE * right, TP_DOMAIN * domain)
+STATIC_INLINE int fetch_arith_binary (ARITH_OP * arithptr, DB_VALUE * left, DB_VALUE * right, TP_DOMAIN * domain)
   __attribute__ ((ALWAYS_INLINE));
 
 /* The comparison k an arithmetic node makes of two values, which the unpack decided for every such node */
 static inline DB_VALUE_COMPARE_RESULT
-fetch_arith_compare (THREAD_ENTRY * thread_p, const ARITH_TYPE * arithptr, int k, val_descr * vd,
+fetch_arith_compare (THREAD_ENTRY * thread_p, const ARITH_OP * arithptr, int k, val_descr * vd,
 		     const DB_VALUE * value1, const DB_VALUE * value2, bool * can_compare)
 {
   const DOMAIN_COMPARE *compares = arith_decided_compares (arithptr);
@@ -82,7 +82,7 @@ fetch_arith_compare (THREAD_ENTRY * thread_p, const ARITH_TYPE * arithptr, int k
  *   return: NO_ERROR, or ER_FAILED where they do not compare
  */
 static int
-fetch_least_or_greatest (THREAD_ENTRY * thread_p, ARITH_TYPE * arithptr, val_descr * vd, DB_VALUE * peek_left,
+fetch_least_or_greatest (THREAD_ENTRY * thread_p, ARITH_OP * arithptr, val_descr * vd, DB_VALUE * peek_left,
 			 DB_VALUE * peek_right, bool least, int *picked)
 {
   bool can_compare = true;
@@ -102,7 +102,7 @@ fetch_least_or_greatest (THREAD_ENTRY * thread_p, ARITH_TYPE * arithptr, val_des
  * neither operand (stx_build_arith_type asserts it) and the operator is called directly.
  */
 static inline int
-fetch_arith_binary (ARITH_TYPE * arithptr, DB_VALUE * left, DB_VALUE * right, TP_DOMAIN * domain)
+fetch_arith_binary (ARITH_OP * arithptr, DB_VALUE * left, DB_VALUE * right, TP_DOMAIN * domain)
 {
   /* its optdebug check still holds the decision to the rule over the values (qdata_assert_arith_planned) */
   return qdata_arith_dbval (arithptr->opcode, arith_decided_arith (arithptr), left, right, arithptr->value, domain,
@@ -116,7 +116,7 @@ fetch_arith_binary (ARITH_TYPE * arithptr, DB_VALUE * left, DB_VALUE * right, TP
  *   force(in): tp_value_cast_force's coercion, else tp_value_cast's
  */
 static inline TP_DOMAIN_STATUS
-fetch_cast_operand (const ARITH_TYPE * arithptr, int i, const DB_VALUE * value, DB_VALUE * result,
+fetch_cast_operand (const ARITH_OP * arithptr, int i, const DB_VALUE * value, DB_VALUE * result,
 		    const TP_DOMAIN * domain, bool force)
 {
   return arith_cast_value (arithptr, i, value, result, domain, arithptr->domain,
@@ -396,7 +396,7 @@ fetch_limit_sum_ovf (FETCH_ARITH_ARGS * a)
 static int
 fetch_op_add (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 {
-  ARITH_TYPE *arithptr = a->arithptr;
+  ARITH_OP *arithptr = a->arithptr;
   val_descr *vd = a->vd;
   DB_VALUE *peek_left = a->peek_left;
   DB_VALUE *peek_right = a->peek_right;
@@ -404,7 +404,7 @@ fetch_op_add (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 
   bool check_empty_string;
 
-  if (REGU_VARIABLE_IS_FLAGED (a->regu_var, REGU_VARIABLE_LIMIT_SUM) && fetch_limit_sum_ovf (a))
+  if ((a->flags & REGU_VARIABLE_LIMIT_SUM) != 0 && fetch_limit_sum_ovf (a))
     {
       return NO_ERROR;
     }
@@ -437,7 +437,7 @@ fetch_op_add (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 static int
 fetch_op_bit_not (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 {
-  ARITH_TYPE *arithptr = a->arithptr;
+  ARITH_OP *arithptr = a->arithptr;
   DB_VALUE *peek_right = a->peek_right;
   TP_DOMAIN *domain = a->domain;
 
@@ -453,7 +453,7 @@ fetch_op_bit_not (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 static int
 fetch_op_bit_and (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 {
-  ARITH_TYPE *arithptr = a->arithptr;
+  ARITH_OP *arithptr = a->arithptr;
   DB_VALUE *peek_left = a->peek_left;
   DB_VALUE *peek_right = a->peek_right;
   TP_DOMAIN *domain = a->domain;
@@ -470,7 +470,7 @@ fetch_op_bit_and (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 static int
 fetch_op_bit_or (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 {
-  ARITH_TYPE *arithptr = a->arithptr;
+  ARITH_OP *arithptr = a->arithptr;
   DB_VALUE *peek_left = a->peek_left;
   DB_VALUE *peek_right = a->peek_right;
   TP_DOMAIN *domain = a->domain;
@@ -487,7 +487,7 @@ fetch_op_bit_or (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 static int
 fetch_op_bit_xor (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 {
-  ARITH_TYPE *arithptr = a->arithptr;
+  ARITH_OP *arithptr = a->arithptr;
   DB_VALUE *peek_left = a->peek_left;
   DB_VALUE *peek_right = a->peek_right;
   TP_DOMAIN *domain = a->domain;
@@ -504,7 +504,7 @@ fetch_op_bit_xor (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 static int
 fetch_op_bitshift_left (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 {
-  ARITH_TYPE *arithptr = a->arithptr;
+  ARITH_OP *arithptr = a->arithptr;
   DB_VALUE *peek_left = a->peek_left;
   DB_VALUE *peek_right = a->peek_right;
   TP_DOMAIN *domain = a->domain;
@@ -521,7 +521,7 @@ fetch_op_bitshift_left (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 static int
 fetch_op_intdiv (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 {
-  ARITH_TYPE *arithptr = a->arithptr;
+  ARITH_OP *arithptr = a->arithptr;
   DB_VALUE *peek_left = a->peek_left;
   DB_VALUE *peek_right = a->peek_right;
   TP_DOMAIN *domain = a->domain;
@@ -538,7 +538,7 @@ fetch_op_intdiv (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 static int
 fetch_op_bit_count (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 {
-  ARITH_TYPE *arithptr = a->arithptr;
+  ARITH_OP *arithptr = a->arithptr;
   DB_VALUE *peek_right = a->peek_right;
 
   if (db_bit_count_dbval (arithptr->value, peek_right) != NO_ERROR)
@@ -553,7 +553,7 @@ fetch_op_bit_count (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 static int
 fetch_op_sub (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 {
-  ARITH_TYPE *arithptr = a->arithptr;
+  ARITH_OP *arithptr = a->arithptr;
   val_descr *vd = a->vd;
   DB_VALUE *peek_left = a->peek_left;
   DB_VALUE *peek_right = a->peek_right;
@@ -571,7 +571,7 @@ fetch_op_sub (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 static int
 fetch_op_mul (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 {
-  ARITH_TYPE *arithptr = a->arithptr;
+  ARITH_OP *arithptr = a->arithptr;
   val_descr *vd = a->vd;
   DB_VALUE *peek_left = a->peek_left;
   DB_VALUE *peek_right = a->peek_right;
@@ -589,7 +589,7 @@ fetch_op_mul (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 static int
 fetch_op_div (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 {
-  ARITH_TYPE *arithptr = a->arithptr;
+  ARITH_OP *arithptr = a->arithptr;
   val_descr *vd = a->vd;
   DB_VALUE *peek_left = a->peek_left;
   DB_VALUE *peek_right = a->peek_right;
@@ -615,7 +615,7 @@ fetch_op_unplus (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 static int
 fetch_op_unminus (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 {
-  ARITH_TYPE *arithptr = a->arithptr;
+  ARITH_OP *arithptr = a->arithptr;
   DB_VALUE *peek_right = a->peek_right;
 
   if (qdata_unary_minus_dbval (arithptr->value, peek_right) != NO_ERROR)
@@ -630,7 +630,7 @@ fetch_op_unminus (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 static int
 fetch_op_prior (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 {
-  ARITH_TYPE *arithptr = a->arithptr;
+  ARITH_OP *arithptr = a->arithptr;
   DB_VALUE *peek_right = a->peek_right;
 
   if (!qdata_copy_db_value (arithptr->value, peek_right))
@@ -645,7 +645,7 @@ fetch_op_prior (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 static int
 fetch_op_connect_by_root (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 {
-  ARITH_TYPE *arithptr = a->arithptr;
+  ARITH_TYPE *arithptr = a->regu_var->value.arithptr;
   val_descr *vd = a->vd;
 
   if (!qdata_evaluate_connect_by_root (thread_p, (void *) arithptr->thirdptr->xasl, arithptr->rightptr,
@@ -661,7 +661,7 @@ fetch_op_connect_by_root (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 static int
 fetch_op_qprior (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 {
-  ARITH_TYPE *arithptr = a->arithptr;
+  ARITH_TYPE *arithptr = a->regu_var->value.arithptr;
   val_descr *vd = a->vd;
 
   if (!qdata_evaluate_qprior (thread_p, (void *) arithptr->thirdptr->xasl, arithptr->rightptr, arithptr->value, vd))
@@ -676,7 +676,7 @@ fetch_op_qprior (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 static int
 fetch_op_mod (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 {
-  ARITH_TYPE *arithptr = a->arithptr;
+  ARITH_OP *arithptr = a->arithptr;
   DB_VALUE *peek_left = a->peek_left;
   DB_VALUE *peek_right = a->peek_right;
 
@@ -692,7 +692,7 @@ fetch_op_mod (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 static int
 fetch_op_floor (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 {
-  ARITH_TYPE *arithptr = a->arithptr;
+  ARITH_OP *arithptr = a->arithptr;
   DB_VALUE *peek_right = a->peek_right;
 
   if (DB_IS_NULL (peek_right))
@@ -711,7 +711,7 @@ fetch_op_floor (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 static int
 fetch_op_ceil (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 {
-  ARITH_TYPE *arithptr = a->arithptr;
+  ARITH_OP *arithptr = a->arithptr;
   DB_VALUE *peek_right = a->peek_right;
 
   if (DB_IS_NULL (peek_right))
@@ -730,7 +730,7 @@ fetch_op_ceil (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 static int
 fetch_op_sign (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 {
-  ARITH_TYPE *arithptr = a->arithptr;
+  ARITH_OP *arithptr = a->arithptr;
   DB_VALUE *peek_right = a->peek_right;
 
   if (DB_IS_NULL (peek_right))
@@ -749,7 +749,7 @@ fetch_op_sign (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 static int
 fetch_op_abs (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 {
-  ARITH_TYPE *arithptr = a->arithptr;
+  ARITH_OP *arithptr = a->arithptr;
   DB_VALUE *peek_right = a->peek_right;
 
   if (DB_IS_NULL (peek_right))
@@ -768,7 +768,7 @@ fetch_op_abs (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 static int
 fetch_op_exp (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 {
-  ARITH_TYPE *arithptr = a->arithptr;
+  ARITH_OP *arithptr = a->arithptr;
   DB_VALUE *peek_right = a->peek_right;
 
   if (DB_IS_NULL (peek_right))
@@ -787,7 +787,7 @@ fetch_op_exp (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 static int
 fetch_op_sqrt (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 {
-  ARITH_TYPE *arithptr = a->arithptr;
+  ARITH_OP *arithptr = a->arithptr;
   DB_VALUE *peek_right = a->peek_right;
 
   if (DB_IS_NULL (peek_right))
@@ -806,7 +806,7 @@ fetch_op_sqrt (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 static int
 fetch_op_sin (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 {
-  ARITH_TYPE *arithptr = a->arithptr;
+  ARITH_OP *arithptr = a->arithptr;
   DB_VALUE *peek_right = a->peek_right;
 
   if (DB_IS_NULL (peek_right))
@@ -825,7 +825,7 @@ fetch_op_sin (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 static int
 fetch_op_cos (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 {
-  ARITH_TYPE *arithptr = a->arithptr;
+  ARITH_OP *arithptr = a->arithptr;
   DB_VALUE *peek_right = a->peek_right;
 
   if (DB_IS_NULL (peek_right))
@@ -844,7 +844,7 @@ fetch_op_cos (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 static int
 fetch_op_tan (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 {
-  ARITH_TYPE *arithptr = a->arithptr;
+  ARITH_OP *arithptr = a->arithptr;
   DB_VALUE *peek_right = a->peek_right;
 
   if (DB_IS_NULL (peek_right))
@@ -863,7 +863,7 @@ fetch_op_tan (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 static int
 fetch_op_cot (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 {
-  ARITH_TYPE *arithptr = a->arithptr;
+  ARITH_OP *arithptr = a->arithptr;
   DB_VALUE *peek_right = a->peek_right;
 
   if (DB_IS_NULL (peek_right))
@@ -882,7 +882,7 @@ fetch_op_cot (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 static int
 fetch_op_ln (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 {
-  ARITH_TYPE *arithptr = a->arithptr;
+  ARITH_OP *arithptr = a->arithptr;
   DB_VALUE *peek_right = a->peek_right;
 
   if (DB_IS_NULL (peek_right))
@@ -902,7 +902,7 @@ fetch_op_ln (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 static int
 fetch_op_log2 (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 {
-  ARITH_TYPE *arithptr = a->arithptr;
+  ARITH_OP *arithptr = a->arithptr;
   DB_VALUE *peek_right = a->peek_right;
 
   if (DB_IS_NULL (peek_right))
@@ -921,7 +921,7 @@ fetch_op_log2 (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 static int
 fetch_op_log10 (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 {
-  ARITH_TYPE *arithptr = a->arithptr;
+  ARITH_OP *arithptr = a->arithptr;
   DB_VALUE *peek_right = a->peek_right;
 
   if (DB_IS_NULL (peek_right))
@@ -940,7 +940,7 @@ fetch_op_log10 (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 static int
 fetch_op_acos (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 {
-  ARITH_TYPE *arithptr = a->arithptr;
+  ARITH_OP *arithptr = a->arithptr;
   DB_VALUE *peek_right = a->peek_right;
 
   if (DB_IS_NULL (peek_right))
@@ -959,7 +959,7 @@ fetch_op_acos (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 static int
 fetch_op_asin (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 {
-  ARITH_TYPE *arithptr = a->arithptr;
+  ARITH_OP *arithptr = a->arithptr;
   DB_VALUE *peek_right = a->peek_right;
 
   if (DB_IS_NULL (peek_right))
@@ -978,7 +978,7 @@ fetch_op_asin (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 static int
 fetch_op_degrees (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 {
-  ARITH_TYPE *arithptr = a->arithptr;
+  ARITH_OP *arithptr = a->arithptr;
   DB_VALUE *peek_right = a->peek_right;
 
   if (DB_IS_NULL (peek_right))
@@ -997,7 +997,7 @@ fetch_op_degrees (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 static int
 fetch_op_date (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 {
-  ARITH_TYPE *arithptr = a->arithptr;
+  ARITH_OP *arithptr = a->arithptr;
   DB_VALUE *peek_right = a->peek_right;
   TP_DOMAIN *arith_domain = a->arith_domain;
 
@@ -1017,7 +1017,7 @@ fetch_op_date (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 static int
 fetch_op_time (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 {
-  ARITH_TYPE *arithptr = a->arithptr;
+  ARITH_OP *arithptr = a->arithptr;
   DB_VALUE *peek_right = a->peek_right;
   TP_DOMAIN *arith_domain = a->arith_domain;
 
@@ -1037,7 +1037,7 @@ fetch_op_time (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 static int
 fetch_op_default (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 {
-  ARITH_TYPE *arithptr = a->arithptr;
+  ARITH_OP *arithptr = a->arithptr;
   DB_VALUE *peek_right = a->peek_right;
 
   /* a failed copy (out of memory) is an error, as in fetch_op_prior () */
@@ -1053,7 +1053,7 @@ fetch_op_default (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 static int
 fetch_op_radians (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 {
-  ARITH_TYPE *arithptr = a->arithptr;
+  ARITH_OP *arithptr = a->arithptr;
   DB_VALUE *peek_right = a->peek_right;
 
   if (DB_IS_NULL (peek_right))
@@ -1072,7 +1072,7 @@ fetch_op_radians (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 static int
 fetch_op_power (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 {
-  ARITH_TYPE *arithptr = a->arithptr;
+  ARITH_OP *arithptr = a->arithptr;
   DB_VALUE *peek_left = a->peek_left;
   DB_VALUE *peek_right = a->peek_right;
 
@@ -1088,7 +1088,7 @@ fetch_op_power (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 static int
 fetch_op_round (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 {
-  ARITH_TYPE *arithptr = a->arithptr;
+  ARITH_OP *arithptr = a->arithptr;
   DB_VALUE *peek_left = a->peek_left;
   DB_VALUE *peek_right = a->peek_right;
 
@@ -1104,7 +1104,7 @@ fetch_op_round (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 static int
 fetch_op_log (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 {
-  ARITH_TYPE *arithptr = a->arithptr;
+  ARITH_OP *arithptr = a->arithptr;
   DB_VALUE *peek_left = a->peek_left;
   DB_VALUE *peek_right = a->peek_right;
 
@@ -1120,7 +1120,7 @@ fetch_op_log (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 static int
 fetch_op_incr (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 {
-  ARITH_TYPE *arithptr = a->arithptr;
+  ARITH_OP *arithptr = a->arithptr;
   DB_VALUE *peek_right = a->peek_right;
 
   if (DB_IS_NULL (peek_right))
@@ -1145,7 +1145,7 @@ fetch_op_incr (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 static int
 fetch_op_trunc (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 {
-  ARITH_TYPE *arithptr = a->arithptr;
+  ARITH_OP *arithptr = a->arithptr;
   DB_VALUE *peek_left = a->peek_left;
   DB_VALUE *peek_right = a->peek_right;
 
@@ -1161,7 +1161,7 @@ fetch_op_trunc (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 static int
 fetch_op_chr (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 {
-  ARITH_TYPE *arithptr = a->arithptr;
+  ARITH_OP *arithptr = a->arithptr;
   DB_VALUE *peek_left = a->peek_left;
   DB_VALUE *peek_right = a->peek_right;
 
@@ -1181,7 +1181,7 @@ fetch_op_chr (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 static int
 fetch_op_instr (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 {
-  ARITH_TYPE *arithptr = a->arithptr;
+  ARITH_OP *arithptr = a->arithptr;
   DB_VALUE *peek_left = a->peek_left;
   DB_VALUE *peek_right = a->peek_right;
   DB_VALUE *peek_third = a->peek_third;
@@ -1202,7 +1202,7 @@ fetch_op_instr (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 static int
 fetch_op_position (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 {
-  ARITH_TYPE *arithptr = a->arithptr;
+  ARITH_OP *arithptr = a->arithptr;
   DB_VALUE *peek_left = a->peek_left;
   DB_VALUE *peek_right = a->peek_right;
 
@@ -1222,7 +1222,7 @@ fetch_op_position (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 static int
 fetch_op_findinset (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 {
-  ARITH_TYPE *arithptr = a->arithptr;
+  ARITH_OP *arithptr = a->arithptr;
   DB_VALUE *peek_left = a->peek_left;
   DB_VALUE *peek_right = a->peek_right;
 
@@ -1242,13 +1242,13 @@ fetch_op_findinset (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 static int
 fetch_op_substring (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 {
-  ARITH_TYPE *arithptr = a->arithptr;
+  ARITH_OP *arithptr = a->arithptr;
   val_descr *vd = a->vd;
   DB_VALUE *peek_left = a->peek_left;
   DB_VALUE *peek_right = a->peek_right;
   DB_VALUE *peek_third = a->peek_third;
 
-  if (DB_IS_NULL (peek_left) || DB_IS_NULL (peek_right) || (arithptr->thirdptr && DB_IS_NULL (peek_third)))
+  if (DB_IS_NULL (peek_left) || DB_IS_NULL (peek_right) || (peek_third && DB_IS_NULL (peek_third)))
     {
       PRIM_SET_NULL (arithptr->value);
     }
@@ -1260,7 +1260,7 @@ fetch_op_substring (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
       pos = db_get_int (peek_right);
       if (pos < 0)
 	{
-	  if (QSTR_IS_BIT (TP_DOMAIN_TYPE (arithptr->leftptr->domain)))
+	  if (QSTR_IS_BIT (DB_VALUE_DOMAIN_TYPE (peek_left)))
 	    {
 	      if (db_string_bit_length (peek_left, &tmp_len) != NO_ERROR)
 		{
@@ -1290,7 +1290,7 @@ fetch_op_substring (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 	  db_make_int (&tmp_arg2, pos);
 	}
 
-      if (arithptr->thirdptr)
+      if (peek_third)
 	{
 	  len = db_get_int (peek_third);
 	  if (len < 1)
@@ -1329,7 +1329,7 @@ fetch_op_substring (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 static int
 fetch_op_octet_length (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 {
-  ARITH_TYPE *arithptr = a->arithptr;
+  ARITH_OP *arithptr = a->arithptr;
   DB_VALUE *peek_right = a->peek_right;
   TP_DOMAIN_STATUS dom_status;
 
@@ -1382,7 +1382,7 @@ fetch_op_octet_length (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 static int
 fetch_op_bit_length (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 {
-  ARITH_TYPE *arithptr = a->arithptr;
+  ARITH_OP *arithptr = a->arithptr;
   DB_VALUE *peek_right = a->peek_right;
   TP_DOMAIN_STATUS dom_status;
 
@@ -1445,7 +1445,7 @@ fetch_op_bit_length (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 static int
 fetch_op_char_length (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 {
-  ARITH_TYPE *arithptr = a->arithptr;
+  ARITH_OP *arithptr = a->arithptr;
   DB_VALUE *peek_right = a->peek_right;
 
   if (DB_IS_NULL (peek_right))
@@ -1464,7 +1464,7 @@ fetch_op_char_length (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 static int
 fetch_op_lower (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 {
-  ARITH_TYPE *arithptr = a->arithptr;
+  ARITH_OP *arithptr = a->arithptr;
   DB_VALUE *peek_right = a->peek_right;
 
   if (DB_IS_NULL (peek_right))
@@ -1483,7 +1483,7 @@ fetch_op_lower (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 static int
 fetch_op_upper (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 {
-  ARITH_TYPE *arithptr = a->arithptr;
+  ARITH_OP *arithptr = a->arithptr;
   DB_VALUE *peek_right = a->peek_right;
 
   if (DB_IS_NULL (peek_right))
@@ -1502,7 +1502,7 @@ fetch_op_upper (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 static int
 fetch_op_hex (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 {
-  ARITH_TYPE *arithptr = a->arithptr;
+  ARITH_OP *arithptr = a->arithptr;
   DB_VALUE *peek_right = a->peek_right;
 
   if (DB_IS_NULL (peek_right))
@@ -1521,7 +1521,7 @@ fetch_op_hex (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 static int
 fetch_op_ascii (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 {
-  ARITH_TYPE *arithptr = a->arithptr;
+  ARITH_OP *arithptr = a->arithptr;
   DB_VALUE *peek_right = a->peek_right;
 
   if (DB_IS_NULL (peek_right))
@@ -1540,7 +1540,7 @@ fetch_op_ascii (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 static int
 fetch_op_conv (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 {
-  ARITH_TYPE *arithptr = a->arithptr;
+  ARITH_OP *arithptr = a->arithptr;
   DB_VALUE *peek_left = a->peek_left;
   DB_VALUE *peek_right = a->peek_right;
   DB_VALUE *peek_third = a->peek_third;
@@ -1564,7 +1564,7 @@ fetch_op_conv (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 static int
 fetch_op_bin (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 {
-  ARITH_TYPE *arithptr = a->arithptr;
+  ARITH_OP *arithptr = a->arithptr;
   DB_VALUE *peek_right = a->peek_right;
 
   if (DB_IS_NULL (peek_right))
@@ -1583,7 +1583,7 @@ fetch_op_bin (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 static int
 fetch_op_md5 (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 {
-  ARITH_TYPE *arithptr = a->arithptr;
+  ARITH_OP *arithptr = a->arithptr;
   DB_VALUE *peek_right = a->peek_right;
 
   if (DB_IS_NULL (peek_right))
@@ -1602,7 +1602,7 @@ fetch_op_md5 (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 static int
 fetch_op_uuid_format (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 {
-  ARITH_TYPE *arithptr = a->arithptr;
+  ARITH_OP *arithptr = a->arithptr;
   DB_VALUE *peek_right = a->peek_right;
 
   if (DB_IS_NULL (peek_right))
@@ -1621,7 +1621,7 @@ fetch_op_uuid_format (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 static int
 fetch_op_sha_one (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 {
-  ARITH_TYPE *arithptr = a->arithptr;
+  ARITH_OP *arithptr = a->arithptr;
   DB_VALUE *peek_right = a->peek_right;
 
   if (DB_IS_NULL (peek_right))
@@ -1640,7 +1640,7 @@ fetch_op_sha_one (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 static int
 fetch_op_aes_encrypt (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 {
-  ARITH_TYPE *arithptr = a->arithptr;
+  ARITH_OP *arithptr = a->arithptr;
   DB_VALUE *peek_left = a->peek_left;
   DB_VALUE *peek_right = a->peek_right;
 
@@ -1660,7 +1660,7 @@ fetch_op_aes_encrypt (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 static int
 fetch_op_aes_decrypt (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 {
-  ARITH_TYPE *arithptr = a->arithptr;
+  ARITH_OP *arithptr = a->arithptr;
   DB_VALUE *peek_left = a->peek_left;
   DB_VALUE *peek_right = a->peek_right;
 
@@ -1680,7 +1680,7 @@ fetch_op_aes_decrypt (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 static int
 fetch_op_sha_two (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 {
-  ARITH_TYPE *arithptr = a->arithptr;
+  ARITH_OP *arithptr = a->arithptr;
   DB_VALUE *peek_left = a->peek_left;
   DB_VALUE *peek_right = a->peek_right;
 
@@ -1700,7 +1700,7 @@ fetch_op_sha_two (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 static int
 fetch_op_to_base64 (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 {
-  ARITH_TYPE *arithptr = a->arithptr;
+  ARITH_OP *arithptr = a->arithptr;
   DB_VALUE *peek_right = a->peek_right;
 
   if (DB_IS_NULL (peek_right))
@@ -1719,7 +1719,7 @@ fetch_op_to_base64 (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 static int
 fetch_op_from_base64 (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 {
-  ARITH_TYPE *arithptr = a->arithptr;
+  ARITH_OP *arithptr = a->arithptr;
   DB_VALUE *peek_right = a->peek_right;
 
   if (DB_IS_NULL (peek_right))
@@ -1738,7 +1738,7 @@ fetch_op_from_base64 (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 static int
 fetch_op_space (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 {
-  ARITH_TYPE *arithptr = a->arithptr;
+  ARITH_OP *arithptr = a->arithptr;
   DB_VALUE *peek_right = a->peek_right;
 
   if (DB_IS_NULL (peek_right))
@@ -1757,7 +1757,7 @@ fetch_op_space (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 static int
 fetch_op_trim (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 {
-  ARITH_TYPE *arithptr = a->arithptr;
+  ARITH_OP *arithptr = a->arithptr;
   DB_VALUE *peek_left = a->peek_left;
   DB_VALUE *peek_right = a->peek_right;
 
@@ -1777,7 +1777,7 @@ fetch_op_trim (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 static int
 fetch_op_ltrim (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 {
-  ARITH_TYPE *arithptr = a->arithptr;
+  ARITH_OP *arithptr = a->arithptr;
   DB_VALUE *peek_left = a->peek_left;
   DB_VALUE *peek_right = a->peek_right;
 
@@ -1797,7 +1797,7 @@ fetch_op_ltrim (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 static int
 fetch_op_rtrim (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 {
-  ARITH_TYPE *arithptr = a->arithptr;
+  ARITH_OP *arithptr = a->arithptr;
   DB_VALUE *peek_left = a->peek_left;
   DB_VALUE *peek_right = a->peek_right;
 
@@ -1817,7 +1817,7 @@ fetch_op_rtrim (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 static int
 fetch_op_from_unixtime (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 {
-  ARITH_TYPE *arithptr = a->arithptr;
+  ARITH_OP *arithptr = a->arithptr;
   DB_VALUE *peek_left = a->peek_left;
   DB_VALUE *peek_right = a->peek_right;
   DB_VALUE *peek_third = a->peek_third;
@@ -1839,7 +1839,7 @@ fetch_op_from_unixtime (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 static int
 fetch_op_lpad (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 {
-  ARITH_TYPE *arithptr = a->arithptr;
+  ARITH_OP *arithptr = a->arithptr;
   DB_VALUE *peek_left = a->peek_left;
   DB_VALUE *peek_right = a->peek_right;
   DB_VALUE *peek_third = a->peek_third;
@@ -1860,7 +1860,7 @@ fetch_op_lpad (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 static int
 fetch_op_rpad (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 {
-  ARITH_TYPE *arithptr = a->arithptr;
+  ARITH_OP *arithptr = a->arithptr;
   DB_VALUE *peek_left = a->peek_left;
   DB_VALUE *peek_right = a->peek_right;
   DB_VALUE *peek_third = a->peek_third;
@@ -1881,7 +1881,7 @@ fetch_op_rpad (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 static int
 fetch_op_replace (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 {
-  ARITH_TYPE *arithptr = a->arithptr;
+  ARITH_OP *arithptr = a->arithptr;
   DB_VALUE *peek_left = a->peek_left;
   DB_VALUE *peek_right = a->peek_right;
   DB_VALUE *peek_third = a->peek_third;
@@ -1903,7 +1903,7 @@ fetch_op_replace (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 static int
 fetch_op_translate (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 {
-  ARITH_TYPE *arithptr = a->arithptr;
+  ARITH_OP *arithptr = a->arithptr;
   DB_VALUE *peek_left = a->peek_left;
   DB_VALUE *peek_right = a->peek_right;
   DB_VALUE *peek_third = a->peek_third;
@@ -1924,7 +1924,7 @@ fetch_op_translate (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 static int
 fetch_op_add_months (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 {
-  ARITH_TYPE *arithptr = a->arithptr;
+  ARITH_OP *arithptr = a->arithptr;
   DB_VALUE *peek_left = a->peek_left;
   DB_VALUE *peek_right = a->peek_right;
 
@@ -1944,7 +1944,7 @@ fetch_op_add_months (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 static int
 fetch_op_last_day (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 {
-  ARITH_TYPE *arithptr = a->arithptr;
+  ARITH_OP *arithptr = a->arithptr;
   DB_VALUE *peek_right = a->peek_right;
 
   if (DB_IS_NULL (peek_right))
@@ -1963,7 +1963,7 @@ fetch_op_last_day (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 static int
 fetch_op_time_format (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 {
-  ARITH_TYPE *arithptr = a->arithptr;
+  ARITH_OP *arithptr = a->arithptr;
   DB_VALUE *peek_left = a->peek_left;
   DB_VALUE *peek_right = a->peek_right;
   DB_VALUE *peek_third = a->peek_third;
@@ -1985,7 +1985,7 @@ fetch_op_time_format (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 static int
 fetch_op_year (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 {
-  ARITH_TYPE *arithptr = a->arithptr;
+  ARITH_OP *arithptr = a->arithptr;
   DB_VALUE *peek_right = a->peek_right;
 
   if (DB_IS_NULL (peek_right))
@@ -2004,7 +2004,7 @@ fetch_op_year (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 static int
 fetch_op_hour (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 {
-  ARITH_TYPE *arithptr = a->arithptr;
+  ARITH_OP *arithptr = a->arithptr;
   DB_VALUE *peek_right = a->peek_right;
 
   /* T_HOUR, T_MINUTE and T_SECOND must be kept consecutive in OPERATOR_TYPE enum */
@@ -2021,7 +2021,7 @@ fetch_op_hour (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 static int
 fetch_op_quarter (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 {
-  ARITH_TYPE *arithptr = a->arithptr;
+  ARITH_OP *arithptr = a->arithptr;
   DB_VALUE *peek_right = a->peek_right;
 
   if (DB_IS_NULL (peek_right))
@@ -2040,7 +2040,7 @@ fetch_op_quarter (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 static int
 fetch_op_weekday (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 {
-  ARITH_TYPE *arithptr = a->arithptr;
+  ARITH_OP *arithptr = a->arithptr;
   DB_VALUE *peek_right = a->peek_right;
 
   if (DB_IS_NULL (peek_right))
@@ -2059,7 +2059,7 @@ fetch_op_weekday (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 static int
 fetch_op_dayofyear (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 {
-  ARITH_TYPE *arithptr = a->arithptr;
+  ARITH_OP *arithptr = a->arithptr;
   DB_VALUE *peek_right = a->peek_right;
 
   if (DB_IS_NULL (peek_right))
@@ -2078,7 +2078,7 @@ fetch_op_dayofyear (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 static int
 fetch_op_todays (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 {
-  ARITH_TYPE *arithptr = a->arithptr;
+  ARITH_OP *arithptr = a->arithptr;
   DB_VALUE *peek_right = a->peek_right;
 
   if (DB_IS_NULL (peek_right))
@@ -2097,7 +2097,7 @@ fetch_op_todays (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 static int
 fetch_op_fromdays (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 {
-  ARITH_TYPE *arithptr = a->arithptr;
+  ARITH_OP *arithptr = a->arithptr;
   DB_VALUE *peek_right = a->peek_right;
 
   if (DB_IS_NULL (peek_right))
@@ -2116,7 +2116,7 @@ fetch_op_fromdays (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 static int
 fetch_op_timetosec (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 {
-  ARITH_TYPE *arithptr = a->arithptr;
+  ARITH_OP *arithptr = a->arithptr;
   DB_VALUE *peek_right = a->peek_right;
 
   if (DB_IS_NULL (peek_right))
@@ -2135,7 +2135,7 @@ fetch_op_timetosec (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 static int
 fetch_op_sectotime (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 {
-  ARITH_TYPE *arithptr = a->arithptr;
+  ARITH_OP *arithptr = a->arithptr;
   DB_VALUE *peek_right = a->peek_right;
 
   if (DB_IS_NULL (peek_right))
@@ -2154,7 +2154,7 @@ fetch_op_sectotime (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 static int
 fetch_op_timestamp (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 {
-  ARITH_TYPE *arithptr = a->arithptr;
+  ARITH_OP *arithptr = a->arithptr;
   DB_VALUE *peek_left = a->peek_left;
   DB_VALUE *peek_right = a->peek_right;
 
@@ -2177,7 +2177,7 @@ fetch_op_timestamp (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 static int
 fetch_op_like_lower_bound (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 {
-  ARITH_TYPE *arithptr = a->arithptr;
+  ARITH_OP *arithptr = a->arithptr;
   DB_VALUE *peek_left = a->peek_left;
   DB_VALUE *peek_right = a->peek_right;
 
@@ -2205,7 +2205,7 @@ fetch_op_like_lower_bound (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 static int
 fetch_op_makedate (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 {
-  ARITH_TYPE *arithptr = a->arithptr;
+  ARITH_OP *arithptr = a->arithptr;
   DB_VALUE *peek_left = a->peek_left;
   DB_VALUE *peek_right = a->peek_right;
 
@@ -2228,7 +2228,7 @@ fetch_op_makedate (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 static int
 fetch_op_addtime (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 {
-  ARITH_TYPE *arithptr = a->arithptr;
+  ARITH_OP *arithptr = a->arithptr;
   DB_VALUE *peek_left = a->peek_left;
   DB_VALUE *peek_right = a->peek_right;
   TP_DOMAIN *domain = a->domain;
@@ -2252,7 +2252,7 @@ fetch_op_addtime (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 static int
 fetch_op_maketime (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 {
-  ARITH_TYPE *arithptr = a->arithptr;
+  ARITH_OP *arithptr = a->arithptr;
   DB_VALUE *peek_left = a->peek_left;
   DB_VALUE *peek_right = a->peek_right;
   DB_VALUE *peek_third = a->peek_third;
@@ -2276,7 +2276,7 @@ fetch_op_maketime (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 static int
 fetch_op_week (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 {
-  ARITH_TYPE *arithptr = a->arithptr;
+  ARITH_OP *arithptr = a->arithptr;
   DB_VALUE *peek_left = a->peek_left;
   DB_VALUE *peek_right = a->peek_right;
 
@@ -2299,10 +2299,10 @@ fetch_op_week (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 static int
 fetch_op_unix_timestamp (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 {
-  ARITH_TYPE *arithptr = a->arithptr;
+  ARITH_OP *arithptr = a->arithptr;
   DB_VALUE *peek_right = a->peek_right;
 
-  if (arithptr->rightptr)
+  if (peek_right)
     {
       if (DB_IS_NULL (peek_right))
 	{
@@ -2364,7 +2364,7 @@ fetch_op_unix_timestamp (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 static int
 fetch_op_months_between (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 {
-  ARITH_TYPE *arithptr = a->arithptr;
+  ARITH_OP *arithptr = a->arithptr;
   DB_VALUE *peek_left = a->peek_left;
   DB_VALUE *peek_right = a->peek_right;
 
@@ -2384,7 +2384,7 @@ fetch_op_months_between (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 static int
 fetch_op_atan2 (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 {
-  ARITH_TYPE *arithptr = a->arithptr;
+  ARITH_OP *arithptr = a->arithptr;
   DB_VALUE *peek_left = a->peek_left;
   DB_VALUE *peek_right = a->peek_right;
 
@@ -2404,7 +2404,7 @@ fetch_op_atan2 (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 static int
 fetch_op_atan (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 {
-  ARITH_TYPE *arithptr = a->arithptr;
+  ARITH_OP *arithptr = a->arithptr;
   DB_VALUE *peek_right = a->peek_right;
 
   if (DB_IS_NULL (peek_right))
@@ -2423,7 +2423,7 @@ fetch_op_atan (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 static int
 fetch_op_format (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 {
-  ARITH_TYPE *arithptr = a->arithptr;
+  ARITH_OP *arithptr = a->arithptr;
   DB_VALUE *peek_left = a->peek_left;
   DB_VALUE *peek_right = a->peek_right;
   DB_VALUE *peek_third = a->peek_third;
@@ -2445,7 +2445,7 @@ fetch_op_format (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 static int
 fetch_op_date_format (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 {
-  ARITH_TYPE *arithptr = a->arithptr;
+  ARITH_OP *arithptr = a->arithptr;
   DB_VALUE *peek_left = a->peek_left;
   DB_VALUE *peek_right = a->peek_right;
   DB_VALUE *peek_third = a->peek_third;
@@ -2468,7 +2468,7 @@ fetch_op_date_format (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 static int
 fetch_op_str_to_date (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 {
-  ARITH_TYPE *arithptr = a->arithptr;
+  ARITH_OP *arithptr = a->arithptr;
   DB_VALUE *peek_left = a->peek_left;
   DB_VALUE *peek_right = a->peek_right;
   DB_VALUE *peek_third = a->peek_third;
@@ -2490,7 +2490,7 @@ fetch_op_str_to_date (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 static int
 fetch_op_adddate (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 {
-  ARITH_TYPE *arithptr = a->arithptr;
+  ARITH_OP *arithptr = a->arithptr;
   DB_VALUE *peek_left = a->peek_left;
   DB_VALUE *peek_right = a->peek_right;
 
@@ -2510,7 +2510,7 @@ fetch_op_adddate (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 static int
 fetch_op_date_add (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 {
-  ARITH_TYPE *arithptr = a->arithptr;
+  ARITH_OP *arithptr = a->arithptr;
   DB_VALUE *peek_left = a->peek_left;
   DB_VALUE *peek_right = a->peek_right;
   DB_VALUE *peek_third = a->peek_third;
@@ -2535,7 +2535,7 @@ fetch_op_date_add (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 static int
 fetch_op_subdate (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 {
-  ARITH_TYPE *arithptr = a->arithptr;
+  ARITH_OP *arithptr = a->arithptr;
   DB_VALUE *peek_left = a->peek_left;
   DB_VALUE *peek_right = a->peek_right;
 
@@ -2555,7 +2555,7 @@ fetch_op_subdate (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 static int
 fetch_op_datediff (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 {
-  ARITH_TYPE *arithptr = a->arithptr;
+  ARITH_OP *arithptr = a->arithptr;
   DB_VALUE *peek_left = a->peek_left;
   DB_VALUE *peek_right = a->peek_right;
 
@@ -2575,7 +2575,7 @@ fetch_op_datediff (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 static int
 fetch_op_timediff (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 {
-  ARITH_TYPE *arithptr = a->arithptr;
+  ARITH_OP *arithptr = a->arithptr;
   DB_VALUE *peek_left = a->peek_left;
   DB_VALUE *peek_right = a->peek_right;
 
@@ -2595,7 +2595,7 @@ fetch_op_timediff (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 static int
 fetch_op_date_sub (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 {
-  ARITH_TYPE *arithptr = a->arithptr;
+  ARITH_OP *arithptr = a->arithptr;
   DB_VALUE *peek_left = a->peek_left;
   DB_VALUE *peek_right = a->peek_right;
   DB_VALUE *peek_third = a->peek_third;
@@ -2621,7 +2621,7 @@ fetch_op_date_sub (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 static int
 fetch_op_sys_date (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 {
-  ARITH_TYPE *arithptr = a->arithptr;
+  ARITH_OP *arithptr = a->arithptr;
   val_descr *vd = a->vd;
 
   db_value_put_encoded_date (arithptr->value, &vd->sys_datetime.date);
@@ -2633,7 +2633,7 @@ fetch_op_sys_date (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 static int
 fetch_op_sys_time (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 {
-  ARITH_TYPE *arithptr = a->arithptr;
+  ARITH_OP *arithptr = a->arithptr;
   val_descr *vd = a->vd;
 
   DB_TIME db_time;
@@ -2648,7 +2648,7 @@ fetch_op_sys_time (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 static int
 fetch_op_sys_datetime (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 {
-  ARITH_TYPE *arithptr = a->arithptr;
+  ARITH_OP *arithptr = a->arithptr;
   val_descr *vd = a->vd;
 
   db_make_datetime (arithptr->value, &vd->sys_datetime);
@@ -2661,7 +2661,7 @@ fetch_op_sys_datetime (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 static int
 fetch_op_sys_timestamp (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 {
-  ARITH_TYPE *arithptr = a->arithptr;
+  ARITH_OP *arithptr = a->arithptr;
   val_descr *vd = a->vd;
 
   DB_TIMESTAMP db_timestamp;
@@ -2680,7 +2680,7 @@ fetch_op_sys_timestamp (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 static int
 fetch_op_current_date (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 {
-  ARITH_TYPE *arithptr = a->arithptr;
+  ARITH_OP *arithptr = a->arithptr;
   val_descr *vd = a->vd;
 
   TZ_REGION system_tz_region, session_tz_region;
@@ -2705,7 +2705,7 @@ fetch_op_current_date (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 static int
 fetch_op_current_time (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 {
-  ARITH_TYPE *arithptr = a->arithptr;
+  ARITH_OP *arithptr = a->arithptr;
   val_descr *vd = a->vd;
 
   DB_TIME cur_time, db_time;
@@ -2732,7 +2732,7 @@ fetch_op_current_time (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 static int
 fetch_op_current_timestamp (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 {
-  ARITH_TYPE *arithptr = a->arithptr;
+  ARITH_OP *arithptr = a->arithptr;
   val_descr *vd = a->vd;
 
   DB_TIMESTAMP db_timestamp;
@@ -2752,7 +2752,7 @@ fetch_op_current_timestamp (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 static int
 fetch_op_current_datetime (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 {
-  ARITH_TYPE *arithptr = a->arithptr;
+  ARITH_OP *arithptr = a->arithptr;
   val_descr *vd = a->vd;
 
   TZ_REGION system_tz_region, session_tz_region;
@@ -2777,7 +2777,7 @@ fetch_op_current_datetime (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 static int
 fetch_op_utc_time (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 {
-  ARITH_TYPE *arithptr = a->arithptr;
+  ARITH_OP *arithptr = a->arithptr;
   val_descr *vd = a->vd;
 
   DB_TIME db_time;
@@ -2791,7 +2791,7 @@ fetch_op_utc_time (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 static int
 fetch_op_utc_date (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 {
-  ARITH_TYPE *arithptr = a->arithptr;
+  ARITH_OP *arithptr = a->arithptr;
   val_descr *vd = a->vd;
 
   DB_DATE date;
@@ -2808,7 +2808,7 @@ fetch_op_utc_date (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 static int
 fetch_op_local_transaction_id (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 {
-  ARITH_TYPE *arithptr = a->arithptr;
+  ARITH_OP *arithptr = a->arithptr;
 
   db_make_int (arithptr->value, logtb_find_current_tranid (thread_p));
   return NO_ERROR;
@@ -2819,7 +2819,7 @@ fetch_op_local_transaction_id (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 static int
 fetch_op_to_char (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 {
-  ARITH_TYPE *arithptr = a->arithptr;
+  ARITH_OP *arithptr = a->arithptr;
   DB_VALUE *peek_left = a->peek_left;
   DB_VALUE *peek_right = a->peek_right;
   DB_VALUE *peek_third = a->peek_third;
@@ -2843,7 +2843,7 @@ fetch_op_to_char (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 static int
 fetch_op_blob_to_bit (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 {
-  ARITH_TYPE *arithptr = a->arithptr;
+  ARITH_OP *arithptr = a->arithptr;
   DB_VALUE *peek_left = a->peek_left;
   DB_VALUE *peek_right = a->peek_right;
   bool is_streamed = false;
@@ -2853,7 +2853,7 @@ fetch_op_blob_to_bit (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
       PRIM_SET_NULL (arithptr->value);
     }
   /* the client reads a top-level output itself; a BLOB_TO_BIT length still needs the value cut here */
-  else if (REGU_VARIABLE_IS_FLAGED (a->regu_var, REGU_VARIABLE_INTERNAL_LOB_STREAM) && peek_right == NULL
+  else if ((a->flags & REGU_VARIABLE_INTERNAL_LOB_STREAM) != 0 && peek_right == NULL
 	   && db_internal_lob_to_scalar_stream (peek_left, NULL, arithptr->value, &is_streamed) != NO_ERROR)
     {
       return ER_FAILED;
@@ -2871,7 +2871,7 @@ fetch_op_blob_to_bit (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 static int
 fetch_op_clob_to_char (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 {
-  ARITH_TYPE *arithptr = a->arithptr;
+  ARITH_OP *arithptr = a->arithptr;
   DB_VALUE *peek_left = a->peek_left;
   DB_VALUE *peek_right = a->peek_right;
   bool is_streamed = false;
@@ -2881,7 +2881,7 @@ fetch_op_clob_to_char (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
       PRIM_SET_NULL (arithptr->value);
     }
   /* the client reads a top-level output itself */
-  else if (REGU_VARIABLE_IS_FLAGED (a->regu_var, REGU_VARIABLE_INTERNAL_LOB_STREAM)
+  else if ((a->flags & REGU_VARIABLE_INTERNAL_LOB_STREAM) != 0
 	   && db_internal_lob_to_scalar_stream (peek_left, peek_right, arithptr->value, &is_streamed) != NO_ERROR)
     {
       return ER_FAILED;
@@ -2899,7 +2899,7 @@ fetch_op_clob_to_char (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 static int
 fetch_op_bit_to_blob (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 {
-  ARITH_TYPE *arithptr = a->arithptr;
+  ARITH_OP *arithptr = a->arithptr;
   DB_VALUE *peek_left = a->peek_left;
 
   if (DB_IS_NULL (peek_left))
@@ -2929,7 +2929,7 @@ fetch_op_bit_to_blob (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 static int
 fetch_op_char_to_clob (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 {
-  ARITH_TYPE *arithptr = a->arithptr;
+  ARITH_OP *arithptr = a->arithptr;
   DB_VALUE *peek_left = a->peek_left;
 
   if (DB_IS_NULL (peek_left))
@@ -2949,7 +2949,7 @@ fetch_op_char_to_clob (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 static int
 fetch_op_lob_length (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 {
-  ARITH_TYPE *arithptr = a->arithptr;
+  ARITH_OP *arithptr = a->arithptr;
   DB_VALUE *peek_left = a->peek_left;
 
   if (DB_IS_NULL (peek_left))
@@ -2980,7 +2980,7 @@ fetch_op_lob_length (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 static int
 fetch_op_bfile_to_bit (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 {
-  ARITH_TYPE *arithptr = a->arithptr;
+  ARITH_OP *arithptr = a->arithptr;
   DB_VALUE *peek_left = a->peek_left;
   DB_VALUE *peek_right = a->peek_right;
 
@@ -3001,7 +3001,7 @@ fetch_op_bfile_to_bit (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 static int
 fetch_op_cfile_to_char (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 {
-  ARITH_TYPE *arithptr = a->arithptr;
+  ARITH_OP *arithptr = a->arithptr;
   DB_VALUE *peek_left = a->peek_left;
   DB_VALUE *peek_right = a->peek_right;
 
@@ -3022,7 +3022,7 @@ fetch_op_cfile_to_char (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 static int
 fetch_op_bit_to_bfile (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 {
-  ARITH_TYPE *arithptr = a->arithptr;
+  ARITH_OP *arithptr = a->arithptr;
   DB_VALUE *peek_left = a->peek_left;
 
   if (DB_IS_NULL (peek_left))
@@ -3052,7 +3052,7 @@ fetch_op_bit_to_bfile (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 static int
 fetch_op_char_to_cfile (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 {
-  ARITH_TYPE *arithptr = a->arithptr;
+  ARITH_OP *arithptr = a->arithptr;
   DB_VALUE *peek_left = a->peek_left;
 
   if (DB_IS_NULL (peek_left))
@@ -3072,7 +3072,7 @@ fetch_op_char_to_cfile (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 static int
 fetch_op_lobfile_length (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 {
-  ARITH_TYPE *arithptr = a->arithptr;
+  ARITH_OP *arithptr = a->arithptr;
   DB_VALUE *peek_left = a->peek_left;
 
   if (DB_IS_NULL (peek_left))
@@ -3102,7 +3102,7 @@ fetch_op_lobfile_length (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 static int
 fetch_op_bfile_to_blob (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 {
-  ARITH_TYPE *arithptr = a->arithptr;
+  ARITH_OP *arithptr = a->arithptr;
   DB_VALUE *peek_left = a->peek_left;
 
   if (DB_IS_NULL (peek_left))
@@ -3110,7 +3110,7 @@ fetch_op_bfile_to_blob (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
       PRIM_SET_NULL (arithptr->value);
     }
   /* a value an INSERT ... SELECT stores as it is: its heap path streams the external file itself */
-  else if (REGU_VARIABLE_IS_FLAGED (a->regu_var, REGU_VARIABLE_INTERNAL_LOB_STREAM))
+  else if ((a->flags & REGU_VARIABLE_INTERNAL_LOB_STREAM) != 0)
     {
       if (db_bfile_to_blob_pending (peek_left, arithptr->value) != NO_ERROR)
 	{
@@ -3130,7 +3130,7 @@ fetch_op_bfile_to_blob (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 static int
 fetch_op_blob_to_bfile (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 {
-  ARITH_TYPE *arithptr = a->arithptr;
+  ARITH_OP *arithptr = a->arithptr;
   DB_VALUE *peek_left = a->peek_left;
 
   if (DB_IS_NULL (peek_left))
@@ -3150,7 +3150,7 @@ fetch_op_blob_to_bfile (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 static int
 fetch_op_cfile_to_clob (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 {
-  ARITH_TYPE *arithptr = a->arithptr;
+  ARITH_OP *arithptr = a->arithptr;
   DB_VALUE *peek_left = a->peek_left;
 
   if (DB_IS_NULL (peek_left))
@@ -3158,7 +3158,7 @@ fetch_op_cfile_to_clob (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
       PRIM_SET_NULL (arithptr->value);
     }
   /* a value an INSERT ... SELECT stores as it is: its heap path streams the external file itself */
-  else if (REGU_VARIABLE_IS_FLAGED (a->regu_var, REGU_VARIABLE_INTERNAL_LOB_STREAM))
+  else if ((a->flags & REGU_VARIABLE_INTERNAL_LOB_STREAM) != 0)
     {
       if (db_cfile_to_clob_pending (peek_left, arithptr->value) != NO_ERROR)
 	{
@@ -3178,7 +3178,7 @@ fetch_op_cfile_to_clob (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 static int
 fetch_op_clob_to_cfile (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 {
-  ARITH_TYPE *arithptr = a->arithptr;
+  ARITH_OP *arithptr = a->arithptr;
   DB_VALUE *peek_left = a->peek_left;
 
   if (DB_IS_NULL (peek_left))
@@ -3198,7 +3198,7 @@ fetch_op_clob_to_cfile (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 static int
 fetch_op_to_date (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 {
-  ARITH_TYPE *arithptr = a->arithptr;
+  ARITH_OP *arithptr = a->arithptr;
   DB_VALUE *peek_left = a->peek_left;
   DB_VALUE *peek_right = a->peek_right;
   DB_VALUE *peek_third = a->peek_third;
@@ -3238,7 +3238,7 @@ fetch_op_to_date (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 static int
 fetch_op_to_time (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 {
-  ARITH_TYPE *arithptr = a->arithptr;
+  ARITH_OP *arithptr = a->arithptr;
   DB_VALUE *peek_left = a->peek_left;
   DB_VALUE *peek_right = a->peek_right;
   DB_VALUE *peek_third = a->peek_third;
@@ -3278,7 +3278,7 @@ fetch_op_to_time (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 static int
 fetch_op_to_timestamp (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 {
-  ARITH_TYPE *arithptr = a->arithptr;
+  ARITH_OP *arithptr = a->arithptr;
   DB_VALUE *peek_left = a->peek_left;
   DB_VALUE *peek_right = a->peek_right;
   DB_VALUE *peek_third = a->peek_third;
@@ -3323,7 +3323,7 @@ fetch_op_to_timestamp (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 static int
 fetch_op_to_datetime (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 {
-  ARITH_TYPE *arithptr = a->arithptr;
+  ARITH_OP *arithptr = a->arithptr;
   DB_VALUE *peek_left = a->peek_left;
   DB_VALUE *peek_right = a->peek_right;
   DB_VALUE *peek_third = a->peek_third;
@@ -3368,7 +3368,7 @@ fetch_op_to_datetime (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 static int
 fetch_op_to_number (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 {
-  ARITH_TYPE *arithptr = a->arithptr;
+  ARITH_OP *arithptr = a->arithptr;
   DB_VALUE *peek_left = a->peek_left;
   DB_VALUE *peek_right = a->peek_right;
   DB_VALUE *peek_third = a->peek_third;
@@ -3395,7 +3395,7 @@ fetch_op_to_number (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 static int
 fetch_op_current_value (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 {
-  ARITH_TYPE *arithptr = a->arithptr;
+  ARITH_OP *arithptr = a->arithptr;
   DB_VALUE *peek_left = a->peek_left;
   DB_VALUE *peek_right = a->peek_right;
 
@@ -3424,7 +3424,7 @@ fetch_op_current_value (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 static int
 fetch_op_current_value_by_oid (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 {
-  ARITH_TYPE *arithptr = a->arithptr;
+  ARITH_OP *arithptr = a->arithptr;
   DB_VALUE *peek_left = a->peek_left;
 
   if (DB_IS_NULL (peek_left))
@@ -3443,7 +3443,7 @@ fetch_op_current_value_by_oid (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 static int
 fetch_op_next_value (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 {
-  ARITH_TYPE *arithptr = a->arithptr;
+  ARITH_OP *arithptr = a->arithptr;
   DB_VALUE *peek_left = a->peek_left;
   DB_VALUE *peek_right = a->peek_right;
   DB_VALUE *peek_third = a->peek_third;
@@ -3476,15 +3476,14 @@ fetch_op_next_value (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 static int
 fetch_op_cast (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 {
-  REGU_VARIABLE *regu_var = a->regu_var;
-  ARITH_TYPE *arithptr = a->arithptr;
+  ARITH_OP *arithptr = a->arithptr;
   val_descr *vd = a->vd;
   DB_VALUE *peek_right = a->peek_right;
   TP_DOMAIN *domain = a->domain;
   TP_DOMAIN *arith_domain = a->arith_domain;
   TP_DOMAIN_STATUS dom_status;
 
-  if (REGU_VARIABLE_IS_FLAGED (regu_var, REGU_VARIABLE_APPLY_COLLATION))
+  if (a->flags & REGU_VARIABLE_APPLY_COLLATION)
     {
       if (!DB_IS_NULL (peek_right) && TP_IS_CHAR_TYPE (DB_VALUE_DOMAIN_TYPE (peek_right)))
 	{
@@ -3527,7 +3526,7 @@ fetch_op_cast (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
   else
     {
       dom_status = fetch_cast_operand (arithptr, 1, peek_right, arithptr->value, arith_domain,
-				       !REGU_VARIABLE_IS_FLAGED (regu_var, REGU_VARIABLE_STRICT_TYPE_CAST)
+				       (a->flags & REGU_VARIABLE_STRICT_TYPE_CAST) == 0
 				       || arithptr->opcode != T_CAST_WRAP);
 
       if (dom_status != DOMAIN_COMPATIBLE)
@@ -3544,14 +3543,13 @@ fetch_op_cast (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 static int
 fetch_op_cast_nofail (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 {
-  REGU_VARIABLE *regu_var = a->regu_var;
-  ARITH_TYPE *arithptr = a->arithptr;
+  ARITH_OP *arithptr = a->arithptr;
   val_descr *vd = a->vd;
   DB_VALUE *peek_right = a->peek_right;
   TP_DOMAIN *domain = a->domain;
   TP_DOMAIN *arith_domain = a->arith_domain;
 
-  if (REGU_VARIABLE_IS_FLAGED (regu_var, REGU_VARIABLE_APPLY_COLLATION))
+  if (a->flags & REGU_VARIABLE_APPLY_COLLATION)
     {
       if (!DB_IS_NULL (peek_right) && TP_IS_CHAR_TYPE (DB_VALUE_DOMAIN_TYPE (peek_right)))
 	{
@@ -3611,7 +3609,7 @@ fetch_op_cast_nofail (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 static int
 fetch_op_case (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 {
-  ARITH_TYPE *arithptr = a->arithptr;
+  ARITH_TYPE *arithptr = a->regu_var->value.arithptr;
   val_descr *vd = a->vd;
   OID *obj_oid = a->obj_oid;
   QFILE_TUPLE_RECORD *tplrec = a->tplrec;
@@ -3659,7 +3657,7 @@ fetch_op_case (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 static int
 fetch_op_predicate (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 {
-  ARITH_TYPE *arithptr = a->arithptr;
+  ARITH_TYPE *arithptr = a->regu_var->value.arithptr;
   val_descr *vd = a->vd;
   OID *obj_oid = a->obj_oid;
   DB_VALUE *peek_left = a->peek_left;
@@ -3699,8 +3697,7 @@ fetch_op_predicate (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 static int
 fetch_op_nvl (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 {
-  REGU_VARIABLE *regu_var = a->regu_var;
-  ARITH_TYPE *arithptr = a->arithptr;
+  ARITH_TYPE *arithptr = a->regu_var->value.arithptr;
   val_descr *vd = a->vd;
   OID *obj_oid = a->obj_oid;
   QFILE_TUPLE_RECORD *tplrec = a->tplrec;
@@ -3740,8 +3737,7 @@ fetch_op_nvl (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 static int
 fetch_op_nvl2 (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 {
-  REGU_VARIABLE *regu_var = a->regu_var;
-  ARITH_TYPE *arithptr = a->arithptr;
+  ARITH_TYPE *arithptr = a->regu_var->value.arithptr;
   val_descr *vd = a->vd;
   OID *obj_oid = a->obj_oid;
   QFILE_TUPLE_RECORD *tplrec = a->tplrec;
@@ -3798,7 +3794,7 @@ fetch_op_nvl2 (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 static int
 fetch_op_isnull (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 {
-  ARITH_TYPE *arithptr = a->arithptr;
+  ARITH_OP *arithptr = a->arithptr;
   DB_VALUE *peek_right = a->peek_right;
 
   if (DB_IS_NULL (peek_right))
@@ -3817,13 +3813,13 @@ fetch_op_isnull (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 static int
 fetch_op_concat (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 {
-  ARITH_TYPE *arithptr = a->arithptr;
+  ARITH_OP *arithptr = a->arithptr;
   DB_VALUE *peek_left = a->peek_left;
   DB_VALUE *peek_right = a->peek_right;
   TP_DOMAIN *domain = a->domain;
   TP_DOMAIN_STATUS dom_status;
 
-  if (arithptr->rightptr != NULL)
+  if (a->has_right)
     {
       if (qdata_strcat_dbval (peek_left, peek_right, arithptr->value, domain, arith_result_type (arithptr),
 			      arithptr->result_conv, arithptr) != NO_ERROR)
@@ -3849,7 +3845,7 @@ fetch_op_concat (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 static int
 fetch_op_concat_ws (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 {
-  ARITH_TYPE *arithptr = a->arithptr;
+  ARITH_OP *arithptr = a->arithptr;
   DB_VALUE *peek_left = a->peek_left;
   DB_VALUE *peek_right = a->peek_right;
   DB_VALUE *peek_third = a->peek_third;
@@ -3861,7 +3857,7 @@ fetch_op_concat_ws (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
       PRIM_SET_NULL (arithptr->value);
       return NO_ERROR;
     }
-  if (arithptr->rightptr != NULL)
+  if (peek_right != NULL)
     {
       if (DB_IS_NULL (peek_left) && DB_IS_NULL (peek_right))
 	{
@@ -3931,8 +3927,7 @@ fetch_op_concat_ws (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 static int
 fetch_op_field (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 {
-  REGU_VARIABLE *regu_var = a->regu_var;
-  ARITH_TYPE *arithptr = a->arithptr;
+  ARITH_OP *arithptr = a->arithptr;
   val_descr *vd = a->vd;
   DB_VALUE *peek_left = a->peek_left;
   DB_VALUE *peek_right = a->peek_right;
@@ -3943,7 +3938,7 @@ fetch_op_field (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
       db_make_int (arithptr->value, 0);
       return NO_ERROR;
     }
-  if (REGU_VARIABLE_IS_FLAGED (regu_var, REGU_VARIABLE_FIELD_COMPARE))
+  if (a->flags & REGU_VARIABLE_FIELD_COMPARE)
     {
       bool can_compare = false;
       int cmp_res = DB_UNK;
@@ -3972,7 +3967,7 @@ fetch_op_field (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 	  return ER_FAILED;
 	}
 
-      if (REGU_VARIABLE_IS_FLAGED (regu_var, REGU_VARIABLE_FIELD_NESTED))
+      if (a->flags & REGU_VARIABLE_FIELD_NESTED)
 	{
 	  /* we have a T_FIELD parent, return level */
 	  db_make_int (arithptr->value, -3);
@@ -4007,7 +4002,7 @@ fetch_op_field (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 	    }
 	  else
 	    {
-	      if (REGU_VARIABLE_IS_FLAGED (regu_var, REGU_VARIABLE_FIELD_NESTED))
+	      if (a->flags & REGU_VARIABLE_FIELD_NESTED)
 		{
 		  /* we have a T_FIELD parent, return level */
 		  db_make_int (arithptr->value, i - 1);
@@ -4028,7 +4023,7 @@ fetch_op_field (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 static int
 fetch_op_repeat (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 {
-  ARITH_TYPE *arithptr = a->arithptr;
+  ARITH_OP *arithptr = a->arithptr;
   DB_VALUE *peek_left = a->peek_left;
   DB_VALUE *peek_right = a->peek_right;
 
@@ -4051,7 +4046,7 @@ fetch_op_repeat (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 static int
 fetch_op_left (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 {
-  ARITH_TYPE *arithptr = a->arithptr;
+  ARITH_OP *arithptr = a->arithptr;
   DB_VALUE *peek_left = a->peek_left;
   DB_VALUE *peek_right = a->peek_right;
   TP_DOMAIN_STATUS dom_status;
@@ -4086,7 +4081,7 @@ fetch_op_left (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 static int
 fetch_op_right (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 {
-  ARITH_TYPE *arithptr = a->arithptr;
+  ARITH_OP *arithptr = a->arithptr;
   val_descr *vd = a->vd;
   DB_VALUE *peek_left = a->peek_left;
   DB_VALUE *peek_right = a->peek_right;
@@ -4100,7 +4095,7 @@ fetch_op_right (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
     {
       DB_VALUE tmp_val, tmp_val2;
 
-      if (QSTR_IS_BIT (TP_DOMAIN_TYPE (arithptr->leftptr->domain)))
+      if (QSTR_IS_BIT (DB_VALUE_DOMAIN_TYPE (peek_left)))
 	{
 	  if (db_string_bit_length (peek_left, &tmp_val) != NO_ERROR)
 	    {
@@ -4150,18 +4145,18 @@ fetch_op_right (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 static int
 fetch_op_locate (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 {
-  ARITH_TYPE *arithptr = a->arithptr;
+  ARITH_OP *arithptr = a->arithptr;
   DB_VALUE *peek_left = a->peek_left;
   DB_VALUE *peek_right = a->peek_right;
   DB_VALUE *peek_third = a->peek_third;
 
-  if (DB_IS_NULL (peek_left) || DB_IS_NULL (peek_right) || (arithptr->thirdptr && DB_IS_NULL (peek_third)))
+  if (DB_IS_NULL (peek_left) || DB_IS_NULL (peek_right) || (peek_third && DB_IS_NULL (peek_third)))
     {
       PRIM_SET_NULL (arithptr->value);
     }
   else
     {
-      if (!arithptr->thirdptr)
+      if (!peek_third)
 	{
 	  if (db_string_position (peek_left, peek_right, arithptr->value) != NO_ERROR)
 	    {
@@ -4222,7 +4217,7 @@ fetch_op_locate (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 static int
 fetch_op_substring_index (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 {
-  ARITH_TYPE *arithptr = a->arithptr;
+  ARITH_OP *arithptr = a->arithptr;
   DB_VALUE *peek_left = a->peek_left;
   DB_VALUE *peek_right = a->peek_right;
   DB_VALUE *peek_third = a->peek_third;
@@ -4246,7 +4241,7 @@ fetch_op_substring_index (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 static int
 fetch_op_mid (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 {
-  ARITH_TYPE *arithptr = a->arithptr;
+  ARITH_OP *arithptr = a->arithptr;
   val_descr *vd = a->vd;
   DB_VALUE *peek_left = a->peek_left;
   DB_VALUE *peek_right = a->peek_right;
@@ -4266,7 +4261,7 @@ fetch_op_mid (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 
       if (pos < 0)
 	{
-	  if (QSTR_IS_BIT (TP_DOMAIN_TYPE (arithptr->leftptr->domain)))
+	  if (QSTR_IS_BIT (DB_VALUE_DOMAIN_TYPE (peek_left)))
 	    {
 	      if (db_string_bit_length (peek_left, &tmp_len) != NO_ERROR)
 		{
@@ -4318,7 +4313,7 @@ fetch_op_mid (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 static int
 fetch_op_strcmp (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 {
-  ARITH_TYPE *arithptr = a->arithptr;
+  ARITH_OP *arithptr = a->arithptr;
   DB_VALUE *peek_left = a->peek_left;
   DB_VALUE *peek_right = a->peek_right;
 
@@ -4353,7 +4348,7 @@ fetch_op_strcmp (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 static int
 fetch_op_reverse (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 {
-  ARITH_TYPE *arithptr = a->arithptr;
+  ARITH_OP *arithptr = a->arithptr;
   DB_VALUE *peek_right = a->peek_right;
 
   if (DB_IS_NULL (peek_right))
@@ -4375,7 +4370,7 @@ fetch_op_reverse (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 static int
 fetch_op_disk_size (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 {
-  ARITH_TYPE *arithptr = a->arithptr;
+  ARITH_OP *arithptr = a->arithptr;
   DB_VALUE *peek_right = a->peek_right;
 
   if (DB_IS_NULL (peek_right))
@@ -4395,8 +4390,7 @@ fetch_op_disk_size (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 static int
 fetch_op_nullif (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 {
-  REGU_VARIABLE *regu_var = a->regu_var;
-  ARITH_TYPE *arithptr = a->arithptr;
+  ARITH_OP *arithptr = a->arithptr;
   val_descr *vd = a->vd;
   DB_VALUE *peek_left = a->peek_left;
   DB_VALUE *peek_right = a->peek_right;
@@ -4440,7 +4434,7 @@ fetch_op_nullif (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 static int
 fetch_op_extract (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 {
-  ARITH_TYPE *arithptr = a->arithptr;
+  ARITH_OP *arithptr = a->arithptr;
   DB_VALUE *peek_right = a->peek_right;
   TP_DOMAIN *domain = a->domain;
 
@@ -4456,8 +4450,7 @@ fetch_op_extract (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 static int
 fetch_op_least (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 {
-  REGU_VARIABLE *regu_var = a->regu_var;
-  ARITH_TYPE *arithptr = a->arithptr;
+  ARITH_OP *arithptr = a->arithptr;
   val_descr *vd = a->vd;
   DB_VALUE *peek_left = a->peek_left;
   DB_VALUE *peek_right = a->peek_right;
@@ -4488,8 +4481,7 @@ fetch_op_least (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 static int
 fetch_op_greatest (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 {
-  REGU_VARIABLE *regu_var = a->regu_var;
-  ARITH_TYPE *arithptr = a->arithptr;
+  ARITH_OP *arithptr = a->arithptr;
   val_descr *vd = a->vd;
   DB_VALUE *peek_left = a->peek_left;
   DB_VALUE *peek_right = a->peek_right;
@@ -4520,7 +4512,7 @@ fetch_op_greatest (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 static int
 fetch_op_sys_connect_by_path (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 {
-  ARITH_TYPE *arithptr = a->arithptr;
+  ARITH_TYPE *arithptr = a->regu_var->value.arithptr;
   val_descr *vd = a->vd;
   DB_VALUE *peek_right = a->peek_right;
   TP_DOMAIN *domain = a->domain;
@@ -4547,7 +4539,7 @@ fetch_op_sys_connect_by_path (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 static int
 fetch_op_strcat (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 {
-  ARITH_TYPE *arithptr = a->arithptr;
+  ARITH_OP *arithptr = a->arithptr;
   DB_VALUE *peek_left = a->peek_left;
   DB_VALUE *peek_right = a->peek_right;
   TP_DOMAIN *domain = a->domain;
@@ -4565,7 +4557,7 @@ fetch_op_strcat (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 static int
 fetch_op_pi (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 {
-  ARITH_TYPE *arithptr = a->arithptr;
+  ARITH_OP *arithptr = a->arithptr;
 
   db_make_double (arithptr->value, PI);
   return NO_ERROR;
@@ -4576,7 +4568,7 @@ fetch_op_pi (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 static int
 fetch_op_row_count (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 {
-  ARITH_TYPE *arithptr = a->arithptr;
+  ARITH_OP *arithptr = a->arithptr;
 
   int row_count = -1;
   if (session_get_row_count (thread_p, &row_count) != NO_ERROR)
@@ -4593,7 +4585,7 @@ fetch_op_row_count (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 static int
 fetch_op_last_insert_id (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 {
-  ARITH_TYPE *arithptr = a->arithptr;
+  ARITH_OP *arithptr = a->arithptr;
 
   if (session_get_last_insert_id (thread_p, arithptr->value, true) != NO_ERROR)
     {
@@ -4607,7 +4599,7 @@ fetch_op_last_insert_id (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 static int
 fetch_op_evaluate_variable (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 {
-  ARITH_TYPE *arithptr = a->arithptr;
+  ARITH_OP *arithptr = a->arithptr;
   DB_VALUE *peek_right = a->peek_right;
 
   if (session_get_variable (thread_p, peek_right, arithptr->value) != NO_ERROR)
@@ -4626,7 +4618,7 @@ fetch_op_evaluate_variable (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 static int
 fetch_op_define_variable (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 {
-  ARITH_TYPE *arithptr = a->arithptr;
+  ARITH_OP *arithptr = a->arithptr;
   DB_VALUE *peek_left = a->peek_left;
   DB_VALUE *peek_right = a->peek_right;
 
@@ -4643,16 +4635,16 @@ fetch_op_define_variable (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 static bool
 fetch_rand_reseeds (const FETCH_ARITH_ARGS * a)
 {
-  assert (a->arithptr->thirdptr != NULL);
+  assert (a->peek_third != NULL);
 
-  return a->peek_third != NULL && !DB_IS_NULL (a->peek_third) && db_get_int (a->peek_third) != 0;
+  return !DB_IS_NULL (a->peek_third) && db_get_int (a->peek_third) != 0;
 }
 
 /* T_RAND, T_RANDOM */
 static int
 fetch_op_rand (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 {
-  ARITH_TYPE *arithptr = a->arithptr;
+  ARITH_OP *arithptr = a->arithptr;
   val_descr *vd = a->vd;
   DB_VALUE *peek_right = a->peek_right;
 
@@ -4718,7 +4710,7 @@ fetch_op_rand (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 static int
 fetch_op_drand (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 {
-  ARITH_TYPE *arithptr = a->arithptr;
+  ARITH_OP *arithptr = a->arithptr;
   val_descr *vd = a->vd;
   DB_VALUE *peek_right = a->peek_right;
 
@@ -4778,7 +4770,7 @@ fetch_op_drand (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 static int
 fetch_op_list_dbs (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 {
-  ARITH_TYPE *arithptr = a->arithptr;
+  ARITH_OP *arithptr = a->arithptr;
   TP_DOMAIN *arith_domain = a->arith_domain;
 
   if (qdata_list_dbs (thread_p, arithptr->value, arith_domain) != NO_ERROR)
@@ -4793,7 +4785,7 @@ fetch_op_list_dbs (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 static int
 fetch_op_sys_guid (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 {
-  ARITH_TYPE *arithptr = a->arithptr;
+  ARITH_OP *arithptr = a->arithptr;
 
   if (db_uuidv4 (arithptr->value) != NO_ERROR)
     {
@@ -4807,7 +4799,7 @@ fetch_op_sys_guid (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 static int
 fetch_op_uuid (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 {
-  ARITH_TYPE *arithptr = a->arithptr;
+  ARITH_OP *arithptr = a->arithptr;
   val_descr *vd = a->vd;
   DB_VALUE *peek_right = a->peek_right;
 
@@ -4859,7 +4851,7 @@ fetch_op_uuid (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 static int
 fetch_op_typeof (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 {
-  ARITH_TYPE *arithptr = a->arithptr;
+  ARITH_OP *arithptr = a->arithptr;
   DB_VALUE *peek_right = a->peek_right;
 
   if (db_typeof_dbval (arithptr->value, peek_right) != NO_ERROR)
@@ -4874,7 +4866,7 @@ fetch_op_typeof (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 static int
 fetch_op_index_cardinality (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 {
-  ARITH_TYPE *arithptr = a->arithptr;
+  ARITH_OP *arithptr = a->arithptr;
   DB_VALUE *peek_left = a->peek_left;
   DB_VALUE *peek_right = a->peek_right;
   DB_VALUE *peek_third = a->peek_third;
@@ -4898,7 +4890,7 @@ fetch_op_index_cardinality (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 static int
 fetch_op_exec_stats (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 {
-  ARITH_TYPE *arithptr = a->arithptr;
+  ARITH_OP *arithptr = a->arithptr;
   DB_VALUE *peek_right = a->peek_right;
 
   if (session_get_exec_stats_and_clear (thread_p, peek_right, arithptr->value) != NO_ERROR)
@@ -4913,7 +4905,7 @@ fetch_op_exec_stats (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 static int
 fetch_op_to_enumeration_value (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 {
-  ARITH_TYPE *arithptr = a->arithptr;
+  ARITH_OP *arithptr = a->arithptr;
   DB_VALUE *peek_right = a->peek_right;
   TP_DOMAIN *arith_domain = a->arith_domain;
 
@@ -4930,7 +4922,7 @@ fetch_op_to_enumeration_value (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 static int
 fetch_op_inet_aton (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 {
-  ARITH_TYPE *arithptr = a->arithptr;
+  ARITH_OP *arithptr = a->arithptr;
   DB_VALUE *peek_right = a->peek_right;
 
   if (DB_IS_NULL (peek_right))
@@ -4949,7 +4941,7 @@ fetch_op_inet_aton (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 static int
 fetch_op_inet_ntoa (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 {
-  ARITH_TYPE *arithptr = a->arithptr;
+  ARITH_OP *arithptr = a->arithptr;
   DB_VALUE *peek_right = a->peek_right;
 
   if (DB_IS_NULL (peek_right))
@@ -4968,7 +4960,7 @@ fetch_op_inet_ntoa (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 static int
 fetch_op_charset (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 {
-  ARITH_TYPE *arithptr = a->arithptr;
+  ARITH_OP *arithptr = a->arithptr;
   DB_VALUE *peek_right = a->peek_right;
 
   if (db_get_cs_coll_info (arithptr->value, peek_right, (arithptr->opcode == T_COLLATION) ? 1 : 0) != NO_ERROR)
@@ -4983,7 +4975,7 @@ fetch_op_charset (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 static int
 fetch_op_trace_stats (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 {
-  ARITH_TYPE *arithptr = a->arithptr;
+  ARITH_OP *arithptr = a->arithptr;
 
   if (session_get_trace_stats (thread_p, arithptr->value) != NO_ERROR)
     {
@@ -4997,7 +4989,7 @@ fetch_op_trace_stats (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 static int
 fetch_op_width_bucket (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 {
-  ARITH_TYPE *arithptr = a->arithptr;
+  ARITH_OP *arithptr = a->arithptr;
   DB_VALUE *peek_left = a->peek_left;
   DB_VALUE *peek_right = a->peek_right;
   DB_VALUE *peek_third = a->peek_third;
@@ -5015,7 +5007,7 @@ fetch_op_width_bucket (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 static int
 fetch_op_index_prefix (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 {
-  ARITH_TYPE *arithptr = a->arithptr;
+  ARITH_OP *arithptr = a->arithptr;
   DB_VALUE *peek_left = a->peek_left;
   DB_VALUE *peek_right = a->peek_right;
   DB_VALUE *peek_third = a->peek_third;
@@ -5032,7 +5024,7 @@ fetch_op_index_prefix (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 static int
 fetch_op_sleep (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 {
-  ARITH_TYPE *arithptr = a->arithptr;
+  ARITH_OP *arithptr = a->arithptr;
   DB_VALUE *peek_right = a->peek_right;
 
   if (db_sleep (arithptr->value, peek_right) != NO_ERROR)
@@ -5047,7 +5039,7 @@ fetch_op_sleep (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 static int
 fetch_op_dbtimezone (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 {
-  ARITH_TYPE *arithptr = a->arithptr;
+  ARITH_OP *arithptr = a->arithptr;
 
   char *source_str;
 
@@ -5069,7 +5061,7 @@ fetch_op_dbtimezone (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 static int
 fetch_op_tz_offset (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 {
-  ARITH_TYPE *arithptr = a->arithptr;
+  ARITH_OP *arithptr = a->arithptr;
   val_descr *vd = a->vd;
   DB_VALUE *peek_right = a->peek_right;
 
@@ -5112,7 +5104,7 @@ fetch_op_tz_offset (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 static int
 fetch_op_new_time (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 {
-  ARITH_TYPE *arithptr = a->arithptr;
+  ARITH_OP *arithptr = a->arithptr;
   DB_VALUE *peek_left = a->peek_left;
   DB_VALUE *peek_right = a->peek_right;
   DB_VALUE *peek_third = a->peek_third;
@@ -5136,7 +5128,7 @@ fetch_op_new_time (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 static int
 fetch_op_from_tz (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 {
-  ARITH_TYPE *arithptr = a->arithptr;
+  ARITH_OP *arithptr = a->arithptr;
   DB_VALUE *peek_left = a->peek_left;
   DB_VALUE *peek_right = a->peek_right;
 
@@ -5159,7 +5151,7 @@ fetch_op_from_tz (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 static int
 fetch_op_conv_tz (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 {
-  ARITH_TYPE *arithptr = a->arithptr;
+  ARITH_OP *arithptr = a->arithptr;
   DB_VALUE *peek_right = a->peek_right;
 
   if (DB_IS_NULL (peek_right))
@@ -5181,7 +5173,7 @@ fetch_op_conv_tz (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 static int
 fetch_op_utc_timestamp (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 {
-  ARITH_TYPE *arithptr = a->arithptr;
+  ARITH_OP *arithptr = a->arithptr;
   val_descr *vd = a->vd;
 
   DB_DATE date;
@@ -5202,7 +5194,7 @@ fetch_op_utc_timestamp (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 static int
 fetch_op_crc32 (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 {
-  ARITH_TYPE *arithptr = a->arithptr;
+  ARITH_OP *arithptr = a->arithptr;
   DB_VALUE *peek_right = a->peek_right;
 
   if (DB_IS_NULL (peek_right))
@@ -5221,7 +5213,7 @@ fetch_op_crc32 (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 static int
 fetch_op_estimated_table_rows (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 {
-  ARITH_TYPE *arithptr = a->arithptr;
+  ARITH_OP *arithptr = a->arithptr;
   DB_VALUE *peek_right = a->peek_right;
 
   if (qdata_get_estimated_heap_stat (thread_p, peek_right, arithptr->value, arithptr->opcode) != NO_ERROR)
@@ -5236,7 +5228,7 @@ fetch_op_estimated_table_rows (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 static int
 fetch_op_sensitivity_label_grade_level (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 {
-  ARITH_TYPE *arithptr = a->arithptr;
+  ARITH_OP *arithptr = a->arithptr;
   DB_VALUE *peek_right = a->peek_right;
 
   if (qdata_get_sensitivity_label_grade_level (thread_p, peek_right, arithptr->value) != NO_ERROR)
@@ -5251,7 +5243,7 @@ fetch_op_sensitivity_label_grade_level (THREAD_ENTRY * thread_p, FETCH_ARITH_ARG
 static int
 fetch_op_class_stats_by_oid (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 {
-  ARITH_TYPE *arithptr = a->arithptr;
+  ARITH_OP *arithptr = a->arithptr;
   DB_VALUE *peek_right = a->peek_right;
 
   if (qdata_get_class_stats_by_oid (thread_p, a->vd, peek_right, arithptr->value, arithptr->opcode) != NO_ERROR)
@@ -5266,13 +5258,203 @@ fetch_op_class_stats_by_oid (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 static int
 fetch_op_collection_to_string (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 {
-  ARITH_TYPE *arithptr = a->arithptr;
+  ARITH_OP *arithptr = a->arithptr;
   DB_VALUE *peek_right = a->peek_right;
 
   if (db_collection_to_string_dbval (arithptr->value, peek_right) != NO_ERROR)
     {
       return ER_FAILED;
     }
+  return NO_ERROR;
+}
+
+/*
+ * fetch_arith_cast_target () - CBRD-27583: the domain an operator's kernel casts a value of operand i into
+ *   (fetch_arith_ops.c, expr_compile.c)
+ *   return: the domain; NULL where the kernel casts no value of operand i
+ *   src_type(in): the value's type: the operand's, or the value the kernel makes (a PREDICATE's truth value, a
+ *		   SYS_CONNECT_BY_PATH's path) or reads (a SYS_CONNECT_BY_PATH's argument, [1])
+ *   has_right(in): the node has a right operand
+ */
+static const TP_DOMAIN *
+fetch_arith_cast_target (const ARITH_OP * arith, int i, DB_TYPE src_type, bool has_right)
+{
+  switch (arith->opcode)
+    {
+    case T_CAST:
+    case T_CAST_WRAP:
+    case T_CAST_NOFAIL:
+      return i == 1 ? arith->domain : NULL;
+    case T_NVL:
+    case T_IFNULL:
+    case T_COALESCE:
+    case T_CASE:
+    case T_DECODE:
+    case T_IF:
+    case T_CONCAT_WS:
+    case T_LEAST:
+    case T_GREATEST:
+      return i < 2 ? arith->domain : NULL;
+    case T_NVL2:
+      return i > 0 ? arith->domain : NULL;
+    case T_NULLIF:
+    case T_PREDICATE:
+      return i == 0 ? arith->domain : NULL;
+    case T_SYS_CONNECT_BY_PATH:
+      /* its path into its domain; a value of its argument into a string */
+      return i == 0 ? arith->domain : i == 1 ? &tp_String_domain : NULL;
+    case T_CONCAT:
+      /* one operand casts; two concatenate as strings (qdata_strcat_dbval) */
+      return !has_right ? (i == 0 ? arith->domain : NULL)
+	: i < 2 && src_type != DB_TYPE_VARIABLE ? arith->domain : NULL;
+    case T_STRCAT:
+    case T_ADD:
+      /* a concatenation's operand that is its value, the other being a NULL string (oracle_style_empty_string,
+       * qdata_strcat_dbval) */
+      return i < 2 && src_type != DB_TYPE_VARIABLE && arith->domain != NULL
+	&& TP_IS_CHAR_BIT_TYPE (TP_DOMAIN_TYPE (arith->domain)) ? arith->domain : NULL;
+    case T_OCTET_LENGTH:
+      return i != 1 || TP_IS_STRING_TYPE (src_type) ? NULL
+	: src_type == DB_TYPE_BFILE || src_type == DB_TYPE_BLOB ? &tp_VarBit_domain : &tp_Char_domain;
+    case T_BIT_LENGTH:
+      return i != 1 || TP_IS_CHAR_TYPE (src_type) || src_type == DB_TYPE_BIT || src_type == DB_TYPE_VARBIT ? NULL
+	: src_type == DB_TYPE_BFILE || src_type == DB_TYPE_BLOB ? &tp_VarBit_domain : &tp_Char_domain;
+    case T_TO_DATE:
+    case T_TO_TIME:
+    case T_TO_TIMESTAMP:
+    case T_TO_TIMESTAMP_TZ:
+    case T_TO_DATETIME:
+    case T_TO_DATETIME_TZ:
+      return i == 0 && !TP_IS_CHAR_TYPE (src_type) ? &tp_Char_domain : NULL;
+    case T_LEFT:
+    case T_RIGHT:
+      return i == 1 ? &tp_Integer_domain : NULL;
+    case T_HEX:
+      /* a number's digits are its BIGINT's, a value neither a number nor a string its CHAR's (db_hex) */
+      return i != 1 || TP_IS_CHAR_TYPE (src_type) || TP_IS_BIT_TYPE (src_type) ? NULL
+	: TP_IS_NUMERIC_TYPE (src_type) ? &tp_Bigint_domain : &tp_Char_domain;
+    case T_ASCII:
+      /* a number's or a date's first character is its CHAR's (db_ascii) */
+      return i == 1 && (TP_IS_NUMERIC_TYPE (src_type) || TP_IS_DATE_OR_TIME_TYPE (src_type)) ? &tp_Char_domain : NULL;
+    case T_TO_CHAR:
+      /* a string is coerced into the result's domain (db_to_char_with_converter) */
+      return i == 0 && TP_IS_CHAR_TYPE (src_type) ? arith->domain : NULL;
+    case T_TO_ENUMERATION_VALUE:
+      /* the value assigned to an ENUM is cast into its domain (db_value_to_enumeration_value) */
+      return i == 1 ? arith->domain : NULL;
+    default:
+      return NULL;
+    }
+}
+
+/*
+ * fetch_arith_find_converters () - the converters of the casts that the operator's body makes (conv, conv_type), as an
+ *   assignment; a value of another type or a domain not fixed looks its converter up at the row (arith_cast_value ())
+ *   arith(in/out): its operator and its domain are set
+ *   sources(in): the domains of the values it casts: those of its operands, NULL for none
+ *   has_right(in): it has a right operand
+ */
+void
+fetch_arith_find_converters (ARITH_OP * arith, const TP_DOMAIN * const *sources, bool has_right)
+{
+  int i;
+
+  for (i = 0; i < 3; i++)
+    {
+      const DB_TYPE src_type = sources[i] != NULL ? TP_DOMAIN_TYPE (sources[i]) : DB_TYPE_NULL;
+      const TP_DOMAIN *const target = fetch_arith_cast_target (arith, i, src_type, has_right);
+
+      arith->conv[i] = NULL;
+      arith->conv_type[i] = DB_TYPE_NULL;
+      if (target == NULL || src_type == DB_TYPE_NULL)
+	{
+	  continue;
+	}
+      /* XASL generation fixed the type of every operand a kernel casts */
+      assert (src_type != DB_TYPE_VARIABLE);
+      if (domain_fixes_values (sources[i]) && domain_fixes_values (target))
+	{
+	  arith->conv[i] = tp_value_find_converter (src_type, target, DOMAIN_CONVERT_ASSIGN);
+	  arith->conv_type[i] = src_type;
+	}
+    }
+}
+
+/* ... and of its value into its domain (qdata_coerce_result_to_domain ()), for the type the value has
+ * (arith_result_type ()); what it decided is set */
+void
+fetch_arith_find_result_converter (ARITH_OP * arith)
+{
+  const DB_TYPE planned = arith_result_type (arith);
+
+  arith->result_conv = planned == DB_TYPE_NULL || arith->domain == NULL || domain_is_variable (arith->domain) ? NULL
+    : tp_value_find_converter (planned, arith->domain, DOMAIN_CONVERT_IMPLICIT);
+}
+
+/* the converter of an operand that its consumer wants in another domain, by the mode the compiler gave (REGU_CONV_*) */
+TP_VALUE_CONVERTER
+fetch_find_operand_converter (const TP_DOMAIN * from, const TP_DOMAIN * to, int conv_mode)
+{
+  const int selection = conv_mode & REGU_CONV_SELECTION;
+
+  return selection == REGU_CONV_ENUM_NAME ? domain_enumeration_name_converter ()
+    : selection == REGU_CONV_CHAR_PREFIX ? domain_char_prefix_converter ()
+    : tp_value_find_converter (TP_DOMAIN_TYPE (from), to, (DOMAIN_CONVERT_MODE) selection);
+}
+
+/*
+ * fetch_convert_operand () - CBRD-27583: an operand's value converted into the domain its consumer wants
+ *   return: NO_ERROR or the conversion's error; an arithmetic operand's failure is NULL under
+ *	     return_null_on_function_errors, as qdata_coerce_arith_operands (REGU_CONV_NULL_ON_FUNCTION_ERRORS)
+ *   conv(in), conv_mode(in): the converter, and what a failure gives (REGU_CONV_*)
+ *   converted(out): a cleared value
+ */
+int
+fetch_convert_operand (TP_VALUE_CONVERTER conv, int conv_mode, const TP_DOMAIN * domain, const DB_VALUE * value,
+		       DB_VALUE * converted)
+{
+  int error;
+
+  if (DB_IS_NULL (value))
+    {
+      db_value_domain_init (converted, TP_DOMAIN_TYPE (domain), domain->precision, domain->scale);
+      return NO_ERROR;
+    }
+  const TP_DOMAIN_STATUS status = tp_value_convert (conv, domain, value, converted);
+  if (status == DOMAIN_COMPATIBLE)
+    {
+      return NO_ERROR;
+    }
+  if (er_errid () == ER_OUT_OF_VIRTUAL_MEMORY)
+    {
+      pr_clear_value (converted);
+      return ER_OUT_OF_VIRTUAL_MEMORY;
+    }
+  if (!(conv_mode & (REGU_CONV_NULL_ON_FUNCTION_ERRORS | REGU_CONV_INVALID_DATATYPE)))
+    {
+      /* an assignment's failure, as fetch_cast_operand's caller reports it */
+      error = tp_domain_status_er_set (status, ARG_FILE_LINE, value, domain);
+      pr_clear_value (converted);
+      return error;
+    }
+  if (!prm_get_bool_value (PRM_ID_RETURN_NULL_ON_FUNCTION_ERRORS))
+    {
+      error = ER_QPROC_INVALID_DATATYPE;
+      if (conv_mode & REGU_CONV_INVALID_DATATYPE)
+	{
+	  /* the error ROUND's and TRUNC's tp_value_coerce gave */
+	  er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, error, 0);
+	}
+      else
+	{
+	  error = qdata_operand_coercion_error (status, value, domain);
+	}
+      pr_clear_value (converted);
+      return error;
+    }
+  pr_clear_value (converted);
+  db_value_domain_init (converted, TP_DOMAIN_TYPE (domain), domain->precision, domain->scale);
+  er_clear ();
   return NO_ERROR;
 }
 

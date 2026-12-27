@@ -233,6 +233,39 @@ rex_row_again (ROWSET_EXPR_STATE * x, const ROWSET_EXPR_STEP * step)
   return NO_ERROR;
 }
 
+/* a concatenation under oracle_style_empty_string, where a NULL is an empty string: its right operand counts for every row */
+REX_INLINE bool
+rex_null_is_empty (const ROWSET_EXPR_STEP * step)
+{
+  return (step->flags & REX_FLAG_CONCAT) && prm_get_bool_value (PRM_ID_ORACLE_STYLE_EMPTY_STRING);
+}
+
+/* the rows whose value is NULL, for the operand that takes its place */
+static int
+rex_rows_null (ROWSET_EXPR_STATE * x, const ROWSET_EXPR_STEP * step, const ROWSET_MASK * rows)
+{
+  const ROWSET_COL *const col = x->vals[step->a];
+  ROWSET_MASK *const mask = x->masks[step->dst];
+  const uint32_t words = rex_words (x);
+  uint32_t w, cnt = 0;
+
+  for (w = 0; w < words; w++)
+    {
+      const uint64_t bits = rows->active_bits[w] & rex_null_word (col, w);
+
+      mask->active_bits[w] = bits;
+      cnt += (uint32_t) __builtin_popcountll (bits);
+    }
+  mask->active_cnt = (uint16_t) cnt;
+  return cnt == 0 ? ROWSET_EXPR_JUMP : NO_ERROR;
+}
+
+static int
+rex_row_null (ROWSET_EXPR_STATE * x, const ROWSET_EXPR_STEP * step)
+{
+  return (x->vals[step->a]->null_bits[0] & 1) ? NO_ERROR : ROWSET_EXPR_JUMP;
+}
+
 /* the rows for a right operand */
 static int
 rex_rows_not_null (ROWSET_EXPR_STATE * x, const ROWSET_EXPR_STEP * step, const ROWSET_MASK * rows)
@@ -240,11 +273,12 @@ rex_rows_not_null (ROWSET_EXPR_STATE * x, const ROWSET_EXPR_STEP * step, const R
   const ROWSET_COL *const left = x->vals[step->a];
   ROWSET_MASK *const mask = x->masks[step->dst];
   const uint32_t words = rex_words (x);
+  const uint64_t all = rex_null_is_empty (step) ? ~(uint64_t) 0 : 0;
   uint32_t w, cnt = 0;
 
   for (w = 0; w < words; w++)
     {
-      const uint64_t bits = rows->active_bits[w] & ~rex_null_word (left, w);
+      const uint64_t bits = rows->active_bits[w] & (all | ~rex_null_word (left, w));
 
       mask->active_bits[w] = bits;
       cnt += (uint32_t) __builtin_popcountll (bits);
@@ -261,7 +295,7 @@ rex_rows_not_null (ROWSET_EXPR_STATE * x, const ROWSET_EXPR_STEP * step, const R
 static int
 rex_row_not_null (ROWSET_EXPR_STATE * x, const ROWSET_EXPR_STEP * step)
 {
-  if (!(x->vals[step->a]->null_bits[0] & 1))
+  if (!(x->vals[step->a]->null_bits[0] & 1) || rex_null_is_empty (step))
     {
       return NO_ERROR;
     }
@@ -677,6 +711,21 @@ rex_like (ROWSET_EXPR_STATE * x, const ROWSET_EXPR_STEP * step, const ROWSET_MAS
  * values
  ******************************************************************************/
 
+/* the operand of a date or time function begins, or with aux 0 ends */
+static int
+rex_name_error (ROWSET_EXPR_STATE * x, const ROWSET_EXPR_STEP * step, const ROWSET_MASK * rows)
+{
+  x->operand_error = -(int) step->aux;
+  return NO_ERROR;
+}
+
+static int
+rex_name_error_row (ROWSET_EXPR_STATE * x, const ROWSET_EXPR_STEP * step)
+{
+  x->operand_error = -(int) step->aux;
+  return NO_ERROR;
+}
+
 static int
 rex_load (ROWSET_EXPR_STATE * x, const ROWSET_EXPR_STEP * step, const ROWSET_MASK * rows)
 {
@@ -1030,6 +1079,38 @@ rex_give_back (DB_VALUE * value)
     }
 }
 
+/* a copy of a string of bits or an ENUM whose bytes lie in the arena */
+static int
+rex_put_bytes_once (ROWSET_ARENA * arena, const DB_VALUE * value, DB_VALUE * cell)
+{
+  const bool is_enum = DB_VALUE_DOMAIN_TYPE (value) == DB_TYPE_ENUMERATION;
+  const char *const from = is_enum ? db_get_enum_string (value) : db_get_string (value);
+  const int size = from == NULL ? 0 : is_enum ? db_get_enum_string_size (value) : db_get_string_size (value);
+  char *const bytes = (char *) rowset_arena_alloc (arena, size);
+
+  assert (is_enum || TP_IS_BIT_TYPE (DB_VALUE_DOMAIN_TYPE (value)));
+  if (bytes == NULL)
+    {
+      return ER_OUT_OF_VIRTUAL_MEMORY;
+    }
+  *cell = *value;
+  cell->need_clear = false;
+  if (from != NULL)
+    {
+      memcpy (bytes, from, size);
+      if (is_enum)
+	{
+	  cell->data.enumeration.str_val.medium.buf = bytes;
+	  cell->data.enumeration.str_val.info.compressed_need_clear = false;
+	}
+      else
+	{
+	  cell->data.ch.medium.buf = bytes;
+	}
+    }
+  return NO_ERROR;
+}
+
 /* the value into the cell of a row, which takes it over */
 static int
 rex_put_value (ROWSET_EXPR_STATE * x, ROWSET_COL * dst, uint32_t row, DB_VALUE * value)
@@ -1038,6 +1119,9 @@ rex_put_value (ROWSET_EXPR_STATE * x, ROWSET_COL * dst, uint32_t row, DB_VALUE *
   const uint64_t bit = (uint64_t) 1 << (cell % 64U);
   uint32_t len;
   char *bytes;
+
+  assert (DB_IS_NULL (value) || DB_VALUE_DOMAIN_TYPE (value) == (DB_TYPE) dst->type_id
+	  || (TP_IS_CHAR_TYPE (DB_VALUE_DOMAIN_TYPE (value)) && TP_IS_CHAR_TYPE (dst->type_id)));
 
   if (DB_IS_NULL (value))
     {
@@ -1064,6 +1148,14 @@ rex_put_value (ROWSET_EXPR_STATE * x, ROWSET_COL * dst, uint32_t row, DB_VALUE *
       (void) pr_clear_value (value);
       return bytes != NULL ? NO_ERROR : ER_OUT_OF_VIRTUAL_MEMORY;
     default:
+      if (value->need_clear && dst->owner != x->rs && dst->owner != x->temps)
+	{
+	  /* what is computed once owns nothing: a string of bits or the name of an ENUM */
+	  const int error = rex_put_bytes_once (&dst->owner->arena, value, (DB_VALUE *) dst->data + cell);
+
+	  (void) pr_clear_value (value);
+	  return error;
+	}
       numeric_db_value_to_float_domain (value, dst->domain);
       value->need_clear = value->need_clear || TP_IS_SET_TYPE (DB_VALUE_DOMAIN_TYPE (value));	/* rowset.h */
       ((DB_VALUE *) dst->data)[cell] = *value;
@@ -1331,6 +1423,248 @@ rex_collection_one (ROWSET_EXPR_STATE * x, const ROWSET_EXPR_STEP * step, uint32
   return NO_ERROR;
 }
 
+/* CBRD-29449: the object of a pattern that did not compile stays behind, and the next call takes it for a good one */
+static void
+rex_drop_bad_regex (cub_compiled_regex ** regex, bool suspected)
+{
+  if (*regex != NULL && (suspected || (*regex)->compiled == NULL
+			 || ((*regex)->type == cubregex::LIB_CPPSTD && (*regex)->compiled->std_obj == NULL)))
+    {
+      delete *regex;
+
+      *regex = NULL;
+    }
+}
+
+REX_INLINE uint32_t
+rex_first_active (const ROWSET_MASK * rows)
+{
+  uint32_t w = 0;
+
+  while (rows->active_bits[w] == 0)
+    {
+      w++;
+    }
+  return w * 64U + (uint32_t) __builtin_ctzll (rows->active_bits[w]);
+}
+
+/******************************************************************************
+ * the boundary to the bodies of the row path
+ ******************************************************************************/
+
+/* what a REX_CALL keeps over the rows of a batch */
+typedef struct rex_calling
+{
+  const ROWSET_EXPR_CALLED *called;
+  const uint16_t *operands;
+  ARITH_OP op;			/* a copy: the value and the kept buffer are of this run */
+  uint64_t changing;		/* bit i: operand i of the first 64 has a value for each row; the later ones are read again */
+  uint8_t lazy;			/* the operands not to be read after a NULL first one */
+} REX_CALLING;
+
+/* the value of an operand for a body, in slot or where it lies; a NULL has the type of its column */
+static int
+rex_read_operand (const ROWSET_COL * col, uint32_t row, DB_VALUE * slot, DB_VALUE ** arg)
+{
+  *arg = slot;
+  if (rowset_is_null (col, row))
+    {
+      return db_value_domain_init (slot, (DB_TYPE) col->type_id, col->domain->precision, col->domain->scale);
+    }
+  if (col->fmt == RCOL_FMT_DBVAL)
+    {
+      *arg = (DB_VALUE *) rowset_dbval (col, row);
+      return NO_ERROR;
+    }
+  return rex_get_value (col, row, slot);
+}
+
+static int
+rex_call_begin (ROWSET_EXPR_STATE * x, const ROWSET_EXPR_STEP * step, uint32_t row, REX_CALLING * c)
+{
+  uint32_t i;
+  int error;
+
+  c->called = &x->link->calls[step->aux];
+  c->operands = rowset_expr_operands (x->ctx->plan, x->prog) + step->a;
+  c->op = c->called->op;
+  c->changing = 0;
+  c->lazy = rex_null_is_empty (step) ? 0 : c->called->call->lazy;
+  for (i = 0; i < 4; i++)
+    {
+      x->arg_ptrs[i] = NULL;
+    }
+  for (i = 0; i < step->b; i++)
+    {
+      const ROWSET_COL *col;
+
+      if (c->operands[i] == ROWSET_EXPR_NONE)
+	{
+	  x->arg_ptrs[i] = NULL;
+	  continue;
+	}
+      col = x->vals[c->operands[i]];
+      /* a string that is decoded for the call is given back after each row */
+      if (i >= 64 || !(col->flags & RCOL_FLAG_CONST)
+	  || (col->fmt == RCOL_FMT_SLICE && !rowset_is_null (col, 0) && rowset_slice (col, 0)->flags != 0))
+	{
+	  c->changing |= i < 64 ? (uint64_t) 1 << i : 0;
+	  continue;
+	}
+      error = rex_read_operand (col, 0, &x->args[i], &x->arg_ptrs[i]);
+      if (error != NO_ERROR)
+	{
+	  return error;
+	}
+    }
+  return NO_ERROR;
+}
+
+static int
+rex_call_body (ROWSET_EXPR_STATE * x, const ROWSET_EXPR_STEP * step, REX_CALLING * c, bool left_is_null)
+{
+  const ROWSET_EXPR_CALL *const call = c->called->call;
+  FETCH_ARITH_ARGS a;
+  uint32_t i;
+  int error;
+
+  if (call->kind == REX_CALL_FUNCTION)
+    {
+      if (c->called->function != NULL)
+	{
+	  return c->called->function (c->op.value, x->arg_ptrs, step->b);
+	}
+      if (call->code == F_CLASS_OF)
+	{
+	  return qdata_get_class_of (x->thread_p, x->arg_ptrs[0], c->op.value);
+	}
+      if (call->code == F_VID)
+	{
+	  return qdata_make_vobj (x->arg_ptrs, step->b, c->op.value);
+	}
+      error = qdata_regexp ((FUNC_CODE) call->code, c->op.value, x->arg_ptrs, step->b, &x->regexes[call->misc]);
+      rex_drop_bad_regex (&x->regexes[call->misc], error != NO_ERROR || DB_IS_NULL (c->op.value));
+      return error;
+    }
+  if (call->fails != NO_ERROR)
+    {
+      /* the operator is an error for these types, but for a NULL */
+      for (i = 0; i < step->b; i++)
+	{
+	  if (x->arg_ptrs[i] != NULL && DB_IS_NULL (x->arg_ptrs[i]))
+	    {
+	      return NO_ERROR;
+	    }
+	}
+      er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, call->fails, 0);
+      return call->fails;
+    }
+  a.arithptr = &c->op;
+  a.flags = (int) call->flags;
+  a.has_right = step->b > 1 && c->operands[1] != ROWSET_EXPR_NONE;
+  a.vd = &x->vd;
+  a.regu_var = NULL;
+  a.obj_oid = NULL;
+  a.tplrec = NULL;
+  a.peek_left = x->arg_ptrs[0];
+  a.peek_right = left_is_null && (c->lazy & 2) ? NULL : x->arg_ptrs[1];
+  a.peek_third = left_is_null && (c->lazy & 4) ? NULL : x->arg_ptrs[2];
+  a.peek_fourth = x->arg_ptrs[3];
+  a.domain = (TP_DOMAIN *) x->vals[step->dst]->domain;
+  a.arith_domain = c->op.domain;
+  error = fetch_arith_reject_stream_operands (&a);
+  return error != NO_ERROR ? error : c->called->body (x->thread_p, &a);
+}
+
+/* one row: its operands, the body, and its value into the cell */
+static int
+rex_call_one (ROWSET_EXPR_STATE * x, const ROWSET_EXPR_STEP * step, REX_CALLING * c, uint32_t row)
+{
+  DB_VALUE value = DB_VALUE ();	/* a body can read the number of a NULL it was given (T_LOCATE): never one of another row */
+  bool left_is_null = false;
+  uint32_t i;
+  int error = NO_ERROR;
+
+  db_make_null (&value);
+  c->op.value = &value;
+  for (i = 0; i < step->b && error == NO_ERROR; i++)
+    {
+      if ((i < 64 ? (c->changing >> i) & 1 : c->operands[i] != ROWSET_EXPR_NONE)
+	  && !(left_is_null && i < 8 && (c->lazy >> i) & 1))
+	{
+	  error = rex_read_operand (x->vals[c->operands[i]], row, &x->args[i], &x->arg_ptrs[i]);
+	}
+      left_is_null = left_is_null || (i == 0 && x->arg_ptrs[0] != NULL && DB_IS_NULL (x->arg_ptrs[0]));
+    }
+  if (error == NO_ERROR)
+    {
+      error = rex_call_body (x, step, c, left_is_null);
+    }
+  for (i = 0; i < step->b; i++)
+    {
+      if (x->arg_ptrs[i] == &x->args[i])
+	{
+	  rex_give_back (&x->args[i]);	/* a string that was decoded for the call */
+	  x->args[i].need_clear = false;
+	}
+    }
+  if (error != NO_ERROR)
+    {
+      (void) pr_clear_value (&value);
+      return error;
+    }
+  return rex_put_value (x, x->vals[step->dst], row, &value);
+}
+
+/* the value of a in the domain of dst, by the converter the link found */
+static int
+rex_cast_one (ROWSET_EXPR_STATE * x, const ROWSET_EXPR_STEP * step, uint32_t row)
+{
+  const ROWSET_EXPR_CALLED *const called = &x->link->calls[step->aux];
+  const ARITH_OP *const op = &called->op;
+  ROWSET_COL *const dst = x->vals[step->dst];
+  DB_VALUE slot, value, *from;
+  TP_DOMAIN_STATUS status = DOMAIN_COMPATIBLE;
+  int error = rex_read_operand (x->vals[step->a], row, &slot, &from);
+
+  db_make_null (&value);
+  if (error != NO_ERROR)
+    {
+      return error;
+    }
+  if (called->call->kind == REX_CALL_CONVERT)
+    {
+      error = fetch_convert_operand (op->conv[0], called->call->code, op->domain, from, &value);
+    }
+  else
+    {
+      status = called->call->code == REX_CAST_AUTO
+	? tp_value_auto_cast_with_converter (from, &value, op->domain, op->conv_type[0], op->conv[0])
+	: tp_value_cast_with_converter (from, &value, op->domain, called->call->code == REX_CAST_FORCE,
+					op->conv_type[0], op->conv[0]);
+      if (status != DOMAIN_COMPATIBLE && called->call->code == REX_CAST_NULL && er_errid () != ER_OUT_OF_VIRTUAL_MEMORY)
+	{
+	  (void) pr_clear_value (&value);
+	  db_make_null (&value);
+	  er_clear ();
+	}
+      else if (status != DOMAIN_COMPATIBLE)
+	{
+	  error = tp_domain_status_er_set (status, ARG_FILE_LINE, from, op->domain);
+	}
+    }
+  if (from == &slot)
+    {
+      rex_give_back (&slot);
+    }
+  if (error != NO_ERROR)
+    {
+      (void) pr_clear_value (&value);
+      return error;
+    }
+  return rex_put_value (x, dst, row, &value);
+}
+
 /* the wanted rows in their order, up to the first with an error, which is set */
 #define REX_EACH_ROW(name) \
 static int \
@@ -1362,7 +1696,40 @@ REX_EACH_ROW (rex_rand)
 REX_EACH_ROW (rex_sys_guid)
 REX_EACH_ROW (rex_make_file)
 REX_EACH_ROW (rex_collection)
+REX_EACH_ROW (rex_cast)
 /* *INDENT-ON* */
+
+static int
+rex_call (ROWSET_EXPR_STATE * x, const ROWSET_EXPR_STEP * step, const ROWSET_MASK * rows)
+{
+  const uint32_t words = rex_words (x);
+  REX_CALLING calling;
+  uint32_t w;
+
+  if (rex_call_begin (x, step, 0, &calling) != NO_ERROR)
+    {
+      return rows->active_cnt == 0 ? NO_ERROR : rowset_expr_row_error_set (x, rex_first_active (rows));
+    }
+  for (w = 0; w < words; w++)
+    {
+      uint64_t todo = rows->active_bits[w];
+
+      for (; todo != 0; todo &= todo - 1)
+	{
+	  const uint32_t row = w * 64U + (uint32_t) __builtin_ctzll (todo);
+
+	  if (__builtin_expect (rex_call_one (x, step, &calling, row) != NO_ERROR, 0))
+	    {
+	      return rowset_expr_row_error_set (x, row);
+	    }
+	}
+    }
+  if (er_errid () != NO_ERROR)
+    {
+      er_clear ();		/* a body that gives a value for what it cannot read, as JSON_VALID, leaves its error behind */
+    }
+  return NO_ERROR;
+}
 
 /******************************************************************************
  * conditions that call the row path for each row
@@ -1501,14 +1868,7 @@ rex_rlike_one (ROWSET_EXPR_STATE * x, const ROWSET_EXPR_STEP * step, uint32_t ro
   if (error == NO_ERROR)
     {
       error = db_string_rlike (&values[0], &values[1], &values[2], regex, &matched);
-      if (*regex != NULL && ((matched != V_TRUE && matched != V_FALSE) || (*regex)->compiled == NULL
-			     || ((*regex)->type == cubregex::LIB_CPPSTD && (*regex)->compiled->std_obj == NULL)))
-	{
-	  /* CBRD-29449: the object of a pattern that did not compile stays behind, and the next call takes it for a good one */
-	  delete *regex;
-
-	  *regex = NULL;
-	}
+      rex_drop_bad_regex (regex, matched != V_TRUE && matched != V_FALSE);
     }
   rex_give_back (&values[0]);
   rex_give_back (&values[1]);
@@ -1732,6 +2092,8 @@ rex_forms (const ROWSET_EXPR_VALUE * values, const ROWSET_EXPR_STEP * step, ROWS
       REX_FORMS2 (rex_rows_all, rex_row_all);
     case REX_ROWS_AGAIN:
       REX_FORMS2 (rex_rows_again, rex_row_again);
+    case REX_ROWS_NULL:
+      REX_FORMS2 (rex_rows_null, rex_row_null);
     case REX_ROWS_ELEMENTS:
       REX_FORMS2 (rex_rows_elements, rex_row_elements);
     case REX_ROWS_NOT_NULL:
@@ -1768,6 +2130,8 @@ rex_forms (const ROWSET_EXPR_VALUE * values, const ROWSET_EXPR_STEP * step, ROWS
       return rex_compare_forms (step->op, step->type_id, row);
     case REX_COMPARE:
       REX_FORMS2 (rex_compare, rex_row_compare);
+    case REX_NAME_ERROR:
+      REX_FORMS (rex_name_error);
     case REX_LOAD:
       return rex_load;
     case REX_SET_NULL:
@@ -1783,8 +2147,12 @@ rex_forms (const ROWSET_EXPR_VALUE * values, const ROWSET_EXPR_STEP * step, ROWS
       return rex_arith_forms (step->op, step->type_id, row);
     case REX_BOOLEAN:
       REX_FORMS2 (rex_boolean, rex_row_boolean);
+    case REX_CAST:
+      return rex_cast;
     case REX_COLLECTION:
       return rex_collection;
+    case REX_CALL:
+      return rex_call;
     case REX_NEXT_VALUE:
     case REX_CURRENT_VALUE:
       return rex_serial;

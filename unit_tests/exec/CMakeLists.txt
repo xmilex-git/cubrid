@@ -229,7 +229,6 @@ exec_item(test_exec_expr_rules test_exec_expr_rules 60 "ExprRules.*")
 exec_binary(test_exec_rowset_expr)
 exec_item(test_exec_rowset_expr_types test_exec_rowset_expr 60 "ExprTypes.*")
 exec_item(test_exec_rowset_expr_trees test_exec_rowset_expr 60 "ExprTrees.*")
-# ... what it does not compute, what it keeps and gives back, outer values, damaged programs
 # every condition of the row path, in every place and mode (CBRD-28987)
 exec_binary(test_exec_rowset_conditions)
 exec_item(test_exec_rowset_conditions_each test_exec_rowset_conditions 60 "ConditionsEach.*")
@@ -237,7 +236,17 @@ exec_item(test_exec_rowset_conditions_random test_exec_rowset_conditions 60 "Con
 exec_item(test_exec_rowset_conditions_rules test_exec_rowset_conditions 60 "ConditionsRules.*")
 exec_item(test_exec_rowset_conditions_damage test_exec_rowset_conditions 60 "ConditionsDamage.*")
 
+# every operator, function and cast of the row path (CBRD-28986)
+exec_binary(test_exec_rowset_functions)
+exec_item(test_exec_rowset_functions_numbers test_exec_rowset_functions 60 "Functions.Numbers")
+exec_item(test_exec_rowset_functions_choices test_exec_rowset_functions 60 "Functions.Choices:Functions.Elt*")
+exec_item(test_exec_rowset_functions_casts test_exec_rowset_functions 60 "Functions.Casts")
+exec_item(test_exec_rowset_functions_strings test_exec_rowset_functions 60 "Functions.Strings*:Functions.Locate*")
+exec_item(test_exec_rowset_functions_dates test_exec_rowset_functions 60 "Functions.Dates")
+exec_item(test_exec_rowset_functions_others test_exec_rowset_functions 60 "Functions.Others")
+exec_item(test_exec_rowset_functions_null_for_an_error test_exec_rowset_functions 60 "Functions.NullForAnError")
 
+# ... what it does not compute, what it keeps and gives back, outer values, damaged programs
 exec_binary(test_exec_rowset_expr_run)
 exec_item(test_exec_rowset_expr_run test_exec_rowset_expr_run 60 "ExprRun.*")
 exec_item(test_exec_rowset_expr_damage test_exec_rowset_expr_run 60 "ExprDamage.*")

@@ -654,7 +654,7 @@ fetch_arith_node_domains (val_descr * vd, FETCH_ARITH_ARGS * a)
 int
 fetch_arith_node_resolve (val_descr * vd, FETCH_ARITH_ARGS * a)
 {
-  ARITH_TYPE *arithptr = a->arithptr;
+  ARITH_OP *arithptr = a->arithptr;
 
   /* clear any previous result */
   pr_clear_value (arithptr->value);
@@ -850,6 +850,8 @@ fetch_peek_arith (THREAD_ENTRY * thread_p, REGU_VARIABLE * regu_var, val_descr *
   FETCH_ARITH_ARGS args;
   args.regu_var = regu_var;
   args.arithptr = arithptr;
+  args.flags = regu_var->flags;
+  args.has_right = arithptr->rightptr != NULL;
   args.vd = vd;
   args.obj_oid = obj_oid;
   args.tplrec = tplrec;
@@ -1611,8 +1613,7 @@ error:
 /*
  * fetch_convert_regu_value () - CBRD-27583: a regu's value converted into the domain its consumer wants, in the regu's
  *				 own holder (vfetch_to), which stays valid until the regu's next fetch
- *   return: NO_ERROR or the conversion's error; an arithmetic operand's failure is NULL under
- *	     return_null_on_function_errors, as qdata_coerce_arith_operands (REGU_CONV_NULL_ON_FUNCTION_ERRORS)
+ *   return: NO_ERROR or the conversion's error
  *   regu_var(in): a regu with a converter
  *   peek_dbval(in/out): the value read in the regu's original domain; the converted value
  */
@@ -1620,56 +1621,16 @@ static int
 fetch_convert_regu_value (const REGU_VARIABLE * regu_var, DB_VALUE ** peek_dbval)
 {
   DB_VALUE *converted = regu_var->vfetch_to;
-  assert (converted != NULL && converted != *peek_dbval);
+  const DB_VALUE *const value = *peek_dbval;
+
+  assert (converted != NULL && converted != value);
   pr_clear_value (converted);
-  if (DB_IS_NULL (*peek_dbval))
-    {
-      db_value_domain_init (converted, TP_DOMAIN_TYPE (regu_var->domain), regu_var->domain->precision,
-			    regu_var->domain->scale);
-      *peek_dbval = converted;
-      return NO_ERROR;
-    }
   /* the converter was found for the domain the compiler says the value is read in */
-  assert (DB_VALUE_DOMAIN_TYPE (*peek_dbval) == TP_DOMAIN_TYPE (regu_var->original_domain)
-	  || (TP_IS_CHAR_TYPE (DB_VALUE_DOMAIN_TYPE (*peek_dbval))
+  assert (DB_IS_NULL (value) || DB_VALUE_DOMAIN_TYPE (value) == TP_DOMAIN_TYPE (regu_var->original_domain)
+	  || (TP_IS_CHAR_TYPE (DB_VALUE_DOMAIN_TYPE (value))
 	      && TP_IS_CHAR_TYPE (TP_DOMAIN_TYPE (regu_var->original_domain))));
-  const TP_DOMAIN_STATUS status = tp_value_convert (regu_var->conv, regu_var->domain, *peek_dbval, converted);
-  if (status != DOMAIN_COMPATIBLE)
-    {
-      if (er_errid () == ER_OUT_OF_VIRTUAL_MEMORY)
-	{
-	  pr_clear_value (converted);
-	  return ER_OUT_OF_VIRTUAL_MEMORY;
-	}
-      if (!(regu_var->conv_mode & (REGU_CONV_NULL_ON_FUNCTION_ERRORS | REGU_CONV_INVALID_DATATYPE)))
-	{
-	  /* an assignment's failure, as fetch_cast_operand's caller reports it */
-	  const int error = tp_domain_status_er_set (status, ARG_FILE_LINE, *peek_dbval, regu_var->domain);
-	  pr_clear_value (converted);
-	  return error;
-	}
-      if (!prm_get_bool_value (PRM_ID_RETURN_NULL_ON_FUNCTION_ERRORS))
-	{
-	  int error = ER_QPROC_INVALID_DATATYPE;
-	  if (regu_var->conv_mode & REGU_CONV_INVALID_DATATYPE)
-	    {
-	      /* the error ROUND's and TRUNC's tp_value_coerce gave */
-	      er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, error, 0);
-	    }
-	  else
-	    {
-	      error = qdata_operand_coercion_error (status, *peek_dbval, regu_var->domain);
-	    }
-	  pr_clear_value (converted);
-	  return error;
-	}
-      pr_clear_value (converted);
-      db_value_domain_init (converted, TP_DOMAIN_TYPE (regu_var->domain), regu_var->domain->precision,
-			    regu_var->domain->scale);
-      er_clear ();
-    }
   *peek_dbval = converted;
-  return NO_ERROR;
+  return fetch_convert_operand (regu_var->conv, regu_var->conv_mode, regu_var->domain, value, converted);
 }
 
 /*

@@ -40,10 +40,13 @@
 typedef struct fetch_arith_args FETCH_ARITH_ARGS;
 struct fetch_arith_args
 {
-  REGU_VARIABLE *regu_var;	/* the node's regu: its flags and compiled domain */
-  ARITH_TYPE *arithptr;		/* the node: operands, predicate, result slot (value) */
+  ARITH_OP *arithptr;		/* the node: what it computes, its result slot (value) */
+  int flags;			/* of its regu */
+  bool has_right;		/* it has a right operand, which the rule may not have fetched */
   val_descr *vd;
-  OID *obj_oid;			/* for the operands an operator fetches itself (a branch, a lazy operand) */
+  /* for the operators that fetch their operands themselves (CASE, NVL, CONNECT_BY_ROOT and their kind): no program has them */
+  REGU_VARIABLE *regu_var;
+  OID *obj_oid;
   QFILE_TUPLE_RECORD *tplrec;
   DB_VALUE *peek_left;
   DB_VALUE *peek_right;
@@ -60,6 +63,11 @@ struct fetch_arith_args
 typedef int (*FETCH_ARITH_OP) (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a);
 
 extern FETCH_ARITH_OP fetch_arith_op (OPERATOR_TYPE opcode);
+extern void fetch_arith_find_converters (ARITH_OP * arith, const TP_DOMAIN * const *sources, bool has_right);
+extern void fetch_arith_find_result_converter (ARITH_OP * arith);
+extern TP_VALUE_CONVERTER fetch_find_operand_converter (const TP_DOMAIN * from, const TP_DOMAIN * to, int conv_mode);
+extern int fetch_convert_operand (TP_VALUE_CONVERTER conv, int conv_mode, const TP_DOMAIN * domain,
+				  const DB_VALUE * value, DB_VALUE * converted);
 
 /* CBRD-27583: the cast an operator's kernel makes of a value: tp_value_cast, tp_value_cast_force or
  * tp_value_auto_cast */
@@ -76,7 +84,7 @@ enum arith_cast_kind
  *   (planned); another domain or a value of another type looks its converter up, as the cast did at every row
  */
 static inline TP_DOMAIN_STATUS
-arith_cast_value (const ARITH_TYPE * arith, int i, const DB_VALUE * value, DB_VALUE * result,
+arith_cast_value (const ARITH_OP * arith, int i, const DB_VALUE * value, DB_VALUE * result,
 		  const TP_DOMAIN * domain, const TP_DOMAIN * planned, arith_cast_kind kind)
 {
   const TP_VALUE_CONVERTER conv = domain == planned ? arith->conv[i] : NULL;

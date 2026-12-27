@@ -25,8 +25,10 @@
 #include "rowset_expr_compile.h"
 
 #include <assert.h>
+#include <limits.h>
 #include <string.h>
 
+#include "arith_op.hpp"
 #include "db.h"
 #include "dbtype.h"
 #include "domain_rules.h"
@@ -39,16 +41,17 @@
 // XXX: SHOULD BE THE LAST INCLUDE HEADER
 #include "memory_wrapper.hpp"
 
-/* an expression whose value is not that of its node alone */
+/* an expression whose value is not that of its node alone: the window of an analytic function, the bounds of a scan
+ * (key_limit_eval ()), a LOB that the client or an INSERT reads itself */
 #define REX_REGU_NOT_NATIVE \
-  (REGU_VARIABLE_FIELD_COMPARE | REGU_VARIABLE_FIELD_NESTED | REGU_VARIABLE_APPLY_COLLATION \
-   | REGU_VARIABLE_ANALYTIC_WINDOW | REGU_VARIABLE_KEY_LIMIT_ARITH | REGU_VARIABLE_KEY_LIMIT_EXCLUSIVE \
-   | REGU_VARIABLE_LIMIT_SUM | REGU_VARIABLE_INTERNAL_LOB_STREAM)
+  (REGU_VARIABLE_ANALYTIC_WINDOW | REGU_VARIABLE_KEY_LIMIT_ARITH | REGU_VARIABLE_KEY_LIMIT_EXCLUSIVE \
+   | REGU_VARIABLE_INTERNAL_LOB_STREAM)
 
 typedef struct rex_walk
 {
   const ROWSET_EXPR_SOURCE *source;
   ROWSET_EXPR_EMIT *e;
+  bool in_named;		/* in an operand whose errors have another name (rowset_expr_emit_name_error ()) */
 } REX_WALK;
 
 static TP_DOMAIN *rex_domain (const REGU_VARIABLE * regu);
@@ -60,16 +63,22 @@ static const OID *rex_object (const DB_VALUE * value);
 static int rex_regu (REX_WALK * w, const REGU_VARIABLE * regu, int level);
 static int rex_collection (REX_WALK * w, const REGU_VARIABLE * regu, TP_DOMAIN * domain, int level, bool sorted);
 static int rex_leaf (REX_WALK * w, const REGU_VARIABLE * regu, TP_DOMAIN * domain);
-static int rex_arith (REX_WALK * w, const ARITH_TYPE * arith, int level);
-static int rex_case (REX_WALK * w, const ARITH_TYPE * arith, int level);
+static int rex_arith (REX_WALK * w, const REGU_VARIABLE * regu, TP_DOMAIN * domain, int level);
+static int rex_case (REX_WALK * w, const ARITH_TYPE * arith, TP_DOMAIN * domain, int level);
 static int rex_constant (REX_WALK * w, const REGU_VARIABLE * regu, DB_TYPE type);
 static int rex_serial (REX_WALK * w, const ARITH_TYPE * arith, int level);
 static int rex_variable (REX_WALK * w, const ARITH_TYPE * arith, int level);
 static int rex_rand (REX_WALK * w, const ARITH_TYPE * arith, int level);
 static int rex_widen (REX_WALK * w, int value, TP_DOMAIN * domain);
-static int rex_widen_other (REX_WALK * w, int value, TP_DOMAIN * domain);
 static int rex_right (REX_WALK * w, const REGU_VARIABLE * left, int left_value, const REGU_VARIABLE * regu,
-		      TP_DOMAIN * domain, int level, int node_level, bool after_null);
+		      TP_DOMAIN * domain, int level, int node_level, bool after_null, uint8_t flags = 0);
+static int rex_branch (REX_WALK * w, const REGU_VARIABLE * regu, TP_DOMAIN * domain, ROWSET_EXPR_CAST how, int level);
+static int rex_nvl (REX_WALK * w, const ARITH_TYPE * arith, TP_DOMAIN * domain, int level);
+static int rex_elt (REX_WALK * w, const REGU_VARIABLE * regu, TP_DOMAIN * domain, int level);
+static int rex_collate (REX_WALK * w, int value, TP_DOMAIN * domain);
+static int rex_operator (REX_WALK * w, const REGU_VARIABLE * regu, TP_DOMAIN * domain, int level);
+static int rex_function (REX_WALK * w, const REGU_VARIABLE * regu, TP_DOMAIN * domain, int level);
+static bool rex_decides (const ARITH_TYPE * arith);
 static bool rex_same_values (const TP_DOMAIN * from, const TP_DOMAIN * to);
 static int rex_pred (REX_WALK * w, const PRED_EXPR * pr, int level);
 static int rex_logic (REX_WALK * w, const PRED_EXPR * pr, int level);
@@ -118,11 +127,13 @@ rex_regu_or_null (REX_WALK * w, const REGU_VARIABLE * regu, TP_DOMAIN * domain, 
   return rex_is_untyped_null (regu) ? rex_null (w, domain) : rex_regu (w, regu, level);
 }
 
-/* its value takes steps, so it can fail */
+/* its value takes steps that can fail */
 static bool
 rex_is_computed (const REGU_VARIABLE * regu)
 {
-  return regu->type == TYPE_INARITH || regu->type == TYPE_OUTARITH || regu->type == TYPE_FUNC;
+  return regu->type == TYPE_INARITH || regu->type == TYPE_OUTARITH || regu->type == TYPE_FUNC
+    || (regu->original_domain != NULL && regu->original_domain != regu->domain && regu->domain != NULL
+	&& !rowset_expr_widens (TP_DOMAIN_TYPE (regu->original_domain), TP_DOMAIN_TYPE (regu->domain)));
 }
 
 /* the client has an object of a statement as such, a tree that was unpacked as its OID; NULL for one that has no OID yet */
@@ -148,13 +159,6 @@ rex_widen (REX_WALK * w, int value, TP_DOMAIN * domain)
     }
   return rowset_expr_widens (from, to) ? rowset_expr_emit_op (w->e, REX_WIDEN, domain, value,
 							      REX_NOTHING) : REX_NOTHING;
-}
-
-/* ... a value of its type but of another domain is not itself */
-static int
-rex_widen_other (REX_WALK * w, int value, TP_DOMAIN * domain)
-{
-  return rowset_expr_emit_type (w->e, value) == TP_DOMAIN_TYPE (domain) ? REX_NOTHING : rex_widen (w, value, domain);
 }
 
 static int
@@ -191,6 +195,9 @@ rex_leaf (REX_WALK * w, const REGU_VARIABLE * regu, TP_DOMAIN * domain)
     case TYPE_CLASS_ATTR_ID:
     case TYPE_CONSTANT:
     case TYPE_POSITION:
+    case TYPE_ORDERBY_NUM:
+    case TYPE_OID:
+    case TYPE_CLASSOID:
       if (w->source->find_column == NULL || !w->source->find_column (w->source->arg, regu, &column))
 	{
 	  return REX_NOTHING;
@@ -202,11 +209,13 @@ rex_leaf (REX_WALK * w, const REGU_VARIABLE * regu, TP_DOMAIN * domain)
     }
 }
 
-/* the value of an expression, as fetch_peek_dbval () gives it; level is the one an operator of it has */
+/* the value of an expression, as fetch_peek_dbval () gives it; level is the one an operator of it has. A NULL without a type
+ * stays one, for some operators look at that */
 static int
 rex_regu (REX_WALK * w, const REGU_VARIABLE * regu, int level)
 {
   const bool converts = regu != NULL && regu->original_domain != NULL && regu->original_domain != regu->domain;
+  const bool is_arith = regu != NULL && (regu->type == TYPE_INARITH || regu->type == TYPE_OUTARITH);
   TP_DOMAIN *domain;
   int value;
 
@@ -214,25 +223,58 @@ rex_regu (REX_WALK * w, const REGU_VARIABLE * regu, int level)
     {
       return REX_NOTHING;
     }
+  if (rex_is_untyped_null (regu))
+    {
+      return rex_null (w, &tp_Null_domain);
+    }
   domain = converts ? regu->original_domain : rex_domain (regu);
-  if (domain == NULL || TP_DOMAIN_TYPE (domain) == DB_TYPE_NULL || !domain_fixes_values (domain))
+  /* an operator that no type fits gives NULL or its error, without a type */
+  if (domain == NULL || (TP_DOMAIN_TYPE (domain) == DB_TYPE_NULL && !is_arith) || !domain_fixes_values (domain))
     {
       return REX_NOTHING;
     }
-  if (regu->type == TYPE_INARITH || regu->type == TYPE_OUTARITH)
+  if (is_arith)
     {
-      value = rex_arith (w, regu->value.arithptr, level);
-      rowset_expr_emit_level (w->e, level);
+      value = rex_arith (w, regu, domain, level);
     }
   else if (regu->type == TYPE_FUNC)
     {
-      value = rex_collection (w, regu, domain, level, true);
+      value = rex_function (w, regu, domain, level);
     }
   else
     {
       value = rex_leaf (w, regu, domain);
     }
-  return converts ? rex_widen (w, value, regu->domain) : value;
+  rowset_expr_emit_level (w->e, level);
+  if (value != REX_NOTHING && (regu->flags & REGU_VARIABLE_APPLY_COLLATION))
+    {
+      value = rex_collate (w, value, domain);
+    }
+  return value == REX_NOTHING || !converts ? value
+    : rowset_expr_widens (TP_DOMAIN_TYPE (domain), TP_DOMAIN_TYPE (regu->domain)) ? rex_widen (w, value, regu->domain)
+    : rowset_expr_emit_cast (w->e, REX_CALL_CONVERT, regu->conv_mode, regu->domain, value);
+}
+
+/* the COLLATE modifier: the value as it is, with the collation of domain */
+static int
+rex_collate (REX_WALK * w, int value, TP_DOMAIN * domain)
+{
+  ROWSET_EXPR_CALL call;
+  uint16_t operands[2] = { ROWSET_EXPR_NONE, (uint16_t) value };
+
+  if (rowset_expr_emit_type (w->e, value) != TP_DOMAIN_TYPE (domain))
+    {
+      return REX_NOTHING;
+    }
+  if (TP_IS_CHAR_TYPE (TP_DOMAIN_TYPE (domain)))
+    {
+      return rowset_expr_emit_op (w->e, REX_COPY, domain, value, REX_NOTHING);
+    }
+  memset (&call, 0, sizeof (call));
+  call.kind = REX_CALL_OPERATOR;
+  call.code = T_CAST;
+  call.flags = REGU_VARIABLE_APPLY_COLLATION;
+  return rowset_expr_emit_call (w->e, &call, domain, domain, operands, 2, 0);
 }
 
 /* SET {..}, MULTISET {..} and SEQUENCE {..}, which is also the list of IN. sorted: see rowset_expr_emit_collection () */
@@ -280,12 +322,13 @@ rex_collection (REX_WALK * w, const REGU_VARIABLE * regu, TP_DOMAIN * domain, in
  *   domain(in): the type the operator reads it in, or NULL for its own
  *   level(in), node_level(in): of the operand and of the operator
  *   after_null(in): the operator computes it after a NULL too
+ *   flags(in): REX_FLAG_CONCAT for the operand of a concatenation
  *
- * A column and its conversion cannot fail, so they need no block.
+ * A column and a conversion that cannot fail need no block.
  */
 static int
 rex_right (REX_WALK * w, const REGU_VARIABLE * left, int left_value, const REGU_VARIABLE * regu, TP_DOMAIN * domain,
-	   int level, int node_level, bool after_null)
+	   int level, int node_level, bool after_null, uint8_t flags)
 {
   const bool block = regu != NULL && rex_is_computed (regu) && !after_null
     && !(left->type == TYPE_DBVAL && !DB_IS_NULL (&left->value.dbval));
@@ -298,7 +341,7 @@ rex_right (REX_WALK * w, const REGU_VARIABLE * left, int left_value, const REGU_
   rowset_expr_emit_level (w->e, node_level);
   if (block)
     {
-      rowset_expr_emit_begin (w->e, REX_ROWS_NOT_NULL, left_value);
+      rowset_expr_emit_begin (w->e, REX_ROWS_NOT_NULL, left_value, flags);
     }
   value = rex_regu (w, regu, level);
   rowset_expr_emit_level (w->e, node_level);
@@ -345,16 +388,28 @@ rex_same_values (const TP_DOMAIN * from, const TP_DOMAIN * to)
     }
 }
 
+/* the value of a branch in the domain of its CASE or NVL: only the rows that take the branch get here */
+static int
+rex_branch (REX_WALK * w, const REGU_VARIABLE * regu, TP_DOMAIN * domain, ROWSET_EXPR_CAST how, int level)
+{
+  const int value = regu != NULL && regu->domain != NULL ? rex_regu (w, regu, level + 1) : REX_NOTHING;
+
+  rowset_expr_emit_level (w->e, level);
+  return value == REX_NOTHING || rex_same_values (rex_domain (regu), domain) ? value
+    : rowset_expr_widens (TP_DOMAIN_TYPE (regu->domain), TP_DOMAIN_TYPE (domain)) ? rex_widen (w, value, domain)
+    : rowset_expr_emit_cast (w->e, REX_CALL_CAST, how, domain, value);
+}
+
 /* CASE, DECODE and IF: the value of the branch each row takes, UNKNOWN takes the second one.
  * shortcut: one that occurs twice is computed twice, for its value has several steps; share it when a plan shows the cost */
 static int
-rex_case (REX_WALK * w, const ARITH_TYPE * arith, int level)
+rex_case (REX_WALK * w, const ARITH_TYPE * arith, TP_DOMAIN * domain, int level)
 {
   const REGU_VARIABLE *const branch[2] = { arith->leftptr, arith->rightptr };
   const ROWSET_EXPR_OP rows[2] = { REX_ROWS_TRUE, REX_ROWS_NOT_TRUE };
-  const int result = rowset_expr_emit_case (w->e, arith->domain);
+  const int result = rowset_expr_emit_case (w->e, domain);
   const int bits = result == REX_NOTHING ? REX_NOTHING : rex_pred (w, arith->pred, level + 1);
-  int i, value;
+  int i;
 
   if (bits == REX_NOTHING)
     {
@@ -362,31 +417,13 @@ rex_case (REX_WALK * w, const ARITH_TYPE * arith, int level)
     }
   for (i = 0; i < 2; i++)
     {
-      if (branch[i] == NULL)
-	{
-	  return REX_NOTHING;
-	}
-      if (branch[i]->type == TYPE_DBVAL && DB_IS_NULL (&branch[i]->value.dbval))
+      if (branch[i] != NULL && branch[i]->type == TYPE_DBVAL && DB_IS_NULL (&branch[i]->value.dbval))
 	{
 	  continue;		/* it is NULL already */
 	}
       rowset_expr_emit_level (w->e, level);
       rowset_expr_emit_begin (w->e, rows[i], bits);
-      value = rex_regu (w, branch[i], level + 1);
-      rowset_expr_emit_level (w->e, level);
-      if (value == REX_NOTHING)
-	{
-	  return REX_NOTHING;
-	}
-      if (TP_DOMAIN_TYPE (branch[i]->domain) != TP_DOMAIN_TYPE (arith->domain))
-	{
-	  value = rex_widen (w, value, arith->domain);
-	}
-      else if (!rex_same_values (branch[i]->domain, arith->domain))
-	{
-	  return REX_NOTHING;
-	}
-      if (rowset_expr_emit_copy (w->e, result, value) == REX_NOTHING)
+      if (rowset_expr_emit_copy (w->e, result, rex_branch (w, branch[i], domain, REX_CAST_AUTO, level)) == REX_NOTHING)
 	{
 	  return REX_NOTHING;
 	}
@@ -394,6 +431,267 @@ rex_case (REX_WALK * w, const ARITH_TYPE * arith, int level)
     }
   rowset_expr_emit_free_bits (w->e, bits);
   return result;
+}
+
+/* NVL, IFNULL and COALESCE give the left operand, or the right one where that is NULL. NVL2 gives the right one, or the third
+ * one where the left is NULL */
+static int
+rex_nvl (REX_WALK * w, const ARITH_TYPE * arith, TP_DOMAIN * domain, int level)
+{
+  const bool is_nvl2 = arith->opcode == T_NVL2;
+  const REGU_VARIABLE *const branch[2] = { is_nvl2 ? arith->rightptr : arith->leftptr,
+    is_nvl2 ? arith->thirdptr : arith->rightptr
+  };
+  const ROWSET_EXPR_OP rows[2] = { REX_ROWS_NOT_NULL, REX_ROWS_NULL };
+  const int result = rowset_expr_emit_case (w->e, domain);
+  const int left = result == REX_NOTHING || arith->leftptr == NULL ? REX_NOTHING
+    : rex_regu_or_null (w, arith->leftptr, &tp_Integer_domain, level + 1);
+  int i;
+
+  if (left == REX_NOTHING)
+    {
+      return REX_NOTHING;
+    }
+  for (i = 0; i < 2; i++)
+    {
+      if (branch[i] != NULL && (rex_is_untyped_null (branch[i])
+				|| (branch[i]->type == TYPE_DBVAL && DB_IS_NULL (&branch[i]->value.dbval))))
+	{
+	  continue;
+	}
+      rowset_expr_emit_level (w->e, level);
+      rowset_expr_emit_begin (w->e, rows[i], left);
+      if (rowset_expr_emit_copy (w->e, result, rex_branch (w, branch[i], domain, REX_CAST_PLAIN, level)) == REX_NOTHING)
+	{
+	  return REX_NOTHING;
+	}
+      rowset_expr_emit_end (w->e, REX_NOTHING);
+    }
+  return result;
+}
+
+/* ELT (n, a, b, ..): the operand of the number n, and no other is computed */
+static int
+rex_elt (REX_WALK * w, const REGU_VARIABLE * regu, TP_DOMAIN * domain, int level)
+{
+  const regu_variable_list_node *operand = regu->value.funcp->operand;
+  const int result = rowset_expr_emit_case (w->e, domain);
+  const DB_TYPE type = operand != NULL && operand->value.domain != NULL ? TP_DOMAIN_TYPE (operand->value.domain)
+    : DB_TYPE_NULL;
+  const int number = result == REX_NOTHING || operand == NULL ? REX_NOTHING
+    : rex_regu_or_null (w, &operand->value, &tp_Integer_domain, level);
+  DB_VALUE place;
+  int i, bits;
+
+  if (number == REX_NOTHING || (type != DB_TYPE_SHORT && type != DB_TYPE_INTEGER && type != DB_TYPE_BIGINT
+				&& type != DB_TYPE_NULL))
+    {
+      return REX_NOTHING;
+    }
+  for (i = 1, operand = operand->next; operand != NULL && type != DB_TYPE_NULL; i++, operand = operand->next)
+    {
+      if (!rex_same_values (rex_domain (&operand->value), domain))
+	{
+	  return REX_NOTHING;
+	}
+      if (type == DB_TYPE_SHORT)
+	{
+	  if (i > SHRT_MAX)
+	    {
+	      break;
+	    }
+	  db_make_short (&place, (short) i);
+	}
+      else if (type == DB_TYPE_INTEGER)
+	{
+	  db_make_int (&place, i);
+	}
+      else
+	{
+	  db_make_bigint (&place, i);
+	}
+      rowset_expr_emit_level (w->e, level);
+      bits = rowset_expr_emit_compare (w->e, REX_EQ, number,
+				       rowset_expr_emit_literal (w->e, &place, tp_domain_resolve_default (type)));
+      if (bits == REX_NOTHING)
+	{
+	  return REX_NOTHING;
+	}
+      rowset_expr_emit_begin (w->e, REX_ROWS_TRUE, bits);
+      if (rowset_expr_emit_copy (w->e, result, rex_regu (w, &operand->value, level)) == REX_NOTHING)
+	{
+	  return REX_NOTHING;
+	}
+      rowset_expr_emit_end (w->e, REX_NOTHING);
+      rowset_expr_emit_free_bits (w->e, bits);
+    }
+  return result;
+}
+
+/* the types of the operands settle how NULLIF, LEAST, GREATEST and FIELD compare them, as the link does it again */
+static bool
+rex_decides (const ARITH_TYPE * arith)
+{
+  const bool is_field = arith->opcode == T_FIELD;
+  const TP_DOMAIN *const left = is_field ? rex_domain (arith->thirdptr) : rex_domain (arith->leftptr);
+  const TP_DOMAIN *const others[2] = { rex_domain (is_field ? arith->leftptr : arith->rightptr),
+    rex_domain (arith->rightptr)
+  };
+  DOMAIN_COMPARE decided;
+  bool by_type = true;
+  int k;
+
+  for (k = 0; k < (is_field ? 2 : 1) && by_type; k++)
+    {
+      const TP_DOMAIN *const pair[2] = { left, others[k] };
+
+      if (left == NULL || others[k] == NULL || domain_decide_comparison (pair, &decided, &by_type) != NO_ERROR)
+	{
+	  er_clear ();
+	  return false;
+	}
+    }
+  return by_type;
+}
+
+/*
+ * rex_operator () - an operator without steps of its own: its operands in the order of its rule (arith_op_rule ()), and the
+ *		     call of its body
+ */
+static int
+rex_operator (REX_WALK * w, const REGU_VARIABLE * regu, TP_DOMAIN * domain, int level)
+{
+  const ARITH_TYPE *const arith = regu->value.arithptr;
+  const REGU_VARIABLE *operand[4] = { arith->leftptr, arith->rightptr, arith->thirdptr, NULL };
+  uint16_t values[4] = { ROWSET_EXPR_NONE, ROWSET_EXPR_NONE, ROWSET_EXPR_NONE, ROWSET_EXPR_NONE };
+  const uint8_t concat = arith_op_concatenates (arith->opcode, TP_DOMAIN_TYPE (domain)) ? REX_FLAG_CONCAT : 0;
+  const char *rule = arith_op_rule (arith->opcode);
+  ROWSET_EXPR_CALL call;
+  int name = NO_ERROR, cnt = 0, i, value;
+  bool lazy = false;
+
+  if (arith->domain == NULL || (TP_DOMAIN_TYPE (arith->domain) != DB_TYPE_NULL && !domain_fixes_values (arith->domain))
+      || ((arith->opcode == T_FIELD || arith->opcode == T_NULLIF || arith->opcode == T_LEAST
+	   || arith->opcode == T_GREATEST) && !rex_decides (arith)))
+    {
+      return REX_NOTHING;
+    }
+  memset (&call, 0, sizeof (call));
+  call.kind = REX_CALL_OPERATOR;
+  call.code = (uint16_t) arith->opcode;
+  call.flags = (uint32_t) (regu->flags & (REGU_VARIABLE_LIMIT_SUM | REGU_VARIABLE_FIELD_COMPARE
+					  | REGU_VARIABLE_FIELD_NESTED));
+  call.misc = (int32_t) arith->misc_operand;
+  call.fails = arith->fails;
+
+  if (*rule == '^')
+    {
+      /* WIDTH_BUCKET (x, low, high, n): the parser makes x BETWEEN low AND high of the bounds */
+      const PRED_EXPR *const between = operand[1] != NULL && operand[1]->type == TYPE_INARITH
+	? operand[1]->value.arithptr->pred : NULL;
+
+      if (between == NULL || between->type != T_PRED || between->pe.m_pred.lhs == NULL || between->pe.m_pred.rhs == NULL
+	  || between->pe.m_pred.lhs->type != T_EVAL_TERM || between->pe.m_pred.rhs->type != T_EVAL_TERM
+	  || between->pe.m_pred.lhs->pe.m_eval_term.et_type != T_COMP_EVAL_TERM
+	  || between->pe.m_pred.rhs->pe.m_eval_term.et_type != T_COMP_EVAL_TERM)
+	{
+	  return REX_NOTHING;
+	}
+      operand[3] = operand[2];
+      operand[1] = between->pe.m_pred.lhs->pe.m_eval_term.et.et_comp.rhs;
+      operand[2] = between->pe.m_pred.rhs->pe.m_eval_term.et.et_comp.rhs;
+      rule = "LRTF";
+    }
+  for (; *rule != '\0' && *rule != '!'; rule++)
+    {
+      if (*rule == '?')
+	{
+	  lazy = true;
+	  continue;
+	}
+      i = *rule == 'L' || *rule == 'l' ? 0 : *rule == 'R' || *rule == 'r' ? 1 : *rule == 'F' ? 3 : 2;
+      if (operand[i] == NULL)
+	{
+	  if (*rule >= 'a' && *rule <= 'z')
+	    {
+	      continue;
+	    }
+	  return REX_NOTHING;
+	}
+      name = strchr (rule, '!') != NULL && is_argument_wrapped_with_cast_op (operand[i])
+	? (strchr (rule, '!')[1] == 'd' ? ER_DATE_CONVERSION : ER_TIME_CONVERSION) : NO_ERROR;
+      if (name != NO_ERROR && !w->in_named)
+	{
+	  rowset_expr_emit_name_error (w->e, name);
+	  w->in_named = true;
+	}
+      else
+	{
+	  name = NO_ERROR;	/* the operator around this one gives its name last */
+	}
+      if (lazy)
+	{
+	  call.lazy |= (uint8_t) (1 << i);
+	  value = rex_right (w, operand[0], values[0], operand[i], NULL, level + 1, level, false, concat);
+	}
+      else
+	{
+	  value = rex_regu (w, operand[i], level + 1);
+	}
+      rowset_expr_emit_level (w->e, level);
+      if (value == REX_NOTHING)
+	{
+	  return REX_NOTHING;
+	}
+      if (name != NO_ERROR)
+	{
+	  rowset_expr_emit_name_error (w->e, NO_ERROR);
+	  w->in_named = false;
+	}
+      values[i] = (uint16_t) value;
+      cnt = MAX (cnt, i + 1);
+    }
+  if (arith->opcode == T_UUID && operand[1]->type == TYPE_DBVAL && !DB_IS_NULL (&operand[1]->value.dbval)
+      && DB_VALUE_DOMAIN_TYPE (&operand[1]->value.dbval) == DB_TYPE_INTEGER
+      && db_get_int (&operand[1]->value.dbval) != 7)
+    {
+      call.misc = REX_UUID_RANDOM;
+    }
+  return rowset_expr_emit_call (w->e, &call, arith->domain, domain, values, cnt, call.lazy != 0 ? concat : 0);
+}
+
+/* a function: a collection, ELT, or one whose operands are all computed for its body */
+static int
+rex_function (REX_WALK * w, const REGU_VARIABLE * regu, TP_DOMAIN * domain, int level)
+{
+  const FUNCTION_TYPE *const func = regu->value.funcp;
+  uint16_t values[ROWSET_EXPR_MAX_VALUES];
+  const regu_variable_list_node *operand;
+  ROWSET_EXPR_CALL call;
+  int cnt = 0, value;
+
+  if (func->ftype == F_ELT)
+    {
+      return rex_elt (w, regu, domain, level);
+    }
+  if (arith_function_program (func->ftype) != ARITH_PROGRAM_BODY)
+    {
+      return rex_collection (w, regu, domain, level, true);
+    }
+  for (operand = func->operand; operand != NULL; operand = operand->next)
+    {
+      value = cnt == ROWSET_EXPR_MAX_VALUES ? REX_NOTHING : rex_regu (w, &operand->value, level);
+      if (value == REX_NOTHING)
+	{
+	  return REX_NOTHING;
+	}
+      values[cnt++] = (uint16_t) value;
+    }
+  rowset_expr_emit_level (w->e, level);
+  memset (&call, 0, sizeof (call));
+  call.kind = REX_CALL_FUNCTION;
+  call.code = (uint16_t) func->ftype;
+  return rowset_expr_emit_call (w->e, &call, domain, domain, values, cnt, 0);
 }
 
 /* a constant of the statement that is not NULL */
@@ -504,25 +802,48 @@ rex_rand (REX_WALK * w, const ARITH_TYPE * arith, int level)
 }
 
 static int
-rex_arith (REX_WALK * w, const ARITH_TYPE * arith, int level)
+rex_arith (REX_WALK * w, const REGU_VARIABLE * regu, TP_DOMAIN * domain, int level)
 {
+  const ARITH_TYPE *const arith = regu->value.arithptr;
   const TP_DOMAIN *left, *right;
   DOMAIN_OPERAND_COERCION coercion;
   DB_TYPE divisor;
   ROWSET_EXPR_OP op;
   int a, b, bits, value;
 
-  if (arith->fails != NO_ERROR || arith->domain == NULL)
+  if (arith->domain == NULL)
     {
       return REX_NOTHING;
     }
   rowset_expr_emit_level (w->e, level);
+  if (arith->fails != NO_ERROR || TP_DOMAIN_TYPE (domain) == DB_TYPE_NULL)
+    {
+      return arith_op_program (arith->opcode) == ARITH_PROGRAM_BODY ? rex_operator (w, regu, domain,
+										    level) : REX_NOTHING;
+    }
   switch (arith->opcode)
     {
     case T_CASE:
     case T_DECODE:
     case T_IF:
-      return rex_case (w, arith, level);
+      return rex_case (w, arith, domain, level);
+    case T_NVL:
+    case T_IFNULL:
+    case T_COALESCE:
+    case T_NVL2:
+      return rex_nvl (w, arith, domain, level);
+    case T_ISNULL:
+      value = rex_regu (w, arith->rightptr, level + 1);
+      rowset_expr_emit_level (w->e, level);
+      bits = value == REX_NOTHING ? REX_NOTHING : rowset_expr_emit_is_null (w->e, value);
+      value = rowset_expr_emit_boolean (w->e, bits, domain);
+      rowset_expr_emit_free_bits (w->e, bits);
+      return value;
+    case T_PRIOR:		/* what it reads is the row before in the CONNECT BY, which who runs that puts there */
+    case T_DEFAULT:
+      return arith->rightptr != NULL && arith->rightptr->domain != NULL
+	&& rex_same_values (rex_domain (arith->rightptr), domain) ? rex_regu (w, arith->rightptr,
+									      level + 1) : REX_NOTHING;
     case T_PREDICATE:
       bits = rex_pred (w, arith->pred, level + 1);
       rowset_expr_emit_level (w->e, level);
@@ -532,15 +853,20 @@ rex_arith (REX_WALK * w, const ARITH_TYPE * arith, int level)
     case T_CAST:
     case T_CAST_NOFAIL:
     case T_CAST_WRAP:
-      /* the parser casts the numbers of an operator to one type */
       if (arith->rightptr == NULL || arith->rightptr->domain == NULL)
 	{
 	  return REX_NOTHING;
 	}
       value = rex_regu (w, arith->rightptr, level + 1);
       rowset_expr_emit_level (w->e, level);
-      return rex_same_values (arith->rightptr->domain, arith->domain) ? value : rex_widen_other (w, value,
-												 arith->domain);
+      /* COLLATE: rex_regu () gives the value its collation. Most casts are those of the parser, to one type for an operator */
+      return value == REX_NOTHING || (regu->flags & REGU_VARIABLE_APPLY_COLLATION)
+	|| rex_same_values (rex_domain (arith->rightptr), arith->domain) ? value
+	: rowset_expr_widens (TP_DOMAIN_TYPE (arith->rightptr->domain), TP_DOMAIN_TYPE (arith->domain))
+	? rex_widen (w, value, arith->domain)
+	: rowset_expr_emit_cast (w->e, REX_CALL_CAST, arith->opcode == T_CAST_NOFAIL ? REX_CAST_NULL
+				 : (arith->opcode == T_CAST_WRAP && (regu->flags & REGU_VARIABLE_STRICT_TYPE_CAST))
+				 ? REX_CAST_PLAIN : REX_CAST_FORCE, arith->domain, value);
     case T_NEXT_VALUE:
     case T_CURRENT_VALUE:
       return rex_serial (w, arith, level);
@@ -586,7 +912,8 @@ rex_arith (REX_WALK * w, const ARITH_TYPE * arith, int level)
       op = REX_DIV;
       break;
     default:
-      return REX_NOTHING;
+      return arith_op_program (arith->opcode) == ARITH_PROGRAM_BODY ? rex_operator (w, regu, domain,
+										    level) : REX_NOTHING;
     }
 
   if (arith->leftptr == NULL || arith->rightptr == NULL || arith->leftptr->domain == NULL
@@ -596,9 +923,10 @@ rex_arith (REX_WALK * w, const ARITH_TYPE * arith, int level)
     }
   left = arith->leftptr->domain;
   right = arith->rightptr->domain;
-  if (!rowset_expr_type_is_number (TP_DOMAIN_TYPE (left)) || !rowset_expr_type_is_number (TP_DOMAIN_TYPE (right)))
+  if (!rowset_expr_type_is_number (TP_DOMAIN_TYPE (left)) || !rowset_expr_type_is_number (TP_DOMAIN_TYPE (right))
+      || (regu->flags & REGU_VARIABLE_LIMIT_SUM))
     {
-      return REX_NOTHING;
+      return rex_operator (w, regu, domain, level);
     }
   {
     const DOMAIN_OPERAND operands[2] = {
@@ -610,14 +938,13 @@ rex_arith (REX_WALK * w, const ARITH_TYPE * arith, int level)
   if (coercion.arith.kind != DOMAIN_ARITH_NUMBER || coercion.arith.type != TP_DOMAIN_TYPE (arith->domain)
       || !rowset_expr_type_is_number (coercion.arith.type) || coercion.conv[0] != NULL || coercion.conv[1] != NULL)
     {
-      return REX_NOTHING;
+      return rex_operator (w, regu, domain, level);
     }
   divisor = TP_DOMAIN_TYPE (right);
   if (op == REX_DIV && coercion.arith.type == DB_TYPE_DOUBLE && divisor != DB_TYPE_DOUBLE && divisor != DB_TYPE_FLOAT)
     {
-      /* qdata_number_operator () does not look at the overflow of such a quotient. The parser casts the divisor to DOUBLE, so
-       * no statement is known to come here */
-      return REX_NOTHING;
+      /* qdata_number_operator () does not look at the overflow of such a quotient */
+      return rex_operator (w, regu, domain, level);
     }
 
   a = rex_regu (w, arith->leftptr, level + 1);
@@ -1147,7 +1474,7 @@ rex_where_other (REX_WALK * w)
 int
 rowset_expr_compile (const ROWSET_EXPR_SOURCE * source, XASL_BLOB_BUILDER * builder, bool * native, uint32_t * index)
 {
-  REX_WALK w = { source, rowset_expr_emit_new (source->rowset) };
+  REX_WALK w = { source, rowset_expr_emit_new (source->rowset), false };
   int error = NO_ERROR, i, value;
 
   *native = false;

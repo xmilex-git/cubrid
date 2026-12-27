@@ -31,6 +31,10 @@
  * operand when none is left. The steps between it and its jump are its block. What a block computes is not known behind
  * it, but for the operand a REX_ROWS_ELEMENTS or a REX_ROWS_NOT_NULL step names (b): when the block is jumped over it is NULL.
  *
+ * An operator or a function without steps of its own is one REX_CALL, which calls for each wanted row the body that the row
+ * path calls (arith_op.hpp). Its operands are values, computed before it. One that a NULL first operand makes needless is
+ * computed in a block, and the call does not read it then (ROWSET_EXPR_CALL.lazy).
+ *
  * XOR runs its right side also after an error of its left one, and the last error stays. So both sides are blocks:
  *   REX_ROWS_ALL	all rows of the moment, which the bits a keep
  *     the left side
@@ -119,6 +123,7 @@ typedef enum rowset_expr_op
   REX_ROWS_TRUE,		/* ... for THEN */
   REX_ROWS_ALL,			/* ... for the left side of XOR: all; the bits a keep them */
   REX_ROWS_AGAIN,		/* ... for its right side: those of the bits a, but for the ones behind the kept error */
+  REX_ROWS_NULL,		/* ... for the operand of NVL that a row takes when the value a is NULL */
   REX_ROWS_ELEMENTS,		/* ... for the value b that is compared with the elements of the collection a, if it has some */
   REX_ROWS_NOT_NULL,		/* ... for the right operand b of an operator whose left one is the value a */
 
@@ -143,6 +148,9 @@ typedef enum rowset_expr_op
   REX_NULLSAFE_EQ,		/* two NULLs are equal, and no result is UNKNOWN */
   REX_COMPARE,			/* by the comparison aux, for values of any types */
 
+  REX_NAME_ERROR,		/* what follows is the operand of a date or time function: an error in it becomes the error
+				 * -aux, up to the same step with aux 0. Both are in one block */
+
   /* values: into the value dst */
   REX_LOAD,			/* the owner of the column a decodes it */
   REX_SET_NULL,			/* every row is NULL */
@@ -153,7 +161,10 @@ typedef enum rowset_expr_op
   REX_MUL,
   REX_DIV,
   REX_BOOLEAN,			/* the bits a as an INTEGER: 1, 0 or NULL */
+  REX_CAST,			/* the value a in the domain of dst, by the call aux */
   REX_COLLECTION,		/* a collection of b values, which the operands from number a on name */
+  REX_CALL,			/* the call aux of b values, named as those of a collection; ROWSET_EXPR_NONE for one that the
+				 * operator has and the statement does not give */
 
   /* values that are not made from the operands alone: what a program with one of them says is in rowset_expr_step_flags () */
   REX_NEXT_VALUE,		/* the serial a (an OID), its cached_num b: aux values are drawn, the last one is given */
@@ -178,6 +189,8 @@ typedef enum rowset_expr_op
 					 * the thread's generator */
 #define REX_FLAG_CASE         0x4	/* REX_RLIKE: upper and lower case differ */
 #define REX_FLAG_SORTED       0x8	/* REX_COLLECTION: it is compared as a whole, which sorts a SET and a MULTISET */
+#define REX_FLAG_CONCAT       0x10	/* REX_ROWS_NOT_NULL, REX_CALL: of a concatenation, whose right operand counts after a NULL
+					 * too under oracle_style_empty_string */
 
 typedef struct rowset_expr_step
 {
@@ -190,7 +203,8 @@ typedef struct rowset_expr_step
   uint16_t a;
   uint16_t b;
   uint16_t aux;			/* REX_COMPARE, REX_SOME, REX_LIKE: its ROWSET_EXPR_COMPARE; REX_NEXT_VALUE: the value how many;
-				 * REX_RAND_SEQUENCE: its generator; REX_IS, REX_SUBSET, REX_RLIKE: see there; else 0 */
+				 * REX_RAND_SEQUENCE: its generator; REX_CAST, REX_CALL: its ROWSET_EXPR_CALL; REX_IS, REX_SUBSET,
+				 * REX_RLIKE, REX_NAME_ERROR: see there; else 0 */
   uint16_t jump;		/* a step of the rows: the step behind its block; else 0 */
 } ROWSET_EXPR_STEP;
 
@@ -212,6 +226,39 @@ typedef struct rowset_expr_compare
   uint16_t reserved;		/* 0 */
   uint32_t target;		/* an index in the plan's domain table; 0 when converts is 0 */
 } ROWSET_EXPR_COMPARE;
+
+typedef enum rowset_expr_call_kind
+{
+  REX_CALL_OPERATOR = 0,	/* the OPERATOR_TYPE code */
+  REX_CALL_FUNCTION,		/* the FUNC_CODE code */
+  REX_CALL_CAST,		/* REX_CAST: a ROWSET_EXPR_CAST */
+  REX_CALL_CONVERT,		/* REX_CAST: the conversion of an operand, code is its REGU_CONV_* */
+  REX_CALL_KIND_MAX
+} ROWSET_EXPR_CALL_KIND;
+
+/* what a value that does not fit gives; the row path has the same four */
+typedef enum rowset_expr_cast
+{
+  REX_CAST_FORCE = 0,		/* CAST (.. AS ..): tp_value_cast_force () */
+  REX_CAST_PLAIN,		/* the one that NVL and its kind take, and an assignment: tp_value_cast () */
+  REX_CAST_AUTO,		/* the branch of a CASE: tp_value_auto_cast () */
+  REX_CAST_NULL,		/* as REX_CAST_PLAIN, NULL for an error */
+  REX_CAST_MAX
+} ROWSET_EXPR_CAST;
+
+#define REX_UUID_RANDOM  (-4)	/* ROWSET_EXPR_CALL.misc of T_UUID: not a version that counts from value to value */
+
+/* what a REX_CALL or a REX_CAST calls. The body looks at the types of its operands as far as it does on the row path */
+typedef struct rowset_expr_call
+{
+  uint8_t kind;			/* ROWSET_EXPR_CALL_KIND */
+  uint8_t lazy;			/* bit i: operand i is not computed, and not read, for a row whose operand 0 is NULL */
+  uint16_t code;		/* see the kind */
+  uint32_t flags;		/* REGU_VARIABLE_* that the body looks at */
+  int32_t misc;			/* MISC_OPERAND; of a regular expression function its number among the compiled ones */
+  int32_t fails;		/* the error that the operator is for all types it could have here, or NO_ERROR */
+  uint32_t domain;		/* the one the operator computes in, an index in the plan's domain table */
+} ROWSET_EXPR_CALL;
 
 /* what a program does beside computing, for who runs it (rowset_expr.h): what its steps say, rowset_expr_step_flags (), no
  * more and no less */
@@ -239,10 +286,13 @@ typedef struct rowset_expr_prog
   uint16_t bits_cnt;		/* pairs of bitmaps */
   uint16_t max_level;
   uint16_t rand_cnt;		/* generators */
-  uint32_t operand_off;		/* uint16_t[operand_cnt]: the values that the REX_COLLECTION steps name */
+  uint32_t operand_off;		/* uint16_t[operand_cnt]: the values that the REX_COLLECTION and the REX_CALL steps name */
   uint16_t operand_cnt;
   uint16_t regex_cnt;		/* compiled regular expressions */
-  uint32_t reserved2;		/* 0; keeps a program a multiple of XASL_PLAN_ALIGN */
+  uint32_t call_off;		/* ROWSET_EXPR_CALL[call_cnt] */
+  uint16_t call_cnt;
+  uint16_t reserved2;		/* 0, as reserved3; they keep a program a multiple of XASL_PLAN_ALIGN */
+  uint32_t reserved3;
 } ROWSET_EXPR_PROG;
 
 static_assert (sizeof (ROWSET_EXPR_PROG) % XASL_PLAN_ALIGN == 0, "programs lie one after the other");
@@ -271,6 +321,12 @@ rowset_expr_compares (const XASL_PLAN_BLOB * plan, const ROWSET_EXPR_PROG * prog
   return (const ROWSET_EXPR_COMPARE *) ((const char *) plan + prog->compare_off);
 }
 
+static inline const ROWSET_EXPR_CALL *
+rowset_expr_calls (const XASL_PLAN_BLOB * plan, const ROWSET_EXPR_PROG * prog)
+{
+  return (const ROWSET_EXPR_CALL *) ((const char *) plan + prog->call_off);
+}
+
 static inline const uint16_t *
 rowset_expr_operands (const XASL_PLAN_BLOB * plan, const ROWSET_EXPR_PROG * prog)
 {
@@ -294,7 +350,10 @@ extern bool rowset_expr_type_is_number (int type_id);
 extern bool rowset_expr_widens (int from, int to);
 extern bool rowset_expr_literal_type (int type_id);
 extern bool rowset_expr_makes_file (int from, int to);
-extern uint32_t rowset_expr_step_flags (const ROWSET_EXPR_STEP * step, uint32_t dst_kind);
+extern bool rowset_expr_type_is_fixed_once (int type_id);
+extern bool rowset_expr_call_is_pure (const ROWSET_EXPR_CALL * call);
+extern uint32_t rowset_expr_step_flags (const ROWSET_EXPR_STEP * step, uint32_t dst_kind,
+					const ROWSET_EXPR_CALL * call);
 extern int rowset_expr_validate (const XASL_PLAN_BLOB * plan);
 
 #endif /* _ROWSET_EXPR_PLAN_H_ */

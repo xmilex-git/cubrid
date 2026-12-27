@@ -69,6 +69,13 @@
  * A step that needs no order runs for the rows of its mask, and for no others. So a parent that can stop before the end of a
  * pass asks for no more rows than it takes.
  *
+ * An operator without steps of its own (REX_CALL) calls the body that the row path calls. It gets the values of its operands as
+ * DB_VALUEs, which point into their cells, and its value goes into the cell of dst: a string into the arena, what else owns
+ * memory of the thread's heap stays in the cell, which gives it back. What the body allocates for itself it frees itself, but
+ * for a compiled regular expression (below) and the statistics of a class that an execution has read (val_descr), which the
+ * release frees; the library that allocates these two is not asked by the budget.
+ * An error in the operand of a date or time function has the name that this function gives it (REX_NAME_ERROR).
+ *
  * What a value lives in, and how long:
  * - a column of the node's rowset: as rowset.h says. A cell that is copied into it is its own; a string of it lies in the
  *   arena of the rowset, or where its source has it if that lives as long as the batch;
@@ -80,8 +87,9 @@
  *   materialized the column. So every form reads it as cell 0;
  * - a temporary column: in the rowset temps, until the end of rowset_expr_run (), whichever way it ends. Its DBVAL cells may
  *   own memory of the thread's private heap, so nothing of that is left between two calls.
- * fixed and pass never own a DB_VALUE: what is computed into them is of a fixed size, a NUMERIC, or a string or a collection
- * in their arena, which is of the memory of the query. The text of a kept error is of it too.
+ * fixed and pass never own a DB_VALUE: what is computed into them is of a fixed size, a NUMERIC, or a string, a string of
+ * bits, the name of an ENUM or a collection in their arena, which is of the memory of the query. The text of a kept error is
+ * of it too.
  * - a collection of a constructor: in the arena of its rowset. Its elements point at what the operands point at. It is one
  *   piece of memory with room for all of them, so the functions of set_object.h fill it and allocate nothing. Nobody frees
  *   it, and nobody sorts it later: a comparison would, so it is made sorted for one;
@@ -96,7 +104,9 @@
 
 #include <stdint.h>
 
+#include "fetch_arith_ops.h"
 #include "qexec_ctx.h"
+#include "query_opfunc.h"
 #include "rowset.h"
 #include "rowset_expr_plan.h"
 #include "rowset_string.h"
@@ -130,6 +140,16 @@ typedef union rowset_expr_rule
   ROWSET_EXPR_ELEMENTS some;	/* REX_SOME */
 } ROWSET_EXPR_RULE;
 
+/* what a call needs of this process: the body, and the converters and comparisons for the domains of its operands */
+typedef struct rowset_expr_called
+{
+  const ROWSET_EXPR_CALL *call;
+  ARITH_OP op;			/* its value and its kept buffer are of each run */
+  FETCH_ARITH_OP body;		/* of an operator; NULL when it fails for every value */
+  QDATA_VALUE_FUNCTION function;	/* of a function that needs no more than the values */
+  DOMAIN_COMPARE compares[2];	/* that op.decided names */
+} ROWSET_EXPR_CALLED;
+
 /* what a program names that only this process has; made with the link table of the plan, read by every execution */
 typedef struct rowset_expr_link
 {
@@ -137,6 +157,7 @@ typedef struct rowset_expr_link
   const ROWSET_EXPR_ROW_FN *row_fns;
   const DOMAIN_COMPARE *compares;
   const ROWSET_EXPR_RULE *rules;	/* rules[i]: of comparison i */
+  const ROWSET_EXPR_CALLED *calls;
   struct tp_domain **domains;	/* the plan's */
   ROWSET *literals;		/* NULL for none */
 } ROWSET_EXPR_LINK;
@@ -165,6 +186,8 @@ struct rowset_expr_state
   uint32_t xor_failed;		/* the row form: bit 0 says that a side of the innermost of them failed, bit 1 of the one
 				 * around it, and so on. The kept error does not tell: it can be of a side of an outer one */
 
+  int operand_error;		/* the name of an error in the operand that runs now (REX_NAME_ERROR), or NO_ERROR */
+
   /* the kept error */
   uint32_t error_cnt;		/* how many were kept: who looks before and after a call knows if it kept one */
   uint32_t error_row;		/* ROWSET_EXPR_NO_ROW for none */
@@ -175,6 +198,9 @@ struct rowset_expr_state
   const ROWSET_EXPR_RULE **rules;	/* rules[i]: the rule of comparison i, in the link or below */
   ROWSET_EXPR_RULE *own_rules;	/* those with a bind value */
   cub_compiled_regex **regexes;	/* NULL for one that is not compiled */
+  DB_VALUE *args;		/* room for the operands of the call that has most */
+  DB_VALUE **arg_ptrs;		/* ... and what the body gets */
+  struct val_descr vd;		/* what a body reads of the execution; of a program with a call */
   uint32_t *done;		/* done[v]: a value computed once: the pass that did it (1 for the execution), 0 for not yet */
   uint32_t pass;		/* the number of the open, from 2 */
   struct drand48_data *rands;	/* the generators; done[dst] of its step tells that one has its seed */

@@ -175,6 +175,14 @@ namespace exec_test
 	    delete term->compiled_regex;
 	    term->compiled_regex = nullptr;
 	  }
+	for (function_node *func : m_funcs)
+	  {
+	    if (func->tmp_obj != nullptr)
+	      {
+		delete func->tmp_obj->compiled_regex;
+		func->tmp_obj->compiled_regex = nullptr;
+	      }
+	  }
 	for (size_t r = 0; r < rows.size () && (most == 0 || out.rows.size () < most); r++)
 	  {
 	    EXPECT_EQ (rows[r].size (), m_row.size ());
@@ -343,6 +351,7 @@ namespace exec_test
 	      }
 	    break;
 	  case TYPE_FUNC:
+	    m_funcs.push_back (regu->value.funcp);
 	    for (regu_variable_list_node *operand = regu->value.funcp->operand; operand != nullptr; operand = operand->next)
 	      {
 		bind (&operand->value);
@@ -411,6 +420,7 @@ namespace exec_test
       bool m_folded = false;
       bool m_bound = true;		// every leaf is read from the row
       std::vector<RLIKE_EVAL_TERM *> m_rlikes;
+      std::vector<function_node *> m_funcs;
       std::vector<int> m_attr_ids;	// in the order of the table's definition
       std::vector<std::pair<const DB_VALUE *, int>> m_slots;	// where the scan puts a column, and its attribute id
       value_row m_row;

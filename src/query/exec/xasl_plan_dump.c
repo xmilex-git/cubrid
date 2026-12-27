@@ -27,6 +27,8 @@
 #include "object_primitive.h"
 #include "object_representation.h"
 #include "rowset.h"
+#include "arith_op.hpp"
+#include "query_dump.h"
 #include "rowset_expr_plan.h"
 
 // XXX: SHOULD BE THE LAST INCLUDE HEADER
@@ -252,6 +254,8 @@ dump_op_name (uint32_t op)
       return "ROWS_ALL";
     case REX_ROWS_AGAIN:
       return "ROWS_AGAIN";
+    case REX_ROWS_NULL:
+      return "ROWS_NULL";
     case REX_ROWS_ELEMENTS:
       return "ROWS_ELEMENTS";
     case REX_ROWS_NOT_NULL:
@@ -292,6 +296,8 @@ dump_op_name (uint32_t op)
       return "NULLSAFE_EQ";
     case REX_COMPARE:
       return "COMPARE";
+    case REX_NAME_ERROR:
+      return "NAME_ERROR";
     case REX_LOAD:
       return "LOAD";
     case REX_SET_NULL:
@@ -310,8 +316,12 @@ dump_op_name (uint32_t op)
       return "DIV";
     case REX_BOOLEAN:
       return "BOOLEAN";
+    case REX_CAST:
+      return "CAST";
     case REX_COLLECTION:
       return "COLLECTION";
+    case REX_CALL:
+      return "CALL";
     case REX_NEXT_VALUE:
       return "NEXT_VALUE";
     case REX_CURRENT_VALUE:
@@ -369,11 +379,37 @@ dump_values (const PLAN_DUMP * d, const ROWSET_EXPR_PROG * prog)
     }
 }
 
+/* what a call calls, by its number when the plan has another one there */
+static void
+dump_call (const PLAN_DUMP * d, const ROWSET_EXPR_CALL * call)
+{
+  static const char *const casts[REX_CAST_MAX] = { "force", "plain", "auto", "null for an error" };
+
+  if (call->kind == REX_CALL_OPERATOR && arith_op_rule ((OPERATOR_TYPE) call->code) != NULL)
+    {
+      fprintf (d->fp, " %s", qdump_arith_opcode_name ((OPERATOR_TYPE) call->code));
+    }
+  else if (call->kind == REX_CALL_FUNCTION && call->code > PT_MIN && call->code < PT_LAST_FUNC_CODE)
+    {
+      fprintf (d->fp, " %s", fcode_get_uppercase_name ((FUNC_CODE) call->code));
+    }
+  else if (call->kind == REX_CALL_CAST && call->code < REX_CAST_MAX)
+    {
+      fprintf (d->fp, " %s", casts[call->code]);
+    }
+  else
+    {
+      fprintf (d->fp, " %s 0x%x", call->kind == REX_CALL_CONVERT ? "convert" : "<unknown call>", call->code);
+    }
+}
+
 static void
 dump_steps (const PLAN_DUMP * d, const ROWSET_EXPR_PROG * prog)
 {
   const ROWSET_EXPR_STEP *step = (const ROWSET_EXPR_STEP *) dump_at (d, prog->step_off, prog->step_cnt,
 								     sizeof (ROWSET_EXPR_STEP));
+  const ROWSET_EXPR_CALL *calls = (const ROWSET_EXPR_CALL *) dump_at (d, prog->call_off, prog->call_cnt,
+								      sizeof (ROWSET_EXPR_CALL));
   const char *name;
   uint32_t i;
 
@@ -393,6 +429,10 @@ dump_steps (const PLAN_DUMP * d, const ROWSET_EXPR_PROG * prog)
       else
 	{
 	  fprintf (d->fp, "operation %u", step->op);
+	}
+      if ((step->op == REX_CALL || step->op == REX_CAST) && calls != NULL && step->aux < prog->call_cnt)
+	{
+	  dump_call (d, &calls[step->aux]);
 	}
       if (step->type_id != 0)
 	{

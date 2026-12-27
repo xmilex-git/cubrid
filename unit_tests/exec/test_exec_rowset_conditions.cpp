@@ -268,29 +268,6 @@ namespace
 	s_values += (long) want.rows.size ();
       }
 
-      // mo = 1 AND .. mo > 1.5 gives CAST (1 AS MONETARY) > 1.5: the parser puts the constant in. A CAST is of CBRD-28986
-      static bool has_cast (const PRED_EXPR *pr)
-      {
-	if (pr == nullptr || pr->type == T_NOT_TERM)
-	  {
-	    return pr != nullptr && has_cast (pr->pe.m_not_term);
-	  }
-	if (pr->type == T_PRED)
-	  {
-	    return has_cast (pr->pe.m_pred.lhs) || has_cast (pr->pe.m_pred.rhs);
-	  }
-	const EVAL_TERM &term = pr->pe.m_eval_term;
-	const REGU_VARIABLE *const sides[2] =
-	{
-	  term.et_type == T_COMP_EVAL_TERM ? term.et.et_comp.lhs : term.et_type == T_ALSM_EVAL_TERM ? term.et.et_alsm.elem : nullptr,
-	  term.et_type == T_COMP_EVAL_TERM ? term.et.et_comp.rhs : nullptr
-	};
-	return std::any_of (sides, sides + 2, [] (const REGU_VARIABLE *side)
-	{
-	  return is_argument_wrapped_with_cast_op (side);
-	});
-      }
-
       // the statement in one mode, for one row, for a batch, and for some rows of a batch
       void same_in (row_path &path, staying stay, bool has_to_be_native)
       {
@@ -303,7 +280,7 @@ namespace
 		// a condition that is always UNKNOWN, as x = NULL, is a constant without a type in the select list
 		has_to_be_native = has_to_be_native && ! (item->type == TYPE_DBVAL && TP_DOMAIN_TYPE (item->domain) == DB_TYPE_NULL);
 	      }
-	    EXPECT_FALSE (has_to_be_native && ! (s_random && has_cast (path.where ()))) << "not native";
+	    EXPECT_FALSE (has_to_be_native) << "not native";
 	    return;
 	  }
 	ASSERT_TRUE (program.ok () && one.ok ());
@@ -373,7 +350,6 @@ namespace
       static inline std::vector<value_row> s_rows;
       static inline int s_native = 0, s_not_native = 0, s_folded = 0, s_errors = 0, s_errors_after_rows = 0;
       static inline long s_values = 0;
-      static inline bool s_random = false;
   };
 
   // each line of the table of conditions; 10 / j fails for j = 0, i + 2147483647 for i > 0
@@ -473,7 +449,6 @@ namespace
 TEST_F (ConditionsRandom, Trees)
 {
   const int cnt = std::getenv ("EXEC_EXPR_CNT") != nullptr ? std::atoi (std::getenv ("EXEC_EXPR_CNT")) : 600;
-  s_random = true;
   for (int k = 0; k < cnt && !HasFailure (); k++)
     {
       const std::string condition = condition_text (1 + pick (4));
@@ -493,7 +468,6 @@ TEST_F (ConditionsRandom, Trees)
 	  same (pick (2) ? "i" : condition_text (1), condition);
 	}
     }
-  s_random = false;
   EXPECT_GT (s_errors_after_rows, cnt / 20);
 }
 
@@ -1014,19 +988,15 @@ TEST_F (ConditionsRules, ABindValueIsComparedAsWhatItIs)
   EXPECT_GT (rows_equal[0], rows_equal[1]);
 }
 
-TEST_F (ConditionsRules, WhatOtherIssuesBringIsNotNativeAndNoError)
+TEST_F (ConditionsRules, AConversionOrAFunctionInAnOperand)
 {
-  // a conversion or a function in an operand: CBRD-28986
   for (const char *where :
        { "v NOT IN (1, 5)", "v LIKE v || p", "v = ANY s", "i NOT IN (j, v)", "i >= ALL z", "i = ANY x", "en > 'a'", "en = v",
 	 "b = f",
 	 "i LIKE '1%'", "n + 1 = 2", "UPPER (v) = 'A'"
        })
     {
-      const int native = s_native;
-      same ("i", where, false);
-      EXPECT_EQ (s_native, native) << where;
-      EXPECT_EQ (er_errid (), NO_ERROR);
+      same ("i", where);
     }
 }
 
