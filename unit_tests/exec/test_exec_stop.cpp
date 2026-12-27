@@ -124,7 +124,7 @@ namespace
     return RS_MORE;
   }
 
-  const ROW_SOURCE_VTABLE input_vtable = { mock_values_open, input_next, nullptr, nullptr, nullptr };
+  const ROW_SOURCE_VTABLE input_vtable = { mock_values_open, input_next, qexec_rs_close_nothing, qexec_rs_release_nothing, &qexec_No_trace };
 
   int op_open (THREAD_ENTRY *thread_p, QUERY_EXEC_CTX *ctx, ROW_SOURCE_STATE *state)
   {
@@ -254,7 +254,7 @@ namespace
     exec_mem_area_release (ctx, &s->area);
   }
 
-  const ROW_SOURCE_VTABLE op_vtable = { op_open, op_next, op_close_pass, op_release, nullptr };
+  const ROW_SOURCE_VTABLE op_vtable = { op_open, op_next, op_close_pass, op_release, &qexec_No_trace };
 
   void register_ops ()
   {

@@ -57,35 +57,25 @@ rex_make_rows (ROWSET_EXPR_STATE * x, const ROWSET_EXPR_STEP * step, const ROWSE
 }
 /* *INDENT-ON* */
 
+/* *INDENT-OFF* */
 int
 rex_rows_not_false (ROWSET_EXPR_STATE * x, const ROWSET_EXPR_STEP * step, const ROWSET_MASK * rows)
 {
-  return rex_make_rows (x, step, rows,[](uint64_t t, uint64_t u)
-			{
-			return t | u;
-			}
-  );
+  return rex_make_rows (x, step, rows, [] (uint64_t t, uint64_t u) { return t | u; });
 }
 
 int
 rex_rows_not_true (ROWSET_EXPR_STATE * x, const ROWSET_EXPR_STEP * step, const ROWSET_MASK * rows)
 {
-  return rex_make_rows (x, step, rows,[](uint64_t t, uint64_t)
-			{
-			return ~t;
-			}
-  );
+  return rex_make_rows (x, step, rows, [] (uint64_t t, uint64_t) { return ~t; });
 }
 
 int
 rex_rows_true (ROWSET_EXPR_STATE * x, const ROWSET_EXPR_STEP * step, const ROWSET_MASK * rows)
 {
-  return rex_make_rows (x, step, rows,[](uint64_t t, uint64_t)
-			{
-			return t;
-			}
-  );
+  return rex_make_rows (x, step, rows, [] (uint64_t t, uint64_t) { return t; });
 }
+/* *INDENT-ON* */
 
 /* the right operand is jumped over, for the left one is NULL in every row: it is NULL too. But for one that is computed once:
  * another row can need it, and the reader's result is NULL whatever it has */

@@ -147,8 +147,8 @@ rex_rand_one (ROWSET_EXPR_STATE * x, const ROWSET_EXPR_STEP * step, uint32_t row
   dst->null_bits[cell / 64U] &= ~((uint64_t) 1 << (cell % 64U));
   if (step->op == REX_RAND_ONCE || (!has_seed && (step->flags & REX_FLAG_NULL_IS_RAND)))
     {
-      number = x->ctx->stmt_const.lrand;
-      real = x->ctx->stmt_const.drand;
+      number = x->run->stmt_const.lrand;
+      real = x->run->stmt_const.drand;
     }
   else
     {

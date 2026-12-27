@@ -163,7 +163,7 @@ namespace exec_test
 
   static const ROW_SOURCE_VTABLE expr_rows_vtable =
   {
-    expr_rows_open, expr_rows_next, expr_rows_close_pass, nullptr, nullptr
+    expr_rows_open, expr_rows_next, expr_rows_close_pass, qexec_rs_release_nothing, &qexec_No_trace
   };
 
   class expr_rows

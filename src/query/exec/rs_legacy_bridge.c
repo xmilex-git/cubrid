@@ -40,7 +40,7 @@ static RS_STATUS rs_legacy_bridge_next (THREAD_ENTRY * thread_p, QUERY_EXEC_CTX 
 					uint32_t max_rows);
 
 const ROW_SOURCE_VTABLE rs_Legacy_bridge_vtable = {
-  NULL, rs_legacy_bridge_next, NULL, NULL, NULL
+  qexec_rs_open_nothing, rs_legacy_bridge_next, qexec_rs_close_nothing, qexec_rs_release_nothing, &qexec_No_trace
 };
 
 static RS_STATUS

@@ -171,7 +171,7 @@ template ROWSET_EXPR_LOOPS rex_compare_loops<rowset_is_le> (int, int);
 int
 rex_compare (ROWSET_EXPR_STATE * x, const ROWSET_EXPR_STEP * step, const ROWSET_MASK * rows)
 {
-  const REL_OP op = (REL_OP) rowset_expr_compares (x->ctx->plan, x->prog)[step->aux].rel_op;
+  const REL_OP op = (REL_OP) rowset_expr_compares (x->run->plan, x->prog)[step->aux].rel_op;
   uint32_t row;
   const int error = rowset_str_compare (&x->rules[step->aux]->compare, op, x->vals[step->a], x->vals[step->b], rows,
 					x->cnt, REX_TRUE (x, step->dst), REX_UNKNOWN (x, step->dst), &row);
@@ -182,7 +182,7 @@ rex_compare (ROWSET_EXPR_STATE * x, const ROWSET_EXPR_STEP * step, const ROWSET_
 int
 rex_row_compare (ROWSET_EXPR_STATE * x, const ROWSET_EXPR_STEP * step)
 {
-  const REL_OP op = (REL_OP) rowset_expr_compares (x->ctx->plan, x->prog)[step->aux].rel_op;
+  const REL_OP op = (REL_OP) rowset_expr_compares (x->run->plan, x->prog)[step->aux].rel_op;
   int error = rowset_str_compare_row (&x->rules[step->aux]->compare, op, x->vals[step->a], x->vals[step->b],
 				      REX_TRUE (x, step->dst), REX_UNKNOWN (x, step->dst));
 
@@ -197,7 +197,7 @@ rex_row_compare (ROWSET_EXPR_STATE * x, const ROWSET_EXPR_STEP * step)
 int
 rex_like (ROWSET_EXPR_STATE * x, const ROWSET_EXPR_STEP * step, const ROWSET_MASK * rows)
 {
-  const uint16_t escape = rowset_expr_compares (x->ctx->plan, x->prog)[step->aux].escape;
+  const uint16_t escape = rowset_expr_compares (x->run->plan, x->prog)[step->aux].escape;
   uint32_t row;
   const int error = rowset_str_like (&x->rules[step->aux]->like, x->vals[step->a], x->vals[step->b],
 				     escape == ROWSET_EXPR_NONE ? NULL : x->vals[escape], rows, x->cnt,

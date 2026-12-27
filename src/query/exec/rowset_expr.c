@@ -901,14 +901,17 @@ rowset_expr_states_size (const XASL_PLAN_BLOB * plan)
 
 /*
  * rowset_expr_layout () - lay out the states of the programs in a new context
- *   ctx(in/out): its rowsets are laid out and share their columns; exprs[] gets the states
+ *   run(in): the execution of the context; its rowsets are laid out and share their columns
  *   links(in): the link table of the plan's programs
+ *   rowset_of(in): gives the output rowset of a node
+ *   states(out): one for each program
  *   base(in): rowset_expr_states_size () zeroed bytes at a cache line
  */
 void
-rowset_expr_layout (QUERY_EXEC_CTX * ctx, const ROWSET_EXPR_LINK * links, char *base)
+rowset_expr_layout (const EXEC_RUN * run, const ROWSET_EXPR_LINK * links, ROWSET_EXPR_NODE_FN rowset_of,
+		    ROWSET_EXPR_STATE ** states, char *base)
 {
-  const XASL_PLAN_BLOB *plan = ctx->plan;
+  const XASL_PLAN_BLOB *plan = run->plan;
   uint32_t i, v;
 
   for (i = 0; i < plan->expr_cnt; i++)
@@ -927,15 +930,15 @@ rowset_expr_layout (QUERY_EXEC_CTX * ctx, const ROWSET_EXPR_LINK * links, char *
 	    {
 	      rowsets[v] = (ROWSET *) (base + parts.rowsets[v]);
 	      (void) rowset_layout (rowset_expr_desc (plan, desc_off[v]), (char *) rowsets[v]);
-	      rowsets[v]->arena.heap_id = &ctx->heap_id;
+	      rowsets[v]->arena.heap_id = &run->heap_id;
 	    }
 	}
       x->link = &links[i];
       x->prog = prog;
       x->steps = rowset_expr_steps (plan, prog);
       x->values = values;
-      x->ctx = ctx;
-      x->rs = qexec_ctx_node_rowset (ctx, prog->node_id);
+      x->run = run;
+      x->rs = rowset_of (run, prog->node_id);
       x->words = ROWSET_EXPR_WORDS (x->rs->cap);
       x->start_cnt = prog->start_cnt;
       x->step_cnt = prog->step_cnt;
@@ -974,7 +977,7 @@ rowset_expr_layout (QUERY_EXEC_CTX * ctx, const ROWSET_EXPR_LINK * links, char *
 	  x->vals[v] = of_kind[values[v].kind]->cols[values[v].col];
 	  if (values[v].kind == REX_OUTER)
 	    {
-	      x->outer[v] = qexec_ctx_node_rowset (ctx, values[v].ref);
+	      x->outer[v] = rowset_of (run, values[v].ref);
 	    }
 	  else if (values[v].kind == REX_ONCE || values[v].kind == REX_PASS || values[v].kind == REX_TEMP)
 	    {
@@ -1005,7 +1008,7 @@ rowset_expr_layout (QUERY_EXEC_CTX * ctx, const ROWSET_EXPR_LINK * links, char *
 	{
 	  x->pass_rs->cnt = 1;
 	}
-      ctx->exprs[i] = x;
+      states[i] = x;
       base += parts.size;
     }
 }
@@ -1150,7 +1153,7 @@ rex_settle_rules (ROWSET_EXPR_STATE * x)
 	  const TP_DOMAIN *a = bind[0] ? x->vals[step->a]->domain : x->link->domains[x->values[step->a].domain];
 	  const TP_DOMAIN *b = bind[1] ? x->vals[step->b]->domain : x->link->domains[x->values[step->b].domain];
 
-	  rex_settle_rule ((ROWSET_EXPR_OP) step->op, &rowset_expr_compares (x->ctx->plan, x->prog)[step->aux],
+	  rex_settle_rule ((ROWSET_EXPR_OP) step->op, &rowset_expr_compares (x->run->plan, x->prog)[step->aux],
 			   &x->link->compares[step->aux], a, b, constant, &x->own_rules[step->aux]);
 	  x->rules[step->aux] = &x->own_rules[step->aux];
 	}
@@ -1175,11 +1178,11 @@ rex_start (ROWSET_EXPR_STATE * x)
 	  const DB_VALUE *value;
 	  const DB_TYPE type = (DB_TYPE) x->values[v].type_id;
 
-	  if (x->values[v].ref >= x->ctx->dbval_cnt)
+	  if (x->values[v].ref >= x->run->dbval_cnt)
 	    {
 	      return xasl_plan_corrupt ("an execution without a bind value of its plan");
 	    }
-	  value = &x->ctx->dbvals[x->values[v].ref];
+	  value = &x->run->dbvals[x->values[v].ref];
 	  if (!DB_IS_NULL (value) && DB_VALUE_DOMAIN_TYPE (value) != type
 	      && !(TP_IS_CHAR_TYPE (type) && TP_IS_CHAR_TYPE (DB_VALUE_DOMAIN_TYPE (value))))
 	    {
@@ -1197,13 +1200,13 @@ rex_start (ROWSET_EXPR_STATE * x)
     }
   if (prog->call_cnt > 0)
     {
-      x->vd.dbval_ptr = x->ctx->dbvals;
-      x->vd.dbval_cnt = (int) x->ctx->dbval_cnt;
-      x->vd.sys_datetime = x->ctx->stmt_const.sys_datetime;
-      x->vd.sys_epochtime = x->ctx->stmt_const.sys_epochtime;
+      x->vd.dbval_ptr = x->run->dbvals;
+      x->vd.dbval_cnt = (int) x->run->dbval_cnt;
+      x->vd.sys_datetime = x->run->stmt_const.sys_datetime;
+      x->vd.sys_epochtime = x->run->stmt_const.sys_epochtime;
       x->vd.sys_tz_offset_set = false;
-      x->vd.lrand = x->ctx->stmt_const.lrand;
-      x->vd.drand = x->ctx->stmt_const.drand;
+      x->vd.lrand = x->run->stmt_const.lrand;
+      x->vd.drand = x->run->stmt_const.drand;
     }
   rex_settle_rules (x);
   for (i = 0; i < x->start_cnt; i++)
@@ -1226,12 +1229,12 @@ rex_start (ROWSET_EXPR_STATE * x)
  * The rowsets the outer values are of have their cur_row, and their parent has materialized the columns.
  */
 int
-rowset_expr_open (THREAD_ENTRY * thread_p, QUERY_EXEC_CTX * ctx, ROWSET_EXPR_STATE * x)
+rowset_expr_open (THREAD_ENTRY * thread_p, const EXEC_RUN * run, ROWSET_EXPR_STATE * x)
 {
   uint32_t v;
   int error;
 
-  assert (x->ctx == ctx);
+  assert (x->run == run);
   x->thread_p = thread_p;
   x->xor_depth = 0;		/* what ended the last pass can have come in the middle of one */
   x->operand_error = NO_ERROR;
@@ -1285,7 +1288,7 @@ rex_drop_error (ROWSET_EXPR_STATE * x)
 {
   if (x->message != NULL)
     {
-      (void) rtmem_free (x->ctx->heap_id, x->message);
+      (void) rtmem_free (x->run->heap_id, x->message);
       x->message = NULL;
     }
   x->error_row = ROWSET_EXPR_NO_ROW;
@@ -1371,7 +1374,7 @@ __attribute__ ((cold))
     {
       return error;
     }
-  stop = qexec_check_stop (x->thread_p, x->ctx);
+  stop = qexec_check_stop (x->thread_p, x->run);
   if (stop != NO_ERROR)
     {
       return stop;
@@ -1382,7 +1385,7 @@ __attribute__ ((cold))
       return rowset_expr_row_error (x, row, error);	/* the one that takes its place has no arguments */
     }
   size = strlen (text) + 1;
-  message = (char *) rtmem_alloc (x->ctx->heap_id, size);
+  message = (char *) rtmem_alloc (x->run->heap_id, size);
   if (message == NULL)
     {
       return ER_OUT_OF_VIRTUAL_MEMORY;

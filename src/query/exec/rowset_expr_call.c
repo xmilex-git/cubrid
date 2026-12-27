@@ -72,7 +72,7 @@ rex_call_begin (ROWSET_EXPR_STATE * x, const ROWSET_EXPR_STEP * step, uint32_t r
   int error;
 
   c->called = &x->link->calls[step->aux];
-  c->operands = rowset_expr_operands (x->ctx->plan, x->prog) + step->a;
+  c->operands = rowset_expr_operands (x->run->plan, x->prog) + step->a;
   c->op = c->called->op;
   c->changing = 0;
   c->lazy = rex_null_is_empty (step) ? 0 : c->called->call->lazy;
@@ -305,7 +305,7 @@ int
 rowset_expr_call_batch (ROWSET_EXPR_STATE * x, const ROWSET_EXPR_STEP * step, const ROWSET_MASK * rows)
 {
   const ROWSET_EXPR_CALLED *const called = &x->link->calls[step->aux];
-  const uint16_t *const operands = rowset_expr_operands (x->ctx->plan, x->prog) + step->a;
+  const uint16_t *const operands = rowset_expr_operands (x->run->plan, x->prog) + step->a;
   ROWSET_FN_CALL call;
   uint32_t i;
   int error;

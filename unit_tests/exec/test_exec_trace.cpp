@@ -153,7 +153,7 @@ namespace
     return call < 2 ? RS_MORE : RS_EOF;
   }
 
-  const ROW_SOURCE_VTABLE filter_vtable = { nullptr, filter_next, nullptr, nullptr, nullptr };
+  const ROW_SOURCE_VTABLE filter_vtable = { qexec_rs_open_nothing, filter_next, qexec_rs_close_nothing, qexec_rs_release_nothing, &qexec_No_trace };
 }
 
 TEST (Trace, CountsOnlyTheActiveRows)
@@ -203,7 +203,7 @@ namespace
     return RS_ERROR;
   }
 
-  const ROW_SOURCE_VTABLE broken_vtable = { nullptr, broken_next, nullptr, nullptr, nullptr };
+  const ROW_SOURCE_VTABLE broken_vtable = { qexec_rs_open_nothing, broken_next, qexec_rs_close_nothing, qexec_rs_release_nothing, &qexec_No_trace };
 }
 
 TEST (Trace, RowsThatAnErrorLeavesInTheBatchAreNotCounted)
@@ -272,7 +272,7 @@ namespace
     return qexec_rs_next_eof (thread_p, ctx, state, max_rows);
   }
 
-  const ROW_SOURCE_VTABLE pages_vtable = { pages_open, pages_next, nullptr, nullptr, nullptr };
+  const ROW_SOURCE_VTABLE pages_vtable = { pages_open, pages_next, qexec_rs_close_nothing, qexec_rs_release_nothing, &qexec_No_trace };
 }
 
 TEST (Trace, BuffersOfAParentHoldThoseOfItsChildren)
@@ -376,8 +376,8 @@ namespace
 
   const RS_TRACE_STAT holder_stats[] = { { "First", false }, { "Second", false } };
   const RS_TRACE_DESC holder_desc = { holder_stats, 2, nullptr };
-  const ROW_SOURCE_VTABLE holder_vtable = { holder_open, holder_next, nullptr, nullptr, &holder_desc };
-  const ROW_SOURCE_VTABLE giver_vtable = { giver_open, giver_next, nullptr, giver_release, nullptr };
+  const ROW_SOURCE_VTABLE holder_vtable = { holder_open, holder_next, qexec_rs_close_nothing, qexec_rs_release_nothing, &holder_desc };
+  const ROW_SOURCE_VTABLE giver_vtable = { giver_open, giver_next, qexec_rs_close_nothing, giver_release, &qexec_No_trace };
 }
 
 TEST (TraceMemory, GoesToTheNodeThatAcquiredTheAreaWhoeverGivesItBack)
@@ -418,7 +418,7 @@ namespace
   }
 
   const RS_TRACE_DESC reader_desc = { reader_stats, 2, reader_name };
-  const ROW_SOURCE_VTABLE reader_vtable = { nullptr, nullptr, nullptr, nullptr, &reader_desc };
+  const ROW_SOURCE_VTABLE reader_vtable = { qexec_rs_open_nothing, qexec_rs_next_eof, qexec_rs_close_nothing, qexec_rs_release_nothing, &reader_desc };
 
   std::string text_of (const execution &run)
   {

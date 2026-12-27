@@ -84,7 +84,7 @@ qexec_trace_own_cnt (const ROW_SOURCE * node)
 {
   const RS_TRACE_DESC *desc = qexec_rs_vtable (node->type)->trace;
 
-  return desc != NULL ? desc->stat_cnt : 0;
+  return desc->stat_cnt;
 }
 
 /*
@@ -172,7 +172,7 @@ qexec_rs_open_traced (THREAD_ENTRY * thread_p, QUERY_EXEC_CTX * ctx, ROW_SOURCE_
   int error;
 
   qexec_trace_take_mark (thread_p, &mark);
-  error = state->vtbl->open != NULL ? state->vtbl->open (thread_p, ctx, state) : NO_ERROR;
+  error = state->vtbl->open (thread_p, ctx, state);
   qexec_trace_add_since (thread_p, ctx, state, &mark)->starts++;
   return error;
 }

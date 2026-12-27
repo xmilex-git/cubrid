@@ -48,6 +48,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "row_source_types.h"
 #include "dbtype_def.h"
 
 struct xasl_stmt_info;
@@ -82,11 +83,9 @@ typedef struct seg_slot_ref
 
 typedef enum row_source_type
 {
-  RS_LEGACY_XASL_BRIDGE = 1,	/* runs a legacy XASL tree; removed with the legacy executor (CBRD-28951) */
-#if defined (CUBRID_UNIT_TEST_ENABLED)
-  RS_MOCK_VALUES,		/* unit_tests/exec: a leaf that returns numbered rows */
-  RS_MOCK_CAPTURE,		/* unit_tests/exec: a node that returns the rows of its children, one child after another */
-#endif
+#define X(name, words, options, passes_rows, state_size, spec_size, vtable) RS_##name,
+  ROW_SOURCE_TYPES (X)
+#undef X
   RS_TYPE_MAX
 } ROW_SOURCE_TYPE;
 

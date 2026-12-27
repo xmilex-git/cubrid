@@ -70,6 +70,24 @@ static bool xasl_plan_text_ok (const XASL_PLAN_BLOB * plan, uint32_t off);
 static bool xasl_plan_bridge_spec_ok (const XASL_PLAN_BLOB * plan, const RS_LEGACY_BRIDGE_SPEC * spec);
 static uint32_t xasl_plan_meta_put (XASL_PLAN_BLOB * plan, uint32_t * at, const void *src, int cnt, size_t elem_size);
 
+/* what a plan knows of a row source type, by ROW_SOURCE_TYPE */
+static const struct
+{
+  const char *words;
+  const char *options;
+  bool passes_rows;
+  uint32_t state_size;
+  uint32_t spec_size;
+} xasl_Rs_types[] =
+{
+#define X(name, words, options, passes_rows, state_size, spec_size, vtable) \
+  {words, options, passes_rows, state_size, spec_size},
+  ROW_SOURCE_TYPES (X)
+#undef X
+};
+
+static_assert (sizeof (xasl_Rs_types) / sizeof (xasl_Rs_types[0]) == RS_TYPE_MAX, "each type has a row");
+
 /*
  * xasl_plan_rs_size () - the sizes of a row source type, which the client lays a plan out by and the server checks
  *   return: false for a type a plan cannot have
@@ -88,24 +106,18 @@ xasl_plan_rs_size (uint32_t type, uint32_t * state_size, uint32_t * spec_size)
       return true;
     }
 #endif /* CUBRID_UNIT_TEST_ENABLED */
-  switch (type)
+  if (type >= RS_TYPE_MAX || xasl_Rs_types[type].state_size == 0)
     {
-    case RS_LEGACY_XASL_BRIDGE:
-      *state_size = sizeof (RS_LEGACY_BRIDGE_STATE);
-      *spec_size = sizeof (RS_LEGACY_BRIDGE_SPEC);
-      return true;
-    default:
       return false;
     }
+  *state_size = xasl_Rs_types[type].state_size;
+  *spec_size = xasl_Rs_types[type].spec_size;
+  return true;
 }
 
 /*
- * xasl_plan_rs_passes_rows () - whether the rows a type returns are always those of its children's batches of the moment,
- *				 so that its output columns can be theirs (RCOL_FLAG_SHARED)
+ * xasl_plan_rs_passes_rows () - whether its output columns can be those of its children (row_source_types.h)
  *   type(in): ROW_SOURCE_TYPE
- *
- * False for a type that keeps rows (a sort, a hash table, a spill) or takes them from one of several branches: the batch
- * the column lies in has changed when its rows are read.
  */
 bool
 xasl_plan_rs_passes_rows (uint32_t type)
@@ -116,7 +128,7 @@ xasl_plan_rs_passes_rows (uint32_t type)
       return true;
     }
 #endif /* CUBRID_UNIT_TEST_ENABLED */
-  return false;			/* no type of the product does yet */
+  return type < RS_TYPE_MAX && xasl_Rs_types[type].passes_rows;
 }
 
 /*
@@ -128,21 +140,10 @@ xasl_plan_rs_passes_rows (uint32_t type)
 const char *
 xasl_plan_rs_words (uint32_t type, const char **options)
 {
-  *options = "";
-  switch (type)
-    {
-    case RS_LEGACY_XASL_BRIDGE:
-      return "ROW EXECUTOR";
-#if defined (CUBRID_UNIT_TEST_ENABLED)
-    case RS_MOCK_VALUES:
-      *options = "VALUES";
-      return "MOCK";
-    case RS_MOCK_CAPTURE:
-      return "CAPTURE";
-#endif /* CUBRID_UNIT_TEST_ENABLED */
-    default:
-      return "UNKNOWN";
-    }
+  const uint32_t row = type < RS_TYPE_MAX ? type : (uint32_t) RS_INVALID;
+
+  *options = xasl_Rs_types[row].options;
+  return xasl_Rs_types[row].words;
 }
 
 int

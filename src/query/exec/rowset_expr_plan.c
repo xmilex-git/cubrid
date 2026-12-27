@@ -98,15 +98,14 @@ static void rex_end_blocks (REX_CHECK * c, uint32_t i);
 static int rex_check_prog (const XASL_PLAN_BLOB * plan, const ROWSET_EXPR_PROG * prog, const ROW_SOURCE * node);
 
 /* a type whose comparison has kernels: its cell is of a fixed size and has an order of its own */
+/* *INDENT-OFF* */
 bool
 rowset_expr_type_has_kernels (int type_id)
 {
-  return type_id == ROWSET_TYPE_NUMBERS || rowset_visit_type (type_id,[](auto type)
-							      {
-							      return decltype (type)::has_order;
-							      }
-  );
+  return type_id == ROWSET_TYPE_NUMBERS
+    || rowset_visit_type (type_id, [] (auto type) { return decltype (type)::has_order; });
 }
+/* *INDENT-ON* */
 
 bool
 rowset_expr_type_is_number (int type_id)

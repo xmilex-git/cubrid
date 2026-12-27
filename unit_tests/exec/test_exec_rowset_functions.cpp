@@ -500,9 +500,8 @@ TEST_F (Functions, EltOfNull)
   EXPECT_EQ (got.values[1][0], "NULL");
 }
 
-// Under oracle_style_empty_string the body reads the number of a NULL when nothing is left of the string: the row path gives the
-// position of a row before.
-// shortcut: on a debug build the body stops at an assert there; run it on both when LOCATE computes over raw values
+// each row has its own position under oracle_style_empty_string, also when the start lies past the string
+// shortcut: release only; run it on both builds when LOCATE computes over raw values
 #if defined (NDEBUG)
 TEST_F (Functions, LocateBehindTheEnd)
 {

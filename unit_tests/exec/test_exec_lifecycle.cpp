@@ -172,7 +172,7 @@ namespace
     return NO_ERROR;
   }
 
-  const ROW_SOURCE_VTABLE build_vtable = { build_open, build_next, build_close_pass, nullptr, nullptr };
+  const ROW_SOURCE_VTABLE build_vtable = { build_open, build_next, build_close_pass, qexec_rs_release_nothing, &qexec_No_trace };
 
   class Lifecycle : public ::testing::Test
   {

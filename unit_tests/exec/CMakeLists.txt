@@ -118,6 +118,11 @@ foreach(variant "" "_mc")
 endforeach()
 
 # NUMERIC arithmetic over a batch against the functions of the row path (CBRD-28986); boots a database for the domains
+# the structure of src/query/exec, read from its sources
+exec_binary(test_exec_structure)
+target_compile_definitions(test_exec_structure PRIVATE EXEC_SOURCE_DIR="${CMAKE_SOURCE_DIR}/src/query/exec")
+exec_item(test_exec_structure test_exec_structure 30 "Structure.*")
+
 exec_binary(test_exec_rowset_numeric)
 exec_item(test_exec_rowset_numeric test_exec_rowset_numeric 60 "NumericBatch.*")
 

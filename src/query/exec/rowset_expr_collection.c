@@ -42,7 +42,7 @@ rex_collection_one (ROWSET_EXPR_STATE * x, const ROWSET_EXPR_STEP * step, uint32
   ROWSET_COL *const dst = x->vals[step->dst];
   const uint32_t cell = rowset_cell (dst, row);
   ROWSET_ARENA *const arena = &dst->owner->arena;	/* a copy in a column of the node is one of its own (rex_copy_dbval ()) */
-  const uint16_t *const operands = rowset_expr_operands (x->ctx->plan, x->prog) + step->a;
+  const uint16_t *const operands = rowset_expr_operands (x->run->plan, x->prog) + step->a;
   char *base = (char *) rowset_arena_alloc (arena, rowset_expr_collection_size (step->b));
   DB_COLLECTION *collection;
   DB_VALUE value;

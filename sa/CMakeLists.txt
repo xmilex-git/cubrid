@@ -322,6 +322,7 @@ set(QUERY_SOURCES
   ${QUERY_DIR}/xasl_cache.c
   ${QUERY_DIR}/xasl_to_stream.c
   ${QUERY_DIR}/exec/exec_mem_mgr.c
+  ${QUERY_DIR}/exec/exec_run.c
   ${QUERY_DIR}/exec/exec_test_hooks.c
   ${QUERY_DIR}/exec/qexec_ctx.c
   ${QUERY_DIR}/exec/qexec_trace.c

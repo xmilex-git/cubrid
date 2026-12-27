@@ -54,10 +54,13 @@ struct rowset_arena_chunk
 ROWSET_COL_FMT
 rowset_col_fmt_of_type (int type_id, uint16_t * elem_size)
 {
-  const bool is_fixed = rowset_visit_type (type_id,[elem_size] (auto type) {
-					   *elem_size = decltype (type)::elem_size;
-					   return decltype (type)::is_fixed;}
-  );
+  /* *INDENT-OFF* */
+  const bool is_fixed = rowset_visit_type (type_id, [elem_size] (auto type)
+    {
+      *elem_size = decltype (type)::elem_size;
+      return decltype (type)::is_fixed;
+    });
+  /* *INDENT-ON* */
 
   if (is_fixed)
     {

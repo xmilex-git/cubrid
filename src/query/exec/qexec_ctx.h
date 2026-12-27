@@ -117,6 +117,7 @@
 
 #include "dbtype_def.h"
 #include "exec_mem_mgr.h"
+#include "exec_run.h"
 #include "query_list.h"
 #include "rowset.h"
 #include "thread_compat.hpp"
@@ -131,13 +132,6 @@ typedef struct query_exec_ctx QUERY_EXEC_CTX;
 typedef struct qexec_trace QEXEC_TRACE;
 typedef struct row_source_state ROW_SOURCE_STATE;
 typedef struct row_source_vtable ROW_SOURCE_VTABLE;
-
-typedef enum rs_status
-{
-  RS_MORE = 0,
-  RS_EOF = 1,
-  RS_ERROR = -1
-} RS_STATUS;
 
 typedef RS_STATUS (*RS_NEXT_FN) (THREAD_ENTRY * thread_p, QUERY_EXEC_CTX * ctx, ROW_SOURCE_STATE * state,
 				 uint32_t max_rows);
@@ -185,8 +179,8 @@ typedef struct rs_trace_desc
 		       size_t size);
 } RS_TRACE_DESC;
 
-/* what a row source type does; a NULL entry does nothing and succeeds. The sizes of its state and its spec are the
- * client's too (xasl_plan_rs_size ()) */
+/* what a row source type does. An entry is never NULL: what has nothing to do names the function of qexec_Rs_nothing. The
+ * other columns of its row are the client's too (row_source_types.h) */
 struct row_source_vtable
 {
   int (*open) (THREAD_ENTRY * thread_p, QUERY_EXEC_CTX * ctx, ROW_SOURCE_STATE * state);
@@ -194,35 +188,16 @@ struct row_source_vtable
   int (*close_pass) (THREAD_ENTRY * thread_p, QUERY_EXEC_CTX * ctx, ROW_SOURCE_STATE * state);
   void (*release) (THREAD_ENTRY * thread_p, QUERY_EXEC_CTX * ctx, ROW_SOURCE_STATE * state);
 
-  const RS_TRACE_DESC *trace;	/* NULL when a trace has nothing of the type's own */
+  const RS_TRACE_DESC *trace;	/* what a trace has of the type's own */
 };
-
-/*
- * The constants of one execution, taken once at its start by qexec_stmt_const_take (): what SYS_DATETIME and the
- * values made of it, RAND () and DRAND () without a seed return, and for a plan whose meta asks for them
- * (XASL_PLAN_CONST_*), the session's time zone and the server's offset from UTC. A copy, not a lookup: a statement
- * whose rows are made after its start (by another worker, after a SET TIME ZONE between fetches) reads the values of
- * its start.
- */
-typedef struct stmt_const_snapshot
-{
-  DB_DATETIME sys_datetime;
-  DB_TIMESTAMP sys_epochtime;	/* the same instant in seconds */
-  long lrand;
-  double drand;
-  uint32_t taken;		/* XASL_PLAN_CONST_*: the ones below that were taken */
-  TZ_REGION session_tz_region;	/* XASL_PLAN_CONST_SESSION_TZ */
-  int sys_tz_offset_mins;	/* XASL_PLAN_CONST_SYS_TZ_OFFSET */
-} STMT_CONST_SNAPSHOT;
 
 /* a larger context block does not stay with the plan between two executions, as no thread and no query keeps more free
  * memory than this */
 #define QEXEC_CTX_MAX_KEPT_BYTES ((size_t) 1024 * 1024)
 
-struct query_exec_ctx
+struct query_exec_ctx:public EXEC_RUN
 {
   char **segs;			/* segs[i]: segment i of the plan */
-  const XASL_PLAN_BLOB *plan;
   ROW_SOURCE_STATE *root;
   ROW_SOURCE_STATE *running;	/* the node that runs now */
   QEXEC_TRACE *trace;		/* what each node took, NULL when the statement is not on trace (qexec_trace.h) */
@@ -235,13 +210,8 @@ struct query_exec_ctx
   bool released;		/* the last execution has been released */
   bool entered;			/* a thread is between qexec_ctx_enter () and qexec_ctx_leave () */
   uint32_t live_area_cnt;	/* work areas the operators have acquired and not released (exec_mem_mgr.h) */
-  HL_HEAPID heap_id;		/* what the running execution allocates from: the context of its query */
   HL_HEAPID block_heap_id;	/* what this block is from */
-  const struct rtmem_query_account *account;	/* that of heap_id, for qexec_check_stop () */
   QUERY_ID query_id;		/* the execution's query, which owns the temp files of its operators (temp_spill.h) */
-  STMT_CONST_SNAPSHOT stmt_const;	/* the execution's constants */
-  const DB_VALUE *dbvals;	/* its bind values, the caller's; NULL when it has none, and from the release on */
-  uint32_t dbval_cnt;
 
   /* the legacy XASL tree RS_LEGACY_XASL_BRIDGE runs; removed with it (CBRD-28951) */
   struct xasl_node *legacy_xasl;
@@ -275,7 +245,6 @@ extern void qexec_ctx_enter (THREAD_ENTRY * thread_p, QUERY_EXEC_CTX * ctx);
 extern void qexec_ctx_leave (THREAD_ENTRY * thread_p, QUERY_EXEC_CTX * ctx);
 extern void qexec_print_running (FILE * fp);
 
-extern int qexec_check_stop (THREAD_ENTRY * thread_p, const QUERY_EXEC_CTX * ctx);
 extern int qexec_rs_open (THREAD_ENTRY * thread_p, QUERY_EXEC_CTX * ctx, ROW_SOURCE_STATE * state);
 extern int qexec_rs_close_pass (THREAD_ENTRY * thread_p, QUERY_EXEC_CTX * ctx, ROW_SOURCE_STATE * state);
 extern RS_STATUS qexec_rs_next_eof (THREAD_ENTRY * thread_p, QUERY_EXEC_CTX * ctx, ROW_SOURCE_STATE * state,
@@ -316,6 +285,13 @@ qexec_rs_next (THREAD_ENTRY * thread_p, QUERY_EXEC_CTX * ctx, ROW_SOURCE_STATE *
 }
 
 extern const ROW_SOURCE_VTABLE rs_Legacy_bridge_vtable;
+
+/* the default functions, of a pass that finds nothing */
+extern const ROW_SOURCE_VTABLE qexec_Rs_nothing;
+extern int qexec_rs_open_nothing (THREAD_ENTRY * thread_p, QUERY_EXEC_CTX * ctx, ROW_SOURCE_STATE * state);
+extern int qexec_rs_close_nothing (THREAD_ENTRY * thread_p, QUERY_EXEC_CTX * ctx, ROW_SOURCE_STATE * state);
+extern void qexec_rs_release_nothing (THREAD_ENTRY * thread_p, QUERY_EXEC_CTX * ctx, ROW_SOURCE_STATE * state);
+extern const RS_TRACE_DESC qexec_No_trace;
 extern int qexec_execute_legacy_bridge (THREAD_ENTRY * thread_p, const XASL_PLAN_BLOB * plan, QUERY_EXEC_CTX * kept,
 					struct xasl_node *xasl, struct xasl_state *xasl_state,
 					const STMT_CONST_SNAPSHOT * stmt_const);

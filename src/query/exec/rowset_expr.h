@@ -21,7 +21,7 @@
  * One program (rowset_expr_plan.h) evaluates a node's condition and its expressions, for one row and for a batch. The
  * rows, values and errors are those of the row path (eval_pred (), fetch_peek_dbval ()) for the same tree. An operator:
  *
- *   open:	rowset_expr_open (thread_p, ctx, x)
+ *   open:	rowset_expr_open (thread_p, run, x)
  *   next:	if (rowset_expr_has_error (x)) return rowset_expr_raise (x);
  *		max_rows = rowset_expr_max_rows (x, max_rows);
  *		do
@@ -106,7 +106,7 @@
 #include <stdint.h>
 
 #include "fetch_arith_ops.h"
-#include "qexec_ctx.h"
+#include "exec_run.h"
 #include "query_opfunc.h"
 #include "rowset.h"
 #include "rowset_expr_plan.h"
@@ -203,7 +203,7 @@ struct rowset_expr_state
   uint32_t error_row;		/* ROWSET_EXPR_NO_ROW for none */
   int error;
   int severity;			/* of an error with a text */
-  char *message;		/* its text, of ctx->heap_id; NULL: the error has no arguments and was not set yet */
+  char *message;		/* its text, of run->heap_id; NULL: the error has no arguments and was not set yet */
 
   const ROWSET_EXPR_RULE **rules;	/* rules[i]: the rule of comparison i, in the link or below */
   ROWSET_EXPR_RULE *own_rules;	/* those with a bind value */
@@ -219,7 +219,7 @@ struct rowset_expr_state
   ROWSET **outer;		/* outer[v]: the rowset an outer value is read from */
   const ROWSET_EXPR_PROG *prog;
   const ROWSET_EXPR_VALUE *values;
-  QUERY_EXEC_CTX *ctx;
+  const EXEC_RUN *run;		/* the execution */
   THREAD_ENTRY *thread_p;	/* that of the running call */
 };
 
@@ -227,14 +227,18 @@ struct rowset_expr_state
 #define REX_TRUE(x, n)     ((x)->bits + (n))
 #define REX_UNKNOWN(x, n)  ((x)->bits + (n) + (x)->words)
 
+/* the output rowset of a node of the plan, which lies in the context of the execution */
+typedef ROWSET *(*ROWSET_EXPR_NODE_FN) (const EXEC_RUN * run, uint32_t node_id);
+
 extern size_t rowset_expr_link_size (const XASL_PLAN_BLOB * plan);
 extern int rowset_expr_link (const XASL_PLAN_BLOB * plan, struct tp_domain **domains, struct rtmem_arena *arena,
 			     ROWSET_EXPR_LINK ** links);
 extern size_t rowset_expr_states_size (const XASL_PLAN_BLOB * plan);
-extern void rowset_expr_layout (QUERY_EXEC_CTX * ctx, const ROWSET_EXPR_LINK * links, char *base);
+extern void rowset_expr_layout (const EXEC_RUN * run, const ROWSET_EXPR_LINK * links, ROWSET_EXPR_NODE_FN rowset_of,
+				ROWSET_EXPR_STATE ** states, char *base);
 extern void rowset_expr_release (ROWSET_EXPR_STATE * x);
 
-extern int rowset_expr_open (THREAD_ENTRY * thread_p, QUERY_EXEC_CTX * ctx, ROWSET_EXPR_STATE * x);
+extern int rowset_expr_open (THREAD_ENTRY * thread_p, const EXEC_RUN * run, ROWSET_EXPR_STATE * x);
 extern int rowset_expr_run (THREAD_ENTRY * thread_p, ROWSET_EXPR_STATE * x);
 extern RS_STATUS rowset_expr_raise (ROWSET_EXPR_STATE * x);
 
