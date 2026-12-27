@@ -437,6 +437,71 @@ numeric_repr_write_disk (unsigned char *digits, const unsigned char *buf, int di
 }
 
 #if defined (__cplusplus)
+extern bool numeric_compare_disk_aligned (const unsigned char *num1, const unsigned char *num2, int *cmp);
+
+/* 8 disk bytes as a number, the greatest byte first */
+STATIC_INLINE uint64_t
+numeric_repr_get_be64 (const unsigned char *bytes)
+{
+  uint64_t word;
+
+  memcpy (&word, bytes, sizeof (word));
+  return __builtin_bswap64 (word);
+}
+
+/*
+ * numeric_compare_disk () - compare two disk values as numeric_db_value_compare () compares the values
+ *   return: false when it does not decide (a coefficient of 17 bytes, or scales that are too far apart); compare the
+ *	     values then
+ *   num1(in), num2(in): disk values, header included
+ *   cmp(out): -1, 0 or 1
+ *
+ * Note: values of one size and one scale, which is nearly every pair of a column, compare by words of the
+ *	 coefficient. The digits in the header are not used for the order. No byte behind a value is read.
+ */
+STATIC_INLINE bool
+numeric_compare_disk (const unsigned char *num1, const unsigned char *num2, int *cmp)
+{
+  const bool is_negative = (num1[0] & NUMERIC_VALUE_SIGN_BIT_MASK) != 0;
+  const int size = num1[0] & 0x7F;
+  uint64_t word1, word2;
+
+  if (num1[0] != num2[0] || num1[2] != num2[2] || ((num1[1] ^ num2[1]) & NUMERIC_HEADER_SCALE_SIGN_BIT_MASK) != 0)
+    {
+      return numeric_compare_disk_aligned (num1, num2, cmp);
+    }
+
+  if (size < 8)
+    {
+      word1 = num1[NUMERIC_HEADER_SIZE];
+      word2 = num2[NUMERIC_HEADER_SIZE];
+    }
+  else
+    {
+      /* the coefficient bytes among the first 8, without the header */
+      const uint64_t mask = ~(uint64_t) 0 >> (NUMERIC_HEADER_SIZE * 8);
+
+      word1 = numeric_repr_get_be64 (num1) & mask;
+      word2 = numeric_repr_get_be64 (num2) & mask;
+      if (word1 == word2 && size > 8)
+	{
+	  /* sizes 12, 16 and 20: the next 8 bytes, or the last 8 when there are fewer */
+	  const int next = size < 16 ? size - 8 : 8;
+
+	  word1 = numeric_repr_get_be64 (num1 + next);
+	  word2 = numeric_repr_get_be64 (num2 + next);
+	  if (word1 == word2 && size > 16)
+	    {
+	      word1 = numeric_repr_get_be64 (num1 + size - 8);
+	      word2 = numeric_repr_get_be64 (num2 + size - 8);
+	    }
+	}
+    }
+
+  *cmp = (word1 == word2) ? 0 : ((word1 < word2) != is_negative) ? -1 : 1;
+  return true;
+}
+
 /*
  * numeric_hash_mod () - reduce a value mod NUMERIC_HASH_PRIME
  *   return: the value mod 2^61 - 1

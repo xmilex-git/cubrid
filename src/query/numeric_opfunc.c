@@ -3683,6 +3683,65 @@ numeric_raw_compare (const NUMERIC_VIEW * a, const NUMERIC_VIEW * b)
 }
 
 /*
+ * numeric_compare_disk_aligned () - numeric_compare_disk () for values of different signs, sizes or scales
+ *   return: false when it does not decide, or when a size is none of a disk value
+ *   num1(in), num2(in): disk values, header included
+ *   cmp(out): -1, 0 or 1
+ */
+bool
+numeric_compare_disk_aligned (const unsigned char *num1, const unsigned char *num2, int *cmp)
+{
+  const bool is_negative = (num1[0] & NUMERIC_VALUE_SIGN_BIT_MASK) != 0;
+  unsigned char buf1[DB_NUMERIC_BUF_SIZE], buf2[DB_NUMERIC_BUF_SIZE];
+  uint128_t c1, c2;
+  int scale1, scale2, scale_diff;
+
+  if (is_negative != ((num2[0] & NUMERIC_VALUE_SIGN_BIT_MASK) != 0))
+    {
+      *cmp = is_negative ? -1 : 1;
+      return true;
+    }
+  if (!numeric_repr_read_disk (buf1, num1 + NUMERIC_HEADER_SIZE, num1[0] & 0x7F)
+      || !numeric_repr_read_disk (buf2, num2 + NUMERIC_HEADER_SIZE, num2[0] & 0x7F))
+    {
+      return false;
+    }
+
+  scale1 = (num1[1] & NUMERIC_HEADER_SCALE_SIGN_BIT_MASK) ? -(int) num1[2] : (int) num1[2];
+  scale2 = (num2[1] & NUMERIC_HEADER_SCALE_SIGN_BIT_MASK) ? -(int) num2[2] : (int) num2[2];
+  scale_diff = scale2 - scale1;
+  if (scale_diff == 0)
+    {
+      *cmp = numeric_operation_compare (buf1, buf2, DB_NUMERIC_BUF_SIZE);
+    }
+  else
+    {
+      if (buf1[0] != 0 || buf2[0] != 0 || scale_diff > NUMERIC_POW10_U128_MAX || -scale_diff > NUMERIC_POW10_U128_MAX)
+	{
+	  return false;
+	}
+
+      /* both coefficients fit a u128: scale up the one of the smaller scale; past 2^128 it is the larger */
+      c1 = ((uint128_t) numeric_repr_get_be64 (buf1 + 1) << 64) | numeric_repr_get_be64 (buf1 + 9);
+      c2 = ((uint128_t) numeric_repr_get_be64 (buf2 + 1) << 64) | numeric_repr_get_be64 (buf2 + 9);
+      if (scale_diff > 0)
+	{
+	  *cmp = __builtin_mul_overflow (c1, numeric_pow10_u128.value[scale_diff], &c1) ? 1 : (c1 > c2) - (c1 < c2);
+	}
+      else
+	{
+	  *cmp = __builtin_mul_overflow (c2, numeric_pow10_u128.value[-scale_diff], &c2) ? -1 : (c1 > c2) - (c1 < c2);
+	}
+    }
+
+  if (is_negative)
+    {
+      *cmp = -*cmp;
+    }
+  return true;
+}
+
+/*
  * numeric_db_value_compare () -
  *   return: NO_ERROR, or ER_code
  *     Errors:

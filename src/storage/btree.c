@@ -47,6 +47,7 @@
 #include "partition_sr.h"
 #include "porting_inline.hpp"
 #include "query_opfunc.h"
+#include "numeric_opfunc.h"
 #include "object_primitive.h"
 #include "object_representation.h"
 #include "perf_monitor.h"
@@ -377,19 +378,23 @@ struct btree_search_key_helper
   { BTREE_KEY_NOTFOUND, NULL_SLOTID, btree_search_key_helper::NO_FENCE_KEY, DB_EQ, NULL }
 // *INDENT-ON*
 
-/* BTREE_INTEGRAL_SEARCH_KEY - CBRD-27862: a search key a node search compares with the key images of the records it
+/* BTREE_IMAGE_SEARCH_KEY - CBRD-27862: a search key a node search compares with the key images of the records it
  * reads, without reading each key into a DB_VALUE. An index of one column of an integral type (SHORT, INTEGER,
  * BIGINT) keeps its keys as the type's native image (mr_index_writeval_short, _int, _bigint); a search key of that
  * type that compares as it is - a key of the index's own domain, or a bound whose comparison is the type's cmpval
  * without a conversion - orders as its value does, which the search compares with the image's.
+ * The key of a NUMERIC index is the disk form of the value, whose size differs from key to key: the search key is kept
+ * in that form too (numeric_compare_disk ()).
  */
-typedef struct btree_integral_search_key BTREE_INTEGRAL_SEARCH_KEY;
-struct btree_integral_search_key
+typedef struct btree_image_search_key BTREE_IMAGE_SEARCH_KEY;
+struct btree_image_search_key
 {
   DB_BIGINT value;		/* the search key's value */
   int size;			/* the size of a key image: OR_SHORT_SIZE, OR_INT_SIZE or OR_BIGINT_SIZE; 0 when the
 				 * search reads the keys as DB_VALUEs */
   bool is_desc;			/* a descending index: its order is the values' reversed */
+  bool is_numeric;		/* compare numeric, not value; size is the least size of a disk value */
+  unsigned char numeric[NUMERIC_HEADER_SIZE + DB_NUMERIC_BUF_SIZE];	/* the search key in its disk form */
 };
 
 /* BTREE_REC_SATISFIES_SNAPSHOT_HELPER -
@@ -1361,12 +1366,11 @@ STATIC_INLINE DB_VALUE_COMPARE_RESULT btree_compare_bound_key (const BTID_INT * 
 							       const DOMAIN_KEY_BOUND * bound,
 							       const DOMAIN_COMPARE * compares, DB_VALUE * key,
 							       int *start_colp) __attribute__ ((ALWAYS_INLINE));
-STATIC_INLINE int btree_integral_search_key_init (const BTID_INT * btid, const TP_DOMAIN * node_key_type,
-						  const DB_VALUE * key, const DOMAIN_COMPARE * compares,
-						  BTREE_INTEGRAL_SEARCH_KEY * search_key)
-  __attribute__ ((ALWAYS_INLINE));
-STATIC_INLINE DB_VALUE_COMPARE_RESULT btree_integral_search_key_compare (const BTREE_INTEGRAL_SEARCH_KEY * search_key,
-									 const char *image)
+STATIC_INLINE int btree_image_search_key_init (const BTID_INT * btid, const TP_DOMAIN * node_key_type,
+					       const DB_VALUE * key, const DOMAIN_COMPARE * compares,
+					       BTREE_IMAGE_SEARCH_KEY * search_key) __attribute__ ((ALWAYS_INLINE));
+STATIC_INLINE DB_VALUE_COMPARE_RESULT btree_image_search_key_compare (const BTREE_IMAGE_SEARCH_KEY * search_key,
+								      const char *image)
   __attribute__ ((ALWAYS_INLINE));
 STATIC_INLINE int btree_leaf_record_key_offset (const BTID_INT * btid, RECDES * rec) __attribute__ ((ALWAYS_INLINE));
 STATIC_INLINE const char *btree_leaf_record_key_image (const BTID_INT * btid, RECDES * rec, int size)
@@ -1374,9 +1378,9 @@ STATIC_INLINE const char *btree_leaf_record_key_image (const BTID_INT * btid, RE
 STATIC_INLINE const char *btree_non_leaf_record_key_image (RECDES * rec, NON_LEAF_REC * non_leaf_rec, int size)
   __attribute__ ((ALWAYS_INLINE));
 #if !defined(NDEBUG)
-static void btree_integral_search_key_check (THREAD_ENTRY * thread_p, BTID_INT * btid, RECDES * rec,
-					     BTREE_NODE_TYPE node_type, DB_VALUE * key, const DOMAIN_KEY_BOUND * bound,
-					     const DOMAIN_COMPARE * compares, DB_VALUE_COMPARE_RESULT c);
+static void btree_image_search_key_check (THREAD_ENTRY * thread_p, BTID_INT * btid, RECDES * rec,
+					  BTREE_NODE_TYPE node_type, DB_VALUE * key, const DOMAIN_KEY_BOUND * bound,
+					  const DOMAIN_COMPARE * compares, DB_VALUE_COMPARE_RESULT c);
 #endif
 static int btree_compare_individual_key_value (DB_VALUE * key1, DB_VALUE * key2, TP_DOMAIN * key_domain);
 static int btree_get_next_page_vpid (THREAD_ENTRY * thread_p, PAGE_PTR leaf_page, VPID * next_vpid);
@@ -5295,8 +5299,8 @@ btree_initialize_new_page (THREAD_ENTRY * thread_p, PAGE_PTR page, void *args)
 }
 
 /*
- * btree_integral_search_key_init () - CBRD-27862: whether a node search compares its records' key images with the
- *				       search key (BTREE_INTEGRAL_SEARCH_KEY)
+ * btree_image_search_key_init () - CBRD-27862: whether a node search compares its records' key images with the
+ *				       search key (BTREE_IMAGE_SEARCH_KEY)
  *   return: the size of a key image, 0 when the search reads the keys as DB_VALUEs
  *   btid(in): B-tree info
  *   node_key_type(in): the domain of the node's keys (a non-leaf key's, btree_generate_prefix_domain)
@@ -5305,14 +5309,15 @@ btree_initialize_new_page (THREAD_ENTRY * thread_p, PAGE_PTR page, void *args)
  *   search_key(out): the search key's value and the index's order
  */
 STATIC_INLINE int
-btree_integral_search_key_init (const BTID_INT * btid, const TP_DOMAIN * node_key_type, const DB_VALUE * key,
-				const DOMAIN_COMPARE * compares, BTREE_INTEGRAL_SEARCH_KEY * search_key)
+btree_image_search_key_init (const BTID_INT * btid, const TP_DOMAIN * node_key_type, const DB_VALUE * key,
+			     const DOMAIN_COMPARE * compares, BTREE_IMAGE_SEARCH_KEY * search_key)
 {
   const DB_TYPE type = TP_DOMAIN_TYPE (node_key_type);
 
   search_key->value = 0;
   search_key->size = 0;
   search_key->is_desc = false;
+  search_key->is_numeric = false;
   if (DB_IS_NULL (key) || DB_VALUE_DOMAIN_TYPE (key) != type)
     {
       return 0;
@@ -5339,6 +5344,20 @@ btree_integral_search_key_init (const BTID_INT * btid, const TP_DOMAIN * node_ke
       search_key->value = db_get_bigint (key);
       search_key->size = OR_BIGINT_SIZE;
       break;
+    case DB_TYPE_NUMERIC:
+      {
+	OR_BUF buf;
+
+	or_init (&buf, (char *) search_key->numeric, sizeof (search_key->numeric));
+	if (pr_type_from_id (type)->index_writeval (&buf, key) != NO_ERROR)
+	  {
+	    assert (false);
+	    return 0;
+	  }
+	search_key->is_numeric = true;
+	search_key->size = numeric_repr_disk_size_by_precision (1);
+      }
+      break;
     default:
       return 0;
     }
@@ -5348,17 +5367,36 @@ btree_integral_search_key_init (const BTID_INT * btid, const TP_DOMAIN * node_ke
 }
 
 /*
- * btree_integral_search_key_compare () - CBRD-27862: the search key compared with a record's key image, as the index
+ * btree_image_search_key_compare () - CBRD-27862: the search key compared with a record's key image, as the index
  *					  orders them (btree_compare_key's answer for the two values)
  *   return: DB_LT, DB_EQ or DB_GT
- *   search_key(in): search key (btree_integral_search_key_init)
+ *   search_key(in): search key (btree_image_search_key_init)
  *   image(in): the key image in a record (btree_leaf_record_key_image, btree_non_leaf_record_key_image)
  */
 STATIC_INLINE DB_VALUE_COMPARE_RESULT
-btree_integral_search_key_compare (const BTREE_INTEGRAL_SEARCH_KEY * search_key, const char *image)
+btree_image_search_key_compare (const BTREE_IMAGE_SEARCH_KEY * search_key, const char *image)
 {
   DB_BIGINT value;
   DB_VALUE_COMPARE_RESULT c;
+
+  if (search_key->is_numeric)
+    {
+      int cmp;
+
+      if (numeric_compare_disk (search_key->numeric, (const unsigned char *) image, &cmp))
+	{
+	  c = (cmp < 0) ? DB_LT : (cmp > 0) ? DB_GT : DB_EQ;
+	}
+      else
+	{
+	  c = tp_Numeric.index_cmpdisk ((void *) search_key->numeric, (void *) image, &tp_Numeric_domain, 1, 1, NULL);
+	}
+      if (search_key->is_desc)
+	{
+	  c = ((c == DB_GT) ? DB_LT : (c == DB_LT) ? DB_GT : c);
+	}
+      return c;
+    }
 
   switch (search_key->size)
     {
@@ -5470,7 +5508,7 @@ btree_non_leaf_record_key_image (RECDES * rec, NON_LEAF_REC * non_leaf_rec, int 
 
 #if !defined(NDEBUG)
 /*
- * btree_integral_search_key_check () - CBRD-27862: assert that comparing a record's key image answers as comparing
+ * btree_image_search_key_check () - CBRD-27862: assert that comparing a record's key image answers as comparing
  *					the key read into a DB_VALUE does (btree_compare_bound_key)
  *   return: void
  *   thread_p(in): thread entry
@@ -5480,12 +5518,12 @@ btree_non_leaf_record_key_image (RECDES * rec, NON_LEAF_REC * non_leaf_rec, int 
  *   key(in): search key
  *   bound(in): how the key compares; NULL for a key of the index's own domain
  *   compares(in): the bound's comparison with the node's keys
- *   c(in): btree_integral_search_key_compare's answer
+ *   c(in): btree_image_search_key_compare's answer
  */
 static void
-btree_integral_search_key_check (THREAD_ENTRY * thread_p, BTID_INT * btid, RECDES * rec, BTREE_NODE_TYPE node_type,
-				 DB_VALUE * key, const DOMAIN_KEY_BOUND * bound, const DOMAIN_COMPARE * compares,
-				 DB_VALUE_COMPARE_RESULT c)
+btree_image_search_key_check (THREAD_ENTRY * thread_p, BTID_INT * btid, RECDES * rec, BTREE_NODE_TYPE node_type,
+			      DB_VALUE * key, const DOMAIN_KEY_BOUND * bound, const DOMAIN_COMPARE * compares,
+			      DB_VALUE_COMPARE_RESULT c)
 {
   DB_VALUE rec_key;
   bool clear_key;
@@ -5540,7 +5578,7 @@ btree_search_nonleaf_page (THREAD_ENTRY * thread_p, BTID_INT * btid, PAGE_PTR pa
   DB_VALUE temp_key;
   RECDES rec;
   NON_LEAF_REC non_leaf_rec;
-  BTREE_INTEGRAL_SEARCH_KEY integral_key;
+  BTREE_IMAGE_SEARCH_KEY image_key;
   const char *key_image;
 
   /* initialize child page identifier */
@@ -5590,12 +5628,13 @@ btree_search_nonleaf_page (THREAD_ENTRY * thread_p, BTID_INT * btid, PAGE_PTR pa
   /* for non-compressed midxkey; separator is not compressed */
   left_start_col = right_start_col = 0;
 
-  /* CBRD-27862: a key of an integral type compares with the records' key images; the page boundaries read DB_VALUEs */
-  (void) btree_integral_search_key_init (btid, btid->nonleaf_key_type, key,
-					 bound != NULL ? bound->nonleaf_compares : NULL, &integral_key);
+  /* CBRD-27862: a key of an integral type or a NUMERIC compares with the records' key images; the page boundaries read
+   * DB_VALUEs */
+  (void) btree_image_search_key_init (btid, btid->nonleaf_key_type, key,
+				      bound != NULL ? bound->nonleaf_compares : NULL, &image_key);
   if (page_bounds != NULL)
     {
-      integral_key.size = 0;
+      image_key.size = 0;
     }
 
   left = 2;			/* Ignore dummy key (neg-inf or 1st key) */
@@ -5612,14 +5651,13 @@ btree_search_nonleaf_page (THREAD_ENTRY * thread_p, BTID_INT * btid, PAGE_PTR pa
 	  return ER_FAILED;
 	}
 
-      key_image = (integral_key.size > 0) ? btree_non_leaf_record_key_image (&rec, &non_leaf_rec, integral_key.size)
-	: NULL;
+      key_image = (image_key.size > 0) ? btree_non_leaf_record_key_image (&rec, &non_leaf_rec, image_key.size) : NULL;
       if (key_image != NULL)
 	{
-	  c = btree_integral_search_key_compare (&integral_key, key_image);
+	  c = btree_image_search_key_compare (&image_key, key_image);
 #if !defined(NDEBUG)
-	  btree_integral_search_key_check (thread_p, btid, &rec, BTREE_NON_LEAF_NODE, key, bound,
-					   bound != NULL ? bound->nonleaf_compares : NULL, (DB_VALUE_COMPARE_RESULT) c);
+	  btree_image_search_key_check (thread_p, btid, &rec, BTREE_NON_LEAF_NODE, key, bound,
+					bound != NULL ? bound->nonleaf_compares : NULL, (DB_VALUE_COMPARE_RESULT) c);
 #endif
 	}
       else
@@ -5932,7 +5970,7 @@ btree_search_leaf_page (THREAD_ENTRY * thread_p, BTID_INT * btid, PAGE_PTR page_
   /* a bound that merges keys: the slot of the last key found that compares equal, and whether the upper fence did */
   INT16 equal_slot = NULL_SLOTID;
   bool upper_fence_equal = false;
-  BTREE_INTEGRAL_SEARCH_KEY integral_key;
+  BTREE_IMAGE_SEARCH_KEY image_key;
   const char *key_image;
 
   /* Assert expected arguments. */
@@ -5943,9 +5981,9 @@ btree_search_leaf_page (THREAD_ENTRY * thread_p, BTID_INT * btid, PAGE_PTR page_
 
   btree_init_temp_key_value (&clear_key, &temp_key);
 
-  /* CBRD-27862: a key of an integral type compares with the records' key images */
-  (void) btree_integral_search_key_init (btid, btid->key_type, key,
-					 search_key->bound != NULL ? search_key->bound->compares : NULL, &integral_key);
+  /* CBRD-27862: a key of an integral type or a NUMERIC compares with the records' key images */
+  (void) btree_image_search_key_init (btid, btid->key_type, key,
+				      search_key->bound != NULL ? search_key->bound->compares : NULL, &image_key);
 
   /* Initialize search results. */
   search_key->result = BTREE_KEY_NOTFOUND;
@@ -6021,16 +6059,16 @@ btree_search_leaf_page (THREAD_ENTRY * thread_p, BTID_INT * btid, PAGE_PTR page_
 	  return ER_FAILED;
 	}
 
-      key_image = (integral_key.size > 0) ? btree_leaf_record_key_image (btid, &rec, integral_key.size) : NULL;
+      key_image = (image_key.size > 0) ? btree_leaf_record_key_image (btid, &rec, image_key.size) : NULL;
       if (key_image != NULL)
 	{
 	  /* Compare searched key with current middle key's image. */
-	  c = btree_integral_search_key_compare (&integral_key, key_image);
+	  c = btree_image_search_key_compare (&image_key, key_image);
 	  is_record_read = true;
 #if !defined(NDEBUG)
-	  btree_integral_search_key_check (thread_p, btid, &rec, BTREE_LEAF_NODE, key, search_key->bound,
-					   search_key->bound != NULL ? search_key->bound->compares : NULL,
-					   (DB_VALUE_COMPARE_RESULT) c);
+	  btree_image_search_key_check (thread_p, btid, &rec, BTREE_LEAF_NODE, key, search_key->bound,
+					search_key->bound != NULL ? search_key->bound->compares : NULL,
+					(DB_VALUE_COMPARE_RESULT) c);
 #endif
 	}
       else
