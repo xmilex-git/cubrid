@@ -100,6 +100,8 @@ int db_timestamp_decode_w_tz_id_core (const DB_TIMESTAMP * utime, const TZ_ID * 
 				      DB_TIME * timeval, date_conversion_error * date_error);
 int db_timestamp_encode_ses_core (const DB_DATE * date, const DB_TIME * timeval, DB_TIMESTAMP * utime,
 				  TZ_ID * dest_tz_id, date_conversion_error * date_error);
+int db_timestamp_encode_w_reg_core (const DB_DATE * date, const DB_TIME * timeval, const TZ_REGION * tz_region,
+				    DB_TIMESTAMP * utime, TZ_ID * dest_tz_id, date_conversion_error * date_error);
 int db_timestamp_encode_utc_core (const DB_DATE * date, const DB_TIME * timeval, DB_TIMESTAMP * utime,
 				  date_conversion_error * date_error);
 int db_timestamp_to_string_core (char *buf, int bufsize, DB_TIMESTAMP * utime, date_conversion_error * date_error);

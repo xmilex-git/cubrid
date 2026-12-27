@@ -312,6 +312,454 @@ rfn_datediff (ROWSET_FN_CALL *call)
 }
 
 /******************************************************************************
+ * intervals and months
+ ******************************************************************************/
+
+/* the function has no value for the row and the error is set already */
+static int
+rfn_no_value_set (ROWSET_COL *dst, uint32_t row, int error, bool is_null)
+{
+  if (is_null)
+    {
+      er_clear ();
+      rowset_fn_put_null (dst, row);
+      return NO_ERROR;
+    }
+  return error;
+}
+
+/* the interval of a row; that of a constant is made one time, before the first row */
+template <int AMOUNT, bool IS_ADDDATE>
+struct rfn_interval
+{
+  const ROWSET_COL *amounts;
+  int unit;
+  bool is_minus;
+  bool is_once;
+  int error;
+  DB_INTERVAL once;
+
+  rfn_interval (const ROWSET_FN_CALL *call, bool minus)
+    : amounts (call->args[1]), unit (IS_ADDDATE ? 0 : *(const int *) rowset_fixed (call->args[2], 0)), is_minus (minus),
+      is_once ((amounts->flags & RCOL_FLAG_CONST) != 0 && !rowset_is_null (amounts, 0)), error (NO_ERROR), once { 0, 0 }
+  {
+    if (is_once)
+      {
+	error = make (0, &once);
+      }
+  }
+
+  inline int read (uint32_t row, DB_INTERVAL *by) const
+  {
+    if (is_once)
+      {
+	*by = once;
+	return error;
+      }
+    return make (row, by);
+  }
+
+  inline int make (uint32_t row, DB_INTERVAL *by) const
+  {
+    int rc = NO_ERROR;
+
+    if constexpr (AMOUNT == RFN_STRING)
+      {
+	const ROWSET_SLICE *const s = rowset_slice (amounts, row);
+
+	rc = db_interval_of_text (unit, s->ptr, (int) s->len, by);
+      }
+    else
+      {
+	const DB_BIGINT amount = rfn_cells<AMOUNT> (amounts)[row];
+
+	if constexpr (IS_ADDDATE)
+	  {
+	    *by = { 0, amount * MILLISECONDS_OF_ONE_DAY };
+	  }
+	else
+	  {
+	    rc = db_interval_of_number (unit, amount, by);
+	  }
+      }
+    if (is_minus && rc == NO_ERROR)
+      {
+	*by = { -by->months, -by->ms };
+      }
+    return rc;
+  }
+};
+
+/* ADDDATE, SUBDATE, DATE_ADD and DATE_SUB. A zone is added to in its UTC, and a TIMESTAMP too */
+template <int TYPE, int TO, int AMOUNT, bool IS_ADDDATE, bool IS_MINUS>
+static int
+rfn_shift (ROWSET_FN_CALL *call)
+{
+  const rfn_interval<AMOUNT, IS_ADDDATE> interval (call, IS_MINUS);
+  const rfn_cells<TYPE> from (call->args[0]);
+  typename rowset_type<TO>::cell *const d = (typename rowset_type<TO>::cell *) call->dst->data;
+  const bool is_null = prm_get_bool_value (PRM_ID_RETURN_NULL_ON_FUNCTION_ERRORS);
+  constexpr bool is_timestamp = TYPE == DB_TYPE_TIMESTAMP || TYPE == DB_TYPE_TIMESTAMPLTZ || TYPE == DB_TYPE_TIMESTAMPTZ;
+  constexpr int zero_date = IS_ADDDATE ? ER_ATTEMPT_TO_USE_ZERODATE
+    : is_timestamp ? ER_TIMESTAMP_CONVERSION : ER_DATE_CONVERSION;
+
+  return rfn_each_value (call, call->args[0], call->args[1], [=] (uint32_t row) -> int
+    {
+      DB_DATETIMETZ at;
+      DB_INTERVAL by;
+      int error = interval.read (row, &by);
+
+      if (__builtin_expect (error != NO_ERROR, 0))
+	{
+	  return rfn_no_value (call->dst, row, error, is_null || error == ER_FAILED);
+	}
+      if constexpr (TYPE == DB_TYPE_DATE)
+	{
+	  at.datetime = { from[row], 0 };
+	}
+      else if constexpr (TYPE == DB_TYPE_DATETIMETZ)
+	{
+	  at = from[row];
+	}
+      else if constexpr (TYPE == DB_TYPE_TIMESTAMPTZ)
+	{
+	  db_timestamp_as_utc (from[row].timestamp, &at.datetime);
+	  at.tz_id = from[row].tz_id;
+	}
+      else if constexpr (is_timestamp)
+	{
+	  db_timestamp_as_utc (from[row], &at.datetime);
+	}
+      else
+	{
+	  at.datetime = from[row];
+	}
+
+      if (__builtin_expect (db_local_is_zero (at.datetime), 0))
+	{
+	  return rfn_no_value (call->dst, row, zero_date, is_null);
+	}
+      error = db_local_shift (&at.datetime, by);
+      if (__builtin_expect (error != NO_ERROR, 0) && !(TYPE == DB_TYPE_DATE && error == ER_DATE_CONVERSION))
+	{
+	  return rfn_no_value (call->dst, row, error, is_null);
+	}
+
+      if constexpr (TO == DB_TYPE_DATE)
+	{
+	  d[row] = at.datetime.date;
+	}
+      else if constexpr (TO == DB_TYPE_DATETIMETZ)
+	{
+	  error = tz_datetimetz_fix_zone (&at, &d[row]);
+	  return error == NO_ERROR ? NO_ERROR : rfn_no_value_set (call->dst, row, error, is_null);
+	}
+      else if constexpr (TYPE == DB_TYPE_TIMESTAMP)
+	{
+	  error = tz_datetimeltz_to_local (&at.datetime, &d[row]);
+	  return error == NO_ERROR ? NO_ERROR : rfn_no_value_set (call->dst, row, error, is_null);
+	}
+      else
+	{
+	  d[row] = at.datetime;
+	}
+      return NO_ERROR;
+    });
+}
+
+/* the same with a string that has a date */
+template <int AMOUNT, bool IS_ADDDATE, bool IS_MINUS>
+static int
+rfn_shift_text (ROWSET_FN_CALL *call)
+{
+  const rfn_interval<AMOUNT, IS_ADDDATE> interval (call, IS_MINUS);
+  const ROWSET_COL *const from = call->args[0];
+  const bool is_of_days = IS_ADDDATE || db_interval_is_of_days (interval.unit);
+  const bool is_null = prm_get_bool_value (PRM_ID_RETURN_NULL_ON_FUNCTION_ERRORS);
+  const int rc = rfn_each_value (call, from, call->args[1], [=] (uint32_t row) -> int
+    {
+      const ROWSET_SLICE *const s = rowset_slice (from, row);
+      DB_INTERVAL by;
+      char text[DB_SHIFTED_TEXT], *copy;
+      int length, error = interval.read (row, &by);
+
+      if (error != NO_ERROR)
+	{
+	  return rfn_no_value (call->dst, row, error, is_null || error == ER_FAILED);
+	}
+      error = db_date_shift_text (s->ptr, (int) s->len, by, is_of_days, IS_ADDDATE, text, &length);
+      if (error != NO_ERROR)
+	{
+	  return rfn_no_value_set (call->dst, row, error, is_null);
+	}
+      copy = (char *) rowset_arena_alloc (call->arena, length);
+      if (copy == NULL)
+	{
+	  return ER_OUT_OF_VIRTUAL_MEMORY;
+	}
+      memcpy (copy, text, length);
+      rowset_fn_put_bytes (call->dst, row, copy, (uint32_t) length, false);
+      return NO_ERROR;
+    });
+
+  if (rc == NO_ERROR)
+    {
+      er_clear ();		/* the forms that were tried first */
+    }
+  return rc;
+}
+
+static int
+rfn_add_months (ROWSET_FN_CALL *call)
+{
+  const rfn_cells<DB_TYPE_DATE> from (call->args[0]);
+  const rfn_cells<DB_TYPE_INTEGER> months (call->args[1]);
+  DB_DATE *const d = (DB_DATE *) call->dst->data;
+
+  return rfn_each_value (call, call->args[0], call->args[1], [=] (uint32_t row) -> int
+    {
+      const int error = db_date_add_months (from[row], months[row], d + row);
+
+      return __builtin_expect (error == NO_ERROR, 1) ? NO_ERROR : rfn_no_value (call->dst, row, error, false);
+    });
+}
+
+static int
+rfn_months_between (ROWSET_FN_CALL *call)
+{
+  const rfn_cells<DB_TYPE_DATE> a (call->args[0]), b (call->args[1]);
+  double *const d = (double *) call->dst->data;
+
+  return rfn_each_value (call, call->args[0], call->args[1], [=] (uint32_t row) -> int
+    {
+      d[row] = db_date_months_between (a[row], b[row]);
+      return NO_ERROR;
+    });
+}
+
+/******************************************************************************
+ * TIMESTAMP, TIMEDIFF and the seconds of a time
+ ******************************************************************************/
+
+/* the time that TIMESTAMP adds */
+template <int TYPE>
+static inline int
+rfn_time_amount (const ROWSET_COL *col, uint32_t row, bool *is_minus, DB_BIGINT *amount)
+{
+  if constexpr (TYPE == RFN_STRING)
+    {
+      const ROWSET_SLICE *const s = rowset_slice (col, row);
+
+      return db_time_amount_of_text (s->ptr, (int) s->len, is_minus, amount);
+    }
+  else if constexpr (TYPE == DB_TYPE_TIME)
+    {
+      *is_minus = false;
+      *amount = (DB_BIGINT) (rfn_cells<TYPE> (col)[row] % SECONDS_OF_ONE_DAY) * 1000;
+      return NO_ERROR;
+    }
+  else if constexpr (TYPE == DB_TYPE_FLOAT || TYPE == DB_TYPE_DOUBLE)
+    {
+      return db_time_amount_of_double (rfn_cells<TYPE> (col)[row], is_minus, amount);
+    }
+  else
+    {
+      return db_time_amount_of_number (rfn_cells<TYPE> (col)[row], 0, is_minus, amount);
+    }
+}
+
+/* a constant time, which TIMESTAMP (date) has too, is read before the first row */
+template <int TYPE, int AMOUNT>
+static int
+rfn_timestamp (ROWSET_FN_CALL *call)
+{
+  const rfn_local<TYPE> from (call->args[0]);
+  const ROWSET_COL *const amounts = call->args[1];
+  const bool is_once = (amounts->flags & RCOL_FLAG_CONST) != 0 && !rowset_is_null (amounts, 0);
+  DB_DATETIME *const d = (DB_DATETIME *) call->dst->data;
+  bool once_is_minus = false;
+  DB_BIGINT once = 0;
+  const int once_error = is_once ? rfn_time_amount<AMOUNT> (amounts, 0, &once_is_minus, &once) : NO_ERROR;
+
+  return rfn_each_value (call, call->args[0], amounts, [=] (uint32_t row) -> int
+    {
+      date_conversion_error error_of_cell;
+      DB_DATETIME local;
+      bool is_minus = once_is_minus;
+      DB_BIGINT amount = once;
+      int error = once_error;
+
+      if (!from.read (row, &local, &error_of_cell))
+	{
+	  if (TYPE == RFN_STRING)
+	    {
+	      error_of_cell.publish ();
+	      return ER_FAILED;
+	    }
+	  return rfn_no_value (call->dst, row, ER_DATE_CONVERSION, false);
+	}
+      if (!is_once)
+	{
+	  error = rfn_time_amount<AMOUNT> (amounts, row, &is_minus, &amount);
+	}
+      if (error == NO_ERROR)
+	{
+	  error = db_local_add_amount (local, is_minus, amount, d + row);
+	}
+      return __builtin_expect (error == NO_ERROR, 1) ? NO_ERROR : rfn_no_value (call->dst, row, error, false);
+    });
+}
+
+template <int TYPE>
+static int
+rfn_timediff (ROWSET_FN_CALL *call)
+{
+  const rfn_local<TYPE> a (call->args[0]), b (call->args[1]);
+  DB_TIME *const d = (DB_TIME *) call->dst->data;
+  const bool is_null = prm_get_bool_value (PRM_ID_RETURN_NULL_ON_FUNCTION_ERRORS);
+
+  return rfn_each_value (call, call->args[0], call->args[1], [=] (uint32_t row) -> int
+    {
+      date_conversion_error error_of_cell;
+      DB_DATETIME left, right;
+      const int error = a.read (row, &left, &error_of_cell) && b.read (row, &right, &error_of_cell)
+	? db_local_timediff (left, right, d + row) : ER_TIME_CONVERSION;
+
+      return __builtin_expect (error == NO_ERROR, 1) ? NO_ERROR : rfn_no_value (call->dst, row, error, is_null);
+    });
+}
+
+/* each side is a time, a date or both, as its text says */
+template <>
+int
+rfn_timediff<RFN_STRING> (ROWSET_FN_CALL *call)
+{
+  const ROWSET_COL *const a = call->args[0], *const b = call->args[1];
+  DB_TIME *const d = (DB_TIME *) call->dst->data;
+  const bool is_null = prm_get_bool_value (PRM_ID_RETURN_NULL_ON_FUNCTION_ERRORS);
+  const int rc = rfn_each_value (call, a, b, [=] (uint32_t row) -> int
+    {
+      const ROWSET_SLICE *const s = rowset_slice (a, row), *const t = rowset_slice (b, row);
+      DB_DATETIME left, right;
+      DB_TYPE left_kind, right_kind;
+      int error = ER_TIME_CONVERSION;
+
+      if (db_timediff_of_text (s->ptr, (int) s->len, &left, &left_kind)
+	  && db_timediff_of_text (t->ptr, (int) t->len, &right, &right_kind))
+	{
+	  error = left_kind != right_kind ? ER_QPROC_INVALID_PARAMETER : db_local_timediff (left, right, d + row);
+	}
+      return error == NO_ERROR ? NO_ERROR : rfn_no_value (call->dst, row, error, is_null);
+    });
+
+  if (rc == NO_ERROR)
+    {
+      er_clear ();		/* a string that is not a time may be a date */
+    }
+  return rc;
+}
+
+static int
+rfn_sec_to_time (ROWSET_FN_CALL *call)
+{
+  const rfn_cells<DB_TYPE_INTEGER> from (call->args[1]);
+  DB_TIME *const d = (DB_TIME *) call->dst->data;
+  const bool is_null = prm_get_bool_value (PRM_ID_RETURN_NULL_ON_FUNCTION_ERRORS);
+
+  return rfn_each_value (call, call->args[1], NULL, [=] (uint32_t row) -> int
+    {
+      const int error = db_time_from_seconds (from[row], d + row);
+
+      return __builtin_expect (error == NO_ERROR, 1) ? NO_ERROR : rfn_no_value (call->dst, row, error, is_null);
+    });
+}
+
+/******************************************************************************
+ * UNIX_TIMESTAMP, FROM_UNIXTIME
+ ******************************************************************************/
+
+/* a date and time of the session, or of UTC for a type with a zone, as the seconds since 1970 */
+template <int TYPE>
+static int
+rfn_unix_timestamp (ROWSET_FN_CALL *call)
+{
+  const rfn_cells<TYPE> from (call->args[1]);
+  int *const d = (int *) call->dst->data;
+  TZ_REGION region;
+
+  tz_get_session_tz_region (&region);
+  return rfn_each_value (call, call->args[1], NULL, [=] (uint32_t row) -> int
+    {
+      if constexpr (TYPE == DB_TYPE_TIMESTAMP || TYPE == DB_TYPE_TIMESTAMPLTZ)
+	{
+	  d[row] = (int) from[row];
+	  return NO_ERROR;
+	}
+      else if constexpr (TYPE == DB_TYPE_TIMESTAMPTZ)
+	{
+	  d[row] = (int) from[row].timestamp;
+	  return NO_ERROR;
+	}
+      else
+	{
+	  date_conversion_error error_of_cell;
+	  DB_DATETIME at;
+	  DB_TIMESTAMP seconds;
+	  int error;
+
+	  if constexpr (TYPE == DB_TYPE_DATE)
+	    {
+	      at = { from[row], 0 };
+	    }
+	  else if constexpr (TYPE == DB_TYPE_DATETIMETZ)
+	    {
+	      at = from[row].datetime;
+	    }
+	  else
+	    {
+	      at = from[row];
+	    }
+	  DB_TIME time = at.time / 1000;
+
+	  if constexpr (TYPE == DB_TYPE_DATE || TYPE == DB_TYPE_DATETIME)
+	    {
+	      error = db_timestamp_encode_w_reg_core (&at.date, &time, &region, &seconds, NULL, &error_of_cell);
+	    }
+	  else
+	    {
+	      error = db_timestamp_encode_utc_core (&at.date, &time, &seconds, &error_of_cell);
+	    }
+	  if (__builtin_expect (error != NO_ERROR, 0))
+	    {
+	      error_of_cell.publish ();
+	      return error;
+	    }
+	  d[row] = (int) seconds;
+	  return NO_ERROR;
+	}
+    });
+}
+
+/* FROM_UNIXTIME (seconds) */
+static int
+rfn_from_unixtime (ROWSET_FN_CALL *call)
+{
+  const rfn_cells<DB_TYPE_INTEGER> from (call->args[0]);
+  DB_TIMESTAMP *const d = (DB_TIMESTAMP *) call->dst->data;
+  const bool is_null = prm_get_bool_value (PRM_ID_RETURN_NULL_ON_FUNCTION_ERRORS);
+
+  return rfn_each_value (call, call->args[0], NULL, [=] (uint32_t row) -> int
+    {
+      if (__builtin_expect (from[row] < 0, 0))
+	{
+	  return rfn_no_value (call->dst, row, ER_TIMESTAMP_CONVERSION, is_null);
+	}
+      d[row] = (DB_TIMESTAMP) from[row];
+      return NO_ERROR;
+    });
+}
+
+/******************************************************************************
  * + and -
  ******************************************************************************/
 
@@ -423,6 +871,43 @@ RFN_ARITH_CORE (rfn_datetime_date_difference, const DB_DATETIME &, DB_DATE, DB_B
   { T_ADD, type, { number, type, RFN_ABSENT }, rfn_date_arith<type, number, cell, plus, true> }, \
   { T_SUB, type, { type, number, RFN_ABSENT }, rfn_date_arith<type, number, cell, minus> }
 
+/* ADDDATE and SUBDATE, DATE_ADD and DATE_SUB */
+#define RFN_ADDDATE_ROWS(type, to) \
+  { T_ADDDATE, to, { type, DB_TYPE_INTEGER, RFN_ABSENT }, rfn_shift<type, to, DB_TYPE_INTEGER, true, false> }, \
+  { T_SUBDATE, to, { type, DB_TYPE_INTEGER, RFN_ABSENT }, rfn_shift<type, to, DB_TYPE_INTEGER, true, true> }
+
+#define RFN_INTERVAL_ROWS(type, to) \
+  RFN_AMOUNT_ROWS (type, to, DB_TYPE_SHORT), \
+  RFN_AMOUNT_ROWS (type, to, DB_TYPE_INTEGER), \
+  RFN_AMOUNT_ROWS (type, to, DB_TYPE_BIGINT), \
+  RFN_AMOUNT_ROWS (type, to, RFN_STRING)
+
+#define RFN_AMOUNT_ROWS(type, to, amount) \
+  { T_DATE_ADD, to, { type, amount, DB_TYPE_INTEGER }, rfn_shift<type, to, amount, false, false> }, \
+  { T_DATE_SUB, to, { type, amount, DB_TYPE_INTEGER }, rfn_shift<type, to, amount, false, true> }
+
+#define RFN_TEXT_AMOUNT_ROWS(amount) \
+  { T_DATE_ADD, RFN_STRING, { RFN_STRING, amount, DB_TYPE_INTEGER }, rfn_shift_text<amount, false, false> }, \
+  { T_DATE_SUB, RFN_STRING, { RFN_STRING, amount, DB_TYPE_INTEGER }, rfn_shift_text<amount, false, true> }
+
+#define RFN_TIMESTAMP_ROWS(type) \
+  RFN_TIMESTAMP_ROW (type, DB_TYPE_SHORT), \
+  RFN_TIMESTAMP_ROW (type, DB_TYPE_INTEGER), \
+  RFN_TIMESTAMP_ROW (type, DB_TYPE_BIGINT), \
+  RFN_TIMESTAMP_ROW (type, DB_TYPE_FLOAT), \
+  RFN_TIMESTAMP_ROW (type, DB_TYPE_DOUBLE), \
+  RFN_TIMESTAMP_ROW (type, DB_TYPE_TIME), \
+  RFN_TIMESTAMP_ROW (type, RFN_STRING)
+
+#define RFN_TIMESTAMP_ROW(type, amount) \
+  { T_TIMESTAMP, DB_TYPE_DATETIME, { type, amount, RFN_ABSENT }, rfn_timestamp<type, amount> }
+
+#define RFN_TIMEDIFF_ROW(type) \
+  { T_TIMEDIFF, DB_TYPE_TIME, { type, type, RFN_ABSENT }, rfn_timediff<type> }
+
+#define RFN_UNIX_ROW(type) \
+  { T_UNIX_TIMESTAMP, DB_TYPE_INTEGER, { RFN_ABSENT, type, RFN_ABSENT }, rfn_unix_timestamp<type> }
+
 const ROWSET_FN_ENTRY rowset_fn_Dates[] =
 {
   RFN_DATE_ROWS (T_YEAR, DB_TYPE_INTEGER, RFN_YEAR),
@@ -465,6 +950,57 @@ const ROWSET_FN_ENTRY rowset_fn_Dates[] =
     rfn_date_arith<DB_TYPE_DATETIME, DB_TYPE_DATETIME, DB_BIGINT, rfn_datetime_difference> },
   { T_SUB, DB_TYPE_BIGINT, { DB_TYPE_DATETIME, DB_TYPE_DATE, RFN_ABSENT },
     rfn_date_arith<DB_TYPE_DATETIME, DB_TYPE_DATE, DB_BIGINT, rfn_datetime_date_difference> },
+  RFN_ADDDATE_ROWS (DB_TYPE_DATE, DB_TYPE_DATE),
+  RFN_ADDDATE_ROWS (DB_TYPE_DATETIME, DB_TYPE_DATETIME),
+  RFN_ADDDATE_ROWS (DB_TYPE_TIMESTAMP, DB_TYPE_DATETIME),
+  RFN_ADDDATE_ROWS (DB_TYPE_DATETIMELTZ, DB_TYPE_DATETIMELTZ),
+  RFN_ADDDATE_ROWS (DB_TYPE_TIMESTAMPLTZ, DB_TYPE_DATETIMELTZ),
+  RFN_ADDDATE_ROWS (DB_TYPE_DATETIMETZ, DB_TYPE_DATETIMETZ),
+  RFN_ADDDATE_ROWS (DB_TYPE_TIMESTAMPTZ, DB_TYPE_DATETIMETZ),
+  { T_ADDDATE, RFN_STRING, { RFN_STRING, DB_TYPE_INTEGER, RFN_ABSENT }, rfn_shift_text<DB_TYPE_INTEGER, true, false> },
+  { T_SUBDATE, RFN_STRING, { RFN_STRING, DB_TYPE_INTEGER, RFN_ABSENT }, rfn_shift_text<DB_TYPE_INTEGER, true, true> },
+  RFN_INTERVAL_ROWS (DB_TYPE_DATE, DB_TYPE_DATE),
+  RFN_INTERVAL_ROWS (DB_TYPE_DATE, DB_TYPE_DATETIME),
+  RFN_INTERVAL_ROWS (DB_TYPE_DATETIME, DB_TYPE_DATETIME),
+  RFN_INTERVAL_ROWS (DB_TYPE_TIMESTAMP, DB_TYPE_DATETIME),
+  RFN_INTERVAL_ROWS (DB_TYPE_DATETIMELTZ, DB_TYPE_DATETIMELTZ),
+  RFN_INTERVAL_ROWS (DB_TYPE_TIMESTAMPLTZ, DB_TYPE_DATETIMELTZ),
+  RFN_INTERVAL_ROWS (DB_TYPE_DATETIMETZ, DB_TYPE_DATETIMETZ),
+  RFN_INTERVAL_ROWS (DB_TYPE_TIMESTAMPTZ, DB_TYPE_DATETIMETZ),
+  RFN_TEXT_AMOUNT_ROWS (DB_TYPE_SHORT),
+  RFN_TEXT_AMOUNT_ROWS (DB_TYPE_INTEGER),
+  RFN_TEXT_AMOUNT_ROWS (DB_TYPE_BIGINT),
+  RFN_TEXT_AMOUNT_ROWS (RFN_STRING),
+  { T_ADD_MONTHS, DB_TYPE_DATE, { DB_TYPE_DATE, DB_TYPE_INTEGER, RFN_ABSENT }, rfn_add_months },
+  { T_MONTHS_BETWEEN, DB_TYPE_DOUBLE, { DB_TYPE_DATE, DB_TYPE_DATE, RFN_ABSENT }, rfn_months_between },
+  RFN_TIMESTAMP_ROWS (DB_TYPE_DATE),
+  RFN_TIMESTAMP_ROWS (DB_TYPE_DATETIME),
+  RFN_TIMESTAMP_ROWS (DB_TYPE_TIMESTAMP),
+  RFN_TIMESTAMP_ROWS (DB_TYPE_TIMESTAMPLTZ),
+  RFN_TIMESTAMP_ROWS (DB_TYPE_TIMESTAMPTZ),
+  RFN_TIMESTAMP_ROWS (DB_TYPE_DATETIMELTZ),
+  RFN_TIMESTAMP_ROWS (DB_TYPE_DATETIMETZ),
+  RFN_TIMESTAMP_ROWS (RFN_STRING),
+  RFN_TIMEDIFF_ROW (DB_TYPE_TIME),
+  RFN_TIMEDIFF_ROW (DB_TYPE_DATE),
+  RFN_TIMEDIFF_ROW (DB_TYPE_DATETIME),
+  RFN_TIMEDIFF_ROW (DB_TYPE_TIMESTAMP),
+  RFN_TIMEDIFF_ROW (DB_TYPE_TIMESTAMPLTZ),
+  RFN_TIMEDIFF_ROW (DB_TYPE_TIMESTAMPTZ),
+  RFN_TIMEDIFF_ROW (DB_TYPE_DATETIMELTZ),
+  RFN_TIMEDIFF_ROW (DB_TYPE_DATETIMETZ),
+  RFN_TIMEDIFF_ROW (RFN_STRING),
+  { T_TIMETOSEC, DB_TYPE_INTEGER, { RFN_ABSENT, DB_TYPE_TIME, RFN_ABSENT }, rfn_of_time<DB_TYPE_TIME, db_local_seconds> },
+  { T_TIMETOSEC, DB_TYPE_INTEGER, { RFN_ABSENT, RFN_STRING, RFN_ABSENT }, rfn_of_time<RFN_STRING, db_local_seconds> },
+  { T_SECTOTIME, DB_TYPE_TIME, { RFN_ABSENT, DB_TYPE_INTEGER, RFN_ABSENT }, rfn_sec_to_time },
+  RFN_UNIX_ROW (DB_TYPE_DATE),
+  RFN_UNIX_ROW (DB_TYPE_DATETIME),
+  RFN_UNIX_ROW (DB_TYPE_TIMESTAMP),
+  RFN_UNIX_ROW (DB_TYPE_TIMESTAMPLTZ),
+  RFN_UNIX_ROW (DB_TYPE_TIMESTAMPTZ),
+  RFN_UNIX_ROW (DB_TYPE_DATETIMELTZ),
+  RFN_UNIX_ROW (DB_TYPE_DATETIMETZ),
+  { T_FROM_UNIXTIME, DB_TYPE_TIMESTAMP, { DB_TYPE_INTEGER, RFN_ABSENT, DB_TYPE_INTEGER }, rfn_from_unixtime },
   { 0, RFN_ABSENT, { RFN_ABSENT, RFN_ABSENT, RFN_ABSENT }, NULL }
 };
 /* *INDENT-ON* */

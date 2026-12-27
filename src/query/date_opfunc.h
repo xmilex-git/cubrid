@@ -30,6 +30,7 @@
 
 #include "chartype.h"
 #include "db_date.h"
+#include "db_date_status.h"
 #include "dbtype_def.h"
 #include "error_code.h"
 #include "numeric_opfunc.h"
@@ -59,6 +60,17 @@ db_date_split (DB_DATE date, int *month, int *day, int *year)
       return;
     }
   julian_decode ((int) date, month, day, year, NULL);
+}
+
+/* the last day of a month, 0 for the month 0. By the rule of the Julian calendar before 1700 */
+static inline int
+db_last_day_of_month (int month, int year)
+{
+  if (month == 2)
+    {
+      return year % 4 == 0 && (year < 1700 || year % 100 != 0 || year % 400 == 0) ? 29 : 28;
+    }
+  return month == 0 ? 0 : 30 + ((month + (month >> 3)) & 1);
 }
 
 /* 0 for a Sunday, by the Gregorian calendar for the days before it too */
@@ -260,17 +272,12 @@ db_local_datediff (const DB_DATETIME & left, const DB_DATETIME & right, int *val
 static inline DB_DATE
 db_date_last_day (DB_DATE date)
 {
-  int month, day, year, last;
+  int month, day, year;
 
   db_date_split (date, &month, &day, &year);
-  if (month == 2)
-    {
-      last = year % 4 == 0 && (year < 1700 || year % 100 != 0 || year % 400 == 0) ? 29 : 28;
-    }
-  else
-    {
-      last = 30 + ((month + (month >> 3)) & 1);
-    }
+
+  const int last = db_last_day_of_month (month, year);
+
   return __builtin_expect (date >= DB_DATE_GREGORIAN, 1) ? date - day + last : (DB_DATE) julian_encode (month, last,
 													year);
 }
@@ -455,6 +462,228 @@ db_datetime_subtract_ms (const DB_DATETIME & datetime, DB_BIGINT ms, DB_DATETIME
 
   return OR_SUB_OVERFLOW (db_datetime_as_ms (datetime), ms, &sum) ? ER_QPROC_TIME_UNDERFLOW : db_datetime_from_ms (sum,
 														   result);
+}
+
+/******************************************************************************
+ * intervals and months
+ ******************************************************************************/
+
+/* the days that TO_DAYS counts, taken from the number of a day of the Gregorian calendar */
+#define DB_DATE_OF_DAYS  1721060
+
+/* what is added to a date: months, or milliseconds when there are no months */
+typedef struct db_interval DB_INTERVAL;
+struct db_interval
+{
+  DB_BIGINT months;
+  DB_BIGINT ms;
+};
+
+/* in string_opfunc.c */
+extern int db_date_shift_days_at_the_ends (DB_DATE * date, DB_BIGINT days, DB_BIGINT to);
+extern int db_interval_of_number (int unit, DB_BIGINT amount, DB_INTERVAL * interval);
+extern int db_interval_of_text (int unit, const char *text, int size, DB_INTERVAL * interval);
+extern bool db_interval_is_of_days (int unit);
+#define DB_SHIFTED_TEXT  64
+extern int db_date_shift_text (const char *text, int size, const DB_INTERVAL & by, bool is_of_days, bool is_adddate,
+			       char *to, int *length);
+extern int db_time_amount_of_text (const char *text, int size, bool * is_minus, DB_BIGINT * amount);
+extern bool db_timediff_of_text (const char *text, int size, DB_DATETIME * local, DB_TYPE * kind);
+
+/* a date from its parts; the zero date and ER_DATE_CONVERSION for a day that the calendar does not have */
+static inline int
+db_date_join (int month, int day, int year, DB_DATE * date)
+{
+  if (__builtin_expect (year > 1582, 1))
+    {
+      const int before_march = month <= 2;
+      const int y = year + 4800 - before_march, m = month + 12 * before_march - 3;
+
+      *date = (DB_DATE) (day + (153 * m + 2) / 5 + 365 * y + y / 4 - y / 100 + y / 400 - 32045);
+      return NO_ERROR;
+    }
+  date_conversion_error error;
+  return db_date_encode_core (date, month, day, year, &error);
+}
+
+/* a date plus months: the day is at most the last one of the new month, by the Gregorian calendar */
+static inline int
+db_date_shift_months (DB_DATE * date, DB_BIGINT months)
+{
+  int month, day, year;
+
+  db_date_split (*date, &month, &day, &year);
+
+  const DB_BIGINT all = (DB_BIGINT) year * 12 + month - 1 + months;
+
+  if (__builtin_expect (all < 0 || all >= 10000 * 12, 0))
+    {
+      return ER_OBJ_INVALID_ARGUMENTS;
+    }
+  year = (int) all / 12;
+  month = (int) all % 12 + 1;
+
+  const int last = month == 2 ? 28 + (year % 4 == 0 && (year % 100 != 0 || year % 400 == 0))
+    : db_last_day_of_month (month, year);
+
+  return db_date_join (month, day > last ? last : day, year, date);
+}
+
+/* a date plus days, by the Gregorian calendar for the days before it too */
+static inline int
+db_date_shift_days (DB_DATE * date, DB_BIGINT days)
+{
+  const DB_BIGINT to = db_date_to_days (*date) + days;
+
+  if (__builtin_expect (to >= DB_DATE_GREGORIAN - DB_DATE_OF_DAYS && to < (DB_BIGINT) DB_DATE_MAX - DB_DATE_OF_DAYS, 1))
+    {
+      *date = (DB_DATE) (to + DB_DATE_OF_DAYS);
+      return NO_ERROR;
+    }
+  return db_date_shift_days_at_the_ends (date, days, to);
+}
+
+/* a date and time plus an interval. ER_OBJ_INVALID_ARGUMENTS: it leaves the years of a date. ER_DATE_CONVERSION: the calendar
+ * does not have the day; the date is 0 then and the time is that of the sum */
+static inline int
+db_local_shift (DB_DATETIME * local, const DB_INTERVAL & by)
+{
+  if (by.months != 0)
+    {
+      return db_date_shift_months (&local->date, by.months);
+    }
+
+  const DB_BIGINT ms = local->time + by.ms;
+  DB_BIGINT days = ms / (DB_BIGINT) MILLISECONDS_OF_ONE_DAY;
+  DB_BIGINT rest = ms - days * (DB_BIGINT) MILLISECONDS_OF_ONE_DAY;
+
+  if (rest < 0)
+    {
+      rest += MILLISECONDS_OF_ONE_DAY;
+      days--;
+    }
+  local->time = (unsigned int) rest;
+  return db_date_shift_days (&local->date, days);
+}
+
+/* a timestamp as a date and time of UTC */
+static inline void
+db_timestamp_as_utc (DB_UTIME utime, DB_DATETIME * utc)
+{
+  DB_TIME time;
+
+  db_timestamp_decode_utc (&utime, &utc->date, &time);
+  utc->time = time * 1000;
+}
+
+/* ADD_MONTHS: the last day of a month gives the last day of the new month */
+static inline int
+db_date_add_months (DB_DATE date, int months, DB_DATE * result)
+{
+  int month, day, year;
+
+  db_date_split (date, &month, &day, &year);
+
+  const bool is_last = day == db_last_day_of_month (month, year);
+  const DB_BIGINT all = (DB_BIGINT) year * 12 + month - 1 + months;
+
+  if (__builtin_expect (all < 12 || all >= 10000 * 12, 0))
+    {
+      return ER_DATE_EXCEED_LIMIT;
+    }
+  year = (int) all / 12;
+  month = (int) all % 12 + 1;
+
+  const int last = db_last_day_of_month (month, year);
+
+  (void) db_date_join (month, is_last || day > last ? last : day, year, result);
+  return NO_ERROR;
+}
+
+static inline double
+db_date_months_between (DB_DATE left, DB_DATE right)
+{
+  int month1, day1, year1, month2, day2, year2;
+
+  db_date_split (left, &month1, &day1, &year1);
+  db_date_split (right, &month2, &day2, &year2);
+  if (day1 == day2 || (day1 == db_last_day_of_month (month1, year1) && day2 == db_last_day_of_month (month2, year2)))
+    {
+      return (double) (year1 * 12 + month1 - year2 * 12 - month2);
+    }
+  return (double) ((year1 - year2) * 12.0) + (double) (month1 - month2) + (double) ((day1 - day2) / 31.0);
+}
+
+/******************************************************************************
+ * times
+ ******************************************************************************/
+
+/* the time that TIMESTAMP adds. hours(in): any; minutes and seconds within 0 and 59, or ER_QPROC_INVALID_PARAMETER */
+static inline int
+db_time_amount (int hours, int minutes, int seconds, int ms, DB_BIGINT * amount)
+{
+  if (__builtin_expect (minutes < 0 || minutes > 59 || seconds < 0 || seconds > 59, 0))
+    {
+      return ER_QPROC_INVALID_PARAMETER;
+    }
+  *amount = ((DB_BIGINT) hours * 3600 + minutes * 60 + seconds) * 1000 + ms;
+  return NO_ERROR;
+}
+
+/* the same from a number whose digits are HHMMSS */
+static inline int
+db_time_amount_of_number (DB_BIGINT number, int ms, bool * is_minus, DB_BIGINT * amount)
+{
+  const UINT64 digits = number < 0 ? 0 - (UINT64) number : (UINT64) number;
+
+  *is_minus = number < 0;
+  return db_time_amount ((int) (digits / 10000), (int) (digits / 100 % 100), (int) (digits % 100),
+			 number < 0 ? -ms : ms, amount);
+}
+
+static inline int
+db_time_amount_of_double (double number, bool * is_minus, DB_BIGINT * amount)
+{
+  return db_time_amount_of_number ((DB_BIGINT) number, ((long) (number * 1000.0)) % 1000, is_minus, amount);
+}
+
+/* TIMESTAMP (local, amount): only an amount above 0 changes the value */
+static inline int
+db_local_add_amount (const DB_DATETIME & local, bool is_minus, DB_BIGINT amount, DB_DATETIME * result)
+{
+  if (amount <= 0)
+    {
+      *result = local;
+      return NO_ERROR;
+    }
+  return is_minus ? db_datetime_subtract_ms (local, amount, result) : db_datetime_add_ms (local, amount, result);
+}
+
+/* TIMEDIFF: a TIME, so the difference is within 0 and 23:59:59. The seconds are those of an int */
+static inline int
+db_local_timediff (const DB_DATETIME & left, const DB_DATETIME & right, DB_TIME * result)
+{
+  const int days = left.date == right.date ? 0 : db_date_to_days (left.date) - db_date_to_days (right.date);
+  const unsigned int seconds = (unsigned int) days * SECONDS_OF_ONE_DAY + left.time / 1000 - right.time / 1000;
+
+  *result = seconds;
+  return __builtin_expect (seconds >= SECONDS_OF_ONE_DAY, 0) ? ER_TIME_CONVERSION : NO_ERROR;
+}
+
+/* TIME_TO_SEC */
+static inline int
+db_local_seconds (const DB_DATETIME & local, int *value)
+{
+  *value = (int) (local.time / 1000 % SECONDS_OF_ONE_DAY);
+  return NO_ERROR;
+}
+
+/* SEC_TO_TIME */
+static inline int
+db_time_from_seconds (int seconds, DB_TIME * result)
+{
+  *result = (DB_TIME) seconds;
+  return __builtin_expect ((unsigned int) seconds >= SECONDS_OF_ONE_DAY, 0) ? ER_TIME_CONVERSION : NO_ERROR;
 }
 
 #endif /* _DATE_OPFUNC_H_ */

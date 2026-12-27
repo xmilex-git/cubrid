@@ -291,22 +291,6 @@ static int uuidv7_generate_bytes (UUID_STATE * base_state, UINT64 new_epoch_ms, 
             || ((unsigned char)(c) >= 'A' && (unsigned char)(c) <= 'F') \
             || ((unsigned char)(c) >= 'a' && (unsigned char)(c) <= 'f')))
 
-typedef enum
-{
-  COMPOSITE_YEAR = 0,
-  COMPOSITE_MONTH,
-  COMPOSITE_DAY,
-  COMPOSITE_HOUR,
-  COMPOSITE_MINUTE,
-  COMPOSITE_SECOND,
-  COMPOSITE_MILLISECOND,
-  COMPOSITE_MAX
-} EN_COMPOSITE_POS;
-
-/* milliseconds of 10000 years: a larger amount of any interval unit leaves the date range, so clamping to it
- * keeps the result an error and the date arithmetic free of overflow */
-#define INTERVAL_AMOUNT_MAX ((DB_BIGINT) 10000 * 366 * 24 * 60 * 60 * 1000)
-
 static int db_string_prefix_compare (const DB_VALUE * string1, const DB_VALUE * string2, DB_VALUE * result);
 static char db_string_escape_char (char c);
 static int qstr_trim (MISC_OPERAND tr_operand, const unsigned char *trim, int trim_length, int trim_size,
@@ -424,12 +408,6 @@ static long calc_unix_timestamp (struct tm *time_argument);
 static int parse_for_next_int (char **ch, char *output);
 #endif
 
-static int db_date_add_sub_interval_composite_value (const char *expr_s, int unit, DB_BIGINT * values,
-						     int *is_positive_value);
-static int db_date_add_sub_interval_expr (DB_VALUE * result, const DB_VALUE * date, const DB_VALUE * expr,
-					  const int unit, int is_add);
-static int db_date_add_sub_interval_days (DB_VALUE * result, const DB_VALUE * date, const DB_VALUE * db_days,
-					  bool is_add);
 static int db_round_dbvalue_to_int (const DB_VALUE * src, int *result);
 static int db_get_next_like_pattern_character (const char *const pattern, const int length, const INTL_CODESET codeset,
 					       const bool has_escape_char, const char *escape_str, int *const position,
@@ -445,7 +423,6 @@ static bool is_valid_ip_slice (const char *ipslice);
  * returns nr of characters traversed
  */
 static int parse_digits (char *s, int *nr, int cnt);
-static int parse_time_string (const char *timestr, int timestr_size, int *sign, int *h, int *m, int *s, int *ms);
 static int get_string_date_token_id (const STRING_DATE_TOKEN token_type, const INTL_LANG intl_lang_id, const char *cs,
 				     const INTL_CODESET codeset, int *token_id, int *token_size);
 static int print_string_date_token (const STRING_DATE_TOKEN token_type, const INTL_LANG intl_lang_id,
@@ -7846,10 +7823,8 @@ db_add_time (const DB_VALUE * left, const DB_VALUE * right, DB_VALUE * result, c
   DB_DATETIME ldatetime = { 0, 0 };
   DB_DATETIME result_datetime = { 0, 0 };
   bool left_is_datetime = false;
-  int month = 0, day = 0, year = 0;
   int lsecond = 0, lminute = 0, lhour = 0, lms = 0;
   bool is_time_decoded = false;
-  bool is_datetime_decoded = false;
   int rsecond = 0, rminute = 0, rhour = 0, rms = 0;
   DB_TIME ltime = 0, rtime = 0;
   char *res_s = NULL;
@@ -7922,15 +7897,11 @@ db_add_time (const DB_VALUE * left, const DB_VALUE * right, DB_VALUE * result, c
 	  }
 	else
 	  {
-	    int lsecond2 = 0, lminute2 = 0, lhour2 = 0, lms2 = 0;
+	    int month, day, year, lsecond2 = 0, lminute2 = 0, lhour2 = 0, lms2 = 0;
 	    left_is_datetime = true;
 	    db_datetime_decode (&ldatetime, &month, &day, &year, &lhour2, &lminute2, &lsecond2, &lms2);
-	    is_datetime_decoded = true;
 	    if (lhour2 != lhour || lminute2 != lminute || lsecond2 != lsecond || lms2 != lms)
 	      {
-		month = 0;
-		day = 0;
-		year = 0;
 		left_is_datetime = false;
 	      }
 	  }
@@ -8021,33 +7992,24 @@ db_add_time (const DB_VALUE * left, const DB_VALUE * right, DB_VALUE * result, c
 
   if (left_is_datetime)
     {
-      DB_BIGINT composite_values[COMPOSITE_MAX] = { 0, 0, 0, rhour, rminute, rsecond, 0 };
+      const DB_INTERVAL by = { 0, (DB_BIGINT) (rhour * 3600 + rminute * 60 + rsecond) * 1000 };
 
       /* add a datetime to a time */
-      if (!is_datetime_decoded)
-	{
-	  db_datetime_decode (&ldatetime, &month, &day, &year, &lhour, &lminute, &lsecond, &lms);
-	}
-
-      if (month == 0 && day == 0 && year == 0 && lhour == 0 && lminute == 0 && lsecond == 0 && lms == 0)
+      if (db_local_is_zero (ldatetime))
 	{
 	  er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, ER_ATTEMPT_TO_USE_ZERODATE, 0);
 	  error = ER_ATTEMPT_TO_USE_ZERODATE;
 	  goto error_return;
 	}
 
-      error = add_and_normalize_date_time (&year, &month, &day, &lhour, &lminute, &lsecond, &lms, composite_values);
-      if (error != NO_ERROR)
+      error = db_local_shift (&ldatetime, by);
+      if (error == ER_OBJ_INVALID_ARGUMENTS || (error != NO_ERROR && result_type == DB_TYPE_DATETIMETZ))
 	{
 	  er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, ER_DATE_CONVERSION, 0);
 	  error = ER_DATE_CONVERSION;
 	  goto error_return;
 	}
-
-      if (result_type != DB_TYPE_DATETIMETZ)
-	{
-	  db_datetime_encode (&result_datetime, month, day, year, lhour, lminute, lsecond, lms);
-	}
+      result_datetime = ldatetime;
     }
   else
     {
@@ -8130,7 +8092,9 @@ db_add_time (const DB_VALUE * left, const DB_VALUE * right, DB_VALUE * result, c
 	    db_make_null (result);
 	  }
 
-	error = tz_create_datetimetz_from_parts (month, day, year, lhour, lminute, lsecond, lms, &tz_id, &dt_tz);
+	ldatetimetz.datetime = result_datetime;
+	ldatetimetz.tz_id = tz_id;
+	error = tz_datetimetz_fix_zone (&ldatetimetz, &dt_tz);
 	if (error != NO_ERROR)
 	  {
 	    goto error_return;
@@ -11751,11 +11715,8 @@ error:
 int
 db_convert_sec_to_time (const DB_VALUE * src, DB_VALUE * result)
 {
-  int hours = 0;
-  int minutes = 0;
   int seconds = 0;
-  int int_value = 0;
-  int err;
+  DB_TIME time;
 
   if (DB_IS_NULL (src))
     {
@@ -11763,40 +11724,18 @@ db_convert_sec_to_time (const DB_VALUE * src, DB_VALUE * result)
       return NO_ERROR;
     }
 
-  err = db_round_dbvalue_to_int (src, &int_value);
-  if (err != NO_ERROR)
+  const int error = db_round_dbvalue_to_int (src, &seconds);
+
+  if (error != NO_ERROR)
     {
-      int_value = 0;
+      seconds = 0;
     }
-
-  if (int_value < 0 || err == ER_OUT_OF_VIRTUAL_MEMORY)
+  if (error == ER_OUT_OF_VIRTUAL_MEMORY || db_time_from_seconds (seconds, &time) != NO_ERROR)
     {
-      goto error;
+      return db_date_no_value (result, ER_TIME_CONVERSION);
     }
-
-  hours = int_value / 3600;
-  minutes = (int_value - hours * 3600) / 60;
-  seconds = int_value % 60;
-
-  if (hours > 23)
-    {
-      goto error;
-    }
-
-  db_make_time (result, hours, minutes, seconds);
+  db_value_put_encoded_time (result, &time);
   return NO_ERROR;
-
-error:
-  db_make_null (result);
-
-  if (prm_get_bool_value (PRM_ID_RETURN_NULL_ON_FUNCTION_ERRORS))
-    {
-      er_clear ();
-      return NO_ERROR;
-    }
-
-  er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, ER_TIME_CONVERSION, 0);
-  return ER_TIME_CONVERSION;
 }
 
 /*
@@ -11811,9 +11750,8 @@ error:
 int
 db_convert_time_to_sec (const DB_VALUE * src_date, DB_VALUE * result)
 {
-  int error_status = NO_ERROR;
-  int second = 0, minute = 0, hour = 0, millisecond = 0;
-  int total_seconds = 0;
+  DB_DATETIME local;
+  int seconds;
 
   if (DB_IS_NULL (src_date))
     {
@@ -11821,23 +11759,12 @@ db_convert_time_to_sec (const DB_VALUE * src_date, DB_VALUE * result)
       return NO_ERROR;
     }
 
-  error_status = db_get_time_from_dbvalue (src_date, &hour, &minute, &second, &millisecond);
-  if (error_status != NO_ERROR)
+  if (db_get_local_time (src_date, &local) != NO_ERROR)
     {
-      er_clear ();
-      db_make_null (result);
-
-      if (prm_get_bool_value (PRM_ID_RETURN_NULL_ON_FUNCTION_ERRORS))
-	{
-	  return NO_ERROR;
-	}
-      er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, ER_TIME_CONVERSION, 0);
-      return ER_TIME_CONVERSION;
+      return db_date_no_value (result, ER_TIME_CONVERSION);
     }
-
-  total_seconds = hour * 3600 + minute * 60 + second;
-  db_make_int (result, total_seconds);
-
+  (void) db_local_seconds (local, &seconds);
+  db_make_int (result, seconds);
   return NO_ERROR;
 }
 
@@ -12255,34 +12182,20 @@ db_time_format (const DB_VALUE * time_value, const DB_VALUE * format, const DB_V
 }
 
 /*
- * db_timestamp() -
- *
- * Arguments:
- *         src_datetime1: date or datetime expression
- *         src_time2: time expression
- *
- * Returns: int
- *
- * Errors:
- *
- * Note:
- * This function is used in the function TIMESTAMP().
- * It returns the date or datetime expression expr as a datetime value.
- * With both arguments, it adds the time expression src_time2 to the date or
- * datetime expression src_datetime1 and returns the result as a datetime value.
+ * db_timestamp () - TIMESTAMP (datetime [, time])
+ *   return: NO_ERROR or ER_code
+ *   src_datetime1(in): a date, a datetime, a timestamp or a string with one
+ *   src_time2(in): the time to add: a TIME, a string, or a number whose digits are HHMMSS; NULL for none
+ *   result_datetime(out):
  */
 int
 db_timestamp (const DB_VALUE * src_datetime1, const DB_VALUE * src_time2, DB_VALUE * result_datetime)
 {
   int error_status = NO_ERROR;
-  int year, month, day, hour, minute, second, millisecond;
-  int h = 0, mi = 0, s = 0, ms = 0;
   DB_BIGINT amount = 0;
-  double amount_d = 0;
-  DB_TYPE type;
-  DB_DATETIME datetime, calculated_datetime;
-  /* if sign is 1 then we perform a subtraction */
-  int sign = 0;
+  bool is_minus = false;
+  double number;
+  DB_DATETIME datetime, sum;
 
   if (result_datetime == (DB_VALUE *) NULL)
     {
@@ -12300,188 +12213,107 @@ db_timestamp (const DB_VALUE * src_datetime1, const DB_VALUE * src_time2, DB_VAL
       return NO_ERROR;
     }
 
-  year = month = day = hour = minute = second = millisecond = 0;
-
-  error_status =
-    db_get_datetime_from_dbvalue (src_datetime1, &year, &month, &day, &hour, &minute, &second, &millisecond, NULL);
+  error_status = db_get_local_datetime (src_datetime1, &datetime, NULL);
   if (error_status != NO_ERROR)
     {
+      if (er_errid () == NO_ERROR)
+	{
+	  er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, ER_DATE_CONVERSION, 0);
+	}
       return error_status;
     }
-  /* If no second argument is given, just encode the first argument. */
-  if (src_time2 == NULL)
+  if (src_time2 != NULL)
     {
-      goto encode_result;
-    }
-
-  type = DB_VALUE_DOMAIN_TYPE (src_time2);
-  switch (type)
-    {
-    case DB_TYPE_CHAR:
-    case DB_TYPE_VARCHAR:
-      parse_time_string (db_get_string (src_time2), db_get_string_size (src_time2), &sign, &h, &mi, &s, &ms);
-      break;
-
-    case DB_TYPE_TIME:
-      db_time_decode (db_get_time (src_time2), &h, &mi, &s);
-      break;
-
-    case DB_TYPE_SMALLINT:
-      amount = (DB_BIGINT) db_get_short (src_time2);
-      break;
-
-    case DB_TYPE_INTEGER:
-      amount = (DB_BIGINT) db_get_int (src_time2);
-      break;
-
-    case DB_TYPE_BIGINT:
-      amount = db_get_bigint (src_time2);
-      break;
-
-    case DB_TYPE_FLOAT:
-      amount_d = db_get_float (src_time2);
-      break;
-
-    case DB_TYPE_DOUBLE:
-      amount_d = db_get_double (src_time2);
-      break;
-
-    case DB_TYPE_MONETARY:
-      amount_d = db_value_get_monetary_amount_as_double (src_time2);
-      break;
-
-    case DB_TYPE_NUMERIC:
-      numeric_coerce_num_to_double (src_time2, db_get_numeric_scale (src_time2, NULL), &amount_d);
-      break;
-
-    default:
-      er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, ER_QSTR_INVALID_DATA_TYPE, 0);
-      return ER_QSTR_INVALID_DATA_TYPE;
-    }
-
-  if (type == DB_TYPE_DOUBLE || type == DB_TYPE_FLOAT || type == DB_TYPE_MONETARY || type == DB_TYPE_NUMERIC)
-    {
-      amount = (DB_BIGINT) amount_d;
-      ms = ((long) (amount_d * 1000.0)) % 1000;
-    }
-
-  if (type != DB_TYPE_VARCHAR && type != DB_TYPE_CHAR && type != DB_TYPE_TIME)
-    {
-      if (amount < 0)
+      switch (DB_VALUE_DOMAIN_TYPE (src_time2))
 	{
-	  amount = -amount;
-	  ms = -ms;
-	  sign = 1;
-	}
-      s = (int) ((DB_BIGINT) amount % 100);
-      amount /= 100;
-      mi = (int) ((DB_BIGINT) amount % 100);
-      amount /= 100;
-      h = (int) amount;
-    }
+	case DB_TYPE_CHAR:
+	case DB_TYPE_VARCHAR:
+	  error_status = db_time_amount_of_text (db_get_string (src_time2), db_get_string_size (src_time2), &is_minus,
+						 &amount);
+	  break;
 
-  /* validation of minute and second */
-  if ((mi < 0 || mi > 59) || (s < 0 || s > 59))
+	case DB_TYPE_TIME:
+	  amount = (DB_BIGINT) (*db_get_time (src_time2) % SECONDS_OF_ONE_DAY) * 1000;
+	  break;
+
+	case DB_TYPE_SMALLINT:
+	  error_status = db_time_amount_of_number (db_get_short (src_time2), 0, &is_minus, &amount);
+	  break;
+
+	case DB_TYPE_INTEGER:
+	  error_status = db_time_amount_of_number (db_get_int (src_time2), 0, &is_minus, &amount);
+	  break;
+
+	case DB_TYPE_BIGINT:
+	  error_status = db_time_amount_of_number (db_get_bigint (src_time2), 0, &is_minus, &amount);
+	  break;
+
+	case DB_TYPE_FLOAT:
+	  error_status = db_time_amount_of_double (db_get_float (src_time2), &is_minus, &amount);
+	  break;
+
+	case DB_TYPE_DOUBLE:
+	  error_status = db_time_amount_of_double (db_get_double (src_time2), &is_minus, &amount);
+	  break;
+
+	case DB_TYPE_MONETARY:
+	  error_status = db_time_amount_of_double (db_value_get_monetary_amount_as_double (src_time2), &is_minus,
+						   &amount);
+	  break;
+
+	case DB_TYPE_NUMERIC:
+	  numeric_coerce_num_to_double (src_time2, db_get_numeric_scale (src_time2, NULL), &number);
+	  error_status = db_time_amount_of_double (number, &is_minus, &amount);
+	  break;
+
+	default:
+	  error_status = ER_QSTR_INVALID_DATA_TYPE;
+	  break;
+	}
+    }
+  if (error_status == NO_ERROR)
     {
-      er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, ER_QPROC_INVALID_PARAMETER, 0);
-      return ER_QPROC_INVALID_PARAMETER;
+      error_status = db_local_add_amount (datetime, is_minus, amount, &sum);
     }
-
-  /* Convert time to milliseconds. */
-  amount = ((DB_BIGINT) h * 60 * 60 * 1000) + ((DB_BIGINT) mi * 60 * 1000) + ((DB_BIGINT) s * 1000) + (DB_BIGINT) ms;
-
-encode_result:
-
-  db_datetime_encode (&datetime, month, day, year, hour, minute, second, millisecond);
-  if (amount > 0)
+  if (error_status != NO_ERROR)
     {
-      if (sign == 0)
-	{
-	  error_status = db_add_int_to_datetime (&datetime, amount, &calculated_datetime);
-	}
-      else
-	{
-	  error_status = db_subtract_int_from_datetime (&datetime, amount, &calculated_datetime);
-	}
-      if (error_status != NO_ERROR)
-	{
-	  return error_status;
-	}
-
-      db_make_datetime (result_datetime, &calculated_datetime);
-    }
-  else
-    {
-      db_make_datetime (result_datetime, &datetime);
+      er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, error_status, 0);
+      return error_status;
     }
 
-  return error_status;
+  db_make_datetime (result_datetime, &sum);
+  return NO_ERROR;
 }
 
 /*
- * db_add_months () -
+ * db_add_months () - ADD_MONTHS
+ *   return: NO_ERROR or ER_DATE_EXCEED_LIMIT
+ *   src_date(in): a DATE
+ *   nmonth(in): an INTEGER
+ *   result_date(out):
  */
 int
 db_add_months (const DB_VALUE * src_date, const DB_VALUE * nmonth, DB_VALUE * result_date)
 {
-  int error_status = NO_ERROR;
-  int n;
-  int month, day, year;
-  int old_month, old_year;
-  DB_DATE *date_p;
-
-  assert (src_date != (DB_VALUE *) NULL);
-  assert (nmonth != (DB_VALUE *) NULL);
-  assert (result_date != (DB_VALUE *) NULL);
+  DB_DATE date;
+  int error;
 
   db_value_domain_init (result_date, DB_TYPE_DATE, DB_DEFAULT_PRECISION, DB_DEFAULT_SCALE);
-
   if (DB_IS_NULL (src_date) || DB_IS_NULL (nmonth))
     {
       db_make_null (result_date);
-      return error_status;
+      return NO_ERROR;
     }
 
-  assert (DB_VALUE_TYPE (nmonth) == DB_TYPE_INTEGER);
-  n = db_get_int (nmonth);
-
-  assert (DB_VALUE_TYPE (src_date) == DB_TYPE_DATE);
-  date_p = db_get_date (src_date);
-
-  db_date_decode (date_p, &month, &day, &year);
-
-  old_month = month;
-  old_year = year;
-
-  if ((month + n) >= 0)		/* Calculate month,year */
+  assert (DB_VALUE_TYPE (nmonth) == DB_TYPE_INTEGER && DB_VALUE_TYPE (src_date) == DB_TYPE_DATE);
+  error = db_date_add_months (*db_get_date (src_date), db_get_int (nmonth), &date);
+  if (error != NO_ERROR)
     {
-      year = year + (month + n) / 12;
-      month = (month + n) % 12;
-      year = (month == 0) ? year - 1 : year;
-      month = (month == 0) ? 12 : month;
+      er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, error, 0);
+      return error;
     }
-  else
-    {
-      year = year + (month + n - 12) / 12;
-      month = 12 + (month + n) % 12;
-    }
-  /* Check last day of month */
-  if (day == get_last_day (old_month, old_year) || day > get_last_day (month, year))
-    {
-      day = get_last_day (month, year);
-    }
-
-  if (0 < year && year < 10000)
-    {
-      db_make_date (result_date, month, day, year);
-    }
-  else
-    {
-      error_status = ER_DATE_EXCEED_LIMIT;
-      er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, error_status, 0);
-      return error_status;
-    }
-  return error_status;
+  db_value_put_encoded_date (result_date, &date);
+  return NO_ERROR;
 }
 
 /*
@@ -12511,53 +12343,24 @@ db_last_day (const DB_VALUE * src_date, DB_VALUE * result_day)
 }
 
 /*
- * db_months_between () -
+ * db_months_between () - MONTHS_BETWEEN
+ *   return: NO_ERROR
+ *   start_mon(in): a DATE
+ *   end_mon(in): a DATE
+ *   result_mon(out): the months from end_mon to start_mon, as a DOUBLE
  */
 int
 db_months_between (const DB_VALUE * start_mon, const DB_VALUE * end_mon, DB_VALUE * result_mon)
 {
-  int error_status = NO_ERROR;
-  double result_double;
-  int start_month, start_day, start_year;
-  int end_month, end_day, end_year;
-  DB_DATE *start_date, *end_date;
-
-  assert (start_mon != (DB_VALUE *) NULL);
-  assert (end_mon != (DB_VALUE *) NULL);
-  assert (result_mon != (DB_VALUE *) NULL);
-
-  /* now return null */
-
   if (DB_IS_NULL (start_mon) || DB_IS_NULL (end_mon))
     {
       db_make_null (result_mon);
-      return error_status;
+      return NO_ERROR;
     }
 
-  assert (DB_VALUE_TYPE (start_mon) == DB_TYPE_DATE);
-  assert (DB_VALUE_TYPE (end_mon) == DB_TYPE_DATE);
-
-  start_date = db_get_date (start_mon);
-  end_date = db_get_date (end_mon);
-
-  db_date_decode (start_date, &start_month, &start_day, &start_year);
-  db_date_decode (end_date, &end_month, &end_day, &end_year);
-
-  if (start_day == end_day
-      || (start_day == get_last_day (start_month, start_year) && end_day == get_last_day (end_month, end_year)))
-    {
-      result_double = (double) (start_year * 12 + start_month - end_year * 12 - end_month);
-    }
-  else
-    {
-      result_double =
-	(double) ((start_year - end_year) * 12.0) + (double) (start_month - end_month) +
-	(double) ((start_day - end_day) / 31.0);
-    }
-
-  db_make_double (result_mon, result_double);
-
-  return error_status;
+  assert (DB_VALUE_TYPE (start_mon) == DB_TYPE_DATE && DB_VALUE_TYPE (end_mon) == DB_TYPE_DATE);
+  db_make_double (result_mon, db_date_months_between (*db_get_date (start_mon), *db_get_date (end_mon)));
+  return NO_ERROR;
 }
 
 /*
@@ -12749,97 +12552,6 @@ db_sys_timezone (DB_VALUE * result_timezone)
 
   db_make_int (result_timezone, tz_get_offset_in_mins ());
   return NO_ERROR;
-}
-
-/*
- * get_last_day () -
- */
-int
-get_last_day (int month, int year)
-{
-  int lastday = 0;
-
-  if (year >= 1700)
-    {
-      switch (month)
-	{
-	case 1:
-	case 3:
-	case 5:
-	case 7:
-	case 8:
-	case 10:
-	case 12:
-	  lastday = 31;
-	  break;
-	case 4:
-	case 6:
-	case 9:
-	case 11:
-	  lastday = 30;
-	  break;
-	case 2:
-	  if (year % 4 == 0)
-	    {
-	      if (year % 100 == 0)
-		{
-		  if (year % 400 == 0)
-		    {
-		      lastday = 29;
-		    }
-		  else
-		    {
-		      lastday = 28;
-		    }
-		}
-	      else
-		{
-		  lastday = 29;
-		}
-	    }
-	  else
-	    {
-	      lastday = 28;
-	    }
-	  break;
-	default:
-	  break;		/* Need Error Checking */
-	}
-    }
-  else
-    {
-      switch (month)
-	{
-	case 1:
-	case 3:
-	case 5:
-	case 7:
-	case 8:
-	case 10:
-	case 12:
-	  lastday = 31;
-	  break;
-	case 4:
-	case 6:
-	case 9:
-	case 11:
-	  lastday = 30;
-	  break;
-	case 2:
-	  if (year % 4 == 0)
-	    {
-	      lastday = 29;
-	    }
-	  else
-	    {
-	      lastday = 28;
-	    }
-	  break;
-	default:
-	  break;		/* Need Error Checking */
-	}
-    }
-  return lastday;
 }
 
 /*
@@ -20628,795 +20340,449 @@ db_string_reverse (const DB_VALUE * src_str, DB_VALUE * result_str)
 
 // Monthly Days and Monthly Cumulative Days Table
 // The 0th position is unused and left blank for array access efficiency.
-static const int days_per_month[2][13] = {
-  {0, 31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31},
-  {0, 31, 29, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31}
-};
-
-static const int cumulative_days_per_month[2][13] = {
-  {0, 31, 59, 90, 120, 151, 181, 212, 243, 273, 304, 334, 365},
-  {0, 31, 60, 91, 121, 152, 182, 213, 244, 274, 305, 335, 366}
-};
 
 /*
- * add_and_normalize_date_time ()
+ * db_date_shift_days_at_the_ends () - db_date_shift_days () for a day before October 15, 1582 or at the end of year 9999
+ *   return: NO_ERROR or the error, which is not set
+ *   date(in/out):
+ *   days(in):
+ *   to(in): the days of the sum, as TO_DAYS counts them
  *
- * Arguments: date & time values to modify,
- *	      date & time amounts to add
- *
- * Returns: NO_ERROR/ER_FAILED
- *
- * Errors:
- *
- * Note:
- *    transforms all values in a correct interval (h: 0..23, m: 0..59, etc)
+ * The last day of year 9999 is reached only from its own month.
  */
 int
-add_and_normalize_date_time (int *year, int *month, int *day, int *hour, int *minute, int *second, int *millisecond,
-			     const DB_BIGINT * composite_values)
+db_date_shift_days_at_the_ends (DB_DATE * date, DB_BIGINT days, DB_BIGINT to)
 {
-  int days_idx;
-  DB_BIGINT _y, _m, _d, _h, _mi, _s, _ms;
+  const DB_BIGINT last = (DB_BIGINT) DB_DATE_MAX - DB_DATE_OF_DAYS;
+  date_conversion_error error;
 
-  /* just years and/or months case */
-  if (composite_values[COMPOSITE_MONTH] > 0 || composite_values[COMPOSITE_YEAR] > 0)
+  if (to < 0 || to > last || (to == last && days > 0 && *date <= DB_DATE_MAX - 31))
     {
-      assert (composite_values[COMPOSITE_DAY] == 0 && composite_values[COMPOSITE_HOUR] == 0 &&
-	      composite_values[COMPOSITE_MINUTE] == 0 && composite_values[COMPOSITE_SECOND] == 0 &&
-	      composite_values[COMPOSITE_MILLISECOND] == 0);
+      return ER_OBJ_INVALID_ARGUMENTS;
+    }
+  if (to == last)
+    {
+      *date = DB_DATE_MAX;
+      return NO_ERROR;
+    }
 
-      _y = *year + composite_values[COMPOSITE_YEAR];
-      _m = *month + composite_values[COMPOSITE_MONTH];
+  /* the year, month and day that the Gregorian calendar gives */
+  const unsigned int number = (unsigned int) to + DB_DATE_OF_DAYS;
+  const unsigned int quarters = 4 * (number + 1401 + (4 * number + 274277) / 146097 * 3 / 4 - 38) + 3;
+  const unsigned int months = 5 * (quarters % 1461 / 4) + 2;
+  const int month = (int) ((months / 153 + 2) % 12 + 1);
+  const int year = (int) (quarters / 1461) - 4716 + (14 - month) / 12;
 
-      if (_m % 12 == 0)
+  return db_date_encode_core (date, month, (int) (months % 153 / 5 + 1), year, &error);
+}
+
+/* milliseconds of 10000 years: a larger amount of any unit leaves the date range, so it stands for all of them */
+#define INTERVAL_AMOUNT_MAX ((DB_BIGINT) 10000 * 366 * 24 * 60 * 60 * 1000)
+
+/* an amount of a unit as milliseconds */
+static DB_BIGINT
+db_interval_ms (DB_BIGINT amount, DB_BIGINT ms_of_unit)
+{
+  return std::clamp (amount, -INTERVAL_AMOUNT_MAX / ms_of_unit, INTERVAL_AMOUNT_MAX / ms_of_unit) * ms_of_unit;
+}
+
+/*
+ * db_interval_of_number () - INTERVAL amount unit
+ *   return: NO_ERROR or ER_OBJ_INVALID_ARGUMENTS, which is not set
+ *   unit(in): PT_MISC_TYPE
+ *   amount(in):
+ *   interval(out):
+ */
+int
+db_interval_of_number (int unit, DB_BIGINT amount, DB_INTERVAL * interval)
+{
+  const DB_BIGINT months = std::clamp (amount, -INTERVAL_AMOUNT_MAX, INTERVAL_AMOUNT_MAX);
+
+  interval->months = 0;
+  interval->ms = 0;
+  switch (unit)
+    {
+    case PT_MILLISECOND:
+      interval->ms = db_interval_ms (amount, 1);
+      return NO_ERROR;
+    case PT_SECOND:
+      interval->ms = db_interval_ms (amount, 1000);
+      return NO_ERROR;
+    case PT_MINUTE:
+      interval->ms = db_interval_ms (amount, 60 * 1000);
+      return NO_ERROR;
+    case PT_HOUR:
+      interval->ms = db_interval_ms (amount, 60 * 60 * 1000);
+      return NO_ERROR;
+    case PT_DAY:
+      interval->ms = db_interval_ms (amount, MILLISECONDS_OF_ONE_DAY);
+      return NO_ERROR;
+    case PT_WEEK:
+      interval->ms = db_interval_ms (amount, 7 * (DB_BIGINT) MILLISECONDS_OF_ONE_DAY);
+      return NO_ERROR;
+    case PT_MONTH:
+      interval->months = months;
+      return NO_ERROR;
+    case PT_QUARTER:
+      interval->months = months * 3;
+      return NO_ERROR;
+    case PT_YEAR:
+      interval->months = months * 12;
+      return NO_ERROR;
+    default:
+      assert (false);
+      return ER_OBJ_INVALID_ARGUMENTS;
+    }
+}
+
+/*
+ * db_interval_of_text () - INTERVAL 'text' unit, for a unit of more than one part
+ *   return: NO_ERROR; ER_FAILED: the text has more numbers than the unit, the result is NULL; ER_OBJ_INVALID_ARGUMENTS.
+ *           No error is set
+ *   unit(in): PT_MISC_TYPE
+ *   text(in):
+ *   size(in):
+ *   interval(out):
+ *
+ * Any character that is not a digit separates two numbers. When there are fewer than the unit has, they are the last ones.
+ */
+int
+db_interval_of_text (int unit, const char *text, int size, DB_INTERVAL * interval)
+{
+  static const DB_BIGINT ms_of[] = { MILLISECONDS_OF_ONE_DAY, 60 * 60 * 1000, 60 * 1000, 1000, 1 };
+  const char *const end = text + size;
+  const char *last_number = NULL;
+  DB_BIGINT numbers[5];
+  int first, last;		/* the parts of the unit in ms_of */
+  int cnt = 0, digits = 0;
+  bool is_minus = false;
+
+  switch (unit)
+    {
+    case PT_SECOND_MILLISECOND:
+      first = 3, last = 4;
+      break;
+    case PT_MINUTE_MILLISECOND:
+      first = 2, last = 4;
+      break;
+    case PT_HOUR_MILLISECOND:
+      first = 1, last = 4;
+      break;
+    case PT_DAY_MILLISECOND:
+      first = 0, last = 4;
+      break;
+    case PT_MINUTE_SECOND:
+      first = 2, last = 3;
+      break;
+    case PT_HOUR_SECOND:
+      first = 1, last = 3;
+      break;
+    case PT_DAY_SECOND:
+      first = 0, last = 3;
+      break;
+    case PT_HOUR_MINUTE:
+      first = 1, last = 2;
+      break;
+    case PT_DAY_MINUTE:
+      first = 0, last = 2;
+      break;
+    case PT_DAY_HOUR:
+    case PT_YEAR_MONTH:
+      first = 0, last = 1;
+      break;
+    default:
+      assert (false);
+      return ER_OBJ_INVALID_ARGUMENTS;
+    }
+
+  while (text < end && char_isspace (*text))
+    {
+      text++;
+    }
+  /* only the first character is a sign, as in MySQL */
+  if (text < end && *text == '-')
+    {
+      is_minus = true;
+      text++;
+    }
+  while (text < end && *text != '\0')
+    {
+      if (!char_isdigit (*text))
 	{
-	  _y += (_m - 12) / 12;
-	  _m = 12;
+	  text++;
+	  continue;
+	}
+      if (cnt > last - first)
+	{
+	  return ER_FAILED;
+	}
+      last_number = text;
+      numbers[cnt] = 0;
+      for (; text < end && char_isdigit (*text); text++)
+	{
+	  numbers[cnt] = std::min (numbers[cnt] * 10 + (*text - '0'), INTERVAL_AMOUNT_MAX);
+	}
+      digits = CAST_BUFLEN (text - last_number);
+      cnt++;
+    }
+  if (last == 4 && cnt > 0 && digits < 3)
+    {
+      numbers[cnt - 1] *= digits == 1 ? 100 : 10;	/* .5 is 500 milliseconds */
+    }
+
+  interval->months = 0;
+  interval->ms = 0;
+  for (int i = 0; i < cnt; i++)
+    {
+      const int part = last - cnt + 1 + i;
+
+      if (unit == PT_YEAR_MONTH)
+	{
+	  interval->months += part == 0 ? numbers[i] * 12 : numbers[i];
 	}
       else
 	{
-	  _y += _m / 12;
-	  _m %= 12;
+	  interval->ms += db_interval_ms (numbers[i], ms_of[part]);
 	}
-
-      days_idx = LEAP (_y) ? 1 : 0;
-      if (*day > days_per_month[days_idx][_m])
-	{
-	  *day = days_per_month[days_idx][_m];
-	}
-
-      if (_y > 9999)
-	{
-	  return ER_FAILED;
-	}
-
-      *year = (int) _y;
-      *month = (int) _m;
-      return NO_ERROR;
     }
-
-  assert (composite_values[COMPOSITE_MONTH] == 0 && composite_values[COMPOSITE_YEAR] == 0);
-  _y = *year;
-  _m = *month;
-  _d = *day + composite_values[COMPOSITE_DAY];
-  _h = *hour + composite_values[COMPOSITE_HOUR];
-  _mi = *minute + composite_values[COMPOSITE_MINUTE];
-  _s = *second + composite_values[COMPOSITE_SECOND];
-  _ms = *millisecond + composite_values[COMPOSITE_MILLISECOND];
-
-  /* time */
-  _s += _ms / 1000;
-  _ms %= 1000;
-
-  _mi += _s / 60;
-  _s %= 60;
-
-  _h += _mi / 60;
-  _mi %= 60;
-
-  _d += _h / 24;
-  _h %= 24;
-
-  days_idx = LEAP (_y) ? 1 : 0;
-  if (_d > days_per_month[days_idx][_m])
+  if (is_minus)
     {
-      /* rewind to 1st january */
-      _d += cumulative_days_per_month[days_idx][_m - 1];
+      interval->months = -interval->months;
+      interval->ms = -interval->ms;
+    }
+  return NO_ERROR;
+}
 
-      /* days for years */
-      int maxdays = cumulative_days_per_month[days_idx][12];
-      while (_d >= maxdays)
+/* an interval of this unit keeps a DATE a DATE */
+bool
+db_interval_is_of_days (int unit)
+{
+  return unit == PT_DAY || unit == PT_WEEK || unit == PT_MONTH || unit == PT_QUARTER || unit == PT_YEAR
+    || unit == PT_YEAR_MONTH;
+}
+
+/*
+ * db_date_shift_text () - a string with a date plus an interval, as a string
+ *   return: NO_ERROR or ER_code, which is set
+ *   text(in):
+ *   size(in):
+ *   by(in):
+ *   is_of_days(in): db_interval_is_of_days ()
+ *   is_adddate(in): ADDDATE and SUBDATE, which know no time zone; else DATE_ADD and DATE_SUB
+ *   to(out): DB_SHIFTED_TEXT bytes
+ *   length(out):
+ */
+int
+db_date_shift_text (const char *text, int size, const DB_INTERVAL & by, bool is_of_days, bool is_adddate, char *to,
+		    int *length)
+{
+  DB_DATETIMETZ at, fixed;
+  bool has_zone = false, has_time = false;
+  int error;
+
+  if (is_adddate || db_string_to_datetimetz_ex (text, size, &at, &has_zone) != NO_ERROR || !has_zone)
+    {
+      has_zone = false;
+      if (db_date_parse_datetime_parts (text, size, &at.datetime, &has_time, NULL, NULL, NULL) != NO_ERROR)
 	{
-	  _d -= maxdays;
-	  _y++;
-	  if (_y > 9999)
+	  DB_TIME time;
+
+	  if (!is_adddate && db_string_to_time_ex (text, size, &time) != NO_ERROR)
 	    {
-	      goto set_and_return;
+	      return ER_DATE_CONVERSION;
 	    }
-	  maxdays = LEAP (_y) ? 366 : 365;
+	  /* a time has no date to add to */
+	  er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, ER_OBJ_INVALID_ARGUMENTS, 0);
+	  return ER_OBJ_INVALID_ARGUMENTS;
 	}
+    }
 
-      /* days within a year */
-      days_idx = LEAP (_y) ? 1 : 0;
-      for (_m = (_d < cumulative_days_per_month[days_idx][7]) ? 1 : 7; /* blank */ ; _m++)
+  const bool is_date = !has_zone && !has_time;
+
+  if (is_date)
+    {
+      at.datetime.time = 0;
+    }
+  if (db_local_is_zero (at.datetime))
+    {
+      error = is_adddate ? ER_ATTEMPT_TO_USE_ZERODATE : ER_DATE_CONVERSION;
+    }
+  else
+    {
+      error = db_local_shift (&at.datetime, by);
+      if (is_date && error == ER_DATE_CONVERSION)
 	{
-	  if (_d <= cumulative_days_per_month[days_idx][_m])
-	    {
-	      _d -= cumulative_days_per_month[days_idx][_m - 1];
-	      break;
-	    }
+	  error = NO_ERROR;	/* a day that the calendar does not have is the zero date */
 	}
     }
-
-  assert (_m > 0 && _m <= 12);
-  if (_d == 0)
+  if (error != NO_ERROR)
     {
-      assert (_m == 1);
-      _y--;
-      _m = 12;
-      _d = 31;
+      er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, error, 0);
+      return error;
     }
 
-set_and_return:
-
-  if (_y > 9999)
+  if (has_zone)
     {
-      return ER_FAILED;
+      error = tz_datetimetz_fix_zone (&at, &fixed);
+      if (error != NO_ERROR)
+	{
+	  return error;
+	}
+      db_datetimetz_to_string (to, DB_SHIFTED_TEXT, &fixed.datetime, &fixed.tz_id);
     }
-
-  *year = (int) _y;
-  *month = (int) _m;
-  *day = (int) _d;
-  *hour = (int) _h;
-  *minute = (int) _mi;
-  *second = (int) _s;
-  *millisecond = (int) _ms;
-
+  else if (is_date && is_of_days)
+    {
+      db_date_to_string (to, DB_SHIFTED_TEXT, &at.datetime.date);
+    }
+  else
+    {
+      db_datetime_to_string (to, DB_SHIFTED_TEXT, &at.datetime);
+    }
+  *length = (int) strlen (to);
   return NO_ERROR;
 }
 
 /*
- * sub_and_normalize_date_time ()
- *
- * Arguments: date & time values to modify,
- *	      date & time amounts to subtract
- *
- * Returns: NO_ERROR/ER_FAILED
- *
- * Errors:
- *
- * Note:
- *    transforms all values in a correct interval (h: 0..23, m: 0..59, etc)
- */
-int
-sub_and_normalize_date_time (int *year, int *month, int *day, int *hour, int *minute, int *second, int *millisecond,
-			     const DB_BIGINT * composite_values)
-{
-  int days_idx;
-  DB_BIGINT _y, _m, _d, _h, _mi, _s, _ms;
-
-  /* just years and/or months case */
-  if (composite_values[COMPOSITE_MONTH] > 0 || composite_values[COMPOSITE_YEAR] > 0)
-    {
-      assert (composite_values[COMPOSITE_DAY] == 0 && composite_values[COMPOSITE_HOUR] == 0 &&
-	      composite_values[COMPOSITE_MINUTE] == 0 && composite_values[COMPOSITE_SECOND] == 0 &&
-	      composite_values[COMPOSITE_MILLISECOND] == 0);
-
-      _y = *year - composite_values[COMPOSITE_YEAR];
-      _m = *month - composite_values[COMPOSITE_MONTH];
-
-      if (_m <= 0)
-	{
-	  _y += (_m / 12);
-	  _m %= 12;
-	  if (_m <= 0)
-	    {
-	      _m += 12;
-	      _y--;
-	    }
-	}
-
-      if (_y < 0)
-	{
-	  return ER_FAILED;
-	}
-
-      days_idx = LEAP (_y) ? 1 : 0;
-      if (*day > days_per_month[days_idx][_m])
-	{
-	  *day = days_per_month[days_idx][_m];
-	}
-
-      *year = (int) _y;
-      *month = (int) _m;
-      return NO_ERROR;
-    }
-
-  assert (composite_values[COMPOSITE_MONTH] == 0 && composite_values[COMPOSITE_YEAR] == 0);
-  _y = *year;
-  _m = *month;
-  _d = *day - composite_values[COMPOSITE_DAY];
-  _h = *hour - composite_values[COMPOSITE_HOUR];
-  _mi = *minute - composite_values[COMPOSITE_MINUTE];
-  _s = *second - composite_values[COMPOSITE_SECOND];
-  _ms = *millisecond - composite_values[COMPOSITE_MILLISECOND];
-
-  /* time */
-  _s += _ms / 1000;
-  _ms %= 1000;
-  if (_ms < 0)
-    {
-      _ms += 1000;
-      _s--;
-    }
-
-  _mi += _s / 60;
-  _s %= 60;
-  if (_s < 0)
-    {
-      _s += 60;
-      _mi--;
-    }
-
-  _h += _mi / 60;
-  _mi %= 60;
-  if (_mi < 0)
-    {
-      _mi += 60;
-      _h--;
-    }
-
-  _d += _h / 24;
-  _h %= 24;
-  if (_h < 0)
-    {
-      _h += 24;
-      _d--;
-    }
-
-  days_idx = LEAP (_y) ? 1 : 0;
-  if (_d > days_per_month[days_idx][_m] || _d < 0)
-    {
-      /* rewind to 1st january */
-      _d += cumulative_days_per_month[days_idx][_m - 1];
-
-      /* days for years */
-      while (_d < 0)
-	{
-	  _y--;
-	  if (_y < 0)
-	    {
-	      goto set_and_return;
-	    }
-
-	  _d += (LEAP (_y) ? 366 : 365);
-	}
-
-      /* days within a year */
-      days_idx = LEAP (_y) ? 1 : 0;
-      for (_m = (_d < cumulative_days_per_month[days_idx][7]) ? 1 : 7; /* blank */ ; _m++)
-	{
-	  if (_d <= cumulative_days_per_month[days_idx][_m])
-	    {
-	      _d -= cumulative_days_per_month[days_idx][_m - 1];
-	      break;
-	    }
-	}
-    }
-
-  assert (_m > 0 && _m <= 12);
-  if (_d == 0)
-    {
-      _m--;
-      if (_m == 0)
-	{
-	  _y--;
-	  _m = 12;
-	  days_idx = LEAP (_y) ? 1 : 0;
-	}
-      _d = days_per_month[days_idx][_m];
-    }
-
-set_and_return:
-
-  if (_y < 0)
-    {
-      return ER_FAILED;
-    }
-
-  *year = (int) _y;
-  *month = (int) _m;
-  *day = (int) _d;
-  *hour = (int) _h;
-  *minute = (int) _mi;
-  *second = (int) _s;
-  *millisecond = (int) _ms;
-
-  return NO_ERROR;
-}
-
-/* TODO : refactor with db_date_add_sub_interval_expr
- * db_date_add_sub_interval_days ()
- *
- * Arguments:
- *         date: starting date
- *         db_days: number of days to add
- *
- * Returns: int
- *
- * Errors:
- *
- * Note:
- *    Returns date + an interval of db_days days.
+ * db_date_shift_value () - a date or a string with one, plus an interval
+ *   return: NO_ERROR or ER_code
+ *   result(out):
+ *   date(in): not NULL
+ *   by(in):
+ *   is_of_days(in): db_interval_is_of_days ()
+ *   is_adddate(in): ADDDATE and SUBDATE; else DATE_ADD and DATE_SUB
  */
 static int
-db_date_add_sub_interval_days (DB_VALUE * result, const DB_VALUE * date, const DB_VALUE * db_days, bool is_add)
+db_date_shift_value (DB_VALUE * result, const DB_VALUE * date, const DB_INTERVAL & by, bool is_of_days, bool is_adddate)
 {
-  int error_status = NO_ERROR;
-  int days;
-  DB_DATETIME db_datetime, *dt_p = NULL;
-  DB_DATETIMETZ dt_tz;
-  DB_TIME db_time;
-  DB_DATE db_date, *d_p;
-  DB_TIMESTAMP db_timestamp, *ts_p = NULL;
-  int is_dt = -1, is_d = -1, is_t = -1, is_timest = -1, is_timezone = -1, is_local_timezone = -1;
-  DB_TYPE res_type;
-  char res_s[64];
-  int y, m, d, h, mi, s, ms;
-  int ret;
-  char *res_final;
-  TZ_ID tz_id;
-  DB_BIGINT composite_values[COMPOSITE_MAX] = { 0, 0, 0, 0, 0, 0, 0 };
+  const DB_TYPE type = DB_VALUE_DOMAIN_TYPE (date);
+  int error, zero_date = is_adddate ? ER_ATTEMPT_TO_USE_ZERODATE : ER_DATE_CONVERSION;
+  DB_DATETIMETZ at, fixed;
 
-  res_type = DB_VALUE_DOMAIN_TYPE (date);
-  if (res_type == DB_TYPE_NULL || DB_IS_NULL (date))
+  switch (type)
     {
-      db_make_null (result);
-      return NO_ERROR;
-    }
-
-  if (DB_VALUE_DOMAIN_TYPE (db_days) == DB_TYPE_NULL || DB_IS_NULL (db_days))
-    {
-      db_make_null (result);
-      return NO_ERROR;
-    }
-
-  bool is_null_on_error = prm_get_bool_value (PRM_ID_RETURN_NULL_ON_FUNCTION_ERRORS);
-
-  /* simple case, where just a number of days is added to date */
-  days = db_get_int (db_days);
-  /* widen before abs: abs (INT_MIN) overflows int */
-  composite_values[COMPOSITE_DAY] = llabs ((DB_BIGINT) days);
-
-  switch (res_type)
-    {
-    case DB_TYPE_STRING:
     case DB_TYPE_CHAR:
+    case DB_TYPE_VARCHAR:
       {
-	bool has_explicit_time = false;
-	const char *date_s = NULL;
-	int str_len = db_get_string_size (date);
-	date_s = db_get_string (date);
+	char text[DB_SHIFTED_TEXT];
+	char *copy;
+	int length;
 
-	/* try to figure out the string format */
-	if (db_date_parse_datetime_parts (date_s, str_len, &db_datetime, &has_explicit_time, NULL, NULL, NULL))
+	error = db_date_shift_text (db_get_string (date), db_get_string_size (date), by, is_of_days, is_adddate, text,
+				    &length);
+	if (error != NO_ERROR)
 	  {
-	    is_dt = ER_TIMESTAMP_CONVERSION;
-	    is_timest = ER_TIMESTAMP_CONVERSION;
-	    is_d = ER_DATE_CONVERSION;
-	    is_t = db_string_to_time_ex (date_s, str_len, &db_time);
+	    goto published;
 	  }
-	else
+	copy = (char *) db_private_alloc (NULL, length + 1);
+	if (copy == NULL)
 	  {
-	    if (has_explicit_time)
-	      {
-		is_dt = NO_ERROR;
-		is_timest = ER_TIMESTAMP_CONVERSION;
-		is_d = ER_DATE_CONVERSION;
-		is_t = ER_TIME_CONVERSION;
-	      }
-	    else
-	      {
-		db_date = db_datetime.date;
-		is_dt = ER_TIMESTAMP_CONVERSION;
-		is_timest = ER_TIMESTAMP_CONVERSION;
-		is_d = NO_ERROR;
-		is_t = ER_TIME_CONVERSION;
-	      }
+	    return ER_OUT_OF_VIRTUAL_MEMORY;
 	  }
-
-	if (is_dt && is_d && is_t && is_timest)
-	  {
-	    error_status = ER_OBJ_INVALID_ARGUMENTS;
-	    er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, error_status, 0);
-	    goto error;
-	  }
-
-	/* add date stuff to a time -> error */
-	/* in fact, disable time operations, not available on mysql */
-	if (is_t == 0)
-	  {
-	    error_status = ER_OBJ_INVALID_ARGUMENTS;
-	    er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, error_status, 0);
-	    goto error;
-	  }
-
-	dt_p = &db_datetime;
-	d_p = &db_date;
-	ts_p = &db_timestamp;
-
-	/* except just TIME business, convert all to DATETIME */
+	memcpy (copy, text, length + 1);
+	db_make_string (result, copy);
+	result->need_clear = true;
+	return NO_ERROR;
       }
-      break;
 
     case DB_TYPE_DATE:
-      is_d = 1;
-      d_p = db_get_date (date);
+      at.datetime.date = *db_get_date (date);
+      at.datetime.time = 0;
       break;
 
-    case DB_TYPE_DATETIMELTZ:
     case DB_TYPE_DATETIME:
-      is_dt = 1;
-      dt_p = db_get_datetime (date);
-      if (res_type == DB_TYPE_DATETIMELTZ)
-	{
-	  is_local_timezone = 1;
-	}
+    case DB_TYPE_DATETIMELTZ:
+      at.datetime = *db_get_datetime (date);
       break;
 
     case DB_TYPE_DATETIMETZ:
-      {
-	DB_DATETIMETZ *dt_tz_p;
-
-	dt_tz_p = db_get_datetimetz (date);
-	dt_p = &dt_tz_p->datetime;
-	tz_id = dt_tz_p->tz_id;
-	is_dt = 1;
-	is_timezone = 1;
-	break;
-      }
+      at = *db_get_datetimetz (date);
+      break;
 
     case DB_TYPE_TIMESTAMP:
     case DB_TYPE_TIMESTAMPLTZ:
-      is_timest = 1;
-      ts_p = db_get_timestamp (date);
-      if (res_type == DB_TYPE_TIMESTAMPLTZ)
-	{
-	  is_local_timezone = 1;
-	}
+      db_timestamp_as_utc (*db_get_timestamp (date), &at.datetime);
+      zero_date = is_adddate ? ER_ATTEMPT_TO_USE_ZERODATE : ER_TIMESTAMP_CONVERSION;
       break;
 
     case DB_TYPE_TIMESTAMPTZ:
-      {
-	DB_TIMESTAMPTZ *ts_tz_p;
-
-	ts_tz_p = db_get_timestamptz (date);
-	ts_p = &ts_tz_p->timestamp;
-	tz_id = ts_tz_p->tz_id;
-	is_timest = 1;
-	is_timezone = 1;
-	break;
-      }
-
-    case DB_TYPE_TIME:
-      /* should not reach here */
-      assert (0);
+      db_timestamp_as_utc (db_get_timestamptz (date)->timestamp, &at.datetime);
+      at.tz_id = db_get_timestamptz (date)->tz_id;
+      zero_date = is_adddate ? ER_ATTEMPT_TO_USE_ZERODATE : ER_TIMESTAMP_CONVERSION;
       break;
 
     default:
-      error_status = ER_OBJ_INVALID_ARGUMENTS;
-      if (!is_null_on_error)
-	{
-	  er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, error_status, 0);
-	}
-      goto error;
+      assert (type != DB_TYPE_TIME);
+      return db_date_no_value (result, ER_OBJ_INVALID_ARGUMENTS);
     }
 
-  if (is_d >= 0)
+  if (db_local_is_zero (at.datetime))
     {
-      y = m = d = h = mi = s = ms = 0;
-      db_date_decode (d_p, &m, &d, &y);
-
-      if (m == 0 && d == 0 && y == 0)
-	{
-	  if (!is_null_on_error)
-	    {
-	      er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, ER_ATTEMPT_TO_USE_ZERODATE, 0);
-	    }
-	  error_status = ER_ATTEMPT_TO_USE_ZERODATE;
-	  goto error;
-	}
-
-      if (is_add)
-	{
-	  if (days > 0)
-	    {
-	      ret = add_and_normalize_date_time (&y, &m, &d, &h, &mi, &s, &ms, composite_values);
-	    }
-	  else
-	    {
-	      ret = sub_and_normalize_date_time (&y, &m, &d, &h, &mi, &s, &ms, composite_values);
-	    }
-	}
-      else
-	{
-	  if (days > 0)
-	    {
-	      ret = sub_and_normalize_date_time (&y, &m, &d, &h, &mi, &s, &ms, composite_values);
-	    }
-	  else
-	    {
-	      ret = add_and_normalize_date_time (&y, &m, &d, &h, &mi, &s, &ms, composite_values);
-	    }
-	}
-
-      /* year should always be greater than 1 and less than 9999 */
-      if (ret != NO_ERROR)
-	{
-	  error_status = ER_OBJ_INVALID_ARGUMENTS;
-	  if (!is_null_on_error)
-	    {
-	      er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, error_status, 0);
-	    }
-	  goto error;
-	}
-
-      db_date_encode (&db_date, m, d, y);
-
-      if (res_type == DB_TYPE_STRING || res_type == DB_TYPE_CHAR)
-	{
-	  db_date_to_string (res_s, 64, &db_date);
-
-	  res_final = (char *) db_private_alloc (NULL, strlen (res_s) + 1);
-	  if (!res_final)
-	    {
-	      error_status = ER_OUT_OF_VIRTUAL_MEMORY;
-	      goto error;
-	    }
-	  strcpy (res_final, res_s);
-	  db_make_string (result, res_final);
-	  result->need_clear = true;
-	}
-      else
-	{
-	  db_make_date (result, m, d, y);
-	}
+      return db_date_no_value (result, zero_date);
     }
-  else if (is_dt >= 0)
+  error = db_local_shift (&at.datetime, by);
+  if (error != NO_ERROR && !(type == DB_TYPE_DATE && error == ER_DATE_CONVERSION))
     {
-      assert (dt_p != NULL);
-
-      y = m = d = h = mi = s = ms = 0;
-      db_datetime_decode (dt_p, &m, &d, &y, &h, &mi, &s, &ms);
-
-      if (m == 0 && d == 0 && y == 0 && h == 0 && mi == 0 && s == 0 && ms == 0)
-	{
-	  if (!is_null_on_error)
-	    {
-	      er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, ER_ATTEMPT_TO_USE_ZERODATE, 0);
-	    }
-	  error_status = ER_ATTEMPT_TO_USE_ZERODATE;
-	  goto error;
-	}
-
-      if (is_add)
-	{
-	  if (days > 0)
-	    {
-	      ret = add_and_normalize_date_time (&y, &m, &d, &h, &mi, &s, &ms, composite_values);
-	    }
-	  else
-	    {
-	      ret = sub_and_normalize_date_time (&y, &m, &d, &h, &mi, &s, &ms, composite_values);
-	    }
-	}
-      else
-	{
-	  if (days > 0)
-	    {
-	      ret = sub_and_normalize_date_time (&y, &m, &d, &h, &mi, &s, &ms, composite_values);
-	    }
-	  else
-	    {
-	      ret = add_and_normalize_date_time (&y, &m, &d, &h, &mi, &s, &ms, composite_values);
-	    }
-	}
-      /* year should always be greater than 1 and less than 9999 */
-      if (ret != NO_ERROR)
-	{
-	  error_status = ER_OBJ_INVALID_ARGUMENTS;
-	  if (!is_null_on_error)
-	    {
-	      er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, error_status, 0);
-	    }
-	  goto error;
-	}
-
-      if (is_timezone > 0)
-	{
-	  error_status = tz_create_datetimetz_from_parts (m, d, y, h, mi, s, ms, &tz_id, &dt_tz);
-	}
-      else
-	{
-	  error_status = db_datetime_encode (&db_datetime, m, d, y, h, mi, s, ms);
-	}
-
-      if (error_status != NO_ERROR)
-	{
-	  goto error;
-	}
-
-      if (res_type == DB_TYPE_STRING || res_type == DB_TYPE_CHAR)
-	{
-	  if (is_timezone > 0)
-	    {
-	      db_datetimetz_to_string (res_s, 64, &dt_tz.datetime, &dt_tz.tz_id);
-	    }
-	  else
-	    {
-	      db_datetime_to_string (res_s, 64, &db_datetime);
-	    }
-
-	  res_final = (char *) db_private_alloc (NULL, strlen (res_s) + 1);
-	  if (!res_final)
-	    {
-	      error_status = ER_OUT_OF_VIRTUAL_MEMORY;
-	      goto error;
-	    }
-	  strcpy (res_final, res_s);
-	  db_make_string (result, res_final);
-	  result->need_clear = true;
-	}
-      else
-	{
-	  if (is_timezone > 0)
-	    {
-	      db_make_datetimetz (result, &dt_tz);
-	    }
-	  else if (is_local_timezone > 0)
-	    {
-	      db_make_datetimeltz (result, &db_datetime);
-	    }
-	  else
-	    {
-	      db_make_datetime (result, &db_datetime);
-	    }
-	}
-    }
-  else if (is_timest >= 0)
-    {
-      assert (ts_p != NULL);
-
-      y = m = d = h = mi = s = ms = 0;
-
-      db_timestamp_decode_utc (ts_p, &db_date, &db_time);
-      db_date_decode (&db_date, &m, &d, &y);
-      db_time_decode (&db_time, &h, &mi, &s);
-
-      if (m == 0 && d == 0 && y == 0 && h == 0 && mi == 0 && s == 0)
-	{
-	  if (!is_null_on_error)
-	    {
-	      er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, ER_ATTEMPT_TO_USE_ZERODATE, 0);
-	    }
-	  error_status = ER_ATTEMPT_TO_USE_ZERODATE;
-	  goto error;
-	}
-
-      if (is_add)
-	{
-	  if (days > 0)
-	    {
-	      ret = add_and_normalize_date_time (&y, &m, &d, &h, &mi, &s, &ms, composite_values);
-	    }
-	  else
-	    {
-	      ret = sub_and_normalize_date_time (&y, &m, &d, &h, &mi, &s, &ms, composite_values);
-	    }
-	}
-      else
-	{
-	  if (days > 0)
-	    {
-	      ret = sub_and_normalize_date_time (&y, &m, &d, &h, &mi, &s, &ms, composite_values);
-	    }
-	  else
-	    {
-	      ret = add_and_normalize_date_time (&y, &m, &d, &h, &mi, &s, &ms, composite_values);
-	    }
-	}
-
-      /* year should always be greater than 1 and less than 9999 */
-      if (ret != NO_ERROR)
-	{
-	  error_status = ER_OBJ_INVALID_ARGUMENTS;
-	  if (!is_null_on_error)
-	    {
-	      er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, error_status, 0);
-	    }
-	  goto error;
-	}
-
-      if (is_local_timezone <= 0)
-	{
-	  if (is_timezone > 0)
-	    {
-	      error_status = tz_create_datetimetz_from_parts (m, d, y, h, mi, s, ms, &tz_id, &dt_tz);
-	    }
-	  else
-	    {
-	      error_status = tz_create_datetimetz_from_parts (m, d, y, h, mi, s, ms, NULL, &dt_tz);
-	    }
-	}
-      else
-	{
-	  error_status = db_datetime_encode (&db_datetime, m, d, y, h, mi, s, ms);
-	  dt_tz.datetime = db_datetime;
-	  dt_tz.tz_id = tz_id;
-	}
-      if (error_status != NO_ERROR)
-	{
-	  goto error;
-	}
-
-      if (res_type == DB_TYPE_STRING || res_type == DB_TYPE_CHAR)
-	{
-	  DB_DATETIME dt_local;
-
-	  error_status = tz_utc_datetimetz_to_local (&dt_tz.datetime, &dt_tz.tz_id, &dt_local);
-	  if (error_status != NO_ERROR)
-	    {
-	      goto error;
-	    }
-
-	  db_datetime_to_string (res_s, 64, &dt_local);
-
-	  res_final = (char *) db_private_alloc (NULL, strlen (res_s) + 1);
-	  if (!res_final)
-	    {
-	      error_status = ER_OUT_OF_VIRTUAL_MEMORY;
-	      goto error;
-	    }
-	  strcpy (res_final, res_s);
-	  db_make_string (result, res_final);
-	  result->need_clear = true;
-	}
-      else
-	{
-	  if (is_timezone > 0)
-	    {
-	      db_make_datetimetz (result, &dt_tz);
-	    }
-	  else if (is_local_timezone > 0)
-	    {
-	      db_make_datetimeltz (result, &db_datetime);
-	    }
-	  else
-	    {
-	      DB_DATETIME dt_local;
-
-	      error_status = tz_utc_datetimetz_to_local (&dt_tz.datetime, &dt_tz.tz_id, &dt_local);
-	      if (error_status != NO_ERROR)
-		{
-		  goto error;
-		}
-	      db_make_datetime (result, &dt_local);
-	    }
-	}
+      return db_date_no_value (result, error);
     }
 
-error:
-  if (error_status != NO_ERROR && error_status != ER_OUT_OF_VIRTUAL_MEMORY)
+  switch (type)
     {
-      db_make_null (result);
-      if (is_null_on_error)
+    case DB_TYPE_DATE:
+      if (is_of_days)
 	{
-	  /* clear error and return NULL */
-	  er_clear ();
+	  db_value_put_encoded_date (result, &at.datetime.date);
 	  return NO_ERROR;
 	}
+      return db_make_datetime (result, &at.datetime);
+
+    case DB_TYPE_DATETIME:
+      return db_make_datetime (result, &at.datetime);
+
+    case DB_TYPE_DATETIMELTZ:
+    case DB_TYPE_TIMESTAMPLTZ:
+      return db_make_datetimeltz (result, &at.datetime);
+
+    case DB_TYPE_TIMESTAMP:
+      error = tz_datetimeltz_to_local (&at.datetime, &fixed.datetime);
+      if (error != NO_ERROR)
+	{
+	  goto published;
+	}
+      return db_make_datetime (result, &fixed.datetime);
+
+    default:
+      error = tz_datetimetz_fix_zone (&at, &fixed);
+      if (error != NO_ERROR)
+	{
+	  goto published;
+	}
+      return db_make_datetimetz (result, &fixed);
     }
-  return error_status;
+
+published:
+  db_make_null (result);
+  if (prm_get_bool_value (PRM_ID_RETURN_NULL_ON_FUNCTION_ERRORS))
+    {
+      er_clear ();
+      return NO_ERROR;
+    }
+  return error;
+}
+
+/* ADDDATE and SUBDATE with a number of days */
+static int
+db_date_add_sub_interval_days (DB_VALUE * result, const DB_VALUE * date, const DB_VALUE * db_days, bool is_add)
+{
+  if (DB_IS_NULL (date) || DB_IS_NULL (db_days))
+    {
+      db_make_null (result);
+      return NO_ERROR;
+    }
+
+  const DB_BIGINT days = db_get_int (db_days);
+  const DB_INTERVAL by = { 0, (is_add ? days : -days) * MILLISECONDS_OF_ONE_DAY };
+
+  return db_date_shift_value (result, date, by, true, true);
 }
 
 int
@@ -21431,819 +20797,63 @@ db_date_sub_interval_days (DB_VALUE * result, const DB_VALUE * date, const DB_VA
   return db_date_add_sub_interval_days (result, date, db_days, false);
 }
 
-static int
-db_date_add_sub_interval_composite_value (const char *expr_s, int unit, DB_BIGINT * values, int *is_positive_value)
-{
-  int cnt = 0, base;
-  int max_composite;
-  bool millisec_flag = false;
-  char *endptr;
-  const char *ms_ptr = NULL;
-
-  assert (values);
-
-  switch (unit)
-    {
-      /*  composite units  */
-    case PT_SECOND_MILLISECOND:
-      base = COMPOSITE_SECOND;
-      max_composite = 2;
-      millisec_flag = true;
-      break;
-    case PT_MINUTE_MILLISECOND:
-      base = COMPOSITE_MINUTE;
-      max_composite = 3;
-      millisec_flag = true;
-      break;
-    case PT_HOUR_MILLISECOND:
-      base = COMPOSITE_HOUR;
-      max_composite = 4;
-      millisec_flag = true;
-      break;
-    case PT_DAY_MILLISECOND:
-      base = COMPOSITE_DAY;
-      max_composite = 5;
-      millisec_flag = true;
-      break;
-
-    case PT_MINUTE_SECOND:
-      base = COMPOSITE_MINUTE;
-      max_composite = 2;
-      break;
-    case PT_HOUR_SECOND:
-      base = COMPOSITE_HOUR;
-      max_composite = 3;
-      break;
-    case PT_DAY_SECOND:
-      base = COMPOSITE_DAY;
-      max_composite = 4;
-      break;
-
-    case PT_HOUR_MINUTE:
-      base = COMPOSITE_HOUR;
-      max_composite = 2;
-      break;
-    case PT_DAY_MINUTE:
-      base = COMPOSITE_DAY;
-      max_composite = 3;
-      break;
-
-    case PT_DAY_HOUR:
-      base = COMPOSITE_DAY;
-      max_composite = 2;
-      break;
-
-    case PT_YEAR_MONTH:
-      base = COMPOSITE_YEAR;
-      max_composite = 2;
-      break;
-
-    default:
-      assert (false);
-      return ER_OBJ_INVALID_ARGUMENTS;
-    }
-
-  while (char_isspace (*expr_s))
-    {
-      expr_s++;
-    }
-
-  // Like MySQL, it only accepts the first sign character, excluding spaces.
-  if (*expr_s == '-')
-    {
-      *is_positive_value = 0;
-      expr_s++;
-    }
-  else
-    {
-      *is_positive_value = 1;
-    }
-
-  while (*expr_s)
-    {
-      if (char_isdigit (*expr_s))
-	{
-	  if (cnt >= max_composite)
-	    {
-	      return ER_FAILED;
-	    }
-
-	  ms_ptr = expr_s;
-	  values[base + cnt] = std::min ((DB_BIGINT) strtoll (expr_s, &endptr, 10), INTERVAL_AMOUNT_MAX);
-	  cnt++;
-	  expr_s = endptr;
-	}
-      else
-	{
-	  expr_s++;
-	}
-    }
-
-  if (millisec_flag && cnt > 0)
-    {
-      assert (ms_ptr);
-      // Adjust in milliseconds, cnt must be greater than 1 to be treated as yy.xxx format.
-      if (!char_isdigit (ms_ptr[1]))
-	{
-	  values[base + cnt - 1] *= 100;
-	}
-      else if (!char_isdigit (ms_ptr[2]))
-	{
-	  values[base + cnt - 1] *= 10;
-	}
-    }
-
-  if (cnt < max_composite)
-    {
-      memmove (values + (base + (max_composite - cnt)), values + base, sizeof (DB_BIGINT) * cnt);
-      memset (values + base, 0x00, sizeof (DB_BIGINT) * (max_composite - cnt));
-    }
-
-  return NO_ERROR;
-
-}
-
 /*
- * db_date_add_sub_interval_expr () -
- *
- * Arguments:
- *         date: starting date
- *         expr: string with the amounts to add
- *	   unit: unit(s) of the amounts
- *
- * Returns: int
- *
- * Errors:
- *
- * Note:
- *    Returns date + the amounts from expr
+ * db_date_add_sub_interval_expr () - DATE_ADD and DATE_SUB
+ *   return: NO_ERROR or ER_code
+ *   result(out):
+ *   date(in): starting date
+ *   expr(in): the amount: a number, or a string for a unit of more than one part
+ *   unit(in): PT_MISC_TYPE
+ *   is_add(in):
  */
 static int
 db_date_add_sub_interval_expr (DB_VALUE * result, const DB_VALUE * date, const DB_VALUE * expr, const int unit,
-			       int is_add)
+			       bool is_add)
 {
-  int is_positive_value = 0;
-  bool date_only = false;
-  DB_TYPE res_type, expr_type;
-  const char *expr_s = NULL, *date_s = NULL;
-  char res_s[64];
-  int error_status = NO_ERROR;
-  DB_DATETIME db_datetime, *dt_p = NULL;
-  DB_DATETIMETZ dt_tz;
-  DB_TIME db_time;
-  DB_DATE db_date, *d_p;
-  DB_TIMESTAMP db_timestamp, *ts_p = NULL;
-  int is_dt = -1, is_d = -1, is_t = -1, is_timest = -1, is_timezone = -1, is_local_timezone = -1;
-  DB_BIGINT unit_int_val = 0;
-  DB_BIGINT composite_values[COMPOSITE_MAX];	// { years, month, days, hours, minutes, seconds, millisec }
+  DB_INTERVAL by = { 0, 0 };
+  int error;
 
-  int y, m, d, h, mi, s, ms;
-  int ret;
-  char *res_final;
-  TZ_ID tz_id = 0;
-
-  res_type = DB_VALUE_DOMAIN_TYPE (date);
-  if (res_type == DB_TYPE_NULL || DB_IS_NULL (date))
+  if (DB_IS_NULL (date) || DB_IS_NULL (expr))
     {
       db_make_null (result);
       return NO_ERROR;
     }
 
-  expr_type = DB_VALUE_DOMAIN_TYPE (expr);
-  if (expr_type == DB_TYPE_NULL || DB_IS_NULL (expr))
-    {
-      db_make_null (result);
-      return NO_ERROR;
-    }
-
-  bool is_null_on_error = prm_get_bool_value (PRM_ID_RETURN_NULL_ON_FUNCTION_ERRORS);
-
-  switch (expr_type)
+  switch (DB_VALUE_DOMAIN_TYPE (expr))
     {
     case DB_TYPE_CHAR:
     case DB_TYPE_VARCHAR:
-      expr_s = db_get_string (expr);
-      if (expr_s == NULL)
-	{
-	  error_status = ER_OBJ_INVALID_ARGUMENTS;
-	  if (!is_null_on_error)
-	    {
-	      er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, error_status, 0);
-	    }
-	  goto error;
-	}
+      error = db_interval_of_text (unit, db_get_string (expr), db_get_string_size (expr), &by);
       break;
-
     case DB_TYPE_SMALLINT:
-      unit_int_val = db_get_short (expr);
+      error = db_interval_of_number (unit, db_get_short (expr), &by);
       break;
     case DB_TYPE_INTEGER:
-      unit_int_val = db_get_int (expr);
+      error = db_interval_of_number (unit, db_get_int (expr), &by);
       break;
     case DB_TYPE_BIGINT:
-      unit_int_val = db_get_bigint (expr);
+      error = db_interval_of_number (unit, db_get_bigint (expr), &by);
       break;
-
     default:
       assert (false);
-      error_status = ER_OBJ_INVALID_ARGUMENTS;
-      if (!is_null_on_error)
-	{
-	  er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, error_status, 0);
-	}
-      goto error;
+      error = ER_OBJ_INVALID_ARGUMENTS;
+      break;
     }
-
-  memset (composite_values, 0x00, sizeof (composite_values));
-  if (expr_s == NULL)
-    {
-      assert (unit == PT_MILLISECOND || unit == PT_SECOND || unit == PT_MINUTE || unit == PT_HOUR ||
-	      unit == PT_DAY || unit == PT_WEEK || unit == PT_MONTH || unit == PT_QUARTER || unit == PT_YEAR);
-
-      /* the negation and the WEEK and QUARTER products below overflow at the BIGINT ends */
-      unit_int_val = std::clamp (unit_int_val, -INTERVAL_AMOUNT_MAX, INTERVAL_AMOUNT_MAX);
-      if (unit_int_val >= 0)
-	{
-	  is_positive_value = 1;
-	}
-      else
-	{
-	  is_positive_value = 0;
-	  unit_int_val = -unit_int_val;
-	}
-    }
-  else
-    {
-      /* the big switch: according to unit, we parse expr and get amounts of ms/s/m/h/d/m/y/w/q to add or subtract */
-      /*
-       * expr is converted to char because it may contain a more complicated form
-       * for the multiple unit formats, for example:
-       * 'DAYS HOURS:MINUTES:SECONDS.MILLISECONDS'
-       * For the simple unit tags, expr is integer
-       */
-
-      error_status = db_date_add_sub_interval_composite_value (expr_s, unit, composite_values, &is_positive_value);
-      if (error_status != NO_ERROR)
-	{
-	  if (error_status == ER_FAILED)
-	    {
-	      db_make_null (result);
-	      return NO_ERROR;
-	    }
-	  if (!is_null_on_error)
-	    {
-	      er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, error_status, 0);
-	    }
-	  goto error;
-	}
-    }
-
-  switch (unit)
-    {
-    case PT_MILLISECOND:
-      composite_values[COMPOSITE_MILLISECOND] = unit_int_val;
-      break;
-
-    case PT_SECOND:
-      composite_values[COMPOSITE_SECOND] = unit_int_val;
-      break;
-
-    case PT_MINUTE:
-      composite_values[COMPOSITE_MINUTE] = unit_int_val;
-      break;
-
-    case PT_HOUR:
-      composite_values[COMPOSITE_HOUR] = unit_int_val;
-      break;
-
-    case PT_DAY:
-      composite_values[COMPOSITE_DAY] = unit_int_val;
-      date_only = true;
-      break;
-    case PT_WEEK:
-      composite_values[COMPOSITE_DAY] = unit_int_val * 7;
-      date_only = true;
-      break;
-
-    case PT_MONTH:
-      composite_values[COMPOSITE_MONTH] = unit_int_val;
-      date_only = true;
-      break;
-    case PT_QUARTER:
-      composite_values[COMPOSITE_MONTH] = unit_int_val * 3;
-      date_only = true;
-      break;
-
-    case PT_YEAR:
-      composite_values[COMPOSITE_YEAR] = unit_int_val;
-      date_only = true;
-      break;
-
-    case PT_SECOND_MILLISECOND:
-    case PT_MINUTE_MILLISECOND:
-    case PT_HOUR_MILLISECOND:
-    case PT_MINUTE_SECOND:
-    case PT_HOUR_SECOND:
-    case PT_HOUR_MINUTE:
-      assert (expr_s);
-      break;
-
-    case PT_DAY_MILLISECOND:
-    case PT_DAY_SECOND:
-    case PT_DAY_MINUTE:
-    case PT_DAY_HOUR:
-      assert (expr_s);
-      break;
-
-    case PT_YEAR_MONTH:
-      assert (expr_s);
-      date_only = true;
-      break;
-
-    default:
-      error_status = ER_OBJ_INVALID_ARGUMENTS;
-      if (!is_null_on_error)
-	{
-	  er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, error_status, 0);
-	}
-      goto error;
-    }
-
-  /* Convert string with date to DateTime or Time */
-
-  switch (res_type)
-    {
-    case DB_TYPE_CHAR:
-    case DB_TYPE_VARCHAR:
-      {
-	bool has_explicit_time = false;
-	bool has_zone = false;
-	int str_len = db_get_string_size (date);
-	date_s = db_get_string (date);
-
-	if (db_string_to_datetimetz_ex (date_s, str_len, &dt_tz, &has_zone) == NO_ERROR && has_zone == true)
-	  {
-	    is_dt = NO_ERROR;
-	    is_timest = ER_TIMESTAMP_CONVERSION;
-	    is_d = ER_DATE_CONVERSION;
-	    is_t = ER_TIME_CONVERSION;
-	    is_timezone = 1;
-	    db_datetime = dt_tz.datetime;
-	    tz_id = dt_tz.tz_id;
-	  }
-	/* try to figure out the string format */
-	else if (db_date_parse_datetime_parts (date_s, str_len, &db_datetime, &has_explicit_time, NULL, NULL, NULL))
-	  {
-	    is_dt = ER_TIMESTAMP_CONVERSION;
-	    is_timest = ER_TIMESTAMP_CONVERSION;
-	    is_d = ER_DATE_CONVERSION;
-	    is_t = db_string_to_time_ex (date_s, str_len, &db_time);
-	  }
-	else if (has_explicit_time)
-	  {
-	    is_dt = NO_ERROR;
-	    is_timest = ER_TIMESTAMP_CONVERSION;
-	    is_d = ER_DATE_CONVERSION;
-	    is_t = ER_TIME_CONVERSION;
-	  }
-	else
-	  {
-	    db_date = db_datetime.date;
-	    is_dt = ER_TIMESTAMP_CONVERSION;
-	    is_timest = ER_TIMESTAMP_CONVERSION;
-	    is_d = NO_ERROR;
-	    is_t = ER_TIME_CONVERSION;
-	  }
-
-	if (is_dt && is_d && is_t && is_timest)
-	  {
-	    error_status = ER_DATE_CONVERSION;
-	    goto error;
-	  }
-
-	/* add date stuff to a time -> error */
-	/* in fact, disable time operations, not available on mysql */
-	if (is_t == 0)
-	  {
-	    error_status = ER_OBJ_INVALID_ARGUMENTS;
-	    if (!is_null_on_error)
-	      {
-		er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, error_status, 0);
-	      }
-	    goto error;
-	  }
-
-	dt_p = &db_datetime;
-	d_p = &db_date;
-	ts_p = &db_timestamp;
-
-	/* except just TIME business, convert all to DATETIME */
-      }
-      break;
-
-    case DB_TYPE_DATE:
-      is_d = 1;
-      d_p = db_get_date (date);
-      break;
-
-    case DB_TYPE_DATETIME:
-    case DB_TYPE_DATETIMELTZ:
-      is_dt = 1;
-      dt_p = db_get_datetime (date);
-      if (res_type == DB_TYPE_DATETIMELTZ)
-	{
-	  is_local_timezone = 1;
-	}
-      break;
-
-    case DB_TYPE_DATETIMETZ:
-      {
-	DB_DATETIMETZ *dt_tz_p;
-
-	dt_tz_p = db_get_datetimetz (date);
-
-	dt_p = &dt_tz_p->datetime;
-	tz_id = dt_tz_p->tz_id;
-	is_dt = 1;
-	is_timezone = 1;
-	break;
-      }
-
-    case DB_TYPE_TIMESTAMP:
-    case DB_TYPE_TIMESTAMPLTZ:
-      is_timest = 1;
-      ts_p = db_get_timestamp (date);
-      if (res_type == DB_TYPE_TIMESTAMPLTZ)
-	{
-	  is_local_timezone = 1;
-	}
-      break;
-
-    case DB_TYPE_TIMESTAMPTZ:
-      {
-	DB_TIMESTAMPTZ *ts_tz_p;
-
-	ts_tz_p = db_get_timestamptz (date);
-	ts_p = &ts_tz_p->timestamp;
-	tz_id = ts_tz_p->tz_id;
-	is_timest = 1;
-	is_timezone = 1;
-	break;
-      }
-
-    case DB_TYPE_TIME:
-      /* should not reach here */
-      assert (0);
-      break;
-
-    default:
-      error_status = ER_OBJ_INVALID_ARGUMENTS;
-      if (!is_null_on_error)
-	{
-	  er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, error_status, 0);
-	}
-      goto error;
-    }
-
-  /* treat as date only if adding date units, else treat as datetime */
-  if (is_d >= 0)
-    {
-      y = m = d = h = mi = s = ms = 0;
-      db_date_decode (d_p, &m, &d, &y);
-
-      if (m == 0 && d == 0 && y == 0)
-	{
-	  if (!is_null_on_error)
-	    {
-	      er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, ER_DATE_CONVERSION, 0);
-	    }
-	  error_status = ER_DATE_CONVERSION;
-	  goto error;
-	}
-
-      if (is_positive_value ^ is_add)
-	{
-	  ret = sub_and_normalize_date_time (&y, &m, &d, &h, &mi, &s, &ms, composite_values);
-	}
-      else
-	{
-	  ret = add_and_normalize_date_time (&y, &m, &d, &h, &mi, &s, &ms, composite_values);
-	}
-
-      /* year should always be greater than 1 and less than 9999 */
-      if (ret != NO_ERROR)
-	{
-	  error_status = ER_OBJ_INVALID_ARGUMENTS;
-	  if (!is_null_on_error)
-	    {
-	      er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, error_status, 0);
-	    }
-	  goto error;
-	}
-
-      if (date_only)
-	{
-	  db_date_encode (&db_date, m, d, y);
-
-	  if (m == 0 && d == 0 && y == 0)
-	    {
-	      if (!is_null_on_error)
-		{
-		  er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, ER_DATE_CONVERSION, 0);
-		}
-	      error_status = ER_DATE_CONVERSION;
-	      goto error;
-	    }
-
-	  if (res_type == DB_TYPE_STRING || res_type == DB_TYPE_CHAR)
-	    {
-	      db_date_to_string (res_s, 64, &db_date);
-
-	      res_final = (char *) db_private_alloc (NULL, strlen (res_s) + 1);
-	      if (res_final == NULL)
-		{
-		  error_status = ER_OUT_OF_VIRTUAL_MEMORY;
-		  goto error;
-		}
-	      strcpy (res_final, res_s);
-	      db_make_string (result, res_final);
-	      result->need_clear = true;
-	    }
-	  else
-	    {
-	      db_make_date (result, m, d, y);
-	    }
-	}
-      else
-	{
-	  db_datetime.date = db_datetime.time = 0;
-	  db_datetime_encode (&db_datetime, m, d, y, h, mi, s, ms);
-
-	  if (m == 0 && d == 0 && y == 0 && h == 0 && mi == 0 && s == 0 && ms == 0)
-	    {
-	      if (!is_null_on_error)
-		{
-		  er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, ER_DATE_CONVERSION, 0);
-		}
-	      error_status = ER_DATE_CONVERSION;
-	      goto error;
-	    }
-
-	  if (res_type == DB_TYPE_STRING || res_type == DB_TYPE_CHAR)
-	    {
-	      db_datetime_to_string (res_s, 64, &db_datetime);
-
-	      res_final = (char *) db_private_alloc (NULL, strlen (res_s) + 1);
-	      if (res_final == NULL)
-		{
-		  error_status = ER_OUT_OF_VIRTUAL_MEMORY;
-		  goto error;
-		}
-	      strcpy (res_final, res_s);
-	      db_make_string (result, res_final);
-	      result->need_clear = true;
-	    }
-	  else
-	    {
-	      if (is_local_timezone > 0)
-		{
-		  error_status = tz_create_datetimetz_from_ses (&db_datetime, &dt_tz);
-		  if (error_status != NO_ERROR)
-		    {
-		      goto error;
-		    }
-		  db_make_datetimeltz (result, &dt_tz.datetime);
-		}
-	      else if (is_timezone > 0)
-		{
-		  TZ_REGION tz_region;
-
-		  tz_id_to_region (&tz_id, &tz_region);
-		  error_status = tz_create_datetimetz (&db_datetime, NULL, 0, &tz_region, &dt_tz, NULL);
-		  if (error_status != NO_ERROR)
-		    {
-		      goto error;
-		    }
-		  db_make_datetimetz (result, &dt_tz);
-		}
-	      else
-		{
-		  db_make_datetime (result, &db_datetime);
-		}
-	    }
-	}
-    }
-  else if (is_dt >= 0)
-    {
-      assert (dt_p != NULL);
-      y = m = d = h = mi = s = ms = 0;
-
-      db_datetime_decode (dt_p, &m, &d, &y, &h, &mi, &s, &ms);
-
-      if (m == 0 && d == 0 && y == 0 && h == 0 && mi == 0 && s == 0 && ms == 0)
-	{
-	  if (!is_null_on_error)
-	    {
-	      er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, ER_DATE_CONVERSION, 0);
-	    }
-	  error_status = ER_DATE_CONVERSION;
-	  goto error;
-	}
-
-      if (is_positive_value ^ is_add)
-	{
-	  ret = sub_and_normalize_date_time (&y, &m, &d, &h, &mi, &s, &ms, composite_values);
-	}
-      else
-	{
-	  ret = add_and_normalize_date_time (&y, &m, &d, &h, &mi, &s, &ms, composite_values);
-	}
-
-      /* year should always be greater than 1 and less than 9999 */
-      if (ret != NO_ERROR)
-	{
-	  error_status = ER_OBJ_INVALID_ARGUMENTS;
-	  if (!is_null_on_error)
-	    {
-	      er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, error_status, 0);
-	    }
-	  goto error;
-	}
-
-      if (is_timezone > 0)
-	{
-	  error_status = tz_create_datetimetz_from_parts (m, d, y, h, mi, s, ms, &tz_id, &dt_tz);
-	}
-      else
-	{
-	  error_status = db_datetime_encode (&db_datetime, m, d, y, h, mi, s, ms);
-	}
-
-      if (error_status != NO_ERROR)
-	{
-	  goto error;
-	}
-
-      if (res_type == DB_TYPE_STRING || res_type == DB_TYPE_CHAR)
-	{
-	  if (is_timezone > 0)
-	    {
-	      db_datetimetz_to_string (res_s, 64, &dt_tz.datetime, &dt_tz.tz_id);
-	    }
-	  else
-	    {
-	      db_datetime_to_string (res_s, 64, &db_datetime);
-	    }
-
-	  res_final = (char *) db_private_alloc (NULL, strlen (res_s) + 1);
-	  if (res_final == NULL)
-	    {
-	      error_status = ER_OUT_OF_VIRTUAL_MEMORY;
-	      goto error;
-	    }
-	  strcpy (res_final, res_s);
-	  db_make_string (result, res_final);
-	  result->need_clear = true;
-	}
-      else
-	{
-	  /* datetime, date + time units, timestamp => return datetime */
-	  if (is_local_timezone > 0)
-	    {
-	      db_make_datetimeltz (result, &db_datetime);
-	    }
-	  else if (is_timezone > 0)
-	    {
-	      db_make_datetimetz (result, &dt_tz);
-	    }
-	  else
-	    {
-	      db_make_datetime (result, &db_datetime);
-	    }
-	}
-    }
-  else if (is_timest >= 0)
-    {
-      assert (ts_p != NULL);
-
-      y = m = d = h = mi = s = ms = 0;
-
-      db_timestamp_decode_utc (ts_p, &db_date, &db_time);
-      db_date_decode (&db_date, &m, &d, &y);
-      db_time_decode (&db_time, &h, &mi, &s);
-
-      if (m == 0 && d == 0 && y == 0 && h == 0 && mi == 0 && s == 0)
-	{
-	  if (!is_null_on_error)
-	    {
-	      er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, ER_TIMESTAMP_CONVERSION, 0);
-	    }
-	  error_status = ER_TIMESTAMP_CONVERSION;
-	  goto error;
-	}
-
-      if (is_positive_value ^ is_add)
-	{
-	  ret = sub_and_normalize_date_time (&y, &m, &d, &h, &mi, &s, &ms, composite_values);
-	}
-      else
-	{
-	  ret = add_and_normalize_date_time (&y, &m, &d, &h, &mi, &s, &ms, composite_values);
-	}
-
-      /* year should always be greater than 1 and less than 9999 */
-      if (ret != NO_ERROR)
-	{
-	  error_status = ER_OBJ_INVALID_ARGUMENTS;
-	  if (!is_null_on_error)
-	    {
-	      er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, error_status, 0);
-	    }
-	  goto error;
-	}
-
-      if (is_local_timezone <= 0)
-	{
-	  if (is_timezone > 0)
-	    {
-	      error_status = tz_create_datetimetz_from_parts (m, d, y, h, mi, s, ms, &tz_id, &dt_tz);
-	    }
-	  else
-	    {
-	      error_status = tz_create_datetimetz_from_parts (m, d, y, h, mi, s, ms, NULL, &dt_tz);
-	    }
-	}
-      else
-	{
-	  error_status = db_datetime_encode (&db_datetime, m, d, y, h, mi, s, ms);
-	  dt_tz.datetime = db_datetime;
-	  dt_tz.tz_id = tz_id;
-	}
-
-      if (error_status != NO_ERROR)
-	{
-	  goto error;
-	}
-
-      if (res_type == DB_TYPE_STRING || res_type == DB_TYPE_CHAR)
-	{
-	  DB_DATETIME dt_local;
-
-	  error_status = tz_utc_datetimetz_to_local (&dt_tz.datetime, &dt_tz.tz_id, &dt_local);
-	  if (error_status != NO_ERROR)
-	    {
-	      goto error;
-	    }
-
-	  db_datetime_to_string (res_s, 64, &dt_local);
-
-	  res_final = (char *) db_private_alloc (NULL, strlen (res_s) + 1);
-	  if (res_final == NULL)
-	    {
-	      error_status = ER_OUT_OF_VIRTUAL_MEMORY;
-	      goto error;
-	    }
-	  strcpy (res_final, res_s);
-	  db_make_string (result, res_final);
-	  result->need_clear = true;
-	}
-      else
-	{
-	  /* datetime, date + time units, timestamp => return datetime */
-	  if (is_local_timezone > 0)
-	    {
-	      db_make_datetimeltz (result, &db_datetime);
-	    }
-	  else if (is_timezone > 0)
-	    {
-	      db_make_datetimetz (result, &dt_tz);
-	    }
-	  else
-	    {
-	      DB_DATETIME dt_local;
-
-	      error_status = tz_utc_datetimetz_to_local (&dt_tz.datetime, &dt_tz.tz_id, &dt_local);
-	      if (error_status != NO_ERROR)
-		{
-		  goto error;
-		}
-	      db_make_datetime (result, &dt_local);
-	    }
-	}
-    }
-
-error:
-  if (error_status != NO_ERROR && error_status != ER_OUT_OF_VIRTUAL_MEMORY)
+  if (error == ER_FAILED)
     {
       db_make_null (result);
-      if (is_null_on_error)
-	{
-	  /* clear error and return NULL */
-	  er_clear ();
-	  return NO_ERROR;
-	}
+      return NO_ERROR;
     }
-  return error_status;
+  if (error != NO_ERROR)
+    {
+      return db_date_no_value (result, error);
+    }
+  if (!is_add)
+    {
+      by.months = -by.months;
+      by.ms = -by.ms;
+    }
+  return db_date_shift_value (result, date, by, db_interval_is_of_days (unit), false);
 }
 
 /*
@@ -22262,7 +20872,7 @@ error:
 int
 db_date_add_interval_expr (DB_VALUE * result, const DB_VALUE * date, const DB_VALUE * expr, const int unit)
 {
-  return db_date_add_sub_interval_expr (result, date, expr, unit, 1);
+  return db_date_add_sub_interval_expr (result, date, expr, unit, true);
 }
 
 /*
@@ -22281,7 +20891,7 @@ db_date_add_interval_expr (DB_VALUE * result, const DB_VALUE * date, const DB_VA
 int
 db_date_sub_interval_expr (DB_VALUE * result, const DB_VALUE * date, const DB_VALUE * expr, const int unit)
 {
-  return db_date_add_sub_interval_expr (result, date, expr, unit, 0);
+  return db_date_add_sub_interval_expr (result, date, expr, unit, false);
 }
 
 static bool
@@ -24446,17 +23056,6 @@ db_date_dbval (DB_VALUE * result, const DB_VALUE * date_value, const TP_DOMAIN *
 }
 
 /*
- *  count_leap_years_up_to - count the leap years up to year
- *  return: the counted value
- *  year(in) : the last year to evaluate
- */
-int
-count_leap_years_up_to (int year)
-{
-  return (year / 4 - year / 100 + year / 400);
-}
-
-/*
  * db_date_diff () - expr1 ?? expr2 expressed as a value in days from
  *		     one date to the other.
  *   return: int
@@ -24580,167 +23179,80 @@ error:
 }
 
 /*
- * db_time_diff () - return the difference between TIME values val1 and val2,
- *		     expressed as a TIME value
- *   return: NO_ERROR or error code
- *   result(out) : resultant db_value
- *   val1(in)    : first date/time value
- *   val2(in)    : second date/time value
+ * db_timediff_of_text () - a side of TIMEDIFF that is a string: a time, a date, or both
+ *   return: false: none of them; an error may be set
+ *   text(in):
+ *   size(in):
+ *   local(out): the date is 0 for a time, and the time for a date
+ *   kind(out): DB_TYPE_TIME, DB_TYPE_DATE or DB_TYPE_DATETIME
+ */
+bool
+db_timediff_of_text (const char *text, int size, DB_DATETIME * local, DB_TYPE * kind)
+{
+  DB_DATETIME both;
+  DB_TIME time;
+  int ms = 0;
+  const bool has_time = db_date_parse_time (text, size, &time, &ms) == NO_ERROR;
+  const bool has_date = db_date_parse_datetime_parts (text, size, &both, NULL, NULL, NULL, NULL) == NO_ERROR;
+
+  local->date = has_date ? both.date : 0;
+  local->time = has_time ? time % SECONDS_OF_ONE_DAY * 1000 : 0;
+  *kind = has_time ? DB_TYPE_DATETIME : DB_TYPE_DATE;
+  if (has_time && (!has_date || both.time / 1000 != local->time / 1000))
+    {
+      local->date = 0;
+      *kind = DB_TYPE_TIME;
+    }
+  return has_time || has_date;
+}
+
+static bool
+db_timediff_side (const DB_VALUE * value, DB_DATETIME * local, DB_TYPE * kind)
+{
+  if (TP_IS_CHAR_TYPE (DB_VALUE_DOMAIN_TYPE (value)))
+    {
+      return db_timediff_of_text (db_get_string (value), db_get_string_size (value), local, kind);
+    }
+  *kind = DB_VALUE_DOMAIN_TYPE (value);
+  return db_get_local_time (value, local) == NO_ERROR;
+}
+
+/*
+ * db_time_diff () - TIMEDIFF
+ *   return: NO_ERROR or ER_code
+ *   val1(in): a date and time, a date, a time, or a string with one
+ *   val2(in): the same as val1
+ *   result(out): val1 - val2 as a TIME
  */
 int
 db_time_diff (const DB_VALUE * val1, const DB_VALUE * val2, DB_VALUE * result)
 {
-  int y1 = 0, m1 = 0, d1 = 0, hour1 = 0, min1 = 0, sec1 = 0;
-  int y2 = 0, m2 = 0, d2 = 0, hour2 = 0, min2 = 0, sec2 = 0;
-  int error_status = NO_ERROR;
-  int leap_years1, leap_years2, days_this_year1, days_this_year2;
-  int total_days1, total_days2;
-  int total_seconds1, total_seconds2, time_diff, date_diff = 0;
-  int min_res, sec_res, hour_res;
-  int ret_int, ms;
-  DB_TYPE val1_type = DB_TYPE_TIME, val2_type = DB_TYPE_TIME;
-  int hour_aux, min_aux, sec_aux, ms_aux;
-
-  assert (val1 != NULL);
-  assert (val2 != NULL);
+  DB_DATETIME left, right;
+  DB_TYPE left_kind, right_kind;
+  DB_TIME time;
+  int error;
 
   if (DB_IS_NULL (val1) || DB_IS_NULL (val2))
     {
       db_make_null (result);
       return NO_ERROR;
     }
-
   if (DB_VALUE_DOMAIN_TYPE (val1) != DB_VALUE_DOMAIN_TYPE (val2))
     {
-      error_status = ER_QPROC_INVALID_PARAMETER;
-      goto error;
+      return db_date_no_value (result, ER_QPROC_INVALID_PARAMETER);
     }
-
-  /* get date/time information from val1 */
-  if (db_get_time_from_dbvalue (val1, &hour1, &min1, &sec1, &ms) == NO_ERROR)
+  if (!db_timediff_side (val1, &left, &left_kind) || !db_timediff_side (val2, &right, &right_kind))
     {
-      if (db_get_datetime_from_dbvalue (val1, &y1, &m1, &d1, &hour_aux, &min_aux, &sec_aux, &ms_aux, NULL) == NO_ERROR)
-	{
-	  if (hour_aux != hour1 || min_aux != min1 || sec_aux != sec1)
-	    {
-	      y1 = 0;
-	      m1 = 0;
-	      d1 = 0;
-	    }
-	  else
-	    {
-	      val1_type = DB_TYPE_DATETIME;
-	    }
-	}
-      else
-	{
-	  /* Extracted time is used. Make sure error is not leaked. */
-	  er_clear ();
-	}
+      return db_date_no_value (result, ER_TIME_CONVERSION);
     }
-  else
+  error = left_kind != right_kind ? ER_QPROC_INVALID_PARAMETER : db_local_timediff (left, right, &time);
+  if (error != NO_ERROR)
     {
-      /* val1 may be Date type, try it here */
-      if (db_get_datetime_from_dbvalue (val1, &y1, &m1, &d1, &hour_aux, &min_aux, &sec_aux, &ms_aux, NULL) == NO_ERROR)
-	{
-	  val1_type = DB_TYPE_DATE;
-	  /* Extracted time is used. Make sure error is not leaked. */
-	  er_clear ();
-	}
-      else
-	{
-	  error_status = ER_TIME_CONVERSION;
-	  goto error;
-	}
+      return db_date_no_value (result, error);
     }
-
-  /* get date/time information from val2 */
-  if (db_get_time_from_dbvalue (val2, &hour2, &min2, &sec2, &ms) == NO_ERROR)
-    {
-      if (db_get_datetime_from_dbvalue (val2, &y2, &m2, &d2, &hour_aux, &min_aux, &sec_aux, &ms_aux, NULL) == NO_ERROR)
-	{
-	  if (hour_aux != hour2 || min_aux != min2 || sec_aux != sec2)
-	    {
-	      y2 = 0;
-	      m2 = 0;
-	      d2 = 0;
-	    }
-	  else
-	    {
-	      val2_type = DB_TYPE_DATETIME;
-	    }
-	}
-      else
-	{
-	  /* Extracted time is used. Make sure error is not leaked. */
-	  er_clear ();
-	}
-    }
-  else
-    {
-      /* val2 may be Date type, try it here */
-      if (db_get_datetime_from_dbvalue (val2, &y2, &m2, &d2, &hour_aux, &min_aux, &sec_aux, &ms_aux, NULL) == NO_ERROR)
-	{
-	  /* Extracted time is used. Make sure error is not leaked. */
-	  er_clear ();
-	  val2_type = DB_TYPE_DATE;
-	}
-      else
-	{
-	  error_status = ER_TIME_CONVERSION;
-	  goto error;
-	}
-    }
-  if (val1_type != val2_type)
-    {
-      error_status = ER_QPROC_INVALID_PARAMETER;
-      goto error;
-    }
-
-  if (val1_type != DB_TYPE_TIME)
-    {
-      /* convert dates to days */
-      leap_years1 = count_leap_years_up_to (y1 - 1);
-      days_this_year1 = db_get_day_of_year (y1, m1, d1);
-      total_days1 = y1 * 365 + leap_years1 + days_this_year1;
-
-      leap_years2 = count_leap_years_up_to (y2 - 1);
-      days_this_year2 = db_get_day_of_year (y2, m2, d2);
-      total_days2 = y2 * 365 + leap_years2 + days_this_year2;
-
-      date_diff = total_days1 - total_days2;
-    }
-
-  total_seconds1 = sec1 + min1 * 60 + hour1 * 3600;
-  total_seconds2 = sec2 + min2 * 60 + hour2 * 3600;
-  time_diff = total_seconds1 - total_seconds2;
-
-  date_diff = date_diff * 3600 * 24 + time_diff;
-
-  hour_res = (date_diff / 3600);
-  min_res = (date_diff % 3600) / 60;
-  sec_res = date_diff - 3600 * hour_res - 60 * min_res;
-
-  db_make_time (result, hour_res, min_res, sec_res);
-  ret_int = (int) *(db_get_time (result));
-
-  /* check time overflow on result */
-  if (ret_int < 0)
-    {
-      error_status = ER_TIME_CONVERSION;
-      goto error;
-    }
+  er_clear ();			/* a string that is not a time may be a date */
+  db_value_put_encoded_time (result, &time);
   return NO_ERROR;
-
-error:
-  db_make_null (result);
-  er_clear ();
-  if (prm_get_bool_value (PRM_ID_RETURN_NULL_ON_FUNCTION_ERRORS))
-    {
-      return NO_ERROR;
-    }
-  er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, error_status, 0);
-  return error_status;
 }
 
 /*
@@ -24776,7 +23288,7 @@ parse_time_string (const char *timestr, int timestr_size, int *sign, int *h, int
 
   SKIP_SPACES (ch, end);
 
-  if (*ch == '-')
+  if (ch != end && *ch == '-')
     {
       *sign = 1;
       ch++;
@@ -24829,7 +23341,7 @@ parse_time_string (const char *timestr, int timestr_size, int *sign, int *h, int
 
   if (ch != end)
     {
-      while (num_args < (int) (sizeof (args) / sizeof (*args)) && char_isdigit (*ch))
+      while (num_args < (int) (sizeof (args) / sizeof (*args)) && ch != end && char_isdigit (*ch))
 	{
 	  tmp = 0;
 	  do
@@ -24885,6 +23397,20 @@ parse_time_string (const char *timestr, int timestr_size, int *sign, int *h, int
       ;
     }
   return NO_ERROR;
+}
+
+/*
+ * db_time_amount_of_text () - the time that TIMESTAMP adds, from a string
+ *   return: NO_ERROR or ER_QPROC_INVALID_PARAMETER, which is not set
+ */
+int
+db_time_amount_of_text (const char *text, int size, bool * is_minus, DB_BIGINT * amount)
+{
+  int sign, hours, minutes, seconds, ms;
+
+  (void) parse_time_string (text, size, &sign, &hours, &minutes, &seconds, &ms);
+  *is_minus = sign != 0;
+  return db_time_amount (hours, minutes, seconds, ms, amount);
 }
 
 /*

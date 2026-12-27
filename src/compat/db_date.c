@@ -115,11 +115,6 @@ static int db_timestamp_encode_w_reg (const DB_DATE * date, const DB_TIME * time
  * y(in): year
  */
 
-/* Status cores share error provenance across nested conversions. */
-static int
-db_timestamp_encode_w_reg_core (const DB_DATE * date, const DB_TIME * timeval, const TZ_REGION * tz_region,
-				DB_TIMESTAMP * utime, TZ_ID * dest_tz_id, date_conversion_error * date_error);
-
 int
 julian_encode (int m, int d, int y)
 {
@@ -767,7 +762,7 @@ db_timestamp_encode_utc (const DB_DATE * date, const DB_TIME * timeval, DB_TIMES
  * dest_tz_id(out): pointer to packed timezone identifier of the result
 *		    (can be NULL, in which case no identifier is provided)
  */
-static int
+int
 db_timestamp_encode_w_reg_core (const DB_DATE * date, const DB_TIME * timeval, const TZ_REGION * tz_region,
 				DB_TIMESTAMP * utime, TZ_ID * dest_tz_id, date_conversion_error * date_error)
 {

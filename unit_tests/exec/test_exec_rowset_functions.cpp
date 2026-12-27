@@ -72,7 +72,7 @@ namespace
     { "h", "SMALLINT", { "0", "1", "-7", "32767" } },
     { "l", "BIGINT", { "0", "1", "-3", "9223372036854775807", "20000000000" } },
     { "f", "FLOAT", { "0", "1.5", "-2.25", "3e30" } },
-    { "d", "DOUBLE", { "0", "0.5", "-1.75", "100.125", "1e300" } },
+    { "d", "DOUBLE", { "0", "0.5", "-0.5", "-1.75", "100.125", "1e300" } },
     { "n", "NUMERIC (10, 2)", { "0", "1.50", "-2.25", "99999999.99", "3.00" } },
     { "w", "NUMERIC (38, 5)", { "0", "1.00001", "-123456789012345678901234567890.12345", "7" } },
     { "u", "NUMERIC", { "0", "1.23456789", "-1000000000000000000000000000000", "12345678901234567890123456789012345678", "0.000001" } },
@@ -85,7 +85,7 @@ namespace
     { "ts", "TIMESTAMP", { "01/31/2024 01:02:03", "07/04/2026 23:59:59" } },
     { "dm", "DATETIME", { "01/31/2024 01:02:03.456", "02/29/2024 12:00:00.000", "12/31/1999 23:59:59.999" } },
     { "tz", "DATETIMETZ", { "01/31/2024 01:02:03.456 +09:00", "02/29/2024 12:00:00 UTC" } },
-    { "tl", "TIMESTAMPLTZ", { "01/31/2024 01:02:03", "07/04/2026 23:59:59" } },
+    { "tl", "TIMESTAMPLTZ", { "01/31/2024 01:02:03", "07/04/2026 23:59:59", "01/19/2038 03:14:07 UTC" } },
     { "sz", "TIMESTAMPTZ", { "01/31/2024 01:02:03 +09:00", "07/04/2026 23:59:59 UTC" } },
     { "sd", "VARCHAR (40)", { "01/31/2024", "2024-02-29", "2024-01-31 10:20:30", "nonsense", "12:13:14" } },
     { "e", "ENUM ('red', 'Green', '7')", { "red", "Green", "7" } },
@@ -96,7 +96,7 @@ namespace
     // that a daylight saving time leaves out and has twice. z*: with the zero date
     {
       "bd", "DATE", { "01/01/0001", "01/02/0001", "02/29/1500", "10/04/1582", "10/15/1582", "02/28/1900", "03/01/1900", "02/29/2000", "12/31/2023",
-	"02/29/2024", "12/30/9999", "12/31/9999"
+	"02/29/2024", "11/30/9999", "12/30/9999", "12/31/9999"
       }
     },
     { "zd", "DATE", { "00/00/0000", "01/31/2024", "10/31/1582" } },
@@ -120,7 +120,7 @@ namespace
     },
     {
       "bx", "TIMESTAMPTZ", { "03/10/2024 01:59:59 America/New_York", "03/10/2024 03:00:00 America/New_York",
-	"11/03/2024 01:30:00 America/New_York EST", "01/01/2024 00:00:00 +14:00"
+	"11/03/2024 01:30:00 America/New_York EST", "01/01/2024 00:00:00 +14:00", "01/19/2038 03:14:07 UTC"
       }
     },
     {
@@ -129,7 +129,7 @@ namespace
       }
     },
     { "bh", "SMALLINT", { "0", "1", "-1", "32767", "-32768" } },
-    { "bi", "INT", { "0", "1", "-1", "7", "8", "365", "366", "86400", "-86401", "719528", "3652424", "3652425", "2147483647", "-2147483648" } },
+    { "bi", "INT", { "0", "1", "-1", "7", "8", "365", "366", "12", "-13", "31", "60", "6000", "119988", "86400", "-86401", "719528", "3652424", "3652425", "2147483647", "-2147483648" } },
     {
       "bl", "BIGINT", { "0", "1", "-1", "86400000", "-86400001", "4294967295", "4294967296", "-4294967297", "315537897599999",
 	"9223372036854775807", "-9223372036854775808"
@@ -138,7 +138,12 @@ namespace
     {
       "bv", "VARCHAR (40)", { "", "2024-02-29", "2024-02-29 ", "2024-02-30", "00/00/0000", "0000-00-00 10:11:12", "12/31/9999", "1582-10-10",
 	"2024-01-31 23:59:59.999", "23:59:59", "10:20:30.5", "11:12:13 PM", "24:00:00", "2024-02-29x", "02/29",
-	"20240229", "20240229x", "20240229 x", "20240229101112"
+	"20240229", "20240229x", "20240229 x", "20240229101112", "2024-03-10 01:59:59 America/New_York", "10/04/1582"
+      }
+    },
+    {
+      "bp", "VARCHAR (40)", { "", "1", "-1", " - 1", "1 2", "1-2", "-1 23:59:59.999", "0:0:0.05", "1:2:3:4:5:6", "99999999999999999999", "abc",
+	"12:34:56.7", "-10:20", ":5", "123456", "59:60", "9998-11", "3652424 0", "  "
       }
     },
   };
@@ -523,7 +528,90 @@ namespace
 #undef OF_TIMES
 #undef WITH_NUMBERS
 #undef DIFFERENCE
+    // an interval, a time and the seconds of a date
+    { "ADDDATE (bd, bi)", "bd", "bi" }, { "SUBDATE (bd, bi)", "bd", "bi" }, { "TIMESTAMP (bd)", "bd", nullptr },
+    { "UNIX_TIMESTAMP (bd)", "bd", nullptr }, { "ADDTIME (bd, bt)", "bd", "bt" }, { "ADDDATE (zd, bi)", "zd", "bi" },
+    { "SUBDATE (zd, bi)", "zd", "bi" }, { "TIMESTAMP (zd)", "zd", nullptr }, { "UNIX_TIMESTAMP (zd)", "zd", nullptr },
+    { "ADDTIME (zd, bt)", "zd", "bt" }, { "ADDDATE (bm, bi)", "bm", "bi" }, { "SUBDATE (bm, bi)", "bm", "bi" },
+    { "TIMESTAMP (bm)", "bm", nullptr }, { "UNIX_TIMESTAMP (bm)", "bm", nullptr }, { "ADDTIME (bm, bt)", "bm", "bt" },
+    { "ADDDATE (zm, bi)", "zm", "bi" }, { "SUBDATE (zm, bi)", "zm", "bi" }, { "TIMESTAMP (zm)", "zm", nullptr },
+    { "UNIX_TIMESTAMP (zm)", "zm", nullptr }, { "ADDTIME (zm, bt)", "zm", "bt" }, { "ADDDATE (bs, bi)", "bs", "bi" },
+    { "SUBDATE (bs, bi)", "bs", "bi" }, { "TIMESTAMP (bs)", "bs", nullptr }, { "UNIX_TIMESTAMP (bs)", "bs", nullptr },
+    { "ADDTIME (bs, bt)", "bs", "bt" }, { "ADDDATE (zs, bi)", "zs", "bi" }, { "SUBDATE (zs, bi)", "zs", "bi" },
+    { "TIMESTAMP (zs)", "zs", nullptr }, { "UNIX_TIMESTAMP (zs)", "zs", nullptr }, { "ADDTIME (zs, bt)", "zs", "bt" },
+    { "ADDDATE (bz, bi)", "bz", "bi" }, { "SUBDATE (bz, bi)", "bz", "bi" }, { "TIMESTAMP (bz)", "bz", nullptr },
+    { "UNIX_TIMESTAMP (bz)", "bz", nullptr }, { "ADDTIME (bz, bt)", "bz", "bt" }, { "ADDDATE (bx, bi)", "bx", "bi" },
+    { "SUBDATE (bx, bi)", "bx", "bi" }, { "TIMESTAMP (bx)", "bx", nullptr }, { "UNIX_TIMESTAMP (bx)", "bx", nullptr },
+    { "ADDTIME (bx, bt)", "bx", "bt" }, { "ADDDATE (bw, bi)", "bw", "bi" }, { "SUBDATE (bw, bi)", "bw", "bi" },
+    { "TIMESTAMP (bw)", "bw", nullptr }, { "UNIX_TIMESTAMP (bw)", "bw", nullptr }, { "ADDTIME (bw, bt)", "bw", "bt" },
+    { "ADDDATE (tl, bi)", "tl", "bi" }, { "SUBDATE (tl, bi)", "tl", "bi" }, { "TIMESTAMP (tl)", "tl", nullptr },
+    { "UNIX_TIMESTAMP (tl)", "tl", nullptr }, { "ADDTIME (tl, bt)", "tl", "bt" }, { "ADDDATE (bv, bi)", "bv", "bi" },
+    { "SUBDATE (bv, bi)", "bv", "bi" }, { "TIMESTAMP (bv)", "bv", nullptr }, { "ADDTIME (bv, bt)", "bv", "bt" },
+    { "ADD_MONTHS (bd, bi)", "bd", "bi" }, { "ADD_MONTHS (zd, bi)", "zd", "bi" }, { "MONTHS_BETWEEN (bd, zd)", "bd", "zd" },
+    { "MONTHS_BETWEEN (bd, dt)", "bd", "dt" }, { "MONTHS_BETWEEN (dt, bd)", "dt", "bd" }, { "FROM_UNIXTIME (bi)", "bi", nullptr },
+    { "SEC_TO_TIME (bi)", "bi", nullptr }, { "TIME_TO_SEC (bt)", "bt", nullptr }, { "TIME_TO_SEC (bv)", "bv", nullptr },
+    { "ADDTIME (bt, tm)", "bt", "tm" }, { "ADDTIME (bv, bv)", "bv", nullptr }, { "TIMESTAMP (bm, bt)", "bm", "bt" },
+    { "TIMESTAMP (bm, bp)", "bm", "bp" }, { "TIMESTAMP (bm, bi)", "bm", "bi" }, { "TIMESTAMP (bm, bl)", "bm", "bl" },
+    { "TIMESTAMP (bm, bh)", "bm", "bh" }, { "TIMESTAMP (bm, d)", "bm", "d" }, { "TIMESTAMP (bm, f)", "bm", "f" },
+    { "TIMESTAMP (bm, n)", "bm", "n" }, { "TIMESTAMP (bv, bp)", "bv", "bp" }, { "TIMESTAMP (bm, -10)", "bm", nullptr },
+    { "TIMESTAMP (bm, 6000)", "bm", nullptr }, { "TIMESTAMP (bm, '-10:20')", "bm", nullptr }, { "TIMESTAMP (bs, bi)", "bs", "bi" },
+    { "TIMESTAMP (bd, bt)", "bd", "bt" }, { "TIMEDIFF (bt, tm)", "bt", "tm" }, { "TIMEDIFF (tm, bt)", "tm", "bt" },
+    { "TIMEDIFF (bm, dm)", "bm", "dm" }, { "TIMEDIFF (bm, zm)", "bm", "zm" }, { "TIMEDIFF (bs, zs)", "bs", "zs" },
+    { "TIMEDIFF (bs, ts)", "bs", "ts" }, { "TIMEDIFF (bd, zd)", "bd", "zd" }, { "TIMEDIFF (dt, bd)", "dt", "bd" },
+    { "TIMEDIFF (bz, tz)", "bz", "tz" }, { "TIMEDIFF (bx, sz)", "bx", "sz" }, { "TIMEDIFF (bv, bp)", "bv", "bp" },
+    { "TIMEDIFF (bv, sd)", "bv", "sd" }, { "TIMEDIFF (sd, bv)", "sd", "bv" },
   };
+
+  // DATE_ADD and DATE_SUB of each type with each unit
+  std::vector<std::string> interval_texts ()
+  {
+    std::vector<std::string> all;
+    for (const std::string date :
+	 { "bd", "zd", "bm", "zm", "bs", "zs", "bz", "bx", "bw", "tl", "bv"
+	 })
+      {
+	for (const char *unit :
+	     { "MILLISECOND", "SECOND", "MINUTE", "HOUR", "DAY", "WEEK", "MONTH", "QUARTER", "YEAR"
+	     })
+	  {
+	    all.push_back ("DATE_ADD (" + date + ", INTERVAL bi " + unit + ")");
+	  }
+	all.push_back ("DATE_SUB (" + date + ", INTERVAL bi DAY)");
+	all.push_back ("DATE_SUB (" + date + ", INTERVAL bi MONTH)");
+	all.push_back ("DATE_SUB (" + date + ", INTERVAL bl HOUR)");
+	all.push_back ("DATE_ADD (" + date + ", INTERVAL bl YEAR)");
+	all.push_back ("DATE_ADD (" + date + ", INTERVAL bh WEEK)");
+	all.push_back ("DATE_SUB (" + date + ", INTERVAL bp YEAR_MONTH)");
+	all.push_back ("DATE_ADD (" + date + ", INTERVAL bp DAY_MILLISECOND)");
+      }
+    for (const char *unit :
+	 { "SECOND_MILLISECOND", "MINUTE_MILLISECOND", "HOUR_MILLISECOND", "MINUTE_SECOND", "HOUR_SECOND", "DAY_SECOND",
+	   "HOUR_MINUTE",
+	   "DAY_MINUTE", "DAY_HOUR", "YEAR_MONTH"
+	 })
+      {
+	all.push_back (std::string ("DATE_ADD (bm, INTERVAL bp ") + unit + ")");
+	all.push_back (std::string ("DATE_ADD (bd, INTERVAL bp ") + unit + ")");
+      }
+    return all;
+  }
+
+  // the two columns are where their names stand in the text
+  std::vector<border> interval_borders (const std::vector<std::string> &texts)
+  {
+    std::vector<border> all;
+    for (const std::string &text : texts)
+      {
+	border one = { text.c_str (), nullptr, nullptr };
+	for (const column &c : columns)
+	  {
+	    one.a = text.compare (10, std::strlen (c.name) + 1, std::string (c.name) + ",") == 0 ? c.name : one.a;
+	    one.b = text.find (std::string (" ") + c.name + " ") != std::string::npos ? c.name : one.b;
+	  }
+	all.push_back (one);
+      }
+    return all;
+  }
 
   const char *const others[] =
   {
@@ -625,6 +713,25 @@ TEST_F (Functions, DatesAtTheBordersWithNullForAnError)
     }
 }
 
+TEST_F (Functions, IntervalsAtTheBorders)
+{
+  const std::vector<std::string> texts = interval_texts ();
+  for (const border &one : interval_borders (texts))
+    {
+      all_pairs (one);
+    }
+}
+
+TEST_F (Functions, IntervalsAtTheBordersWithNullForAnError)
+{
+  const with_parameter null (PRM_ID_RETURN_NULL_ON_FUNCTION_ERRORS, true);
+  const std::vector<std::string> texts = interval_texts ();
+  for (const border &one : interval_borders (texts))
+    {
+      all_pairs (one);
+    }
+}
+
 // the values above are of Seoul: 15:59:59 and 16:00:00 there are both sides of the hour that New York leaves out in March
 TEST_F (Functions, DatesInAZoneWithSummerTime)
 {
@@ -633,6 +740,15 @@ TEST_F (Functions, DatesInAZoneWithSummerTime)
     {
       const std::string column = one.a;
       if (column == "bs" || column == "zs" || column == "bw" || column == "bx" || column == "bz" || column == "bm")
+	{
+	  all_pairs (one);
+	}
+    }
+  const std::vector<std::string> texts = interval_texts ();
+  for (const border &one : interval_borders (texts))
+    {
+      const std::string column = one.a;
+      if (column == "bs" || column == "bz" || column == "bw")
 	{
 	  all_pairs (one);
 	}
@@ -710,6 +826,15 @@ TEST_F (Functions, TheLoopsMakeNoDbValue)
     "LAST_DAY (dt)", "WEEK (dt)", "WEEK (dt, 1)", "HOUR (tm)", "MINUTE (tm)", "SECOND (tm)", "HOUR (sd)", "DATE (sd)", "TIME (tm)", "TIME (dm)",
     "TIME (ts)", "TIME (sd)", "DATEDIFF (dt, dt)", "DATEDIFF (dt, DATE'2020-01-31')", "dt + 1", "1 + dt", "dt + i", "dt + h", "dt + l", "dt - 1",
     "dt - dt", "dm + 1000", "dm - i", "dm - dm", "ts + 5", "ts - 5", "ts - ts", "tm + 10", "tm - 10", "tm - tm",
+    "ADDDATE (dt, 3)", "ADDDATE (dt, j)", "ADDDATE (dm, 3)", "ADDDATE (ts, 3)", "ADDDATE (tz, i)", "ADDDATE (tl, 3)", "ADDDATE (sz, 3)",
+    "ADDDATE (bw, 3)", "SUBDATE (dt, j)", "SUBDATE (sd, 3)", "DATE_ADD (dt, INTERVAL 1 DAY)", "DATE_ADD (dt, INTERVAL j MONTH)",
+    "DATE_ADD (dt, INTERVAL 1 HOUR)", "DATE_ADD (dm, INTERVAL 1 MONTH)", "DATE_ADD (ts, INTERVAL 1 DAY)",
+    "DATE_ADD (tz, INTERVAL l SECOND)", "DATE_ADD (dm, INTERVAL '1 10:00:00' DAY_SECOND)", "DATE_SUB (dt, INTERVAL 1 YEAR)",
+    "DATE_SUB (dt, INTERVAL '1-2' YEAR_MONTH)", "DATE_SUB (sd, INTERVAL 1 DAY)", "DATE_SUB (tl, INTERVAL h DAY)", "ADD_MONTHS (dt, 1)",
+    "ADD_MONTHS (dt, j)", "MONTHS_BETWEEN (dt, DATE'2020-01-31')", "TIMESTAMP (dt)", "TIMESTAMP (dm)", "TIMESTAMP (ts)", "TIMESTAMP (sd)",
+    "TIMESTAMP (dt, tm)", "TIMESTAMP (dm, 10)", "TIMESTAMP (dm, '10:20:30')", "TIMESTAMP (dm, d)", "TIMEDIFF (tm, tm)", "TIMEDIFF (dm, dm)",
+    "TIMEDIFF (ts, ts)", "TIMEDIFF (sd, sd)", "UNIX_TIMESTAMP (ts)", "UNIX_TIMESTAMP (dm)", "UNIX_TIMESTAMP (dt)", "UNIX_TIMESTAMP (tz)",
+    "FROM_UNIXTIME (j)", "TIME_TO_SEC (tm)", "TIME_TO_SEC (sd)", "SEC_TO_TIME (j)",
   };
   for (const char *expression : raw)
     {
