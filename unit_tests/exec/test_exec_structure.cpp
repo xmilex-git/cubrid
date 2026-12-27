@@ -56,7 +56,7 @@ namespace
     { 7, { "xasl_plan_link", "qexec_", "exec_mem_mgr", "temp_spill" } },	// the context of an execution and what serves it
     { 3, { "row_source_types", "xasl_plan_", "xasl_blob_builder", "exec_run" } },	// the plan, and what is read of a run
     { 1, { "rowset_type", "rowset_unpack" } },
-    { 2, { "rowset_fn", "rowset_numeric", "rowset_string" } },	// functions over a batch
+    { 2, { "rowset_fn", "rowset_key", "rowset_numeric", "rowset_string" } },	// functions over a batch
     { 4, { "rowset_expr_plan", "rowset_expr_steps" } },
     { 5, { "rowset_expr_emit", "rowset_expr_compile" } },
     { 6, { "rowset_expr" } },

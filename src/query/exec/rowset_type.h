@@ -73,6 +73,23 @@ rowset_order_key (const DB_DATETIMETZ &cell)
   return rowset_order_key (cell.datetime);
 }
 
+/* only for equality: these two have no has_order */
+static inline double
+rowset_order_key (const DB_MONETARY &cell)
+{
+  return cell.amount;
+}
+
+static inline uint64_t
+rowset_order_key (const OID &cell)
+{
+  uint64_t key;
+
+  static_assert (sizeof (cell) == sizeof (key), "an OID has no gap");
+  memcpy (&key, &cell, sizeof (key));
+  return key;
+}
+
 /* 1 or 0; a NaN equals a NaN and is above every other value. mirrored: the test of (b, a) that says what this one says of (a, b) */
 struct rowset_is_eq
 {

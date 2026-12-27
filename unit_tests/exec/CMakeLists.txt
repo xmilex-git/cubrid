@@ -126,6 +126,12 @@ exec_item(test_exec_structure test_exec_structure 30 "Structure.*")
 exec_binary(test_exec_rowset_numeric)
 exec_item(test_exec_rowset_numeric test_exec_rowset_numeric 60 "NumericBatch.*")
 
+# the hash and the equality of key columns against the hash join of the row path, for every pair of types (CBRD-28929)
+exec_binary(test_exec_rowset_key)
+exec_item(test_exec_rowset_key_pairs_0 test_exec_rowset_key 60 "KeyPairs.Shard0:KeyPairs.Shard1")
+exec_item(test_exec_rowset_key_pairs_1 test_exec_rowset_key 60 "KeyPairs.Shard2:KeyPairs.Shard3")
+exec_item(test_exec_rowset_key_columns test_exec_rowset_key 60 "KeyColumns.*:KeyHash.*")
+
 # operators in a chain: shared columns, the outer row of an inner side, the calls and copies for a row; boots a database
 # for the types and the page buffer
 exec_binary(test_exec_chain)

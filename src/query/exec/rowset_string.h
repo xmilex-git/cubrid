@@ -84,6 +84,8 @@ extern int rowset_str_compare (const ROWSET_STR_CMP * rule, REL_OP op, const ROW
 			       uint32_t * error_row);
 extern int rowset_str_compare_row (const ROWSET_STR_CMP * rule, REL_OP op, const ROWSET_COL * a, const ROWSET_COL * b,
 				   uint64_t * is_true, uint64_t * is_unknown);
+extern bool rowset_str_weighs_bytes (const ROWSET_STR_CMP * rule);
+extern int rowset_str_plain (const ROWSET_COL * col, uint32_t row, ROWSET_SLICE * plain);
 extern int rowset_str_hash (const ROWSET_STR_CMP * rule, const ROWSET_COL * col, const ROWSET_MASK * rows,
 			    uint32_t cnt, uint64_t * hash, uint32_t * error_row);
 extern void rowset_str_like_settle (const struct tp_domain *src, const struct tp_domain *pattern,

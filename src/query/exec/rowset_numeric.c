@@ -169,6 +169,153 @@ rowset_num_load (ROWSET_NUM * num, const ROWSET_COL * col, const uint64_t * want
   rn_load_raw (slices, rowset_num_raw (num), wanted, cnt);
 }
 
+/* *INDENT-OFF* */
+/* f (row, value) for the wanted rows of a column of SHORT, INTEGER or BIGINT */
+template <typename F>
+static inline void
+rn_each_integer (const ROWSET_COL *col, const uint64_t *wanted, uint32_t cnt, F f)
+{
+  const void *const data = col->data;
+
+  switch (col->type_id)
+    {
+    case DB_TYPE_SHORT:
+      rowset_each_row<true> (wanted, cnt, [=] (uint32_t row) { f (row, ((const short *) data)[row]); });
+      break;
+    case DB_TYPE_INTEGER:
+      rowset_each_row<true> (wanted, cnt, [=] (uint32_t row) { f (row, ((const int *) data)[row]); });
+      break;
+    default:
+      assert (col->type_id == DB_TYPE_BIGINT);
+      rowset_each_row<true> (wanted, cnt, [=] (uint32_t row) { f (row, ((const DB_BIGINT *) data)[row]); });
+      break;
+    }
+}
+
+template <typename T>
+static bool
+rn_load_scaled (const ROWSET_COL *col, int scale, const uint64_t *wanted, uint32_t cnt, T *values)
+{
+  const int max_digits = sizeof (T) == sizeof (int64_t) ? RN_MAX_DIGITS_64 : RN_MAX_DIGITS_128;
+  const ROWSET_SLICE *const slices = (const ROWSET_SLICE *) col->data;
+  uint32_t row;
+
+  if (col->type_id != DB_TYPE_NUMERIC)
+    {
+      const T unit = (T) numeric_pow10_u128.value[scale];
+
+      rn_each_integer (col, wanted, cnt, [=] (uint32_t row, int64_t value) { values[row] = value * unit; });
+      return true;
+    }
+  return rowset_each_row<true> (wanted, cnt, &row, [=] (uint32_t row) -> int
+  {
+    const unsigned char *const bytes = (const unsigned char *) slices[row].ptr;
+    const int up = scale - rowset_num_stored_scale (bytes);
+    T value;
+
+    if (up < 0 || rowset_num_stored_digits (bytes) + up > max_digits)
+      {
+	return RN_TOO_WIDE;
+      }
+    value = (T) rowset_num_stored_coefficient (bytes) * (T) numeric_pow10_u128.value[up];
+    values[row] = rowset_num_stored_is_negative (bytes) ? -value : value;
+    return RN_FITS;
+  }) == RN_FITS;
+}
+/* *INDENT-ON* */
+
+/*
+ * rowset_num_load_scaled () - the integers of a column's values, all with one scale
+ *   return: false when a value has a greater scale, or more digits than the integer; who settles the scale by the domains
+ *	     never sees it
+ *   col(in): NUMERIC, SHORT, INTEGER or BIGINT; of a constant one only row 0 is asked for
+ *   is_wide(in): __int128 with up to 38 digits, else int64_t with up to 18, and a BIGINT of scale 0
+ *   wanted(in): the rows that are asked for and are not NULL
+ *   values(out): of the wanted rows only
+ */
+bool
+rowset_num_load_scaled (const ROWSET_COL * col, int scale, bool is_wide, const uint64_t * wanted, uint32_t cnt,
+			void *values)
+{
+  assert (scale >= 0 && scale <= (is_wide ? RN_MAX_DIGITS_128 : RN_MAX_DIGITS_64));
+  return is_wide ? rn_load_scaled (col, scale, wanted, cnt, (rn_int128 *) values)
+    : rn_load_scaled (col, scale, wanted, cnt, (int64_t *) values);
+}
+
+/* coefficient + top * 2^128, with the scale and the sign, without the zeros at its end */
+static void
+rn_put_decimal (rn_uint128 coefficient, uint64_t top, int scale, bool is_negative, ROWSET_NUM_DECIMAL * to)
+{
+  int zeros;
+
+  while (top != 0)
+    {
+      const rn_uint128 upper = ((rn_uint128) top << 64) | (uint64_t) (coefficient >> 64);
+      const rn_uint128 lower = (upper % 10U << 64) | (uint64_t) coefficient;
+
+      if (lower % 10U != 0)
+	{
+	  break;
+	}
+      top = (uint64_t) (upper / 10U >> 64);
+      coefficient = ((upper / 10U) << 64) | (uint64_t) (lower / 10U);
+      scale--;
+    }
+  if (top == 0 && coefficient == 0)
+    {
+      scale = 0;
+      is_negative = false;
+    }
+  else if (top == 0)
+    {
+      for (zeros = 32; zeros > 0; zeros /= 2)
+	{
+	  /* what 10^n divides has n zero bits at its end */
+	  if (((uint64_t) coefficient & (((uint64_t) 1 << zeros) - 1)) == 0
+	      && coefficient % numeric_pow10_u128.value[zeros] == 0)
+	    {
+	      coefficient /= numeric_pow10_u128.value[zeros];
+	      scale -= zeros;
+	    }
+	}
+    }
+  to->low = (uint64_t) coefficient;
+  to->high = (uint64_t) (coefficient >> 64);
+  to->rest = top << 32 | (uint64_t) (uint16_t) scale << 1 | (is_negative ? 1 : 0);
+}
+
+/*
+ * rowset_num_load_decimal () - a column's values in the one form that equal values have, of whatever scales
+ *   col(in), wanted(in), values(out): as in rowset_num_load_scaled ()
+ */
+void
+rowset_num_load_decimal (const ROWSET_COL * col, const uint64_t * wanted, uint32_t cnt, ROWSET_NUM_DECIMAL * values)
+{
+  const ROWSET_SLICE *const slices = (const ROWSET_SLICE *) col->data;
+
+  /* *INDENT-OFF* */
+  if (col->type_id != DB_TYPE_NUMERIC)
+    {
+      rn_each_integer (col, wanted, cnt, [=] (uint32_t row, int64_t value)
+	{
+	  rn_put_decimal (value < 0 ? -(uint64_t) value : (uint64_t) value, 0, 0, value < 0, &values[row]);
+	});
+      return;
+    }
+  rowset_each_row (wanted, cnt, [=] (uint32_t row)
+    {
+      NUMERIC_RAW raw;
+      uint64_t high, low;
+
+      rowset_num_stored_read ((const unsigned char *) slices[row].ptr, &raw);
+      memcpy (&high, raw.digits + 1, sizeof (high));
+      memcpy (&low, raw.digits + 9, sizeof (low));
+      rn_put_decimal (((rn_uint128) NUMERIC_BSWAP64 (high) << 64) | NUMERIC_BSWAP64 (low), raw.digits[0], raw.scale,
+		      raw.is_negative, &values[row]);
+    });
+  /* *INDENT-ON* */
+}
+
 static inline void
 rn_put_coefficient (unsigned char *digits, rn_uint128 coefficient)
 {

@@ -145,6 +145,35 @@ rowset_num_stored_is_sound (const unsigned char *bytes, uint32_t size)
     && (uint32_t) numeric_repr_disk_size_by_precision (digits) == size;
 }
 
+/* whether all values of a domain of this precision have the scale of the domain; else each has its own */
+static inline bool
+rowset_num_has_one_scale (int precision)
+{
+  return precision >= 1 && precision <= DB_MAX_FIXED_NUMERIC_PRECISION;
+}
+
+/* whether two values of these domains are equal exactly when their compared bytes are: 1.5 and 1.50 have different bytes */
+static inline bool
+rowset_num_stored_tells (int precision_a, int scale_a, int precision_b, int scale_b)
+{
+  return rowset_num_has_one_scale (precision_a) && rowset_num_has_one_scale (precision_b) && scale_a == scale_b;
+}
+
+/* how many of the first bytes of a stored value are compared */
+static inline uint32_t
+rowset_num_stored_compared (const unsigned char *, uint32_t size)
+{
+  return size;
+}
+
+/* a value that has one form only, whatever its scale is: the coefficient without the zeros at its end */
+typedef struct rowset_num_decimal
+{
+  uint64_t low;
+  uint64_t high;
+  uint64_t rest;		/* the bits above them, the scale and the sign */
+} ROWSET_NUM_DECIMAL;
+
 /* the bytes of a column of numbers for cap rows */
 static inline size_t
 rowset_num_bytes (uint32_t cap)
@@ -182,6 +211,10 @@ extern int rowset_num_compute (ROWSET_NUM_OP op, const ROWSET_NUM * a, bool a_is
 			       uint64_t * nulls, uint32_t * error_row);
 extern void rowset_num_compare (const ROWSET_NUM * a, bool a_is_const, const ROWSET_NUM * b, bool b_is_const,
 				uint64_t * less, uint64_t * equal, const uint64_t * wanted, uint32_t cnt);
+extern bool rowset_num_load_scaled (const ROWSET_COL * col, int scale, bool is_wide, const uint64_t * wanted,
+				    uint32_t cnt, void *values);
+extern void rowset_num_load_decimal (const ROWSET_COL * col, const uint64_t * wanted, uint32_t cnt,
+				     ROWSET_NUM_DECIMAL * values);
 extern int rowset_num_store (const ROWSET_NUM * num, ROWSET_ARENA * arena, ROWSET_SLICE * slices,
 			     const uint64_t * wanted, uint32_t cnt);
 

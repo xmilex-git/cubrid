@@ -458,9 +458,69 @@ rowset_str_compare_row (const ROWSET_STR_CMP * rule, REL_OP op, const ROWSET_COL
 }
 
 /*
+ * rowset_str_weighs_bytes () - whether two strings are equal under a rule exactly when their bytes are, a space taken as a NUL and,
+ *				with trailing spaces ignored, without the spaces and NULs at the end (lang_fastcmp_byte ())
+ */
+bool
+rowset_str_weighs_bytes (const ROWSET_STR_CMP * rule)
+{
+  const LANG_COLLATION *const coll = rule->coll;
+  const unsigned int *weights;
+  unsigned int c;
+
+  if (coll == NULL || lang_sort_key_kind (coll, rule->ti) != LANG_SORT_KEY_BYTE_UNIT)
+    {
+      return false;
+    }
+  weights = rule->ti ? coll->coll.weights_ti : coll->coll.weights;
+  for (c = 0; c < 256; c++)
+    {
+      if (c != ' ' && weights[c] != c)
+	{
+	  return false;
+	}
+    }
+  return !rule->ti || weights[' '] == 0;
+}
+
+/*
+ * rowset_str_plain () - the characters of a string that its column stores in a form of its own (RCOL_SLICE_ENCODED)
+ *   return: NO_ERROR, or the error of a value that cannot be read
+ *   plain(out): in the arena of the rowset that owns the column
+ */
+int
+rowset_str_plain (const ROWSET_COL * col, uint32_t row, ROWSET_SLICE * plain)
+{
+  DB_VALUE value;
+  int error;
+
+  db_make_null (&value);
+  error = rs_get_value (col, row, &value);
+  if (error == NO_ERROR)
+    {
+      const int size = db_get_string_size (&value);
+      char *const bytes = (char *) rowset_arena_alloc (&col->owner->arena, (size_t) size);
+
+      if (bytes == NULL)
+	{
+	  error = ER_OUT_OF_VIRTUAL_MEMORY;
+	}
+      else
+	{
+	  memcpy (bytes, db_get_string (&value), (size_t) size);
+	  plain->ptr = bytes;
+	  plain->len = (uint32_t) size;
+	  plain->flags = 0;
+	}
+    }
+  rs_give_back (&value);
+  return error;
+}
+
+/*
  * rowset_str_hash () - the hash of a column's strings under a rule
  *   return: NO_ERROR, or the error of a value that cannot be read
- *   rule(in): the rule the strings are compared by; it has a collation
+ *   rule(in): the rule the values are compared by; without a collation (JSON) each is hashed as mht_valhash64 () does
  *   col(in): a column of either side
  *   rows(in): the rows to hash
  *   cnt(in): the rows of the batch
@@ -476,7 +536,7 @@ rowset_str_hash (const ROWSET_STR_CMP * rule, const ROWSET_COL * col, const ROWS
   const uint32_t mask = rs_cell_mask (col);
   uint32_t w, row;
 
-  assert (coll != NULL && col->fmt == RCOL_FMT_SLICE && rowset_col_ready (col->owner, col->pos));
+  assert (col->fmt == RCOL_FMT_SLICE && rowset_col_ready (col->owner, col->pos));
   for (w = 0; w < RS_WORDS (cnt); w++)
     {
       const uint64_t nulls = rs_null_word (col, w);
@@ -493,7 +553,7 @@ rowset_str_hash (const ROWSET_STR_CMP * rule, const ROWSET_COL * col, const ROWS
 	    {
 	      hash[row] = 0;
 	    }
-	  else if (likely (slice->flags == 0))
+	  else if (likely (coll != NULL && slice->flags == 0))
 	    {
 	      hash[row] = mht_mixhash64 (coll->mht2str (coll, (const unsigned char *) slice->ptr, (int) slice->len));
 	    }
@@ -507,7 +567,10 @@ rowset_str_hash (const ROWSET_STR_CMP * rule, const ROWSET_COL * col, const ROWS
 	      error = rs_get_value (col, row, &value);
 	      if (error == NO_ERROR)
 		{
-		  db_string_put_cs_and_collation (&value, coll->codeset, coll->coll.coll_id);
+		  if (coll != NULL)
+		    {
+		      db_string_put_cs_and_collation (&value, coll->codeset, coll->coll.coll_id);
+		    }
 		  hash[row] = mht_valhash64 (&value);
 		}
 	      rs_give_back (&value);
