@@ -30,6 +30,7 @@
 #include "error_manager.h"
 #include "language_support.h"
 #include "object_domain.h"
+#include "numeric_opfunc.h"
 #include "object_primitive.h"
 #include "regu_var.hpp"
 #include "xasl_rel_op.hpp"
@@ -228,9 +229,7 @@ rowset_expr_literal_type (int type_id)
 {
   uint16_t elem_size;
 
-  return type_id == DB_TYPE_NUMERIC || type_id == DB_TYPE_BIT || type_id == DB_TYPE_VARBIT
-    || type_id == DB_TYPE_ENUMERATION || TP_IS_SET_TYPE (type_id)
-    || rowset_col_fmt_of_type (type_id, &elem_size) != RCOL_FMT_DBVAL;
+  return TP_IS_SET_TYPE (type_id) || rowset_col_fmt_of_type (type_id, &elem_size) != RCOL_FMT_DBVAL;
 }
 
 /* a value of the type can be computed once: what it points at can be copied into an arena */
@@ -239,8 +238,7 @@ rowset_expr_type_is_fixed_once (int type_id)
 {
   uint16_t elem_size;
 
-  return rowset_col_fmt_of_type (type_id, &elem_size) != RCOL_FMT_DBVAL || type_id == DB_TYPE_NUMERIC
-    || type_id == DB_TYPE_BIT || type_id == DB_TYPE_VARBIT || type_id == DB_TYPE_ENUMERATION || type_id == DB_TYPE_NULL;
+  return rowset_col_fmt_of_type (type_id, &elem_size) != RCOL_FMT_DBVAL;
 }
 
 /* the same operands give the same value in an execution, so it can be computed once, and for two places together */
@@ -366,6 +364,16 @@ rex_check_rowset (const XASL_PLAN_BLOB * plan, uint32_t desc_off, uint32_t cap)
   return NO_ERROR;
 }
 
+/* the header of a NUMERIC says how many bytes it has, and that they can hold its digits */
+static bool
+rex_is_sound_numeric (const unsigned char *bytes, uint32_t size)
+{
+  const int digits = size > NUMERIC_HEADER_SIZE ? bytes[1] & 0x7f : 0;
+
+  return digits >= 1 && digits <= DB_MAX_NUMERIC_PRECISION && (bytes[0] & 0x7fU) == size
+    && (uint32_t) numeric_repr_disk_size_by_precision (digits) == size;
+}
+
 /*
  * rex_check_literal () - a literal and the elements of a collection
  *   nesting(in): the collections it is in
@@ -427,7 +435,7 @@ rex_check_literal (const XASL_PLAN_BLOB * plan, uint32_t type_id, uint32_t ref, 
   switch (type_id)
     {
     case DB_TYPE_NUMERIC:
-      ok = literal->size == sizeof (DB_VALUE);
+      ok = rex_is_sound_numeric ((const unsigned char *) (literal + 1), literal->size);
       break;
     case DB_TYPE_BIT:
     case DB_TYPE_VARBIT:
@@ -444,15 +452,6 @@ rex_check_literal (const XASL_PLAN_BLOB * plan, uint32_t type_id, uint32_t ref, 
   if (!ok)
     {
       return xasl_plan_corrupt ("a literal of another size");
-    }
-  if (type_id == DB_TYPE_NUMERIC)
-    {
-      const DB_VALUE *number = (const DB_VALUE *) (literal + 1);
-
-      if (DB_VALUE_DOMAIN_TYPE (number) != DB_TYPE_NUMERIC || DB_IS_NULL (number) || number->need_clear)
-	{
-	  return xasl_plan_corrupt ("a literal of another type");
-	}
     }
   return NO_ERROR;
 }

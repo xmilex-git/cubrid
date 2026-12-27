@@ -384,7 +384,7 @@ rex_same_values (const TP_DOMAIN * from, const TP_DOMAIN * to)
     case DB_TYPE_NUMERIC:
       return from->precision == to->precision && from->scale == to->scale;
     default:
-      return rowset_col_fmt_of_type (type, &elem_size) == RCOL_FMT_FIXED;
+      return type != DB_TYPE_ENUMERATION && rowset_col_fmt_of_type (type, &elem_size) == RCOL_FMT_FIXED;
     }
 }
 

@@ -96,6 +96,13 @@ namespace
 	    {
 	      c->null_bits[r / 64] |= 1ULL << (r % 64);
 	    }
+	  else if (c->fmt == RCOL_FMT_SLICE && !TP_IS_CHAR_TYPE (c->type_id))
+	    {
+	      text[r].resize (rowset_packed_size (&v) + 1);
+	      EXPECT_EQ (rowset_pack_dbval (&v, &text[r][0], (uint32_t) text[r].size () - 1, (ROWSET_SLICE *) c->data + r),
+			 NO_ERROR);
+	      pr_clear_value (&v);
+	    }
 	  else if (c->fmt == RCOL_FMT_SLICE)
 	    {
 	      ROWSET_SLICE *slice = (ROWSET_SLICE *) c->data + r;
@@ -119,6 +126,10 @@ namespace
 		  break;
 		case DB_TYPE_DATE:
 		  ((DB_DATE *) c->data)[r] = *db_get_date (&v);
+		  break;
+		case DB_TYPE_ENUMERATION:
+		  ((unsigned short *) c->data)[r] = db_get_enum_short (&v);
+		  pr_clear_value (&v);
 		  break;
 		case DB_TYPE_OID:
 		  ((OID *) c->data)[r] = *db_get_oid (&v);

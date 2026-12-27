@@ -89,10 +89,11 @@ typedef struct rowset_expr_value
 				 * node_id of the other node; else 0 */
 } ROWSET_EXPR_VALUE;
 
-/* a literal; its size bytes follow. A type of a fixed size: the element; a string: its bytes; NUMERIC: the DB_VALUE, which
- * points at nothing; BIT and ENUM: a uint32_t, the number of the bits or the index of the element, then the bytes; a
- * collection: its ROWSET_EXPR_ELEMENTs in their order. Other types have no literal but NULL. A NUL that size does not count
- * follows a string */
+/* a literal; its size bytes follow. A type of a fixed size: the element; a string, NUMERIC and JSON: what a slice points at
+ * (rowset.h); BIT: a uint32_t, the number of the bits, then the bytes; ENUM: a uint32_t, the index of the element, then its
+ * text, which only an element of a collection needs, for its domain does not know it; a collection: its
+ * ROWSET_EXPR_ELEMENTs in their order. Other types have no literal but NULL. A NUL that size does not count follows a
+ * string */
 typedef struct rowset_expr_literal
 {
   uint32_t size;

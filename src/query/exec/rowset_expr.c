@@ -65,7 +65,7 @@ static void rex_settle_rule (ROWSET_EXPR_OP op, const ROWSET_EXPR_COMPARE * pack
 			     ROWSET_EXPR_RULE * rule);
 static int rex_link_prog (const XASL_PLAN_BLOB * plan, const ROWSET_EXPR_PROG * prog, TP_DOMAIN ** domains, char *base,
 			  ROWSET_EXPR_LINK * link);
-static void rex_bind_value (const DB_VALUE * value, ROWSET_COL * col, const TP_DOMAIN * domain);
+static int rex_bind_value (const DB_VALUE * value, ROWSET_COL * col, const TP_DOMAIN * domain);
 static int rex_start (ROWSET_EXPR_STATE * x);
 static void rex_settle_rules (ROWSET_EXPR_STATE * x);
 static void rex_drop_error (ROWSET_EXPR_STATE * x);
@@ -336,6 +336,28 @@ rex_link_compare (const ROWSET_EXPR_COMPARE * packed, TP_DOMAIN ** domains, DOMA
   domain_compare_set_operator_functions (compare);
 }
 
+/* the domain has the element */
+static int
+rex_check_enum (const TP_DOMAIN * domain, uint32_t number)
+{
+  return number <= (uint32_t) DOM_GET_ENUM_ELEMS_COUNT (domain) ? NO_ERROR
+    : xasl_plan_corrupt ("a literal is no element of its domain");
+}
+
+/* where the bytes of a literal of a SLICE column are; the number of the bits stands before those of a BIT */
+static void
+rex_literal_slice (const ROWSET_EXPR_LITERAL * literal, int type_id, ROWSET_SLICE * slice)
+{
+  slice->ptr = (const char *) (literal + 1);
+  slice->len = literal->size;
+  slice->flags = literal->slice_flags;
+  if (rowset_type_is_bits (type_id))
+    {
+      slice->len = *(const uint32_t *) slice->ptr;
+      slice->ptr += sizeof (uint32_t);
+    }
+}
+
 /*
  * rex_link_value () - a literal as a value, which points into the plan and into the link
  *   return: NO_ERROR, ER_QPROC_CORRUPT_PLAN_BLOB or ER_OUT_OF_VIRTUAL_MEMORY
@@ -352,6 +374,7 @@ rex_link_value (const XASL_PLAN_BLOB * plan, TP_DOMAIN ** domains, uint32_t doma
   const uint32_t number = literal->size >= sizeof (uint32_t) ? *(const uint32_t *) bytes : 0;
   TP_DOMAIN *const d = domains[domain];
   const DB_TYPE type = TP_DOMAIN_TYPE (d);
+  ROWSET_SLICE slice;
   int error = NO_ERROR;
 
   if (literal->is_null)
@@ -397,13 +420,10 @@ rex_link_value (const XASL_PLAN_BLOB * plan, TP_DOMAIN ** domains, uint32_t doma
 	break;
       }
     case DB_TYPE_NUMERIC:
-      *value = *(const DB_VALUE *) bytes;
-      break;
     case DB_TYPE_BIT:
-      error = db_make_bit (value, d->precision, bytes + sizeof (number), (int) number);
-      break;
     case DB_TYPE_VARBIT:
-      error = db_make_varbit (value, d->precision, bytes + sizeof (number), (int) number);
+      rex_literal_slice (literal, type, &slice);
+      error = rowset_slice_dbval (type, d, &slice, value);
       break;
     case DB_TYPE_ENUMERATION:
       error = db_make_enumeration (value, (unsigned short) number, bytes + sizeof (number),
@@ -444,12 +464,11 @@ rex_link_literal (const XASL_PLAN_BLOB * plan, const ROWSET_EXPR_VALUE * value, 
   switch (col->fmt)
     {
     case RCOL_FMT_FIXED:
-      memcpy (col->data, bytes, col->elem_size);
-      break;
+      memcpy (col->data, bytes, col->elem_size);	/* the low half of the number of an ENUM */
+      return col->type_id == DB_TYPE_ENUMERATION ? rex_check_enum (domains[value->domain], *(const uint32_t *) bytes)
+	: NO_ERROR;
     case RCOL_FMT_SLICE:
-      *(ROWSET_SLICE *) col->data = ROWSET_SLICE
-      {
-      bytes, literal->size, literal->slice_flags};
+      rex_literal_slice (literal, col->type_id, (ROWSET_SLICE *) col->data);
       break;
     default:
       return rex_link_value (plan, domains, value->domain, value->ref, free, (DB_VALUE *) col->data);
@@ -1031,7 +1050,7 @@ rowset_expr_release (ROWSET_EXPR_STATE * x)
 
 /* cell 0 of a constant column from a value that lives as long as the execution. The column takes the type and the
  * domain of the value: a string can be of another type than the plan expects (rowset_string.h) */
-static void
+static int
 rex_bind_value (const DB_VALUE * value, ROWSET_COL * col, const TP_DOMAIN * domain)
 {
   col->domain = domain;
@@ -1039,15 +1058,28 @@ rex_bind_value (const DB_VALUE * value, ROWSET_COL * col, const TP_DOMAIN * doma
   col->null_bits[0] = DB_IS_NULL (value) ? 1 : 0;
   if (DB_IS_NULL (value))
     {
-      return;
+      return NO_ERROR;
     }
   switch (col->fmt)
     {
     case RCOL_FMT_FIXED:
       /* the member of the value's data is the C type of the cell (rowset.h) */
+      if (col->type_id == DB_TYPE_ENUMERATION)
+	{
+	  *(unsigned short *) col->data = db_get_enum_short (value);
+	  break;
+	}
       memcpy (col->data, &value->data, col->elem_size);
       break;
     case RCOL_FMT_SLICE:
+      if (!TP_IS_CHAR_TYPE (TP_DOMAIN_TYPE (domain)))
+	{
+	  const uint32_t size = rowset_packed_size (value);
+	  char *const bytes = (char *) rowset_arena_alloc (&col->owner->arena, size);
+
+	  return bytes == NULL ? ER_OUT_OF_VIRTUAL_MEMORY
+	    : rowset_pack_dbval (value, bytes, size, (ROWSET_SLICE *) col->data);
+	}
       col->type_id = (uint8_t) DB_VALUE_DOMAIN_TYPE (value);
       if (value->data.ch.info.is_max_string)
 	{
@@ -1073,6 +1105,7 @@ rex_bind_value (const DB_VALUE * value, ROWSET_COL * col, const TP_DOMAIN * doma
       ((DB_VALUE *) col->data)->need_clear = false;
       break;
     }
+  return NO_ERROR;
 }
 
 /* the comparisons with a bind value take the domain its value has */
@@ -1132,7 +1165,11 @@ rex_start (ROWSET_EXPR_STATE * x)
 	      er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, ER_QPROC_INVALID_DATATYPE, 0);
 	      return ER_QPROC_INVALID_DATATYPE;
 	    }
-	  rex_bind_value (value, x->vals[v], x->link->domains[x->values[v].domain]);
+	  error = rex_bind_value (value, x->vals[v], x->link->domains[x->values[v].domain]);
+	  if (error != NO_ERROR)
+	    {
+	      return error;
+	    }
 	}
     }
   if (prog->call_cnt > 0)

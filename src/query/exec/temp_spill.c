@@ -185,6 +185,17 @@ temp_spill_write_rowset (THREAD_ENTRY * thread_p, TEMP_SPILL * spill, uint32_t p
 	}
       for (c = 0; c < n; c++)
 	{
+	  const ROWSET_COL *const col = rs->cols[c];
+
+	  if (col->type_id == DB_TYPE_NUMERIC || col->type_id == DB_TYPE_JSON)
+	    {
+	      /* the slice is what the list file has */
+	      const ROWSET_SLICE *const slice = rowset_is_null (col, row) ? NULL : rowset_slice (col, row);
+
+	      qfile_col_src_set_raw (&src[c], slice != NULL ? slice->ptr : NULL, slice != NULL ? (int) slice->len : 0,
+				     slice == NULL);
+	      continue;
+	    }
 	  error = rowset_get_dbval (rs, (uint32_t) c, row, &spill->row_vals[c]);
 	  if (error != NO_ERROR)
 	    {

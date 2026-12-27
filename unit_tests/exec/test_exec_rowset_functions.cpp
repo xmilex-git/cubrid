@@ -366,7 +366,7 @@ namespace
   {
     "JSON_EXTRACT (js, '$.a')", "JSON_EXTRACT (js, jp)", "JSON_VALID (v)", "JSON_TYPE (js)", "JSON_LENGTH (js)", "JSON_DEPTH (js)", "JSON_QUOTE (v)",
     "JSON_UNQUOTE (js)", "JSON_PRETTY (js)", "JSON_KEYS (js)", "JSON_CONTAINS (js, '1', jp)", "JSON_CONTAINS_PATH (js, 'one', jp)",
-    "JSON_ARRAY (i, v, js)", "JSON_OBJECT ('k', i, 'l', js)", "JSON_INSERT (js, '$.z', i)", "JSON_REPLACE (js, '$.a', v)", "JSON_SET (js, '$.a', 10 / j)",
+    "JSON_ARRAY ()", "JSON_OBJECT ()", "JSON_ARRAY (i, v, js)", "JSON_OBJECT ('k', i, 'l', js)", "JSON_INSERT (js, '$.z', i)", "JSON_REPLACE (js, '$.a', v)", "JSON_SET (js, '$.a', 10 / j)",
     "JSON_REMOVE (js, '$.a')", "JSON_MERGE_PRESERVE (js, js)", "JSON_MERGE_PATCH (js, js)", "JSON_ARRAY_APPEND (js, '$', i)",
     "JSON_ARRAY_INSERT (js, '$[0]', i)", "JSON_SEARCH (js, 'one', 's')", "js -> '$.a'", "js ->> '$.a'",
     "SET {i, n}", "USER ()", "DATABASE ()", "SCHEMA ()", "VERSION ()", "CURRENT_USER", "SLEEP (0)", "BIT_TO_BLOB (b)",
@@ -434,9 +434,10 @@ TEST_F (Functions, EltOfNull)
   EXPECT_EQ (got.values[1][0], "NULL");
 }
 
-#if defined (NDEBUG)
 // Under oracle_style_empty_string the body reads the number of a NULL when nothing is left of the string: the row path gives the
-// position of a row before, and a debug build stops there
+// position of a row before.
+// shortcut: on a debug build the body stops at an assert there; run it on both when LOCATE computes over raw values
+#if defined (NDEBUG)
 TEST_F (Functions, LocateBehindTheEnd)
 {
   const with_parameter empty (PRM_ID_ORACLE_STYLE_EMPTY_STRING, true);

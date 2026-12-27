@@ -24,12 +24,30 @@
  * (rowset_layout), so filling a batch allocates nothing.
  *
  * A column's format follows from its type (rowset_col_fmt_of_type) and never changes:
- * - RCOL_FMT_FIXED: the value as the C type a DB_VALUE holds it in, in host byte order;
- * - RCOL_FMT_SLICE: a ROWSET_SLICE pointing at the characters of a string, in the producer's input when that input
- *   outlives the batch, else in the rowset's arena;
- * - RCOL_FMT_DBVAL: a DB_VALUE, for every type no operator reads in vector form yet. For a collection need_clear says that
- *   the cell owns it. pr_clear_value () does not look at that and gives a collection back in any case, so nobody calls it for
- *   one without the flag.
+ * - RCOL_FMT_FIXED: a type of a small fixed size, as its C type in host byte order: numbers, dates and times, OID, MONETARY.
+ *   An ENUM is its number, an unsigned short; the text is that of the domain. A pointer and a length would be about as long as
+ *   these values. The NULL type has a size of 0: it is its NULL bits.
+ * - RCOL_FMT_SLICE: every other type, a ROWSET_SLICE: where the bytes of the value are, and how many. A value keeps the form it
+ *   is stored in until somebody needs more, so a column that only passes through costs no conversion, and goes to a list file as
+ *   it is:
+ *     a string      its characters, decompressed;
+ *     BIT           its bits; the length counts bits;
+ *     NUMERIC       the bytes a list file has for it: a header with sign, digits and scale, then the coefficient, big endian;
+ *     JSON          the serialized document, 4-aligned.
+ *   A NULL is only the NULL bit, for a length of 0 is an empty string.
+ * - RCOL_FMT_DBVAL: a DB_VALUE, what is left: collections and LOBs. For a collection need_clear says that the cell owns it.
+ *   pr_clear_value () does not look at that and gives a collection back in any case, so nobody calls it for one without the
+ *   flag.
+ *
+ * Who reads a form: a hash and a sort key of a NUMERIC take the header and the coefficient (numeric_hash_magnitude (),
+ * float_numeric_normalize_for_sort ()), and two of one scale are equal when their bytes are; a spill and an output list copy
+ * the bytes of a NUMERIC and a JSON document, and swap a FIXED value.
+ *
+ * Whose bytes a slice points at: they live until the next reset of the rowset that owns the column. They are in the input of the
+ * producer when that says so (rowset_input.stable_lo: a page it holds a copy of or a work buffer, which it gives back only
+ * after the reset), else in the arena of that rowset. A scan that reads pages copies the page or the row before it lets go of
+ * the page. What is computed once lies in an arena that lives as long as the execution or the open. A debug build overwrites an
+ * arena when it is reset, so a pointer that outlived its owner reads 0xDB.
  *
  * A batch: the producer calls rowset_reset (), fills rows [0, cnt) and marks them active (rowset_mask_fill). A filter
  * excludes rows from the mask; an excluded row is never read again. The batch stays valid until the producer's next
@@ -99,8 +117,8 @@ typedef enum rowset_col_fmt
 
 typedef struct rowset_slice
 {
-  const char *ptr;		/* not NUL-terminated */
-  uint32_t len;			/* bytes */
+  const char *ptr;		/* not NUL-terminated; not NULL unless the value is */
+  uint32_t len;			/* bytes; of a BIT bits */
   uint32_t flags;		/* RCOL_SLICE_* */
 } ROWSET_SLICE;
 
@@ -203,6 +221,10 @@ typedef struct rowset_input
 
 extern int rowset_unpack (ROWSET * rs, const ROWSET_INPUT * in, int flags);
 extern int rowset_materialize_col (ROWSET * rs, uint32_t col);
+extern uint32_t rowset_packed_size (const DB_VALUE * value);
+extern int rowset_pack_dbval (const DB_VALUE * value, char *bytes, uint32_t size, ROWSET_SLICE * slice);
+extern int rowset_slice_dbval (int type_id, const struct tp_domain *domain, const ROWSET_SLICE * slice, DB_VALUE * out);
+extern int rowset_enum_dbval (const struct tp_domain *domain, unsigned short number, DB_VALUE * out);
 extern int rowset_get_dbval (const ROWSET * rs, uint32_t col, uint32_t row, DB_VALUE * out);
 
 /* whether col can be read: it is not deferred, or a consumer has materialized it */
@@ -213,6 +235,13 @@ rowset_col_ready (const ROWSET * rs, uint32_t col)
   const ROWSET_DELAY_CTX *delay = rs->cols[col]->owner->delay;
 
   return delay == NULL || pos < delay->du_start || pos >= delay->du_end || pos < delay->expanded_up_to;
+}
+
+/* the length of a slice counts bits */
+static inline bool
+rowset_type_is_bits (int type_id)
+{
+  return type_id == DB_TYPE_BIT || type_id == DB_TYPE_VARBIT;
 }
 
 extern ROWSET_COL_FMT rowset_col_fmt_of_type (int type_id, uint16_t * elem_size);

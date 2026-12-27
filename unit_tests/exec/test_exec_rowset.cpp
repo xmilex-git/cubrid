@@ -37,6 +37,7 @@
 
 #include "dbtype.h"
 #include "error_manager.h"
+#include "numeric_opfunc.h"
 #include "rowset.h"
 
 using namespace exec_test;
@@ -70,8 +71,19 @@ TEST (RowsetLayout, TypesTakeTheFormatOfTheirValues)
   EXPECT_EQ (size, sizeof (ROWSET_SLICE));
   for (int type :
        {
-	       DB_TYPE_NUMERIC, DB_TYPE_BIT, DB_TYPE_VARBIT, DB_TYPE_ENUMERATION, DB_TYPE_JSON, DB_TYPE_BLOB,
-	       DB_TYPE_SET, DB_TYPE_OBJECT, DB_TYPE_MIDXKEY, DB_TYPE_VARIABLE, DB_TYPE_NULL
+	       DB_TYPE_NUMERIC, DB_TYPE_BIT, DB_TYPE_VARBIT, DB_TYPE_JSON
+       })
+    {
+      EXPECT_EQ (rowset_col_fmt_of_type (type, &size), RCOL_FMT_SLICE) << type;
+      EXPECT_EQ (size, sizeof (ROWSET_SLICE));
+    }
+  EXPECT_EQ (rowset_col_fmt_of_type (DB_TYPE_ENUMERATION, &size), RCOL_FMT_FIXED);
+  EXPECT_EQ (size, sizeof (unsigned short));
+  EXPECT_EQ (rowset_col_fmt_of_type (DB_TYPE_NULL, &size), RCOL_FMT_FIXED);
+  EXPECT_EQ (size, 0u);
+  for (int type :
+       {
+	       DB_TYPE_BLOB, DB_TYPE_SET, DB_TYPE_OBJECT, DB_TYPE_MIDXKEY, DB_TYPE_VARIABLE
        })
     {
       EXPECT_EQ (rowset_col_fmt_of_type (type, &size), RCOL_FMT_DBVAL) << type;
@@ -166,7 +178,7 @@ TEST (RowsetLayout, OnlyFixedColumnsHaveNoValuesToReset)
 
 TEST (RowsetLayout, ResetEmptiesTheBatchAndItsDbvalCells)
 {
-  rowset_buffer l (out_of ({ DB_TYPE_INTEGER, DB_TYPE_NUMERIC }, 4, 64));
+  rowset_buffer l (out_of ({ DB_TYPE_INTEGER, DB_TYPE_SET }, 4, 64));
   ROWSET *rs = l.rs ();
   DB_VALUE *cells = (DB_VALUE *) rs->cols[1]->data;
 
@@ -186,6 +198,24 @@ TEST (RowsetLayout, ResetEmptiesTheBatchAndItsDbvalCells)
       EXPECT_TRUE (DB_IS_NULL (&cells[r])) << r;
     }
 }
+
+#if !defined (NDEBUG)
+TEST (RowsetLayout, APointerThatOutlivedItsBatchReadsNoValue)
+{
+  rowset_buffer l (out_of ({ DB_TYPE_NUMERIC }, 4, 64));
+  ROWSET *rs = l.rs ();
+  DB_VALUE v;
+  ROWSET_SLICE slice;
+
+  ASSERT_EQ (numeric_coerce_string_to_num ("12.5", 4, INTL_CODESET_ISO88591, &v), NO_ERROR);
+  const uint32_t size = rowset_packed_size (&v);
+  char *bytes = (char *) rowset_arena_alloc (&rs->arena, size);
+  ASSERT_EQ (rowset_pack_dbval (&v, bytes, size, &slice), NO_ERROR);
+  EXPECT_NE ((unsigned char) slice.ptr[0], 0xDB);
+  rowset_reset (rs);
+  EXPECT_EQ ((unsigned char) slice.ptr[0], 0xDB);
+}
+#endif
 
 TEST (RowsetMask, FillExcludeAndCountAgree)
 {

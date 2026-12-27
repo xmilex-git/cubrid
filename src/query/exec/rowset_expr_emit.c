@@ -395,7 +395,7 @@ rex_same_literal (const DB_VALUE * a, const DB_VALUE * b)
       return DB_IS_NULL (a) && DB_IS_NULL (b);
     }
   return rowset_col_fmt_of_type (DB_VALUE_DOMAIN_TYPE (a), &elem_size) == RCOL_FMT_FIXED
-    && memcmp (&a->data, &b->data, elem_size) == 0;
+    && DB_VALUE_DOMAIN_TYPE (a) != DB_TYPE_ENUMERATION && memcmp (&a->data, &b->data, elem_size) == 0;
 }
 
 /* a plan can carry the value: it is of this type, and so are the elements of a collection of theirs */
@@ -446,7 +446,10 @@ rowset_expr_emit_literal (ROWSET_EXPR_EMIT * e, const DB_VALUE * value, TP_DOMAI
 {
   int v;
 
-  if (!rex_is_literal (value, TP_DOMAIN_TYPE (domain), 0))
+  /* the column of an ENUM has the number alone */
+  if (!rex_is_literal (value, TP_DOMAIN_TYPE (domain), 0)
+      || (TP_DOMAIN_TYPE (domain) == DB_TYPE_ENUMERATION && !DB_IS_NULL (value)
+	  && db_get_enum_short (value) > DOM_GET_ENUM_ELEMS_COUNT (domain)))
     {
       return rex_fail (e);
     }
@@ -689,13 +692,11 @@ int
 rowset_expr_emit_read (ROWSET_EXPR_EMIT * e, ROWSET_EXPR_OP op, TP_DOMAIN * domain, int a, int b, int aux,
 		       uint8_t flags, bool once)
 {
-  uint16_t elem_size;
   ROWSET_EXPR_STEP *step;
   int v;
 
   /* what is computed once owns no memory (rowset_expr.h) */
-  once = once && (TP_DOMAIN_TYPE (domain) == DB_TYPE_NUMERIC
-		  || rowset_col_fmt_of_type (TP_DOMAIN_TYPE (domain), &elem_size) != RCOL_FMT_DBVAL);
+  once = once && rowset_expr_type_is_fixed_once (TP_DOMAIN_TYPE (domain));
   for (v = 0; once && v < e->value_cnt; v++)
     {
       const REX_MADE *made = &e->made[v];
@@ -1221,12 +1222,36 @@ rex_write_elements (XASL_BLOB_BUILDER * builder, const DB_VALUE * value)
   return off;
 }
 
+/* a literal in the form of its column (rowset.h) */
+static uint32_t
+rex_write_packed (XASL_BLOB_BUILDER * builder, const DB_VALUE * value)
+{
+  const uint32_t size = rowset_packed_size (value);
+  ROWSET_EXPR_LITERAL *const literal = (ROWSET_EXPR_LITERAL *) db_private_alloc (NULL, sizeof (*literal) + size);
+  ROWSET_SLICE slice;
+  uint32_t off = 0;
+
+  if (literal == NULL)
+    {
+      builder->error = ER_OUT_OF_VIRTUAL_MEMORY;
+      return 0;
+    }
+  memset (literal, 0, sizeof (*literal));
+  literal->size = size;
+  builder->error = rowset_pack_dbval (value, (char *) (literal + 1), size, &slice);
+  if (builder->error == NO_ERROR)
+    {
+      off = xasl_blob_builder_put (builder, literal, sizeof (*literal) + size);
+    }
+  db_private_free (NULL, literal);
+  return off;
+}
+
 static uint32_t
 rex_write_literal (XASL_BLOB_BUILDER * builder, const DB_VALUE * value, DB_TYPE type)
 {
   ROWSET_EXPR_LITERAL head = { 0, 0, 0, 0 };
   size_t size, number_size = 0;
-  DB_VALUE copy;
   uint32_t number = 0;
   const void *bytes = NULL;
   uint16_t elem_size;
@@ -1257,6 +1282,10 @@ rex_write_literal (XASL_BLOB_BUILDER * builder, const DB_VALUE * value, DB_TYPE 
       number_size = sizeof (number);
       head.size = (uint32_t) (number_size + (bytes != NULL ? db_get_enum_string_size (value) : 0));
     }
+  else if (type == DB_TYPE_NUMERIC || type == DB_TYPE_JSON)
+    {
+      return rex_write_packed (builder, value);
+    }
   else
     {
       switch (rowset_col_fmt_of_type (type, &elem_size))
@@ -1275,10 +1304,7 @@ rex_write_literal (XASL_BLOB_BUILDER * builder, const DB_VALUE * value, DB_TYPE 
 	  head.size = (uint32_t) db_get_string_size (value);
 	  break;
 	default:
-	  copy = *value;
-	  copy.need_clear = false;
-	  bytes = &copy;
-	  head.size = sizeof (copy);
+	  assert (false);	/* rowset_expr_literal_type () */
 	  break;
 	}
     }

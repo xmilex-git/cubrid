@@ -301,7 +301,7 @@ namespace
     return rowset_expr_emit_compare_by (e, &compare, nullptr, a, b);
   }
 
-  // what REX_TEST does here: aux 0 copies a and logs the call; 1 makes a string of the thread's heap; 2 fails at a = 0;
+  // what REX_TEST does here: aux 0 copies a and logs the call; 1 makes a string of bits in the arena; 2 fails at a = 0;
   // 3 interrupts the statement and fails; 4 has no memory; 5 is as 1 with other bytes
   std::vector<std::string> test_log;
   bool log_calls = true;
@@ -320,11 +320,9 @@ namespace
       case 1:
       case 5:
       {
-	char *bytes = (char *) db_private_alloc (nullptr, 100);
+	char *bytes = (char *) rowset_arena_alloc (&x->rs->arena, 100);
 	std::memset (bytes, aux == 1 ? 'x' : 'y', 100);
-	DB_VALUE *to = (DB_VALUE *) dst->data + cell;
-	db_make_varbit (to, DB_MAX_VARBIT_PRECISION, bytes, 800);
-	to->need_clear = true;
+	((ROWSET_SLICE *) dst->data)[cell] = ROWSET_SLICE { bytes, 800, 0 };
 	test_values_made++;
 	return NO_ERROR;
       }

@@ -24,6 +24,7 @@
 #include "dbtype.h"
 #include "error_manager.h"
 #include "object_primitive.h"
+#include "object_representation.h"
 #include "runtime_memory.h"
 
 // XXX: SHOULD BE THE LAST INCLUDE HEADER
@@ -47,8 +48,7 @@ struct rowset_arena_chunk
  *   type_id(in): DB_TYPE
  *   elem_size(out): the bytes of one element of the column's data
  *
- * FIXED is the C type a DB_VALUE holds the value in; SLICE the characters of a string; DBVAL every other type, whose
- * list file encoding only its own type functions read (NUMERIC, BIT, ENUMERATION, JSON, LOB, collections, ...).
+ * See rowset.h.
  */
 ROWSET_COL_FMT
 rowset_col_fmt_of_type (int type_id, uint16_t * elem_size)
@@ -96,6 +96,16 @@ rowset_col_fmt_of_type (int type_id, uint16_t * elem_size)
     case DB_TYPE_OID:
       *elem_size = sizeof (OID);
       return RCOL_FMT_FIXED;
+    case DB_TYPE_ENUMERATION:
+      *elem_size = sizeof (unsigned short);
+      return RCOL_FMT_FIXED;
+    case DB_TYPE_NULL:
+      *elem_size = 0;
+      return RCOL_FMT_FIXED;
+    case DB_TYPE_NUMERIC:
+    case DB_TYPE_BIT:
+    case DB_TYPE_VARBIT:
+    case DB_TYPE_JSON:
     case DB_TYPE_CHAR:
     case DB_TYPE_VARCHAR:
     case DB_TYPE_NCHAR_DEPRECATED:
@@ -106,6 +116,67 @@ rowset_col_fmt_of_type (int type_id, uint16_t * elem_size)
       *elem_size = sizeof (DB_VALUE);
       return RCOL_FMT_DBVAL;
     }
+}
+
+/* the bytes rowset_pack_dbval () writes for a value of a SLICE column that is not NULL */
+uint32_t
+rowset_packed_size (const DB_VALUE * value)
+{
+  const DB_TYPE type = DB_VALUE_DOMAIN_TYPE (value);
+
+  switch (type)
+    {
+    case DB_TYPE_NUMERIC:
+      return (uint32_t) pr_type_from_id (type)->get_index_size_of_value (value);
+    case DB_TYPE_JSON:
+      return (uint32_t) pr_type_from_id (type)->get_disk_size_of_value (value);
+    default:
+      return (uint32_t) db_get_string_size (value);	/* a string, and the bytes of a BIT */
+    }
+}
+
+/*
+ * rowset_pack_dbval () - the form a SLICE column has a value in
+ *   return: NO_ERROR or ER_code
+ *   bytes(out), size(in): rowset_packed_size () bytes at ROWSET_VALUE_ALIGN
+ */
+int
+rowset_pack_dbval (const DB_VALUE * value, char *bytes, uint32_t size, ROWSET_SLICE * slice)
+{
+  const DB_TYPE type = DB_VALUE_DOMAIN_TYPE (value);
+  int error = NO_ERROR, bits = 0;
+  OR_BUF buf;
+
+  slice->ptr = bytes;
+  slice->len = size;
+  slice->flags = 0;
+  or_init (&buf, bytes, (int) size);
+  switch (type)
+    {
+    case DB_TYPE_NUMERIC:
+      error = pr_type_from_id (type)->index_writeval (&buf, (DB_VALUE *) value);
+      break;
+    case DB_TYPE_JSON:
+      error = pr_type_from_id (type)->data_writeval (&buf, (DB_VALUE *) value);
+      break;
+    case DB_TYPE_BIT:
+    case DB_TYPE_VARBIT:
+      memcpy (bytes, db_get_bit (value, &bits), size);
+      slice->len = (uint32_t) bits;
+      break;
+    default:
+      if (value->data.ch.info.is_max_string)
+	{
+	  slice->flags = RCOL_SLICE_MAX;
+	  slice->len = 0;
+	}
+      else if (size > 0)
+	{
+	  memcpy (bytes, db_get_string (value), size);
+	}
+      break;
+    }
+  return error;
 }
 
 /*
@@ -335,5 +406,11 @@ rowset_arena_reset (ROWSET_ARENA * arena)
       (void) rtmem_free (*arena->heap_id, chunk);
     }
   arena->overflow = NULL;
+#if !defined (NDEBUG)
+  if (arena->pos > 0)
+    {
+      memset (arena->base, 0xDB, MIN (arena->pos, arena->cap));	/* rowset.h: a pointer that outlived its owner shows */
+    }
+#endif
   arena->pos = 0;
 }

@@ -1079,46 +1079,15 @@ rex_give_back (DB_VALUE * value)
     }
 }
 
-/* a copy of a string of bits or an ENUM whose bytes lie in the arena */
-static int
-rex_put_bytes_once (ROWSET_ARENA * arena, const DB_VALUE * value, DB_VALUE * cell)
-{
-  const bool is_enum = DB_VALUE_DOMAIN_TYPE (value) == DB_TYPE_ENUMERATION;
-  const char *const from = is_enum ? db_get_enum_string (value) : db_get_string (value);
-  const int size = from == NULL ? 0 : is_enum ? db_get_enum_string_size (value) : db_get_string_size (value);
-  char *const bytes = (char *) rowset_arena_alloc (arena, size);
-
-  assert (is_enum || TP_IS_BIT_TYPE (DB_VALUE_DOMAIN_TYPE (value)));
-  if (bytes == NULL)
-    {
-      return ER_OUT_OF_VIRTUAL_MEMORY;
-    }
-  *cell = *value;
-  cell->need_clear = false;
-  if (from != NULL)
-    {
-      memcpy (bytes, from, size);
-      if (is_enum)
-	{
-	  cell->data.enumeration.str_val.medium.buf = bytes;
-	  cell->data.enumeration.str_val.info.compressed_need_clear = false;
-	}
-      else
-	{
-	  cell->data.ch.medium.buf = bytes;
-	}
-    }
-  return NO_ERROR;
-}
-
 /* the value into the cell of a row, which takes it over */
 static int
 rex_put_value (ROWSET_EXPR_STATE * x, ROWSET_COL * dst, uint32_t row, DB_VALUE * value)
 {
   const uint32_t cell = rowset_cell (dst, row);
   const uint64_t bit = (uint64_t) 1 << (cell % 64U);
-  uint32_t len;
+  uint32_t size;
   char *bytes;
+  int error;
 
   assert (DB_IS_NULL (value) || DB_VALUE_DOMAIN_TYPE (value) == (DB_TYPE) dst->type_id
 	  || (TP_IS_CHAR_TYPE (DB_VALUE_DOMAIN_TYPE (value)) && TP_IS_CHAR_TYPE (dst->type_id)));
@@ -1132,31 +1101,23 @@ rex_put_value (ROWSET_EXPR_STATE * x, ROWSET_COL * dst, uint32_t row, DB_VALUE *
   switch (dst->fmt)
     {
     case RCOL_FMT_FIXED:
+      if (dst->type_id == DB_TYPE_ENUMERATION)
+	{
+	  ((unsigned short *) dst->data)[cell] = db_get_enum_short (value);
+	  (void) pr_clear_value (value);
+	  return NO_ERROR;
+	}
       memcpy ((char *) dst->data + (size_t) cell * dst->elem_size, &value->data, dst->elem_size);
       return NO_ERROR;
     case RCOL_FMT_SLICE:
-      /* a temporary string can be copied into a column of the batch as it is, so it lives as long as the batch */
-      len = (uint32_t) db_get_string_size (value);
-      bytes = (char *) rowset_arena_alloc (&(dst->owner == x->temps ? x->rs : dst->owner)->arena, len);
-      if (bytes != NULL)
-	{
-	  memcpy (bytes, db_get_string (value), len);
-	  ((ROWSET_SLICE *) dst->data)[cell] = ROWSET_SLICE
-	  {
-	  bytes, len, 0};
-	}
+      /* a temporary value can be copied into a column of the batch as it is, so it lives as long as the batch */
+      size = rowset_packed_size (value);
+      bytes = (char *) rowset_arena_alloc (&(dst->owner == x->temps ? x->rs : dst->owner)->arena, size);
+      error = bytes == NULL ? ER_OUT_OF_VIRTUAL_MEMORY
+	: rowset_pack_dbval (value, bytes, size, (ROWSET_SLICE *) dst->data + cell);
       (void) pr_clear_value (value);
-      return bytes != NULL ? NO_ERROR : ER_OUT_OF_VIRTUAL_MEMORY;
+      return error;
     default:
-      if (value->need_clear && dst->owner != x->rs && dst->owner != x->temps)
-	{
-	  /* what is computed once owns nothing: a string of bits or the name of an ENUM */
-	  const int error = rex_put_bytes_once (&dst->owner->arena, value, (DB_VALUE *) dst->data + cell);
-
-	  (void) pr_clear_value (value);
-	  return error;
-	}
-      numeric_db_value_to_float_domain (value, dst->domain);
       value->need_clear = value->need_clear || TP_IS_SET_TYPE (DB_VALUE_DOMAIN_TYPE (value));	/* rowset.h */
       ((DB_VALUE *) dst->data)[cell] = *value;
       return NO_ERROR;
@@ -1504,9 +1465,10 @@ rex_call_begin (ROWSET_EXPR_STATE * x, const ROWSET_EXPR_STEP * step, uint32_t r
 	  continue;
 	}
       col = x->vals[c->operands[i]];
-      /* a string that is decoded for the call is given back after each row */
+      /* a string or a document that is decoded for the call is given back after each row */
       if (i >= 64 || !(col->flags & RCOL_FLAG_CONST)
-	  || (col->fmt == RCOL_FMT_SLICE && !rowset_is_null (col, 0) && rowset_slice (col, 0)->flags != 0))
+	  || (col->fmt == RCOL_FMT_SLICE && !rowset_is_null (col, 0)
+	      && (rowset_slice (col, 0)->flags != 0 || col->type_id == DB_TYPE_JSON)))
 	{
 	  c->changing |= i < 64 ? (uint64_t) 1 << i : 0;
 	  continue;

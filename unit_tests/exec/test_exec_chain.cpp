@@ -728,12 +728,15 @@ TEST_F (Chain, OnlyTheOwnerClearsItsColumns)
     {
       row++;
     }
-  // the join has values of its own beside the scan's JSON, so its reset goes through the columns
+  // the join has values of its own beside the scan's JSON; the documents are the scan's
+  const ROWSET_SLICE document = *rowset_slice (out->cols[3], row);
+  const std::string bytes (document.ptr, document.len);
   rowset_reset (out);
   EXPECT_EQ (out->cnt, 0u);
-  EXPECT_FALSE (DB_IS_NULL (rowset_dbval (out->cols[3], row)));
+  EXPECT_GT (out->cols[3]->owner->cnt, 0u);
+  EXPECT_EQ (bytes, std::string (document.ptr, document.len));
   rowset_reset (out->cols[3]->owner);
-  EXPECT_TRUE (DB_IS_NULL (rowset_dbval (out->cols[3], row)));
+  EXPECT_EQ (out->cols[3]->owner->cnt, 0u);
 }
 
 TEST_F (Chain, OneInnerRowTakesTwoOpensAndTwoCalls)

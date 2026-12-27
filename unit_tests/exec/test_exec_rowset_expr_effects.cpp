@@ -547,7 +547,7 @@ TEST_F (ExprEffects, WhatOwnsMemoryIsNotKeptForTheSessionOfAnExecution)
   };
   // what is read once is one value for all who read it
   EXPECT_EQ (read (&tp_Integer_domain), read (&tp_Integer_domain));
-  EXPECT_NE (read (&tp_VarBit_domain), read (&tp_VarBit_domain));
+  EXPECT_NE (read (tp_domain_resolve_default (DB_TYPE_BLOB)), read (tp_domain_resolve_default (DB_TYPE_BLOB)));
   EXPECT_FALSE (rowset_expr_emit_failed (e));
   rowset_expr_emit_clear (e);
 }

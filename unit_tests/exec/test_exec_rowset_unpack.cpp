@@ -569,8 +569,8 @@ TEST_F (RowsetDeferred, ExcludedRowsAreNeverDecoded)
 	      ASSERT_TRUE (same_cell (rs, row, ts, (int) row, c)) << "stable " << stable;
 	    }
 	}
-      // an excluded row's DBVAL cell was never filled
-      EXPECT_TRUE (DB_IS_NULL (rowset_dbval (rs->cols[3], 1)));
+      // an excluded row's cell was never filled
+      EXPECT_EQ (rowset_slice (rs->cols[3], 1)->ptr, nullptr);
     }
 }
 

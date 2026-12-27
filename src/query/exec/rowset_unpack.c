@@ -120,6 +120,11 @@ ru_decode_fixed (const ROWSET_COL * col, uint32_t cell, const char *body)
     case DB_TYPE_OID:
       OR_GET_OID (body, (OID *) dst);
       break;
+    case DB_TYPE_ENUMERATION:
+      *(unsigned short *) dst = (unsigned short) OR_GET_SHORT (body);
+      break;
+    case DB_TYPE_NULL:
+      break;
     default:
       assert (false);
       break;
@@ -171,6 +176,44 @@ ru_decode_slice (ROWSET * rs, ROWSET_COL * col, uint32_t cell, const char *body,
   return error;
 }
 
+/* a type whose slice is what the list file has: NUMERIC, JSON; or the bits behind their number */
+static int
+ru_decode_packed (ROWSET * rs, ROWSET_COL * col, uint32_t cell, const char *body, int size, bool stable)
+{
+  ROWSET_SLICE *const slice = (ROWSET_SLICE *) col->data + cell;
+  OR_BUF buf;
+  int bits, error = NO_ERROR;
+
+  slice->flags = 0;
+  slice->len = (uint32_t) size;
+  if (rowset_type_is_bits (col->type_id))
+    {
+      or_init (&buf, (char *) body, size);
+      if (col->type_id == DB_TYPE_VARBIT)
+	{
+	  bits = or_get_varbit_length (&buf, &error);
+	}
+      else if (col->domain->precision != TP_FLOATING_PRECISION_VALUE)
+	{
+	  bits = col->domain->precision;
+	}
+      else
+	{
+	  error = or_get_data (&buf, (char *) &bits, sizeof (bits));	/* as the index form of the type has it */
+	}
+      if (error != NO_ERROR || bits < 0 || BITS_TO_BYTES (bits) > buf.endptr - buf.ptr)
+	{
+	  er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, ER_TF_BUFFER_UNDERFLOW, 0);
+	  return ER_TF_BUFFER_UNDERFLOW;
+	}
+      body = buf.ptr;
+      size = BITS_TO_BYTES (bits);
+      slice->len = (uint32_t) bits;
+    }
+  slice->ptr = ru_stable_bytes (rs, body, size, stable);
+  return slice->ptr != NULL ? NO_ERROR : ER_OUT_OF_VIRTUAL_MEMORY;
+}
+
 /* a value of a type without a vector form, read by its type into its cell; it points into bytes as stable as the
  * batch, and what its type allocates is freed by the reset */
 static int
@@ -220,7 +263,8 @@ ru_unpack_col (ROWSET * rs, QFILE_TUPLE_RECORD * slot, uint32_t c, uint32_t r, b
       ru_decode_fixed (col, cell, body);
       return NO_ERROR;
     case RCOL_FMT_SLICE:
-      return ru_decode_slice (rs, col, cell, body, size, stable);
+      return TP_IS_CHAR_TYPE (col->type_id) ? ru_decode_slice (rs, col, cell, body, size, stable)
+	: ru_decode_packed (rs, col, cell, body, size, stable);
     default:
       return ru_decode_dbval (rs, col, cell, &slot->type_list->column_layout_array[c], body, size, stable);
     }
@@ -355,7 +399,9 @@ ru_bind_layout (ROWSET * rs, const QFILE_TUPLE_VALUE_TYPE_LIST * layout)
       col = rs->cols[c];
       cl = &layout->column_layout_array[c];
       if (col->owner != rs || cl->type_id != col->type_id || (col->fmt == RCOL_FMT_FIXED && cl->kind != QFILE_COL_FIXED)
-	  || (col->fmt == RCOL_FMT_SLICE && (cl->kind != QFILE_COL_VAR || cl->value_format != QFILE_VALUE_DIRECT)))
+	  || (col->fmt == RCOL_FMT_SLICE && (cl->kind != QFILE_COL_VAR
+					     || (cl->value_format != QFILE_VALUE_DIRECT
+						 && col->type_id != DB_TYPE_JSON))))
 	{
 	  er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, ER_QPROC_CORRUPT_PLAN_BLOB, 1,
 		  "rowset columns differ from its input");
@@ -516,6 +562,65 @@ rowset_materialize_col (ROWSET * rs, uint32_t col)
 }
 
 /*
+ * rowset_slice_dbval () - the value a slice points at as a DB_VALUE, which points at the same bytes
+ *   return: NO_ERROR or ER_code
+ *   out(out): a JSON value is made from the document and is the caller's (need_clear)
+ */
+int
+rowset_slice_dbval (int type_id, const TP_DOMAIN * dom, const ROWSET_SLICE * slice, DB_VALUE * out)
+{
+  OR_BUF buf;
+
+  switch (type_id)
+    {
+    case DB_TYPE_NUMERIC:
+      or_init (&buf, (char *) slice->ptr, (int) slice->len);
+      return dom->type->index_readval (&buf, out, (TP_DOMAIN *) dom, (int) slice->len, false, NULL, 0);
+    case DB_TYPE_JSON:
+      or_init (&buf, (char *) slice->ptr, (int) slice->len);
+      return dom->type->data_readval (&buf, out, (TP_DOMAIN *) dom, -1, false, NULL, 0);
+    case DB_TYPE_BIT:
+      return db_make_bit (out, dom->precision, slice->ptr, (int) slice->len);
+    case DB_TYPE_VARBIT:
+      return db_make_varbit (out, dom->precision, slice->ptr, (int) slice->len);
+    default:
+      break;
+    }
+  if (slice->flags & RCOL_SLICE_ENCODED)
+    {
+      or_init (&buf, (char *) slice->ptr, (int) slice->len);
+      return dom->type->index_readval (&buf, out, (TP_DOMAIN *) dom, (int) slice->len, false, NULL, 0);
+    }
+  if (slice->flags & RCOL_SLICE_MAX)
+    {
+      return db_value_domain_max (out, (DB_TYPE) type_id, dom->precision, 0, TP_DOMAIN_CODESET (dom),
+				  TP_DOMAIN_COLLATION (dom), NULL);
+    }
+  if (type_id == DB_TYPE_CHAR || type_id == DB_TYPE_NCHAR_DEPRECATED)
+    {
+      db_make_char (out, dom->precision, slice->ptr, (int) slice->len, TP_DOMAIN_CODESET (dom),
+		    TP_DOMAIN_COLLATION (dom));
+      /* as the CHAR reader leaves it: a stored CHAR (n) is padded to n characters */
+      out->data.ch.medium.length = dom->precision;
+      return NO_ERROR;
+    }
+  return db_make_varchar (out, dom->precision, slice->ptr, (int) slice->len, TP_DOMAIN_CODESET (dom),
+			  TP_DOMAIN_COLLATION (dom));
+}
+
+/* the element number of an ENUM as a DB_VALUE; its text is that of the domain */
+int
+rowset_enum_dbval (const TP_DOMAIN * dom, unsigned short number, DB_VALUE * out)
+{
+  char bytes[OR_SHORT_SIZE];
+  OR_BUF buf;
+
+  OR_PUT_SHORT (bytes, number);
+  or_init (&buf, bytes, sizeof (bytes));
+  return dom->type->data_readval (&buf, out, (TP_DOMAIN *) dom, -1, false, NULL, 0);
+}
+
+/*
  * rowset_get_dbval () - a cell as a DB_VALUE, for code that reads DB_VALUEs
  *   return: NO_ERROR, or the error of reading an encoded slice
  *   rs(in): the rowset
@@ -529,9 +634,7 @@ rowset_get_dbval (const ROWSET * rs, uint32_t col, uint32_t row, DB_VALUE * out)
 {
   const ROWSET_COL *c = rs->cols[col];
   const TP_DOMAIN *dom = c->domain;
-  const ROWSET_SLICE *slice;
   const void *p;
-  OR_BUF buf;
 
   assert (rowset_col_ready (rs, col) && row < rs->cnt);
   if (rowset_is_null (c, row))
@@ -576,33 +679,15 @@ rowset_get_dbval (const ROWSET * rs, uint32_t col, uint32_t row, DB_VALUE * out)
 	  return db_make_monetary (out, ((const DB_MONETARY *) p)->type, ((const DB_MONETARY *) p)->amount);
 	case DB_TYPE_OID:
 	  return db_make_oid (out, (const OID *) p);
+	case DB_TYPE_ENUMERATION:
+	  return rowset_enum_dbval (dom, *(const unsigned short *) p, out);
 	default:
 	  assert (false);
 	  return ER_FAILED;
 	}
 
     case RCOL_FMT_SLICE:
-      slice = rowset_slice (c, row);
-      if (slice->flags & RCOL_SLICE_ENCODED)
-	{
-	  or_init (&buf, (char *) slice->ptr, (int) slice->len);
-	  return dom->type->index_readval (&buf, out, (TP_DOMAIN *) dom, (int) slice->len, false, NULL, 0);
-	}
-      if (slice->flags & RCOL_SLICE_MAX)
-	{
-	  return db_value_domain_max (out, (DB_TYPE) c->type_id, dom->precision, 0, TP_DOMAIN_CODESET (dom),
-				      TP_DOMAIN_COLLATION (dom), NULL);
-	}
-      if (c->type_id == DB_TYPE_CHAR || c->type_id == DB_TYPE_NCHAR_DEPRECATED)
-	{
-	  db_make_char (out, dom->precision, slice->ptr, (int) slice->len, TP_DOMAIN_CODESET (dom),
-			TP_DOMAIN_COLLATION (dom));
-	  /* as the CHAR reader leaves it: a stored CHAR (n) is padded to n characters */
-	  out->data.ch.medium.length = dom->precision;
-	  return NO_ERROR;
-	}
-      return db_make_varchar (out, dom->precision, slice->ptr, (int) slice->len, TP_DOMAIN_CODESET (dom),
-			      TP_DOMAIN_COLLATION (dom));
+      return rowset_slice_dbval (c->type_id, dom, rowset_slice (c, row), out);
 
     default:
       *out = *rowset_dbval (c, row);

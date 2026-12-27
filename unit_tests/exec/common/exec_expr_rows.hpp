@@ -57,9 +57,21 @@ namespace exec_test
     switch (col->fmt)
       {
       case RCOL_FMT_FIXED:
+	if (col->type_id == DB_TYPE_ENUMERATION)
+	  {
+	    ((unsigned short *) col->data)[row] = db_get_enum_short (&value);
+	    break;
+	  }
 	std::memcpy ((char *) col->data + (size_t) row * col->elem_size, &value.data, col->elem_size);
 	break;
       case RCOL_FMT_SLICE:
+	if (!TP_IS_CHAR_TYPE (col->type_id))
+	  {
+	    const uint32_t size = rowset_packed_size (&value);
+	    char *const bytes = (char *) rowset_arena_alloc (&col->owner->arena, size);
+	    EXPECT_EQ (rowset_pack_dbval (&value, bytes, size, (ROWSET_SLICE *) col->data + row), NO_ERROR);
+	    break;
+	  }
 	((ROWSET_SLICE *) col->data)[row] = ROWSET_SLICE { db_get_string (&value) != nullptr ? db_get_string (&value) : "",
 							   (uint32_t) db_get_string_size (&value), 0
 							 };
