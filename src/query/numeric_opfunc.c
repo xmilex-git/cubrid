@@ -936,7 +936,7 @@ static int numeric_sum_acc_add_rounded (SUM_ACC * acc, const DB_VALUE * val_dbv)
 
 /* *INDENT-OFF* */
 template <typename T>
-static void numeric_coerce_num_to_real (const DB_VALUE *src, int scale, T *dest);
+static void numeric_raw_to_real (const NUMERIC_VIEW *src, T *dest);
 template <typename T>
 static T numeric_round_quotient_to_real (uint128_t coefficient, int scale, T estimate);
 /* *INDENT-ON* */
@@ -3967,7 +3967,7 @@ numeric_coerce_num_to_int (DB_C_NUMERIC arg, int *answer, const bool is_value_ne
  *       is returned.
  */
 int
-numeric_coerce_num_to_bigint (DB_C_NUMERIC arg, int scale, DB_BIGINT * answer, const bool is_value_negative)
+numeric_coerce_num_to_bigint (const unsigned char *arg, int scale, DB_BIGINT * answer, const bool is_value_negative)
 {
   uint64_t work_buf[NUMERIC_AS_WORDS] = { 0 };
   int rounding_digit = 0;
@@ -4148,26 +4148,8 @@ numeric_coerce_dec_str_to_num (const char *dec_str, DB_C_NUMERIC result, bool * 
     }
 }
 
-/*
- * numeric_coerce_num_to_dec_str () -
- *   return:
- *   num(in)    : DB_VALUE
- *   dec_str(out): returned string of decimal digits as ASCII chars
- *
- * Note: This routine converts a DB_C_NUMERIC into a character string that
- *       contains the decimal digits of the numeric encoded as ASCII characters.
- *
- *       it efficiently extracts digits using successive division by 10^16 ~ 10^19.
- *
- *       since a 17-byte (136-bit) numeric buffer represents up to approximately 
- *       40 decimal digits, 3 iterations (reaching 48 digits) are sufficient 
- *       to extract all significant digits.
- *
- *       the output is zero-padded to TWICE_NUM_MAX_PREC characters to maintain 
- *       compatibility with existing CUBRID decimal formatting routines.
- */
-void
-numeric_coerce_num_to_dec_str (const DB_VALUE * num_value, char *dec_str)
+static void
+numeric_raw_to_dec_str (const NUMERIC_VIEW * num, char *dec_str)
 {
   uint64_t work_word[NUMERIC_AS_WORDS] = { 0 };
   uint64_t chunk;
@@ -4175,11 +4157,11 @@ numeric_coerce_num_to_dec_str (const DB_VALUE * num_value, char *dec_str)
   int i, j;
   bool all_zero = true;
 
-  assert (num_value);
+  assert (num);
   assert (dec_str);
 
   /* 1. handle negative sign */
-  if (numeric_is_negative (num_value))
+  if (num->is_negative)
     {
       *dec_str++ = '-';
     }
@@ -4189,14 +4171,13 @@ numeric_coerce_num_to_dec_str (const DB_VALUE * num_value, char *dec_str)
   dec_str[TWICE_NUM_MAX_PREC] = '\0';
 
   /* 3. fast exit for zero */
-  if (numeric_is_zero (db_locate_numeric (num_value)))
+  if (numeric_is_zero (num->digits))
     {
       return;
     }
 
   /* 4. copy to local buffer for division */
-  numeric_bytes_to_words (db_locate_numeric (num_value), DB_NUMERIC_BUF_SIZE, work_word, NUMERIC_AS_WORDS,
-			  NUMERIC_AS_WORD_BYTES);
+  numeric_bytes_to_words (num->digits, DB_NUMERIC_BUF_SIZE, work_word, NUMERIC_AS_WORDS, NUMERIC_AS_WORD_BYTES);
 
   /* 5. successive division in 3 blocks of 16-digits
    *    17-byte buffer capacity (~40 digits) < 3 iterations (48 digits) */
@@ -4257,6 +4238,33 @@ numeric_coerce_num_to_dec_str (const DB_VALUE * num_value, char *dec_str)
 	  break;
 	}
     }
+}
+
+/*
+ * numeric_coerce_num_to_dec_str () -
+ *   return:
+ *   num(in)    : DB_VALUE
+ *   dec_str(out): returned string of decimal digits as ASCII chars
+ *
+ * Note: This routine converts a DB_C_NUMERIC into a character string that
+ *       contains the decimal digits of the numeric encoded as ASCII characters.
+ *
+ *       it efficiently extracts digits using successive division by 10^16 ~ 10^19.
+ *
+ *       since a 17-byte (136-bit) numeric buffer represents up to approximately 
+ *       40 decimal digits, 3 iterations (reaching 48 digits) are sufficient 
+ *       to extract all significant digits.
+ *
+ *       the output is zero-padded to TWICE_NUM_MAX_PREC characters to maintain 
+ *       compatibility with existing CUBRID decimal formatting routines.
+ */
+void
+numeric_coerce_num_to_dec_str (const DB_VALUE * num_value, char *dec_str)
+{
+  NUMERIC_VIEW num;
+
+  numeric_view_dbv (num_value, &num);
+  numeric_raw_to_dec_str (&num, dec_str);
 }
 
 /*
@@ -5056,8 +5064,20 @@ numeric_sum_acc_snapshot (const SUM_ACC * acc, DB_VALUE * result)
 
 
 
+void
+numeric_raw_to_double (const NUMERIC_VIEW * src, double *dest)
+{
+  numeric_raw_to_real (src, dest);
+}
+
+void
+numeric_raw_to_float (const NUMERIC_VIEW * src, float *dest)
+{
+  numeric_raw_to_real (src, dest);
+}
+
 /*
- * numeric_coerce_num_to_double () - the double nearest to a numeric value (numeric_coerce_num_to_real ())
+ * numeric_coerce_num_to_double () - the double nearest to a numeric value (numeric_raw_to_real ())
  *   return:
  *   src(in) : DB_VALUE
  *   scale(in) : integer value of the scale
@@ -5066,7 +5086,11 @@ numeric_sum_acc_snapshot (const SUM_ACC * acc, DB_VALUE * result)
 void
 numeric_coerce_num_to_double (const DB_VALUE * src, int scale, double *dest)
 {
-  numeric_coerce_num_to_real (src, scale, dest);
+  NUMERIC_VIEW num;
+
+  numeric_view_dbv (src, &num);
+  num.scale = scale;
+  numeric_raw_to_real (&num, dest);
 }
 
 /*
@@ -7297,7 +7321,11 @@ numeric_coerce_num_to_float (const DB_VALUE * src, int scale, DB_VALUE * dest)
   int ret = NO_ERROR;
 
   float afloat;
-  numeric_coerce_num_to_real (src, scale, &afloat);
+  NUMERIC_VIEW num;
+
+  numeric_view_dbv (src, &num);
+  num.scale = scale;
+  numeric_raw_to_real (&num, &afloat);
   if (OR_CHECK_FLOAT_OVERFLOW (afloat))
     {
       ret = ER_IT_DATA_OVERFLOW;
@@ -7324,24 +7352,34 @@ numeric_coerce_num_to_monetary (const DB_VALUE * src, int scale, DB_VALUE * dest
 
 }
 
+/* false: out of the range of the type */
+bool
+numeric_raw_to_int (const NUMERIC_VIEW * src, int *dest)
+{
+  double adouble;
+
+  numeric_raw_to_real (src, &adouble);
+  if (OR_CHECK_INT_OVERFLOW (adouble))
+    {
+      return false;
+    }
+  *dest = (int) ROUND (adouble);
+  return true;
+}
+
 int
 numeric_coerce_num_to_int (const DB_VALUE * src, int scale, DB_VALUE * dest)
 {
-  int ret = NO_ERROR;
+  NUMERIC_VIEW num;
+  int number;
 
-  double adouble;
-  numeric_coerce_num_to_double (src, scale, &adouble);
-  if (OR_CHECK_INT_OVERFLOW (adouble))
+  numeric_view_dbv (src, &num);
+  num.scale = scale;
+  if (!numeric_raw_to_int (&num, &number))
     {
-      ret = ER_IT_DATA_OVERFLOW;
-      goto exit_on_error;
+      return ER_IT_DATA_OVERFLOW;
     }
-  db_make_int (dest, (int) ROUND (adouble));
-
-  return ret;
-
-exit_on_error:
-  return ret == NO_ERROR ? ER_FAILED : ret;
+  return db_make_int (dest, number);
 }
 
 int
@@ -7364,24 +7402,34 @@ exit_on_error:
   return ret == NO_ERROR ? ER_FAILED : ret;
 }
 
+/* false: out of the range of the type */
+bool
+numeric_raw_to_short (const NUMERIC_VIEW * src, short *dest)
+{
+  double adouble;
+
+  numeric_raw_to_real (src, &adouble);
+  if (OR_CHECK_SHORT_OVERFLOW (adouble))
+    {
+      return false;
+    }
+  *dest = (DB_C_SHORT) ROUND (adouble);
+  return true;
+}
+
 int
 numeric_coerce_num_to_short (const DB_VALUE * src, int scale, DB_VALUE * dest)
 {
-  int ret = NO_ERROR;
+  NUMERIC_VIEW num;
+  short number;
 
-  double adouble;
-  numeric_coerce_num_to_double (src, scale, &adouble);
-  if (OR_CHECK_SHORT_OVERFLOW (adouble))
+  numeric_view_dbv (src, &num);
+  num.scale = scale;
+  if (!numeric_raw_to_short (&num, &number))
     {
-      ret = ER_IT_DATA_OVERFLOW;
-      goto exit_on_error;
+      return ER_IT_DATA_OVERFLOW;
     }
-  db_make_short (dest, (DB_C_SHORT) ROUND (adouble));
-
-  return ret;
-
-exit_on_error:
-  return ret == NO_ERROR ? ER_FAILED : ret;
+  return db_make_short (dest, number);
 }
 
 int
@@ -7575,7 +7623,11 @@ numeric_coerce_num_to_float_strict (const DB_VALUE * src, int scale, DB_VALUE * 
 {
 
   float afloat;
-  numeric_coerce_num_to_real (src, scale, &afloat);
+  NUMERIC_VIEW num;
+
+  numeric_view_dbv (src, &num);
+  num.scale = scale;
+  numeric_raw_to_real (&num, &afloat);
   if (OR_CHECK_FLOAT_OVERFLOW (afloat))
     {
       return ER_FAILED;
@@ -7839,7 +7891,7 @@ numeric_db_value_fixed_to_float_domain (DB_VALUE * value, const DB_DOMAIN * doma
 }
 
 /*
- * numeric_coerce_num_to_real () - the double or float nearest to a numeric value
+ * numeric_raw_to_real () - the double or float nearest to a numeric value
  *   return:
  *   src(in) : DB_VALUE
  *   scale(in) : integer value of the scale
@@ -7877,8 +7929,10 @@ numeric_db_value_fixed_to_float_domain (DB_VALUE * value, const DB_DOMAIN * doma
 /* *INDENT-OFF* */
 template <typename T>
 static void
-numeric_coerce_num_to_real (const DB_VALUE *src, int scale, T *dest)
+numeric_raw_to_real (const NUMERIC_VIEW *src, T *dest)
 {
+  const int scale = src->scale;
+
   static_assert (std::is_same<T, double>::value || std::is_same<T, float>::value, "T is a double or a float");
 
   constexpr T exact_int_limit = (T) (1ULL << std::numeric_limits<T>::digits);
@@ -7891,7 +7945,7 @@ numeric_coerce_num_to_real (const DB_VALUE *src, int scale, T *dest)
 
   assert (src != NULL);
 
-  numeric_bytes_to_words (db_locate_numeric (src), DB_NUMERIC_BUF_SIZE, words, NUMERIC_AS_WORDS,
+  numeric_bytes_to_words (src->digits, DB_NUMERIC_BUF_SIZE, words, NUMERIC_AS_WORDS,
 			  NUMERIC_AS_WORD_BYTES);
 
   /* the coefficient's two low words: the whole coefficient when it is below 2^128, as every coefficient of up to 38
@@ -7965,7 +8019,7 @@ numeric_coerce_num_to_real (const DB_VALUE *src, int scale, T *dest)
 	  size_t len;
 	  int written;
 
-	  numeric_coerce_num_to_dec_str (src, dec_str);
+	  numeric_raw_to_dec_str (src, dec_str);
 	  len = strlen (dec_str);
 	  written = snprintf (dec_str + len, sizeof (dec_str) - len, "e%d", -scale);
 	  assert (written > 0 && (size_t) written < sizeof (dec_str) - len);
@@ -8003,7 +8057,7 @@ numeric_coerce_num_to_real (const DB_VALUE *src, int scale, T *dest)
       pow10_scale = (T) numeric_Pow_of_10_dbl[scale];
       magnitude = coefficient / pow10_scale;
     }
-  *dest = (numeric_is_negative (src)) ? -magnitude : magnitude;
+  *dest = (src->is_negative) ? -magnitude : magnitude;
 }
 /* *INDENT-ON* */
 

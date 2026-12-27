@@ -301,6 +301,42 @@ rex_call (ROWSET_EXPR_STATE * x, const ROWSET_EXPR_STEP * step, const ROWSET_MAS
   return NO_ERROR;
 }
 
+/* the loop of a cast over the raw values of the batch. A row whose value does not fit goes through the conversion of the row path,
+ * which knows its error, or that it is NULL */
+int
+rowset_expr_cast_batch (ROWSET_EXPR_STATE * x, const ROWSET_EXPR_STEP * step, const ROWSET_MASK * rows)
+{
+  uint64_t left[ROWSET_MASK_WORDS];
+  const uint32_t words = rex_words (x);
+  ROWSET_FN_CALL call = ROWSET_FN_CALL ();
+  uint32_t w;
+
+  memcpy (left, rows->active_bits, words * sizeof (*left));
+  call.args[0] = x->vals[step->a];
+  call.dst = x->vals[step->dst];
+  call.arena = rex_arena_of (x, call.dst);
+  call.rows = left;
+  call.cnt = x->cnt;
+  for (;;)
+    {
+      const int error = x->link->calls[step->aux].batch (&call);
+
+      if (__builtin_expect (error == NO_ERROR, 1))
+	{
+	  return NO_ERROR;
+	}
+      if (error != ROWSET_FN_ROW_FAILS || rex_cast_one (x, step, call.error_row) != NO_ERROR)
+	{
+	  return rowset_expr_row_error_set (x, call.error_row);
+	}
+      for (w = 0; w < words; w++)
+	{
+	  left[w] &= ~rowset_expr_rows_before (~(uint64_t) 0, w, call.error_row + 1);
+	}
+    }
+}
+
+
 /* the loop of an operator over the raw values of the batch (rowset_fn.h) */
 int
 rowset_expr_call_batch (ROWSET_EXPR_STATE * x, const ROWSET_EXPR_STEP * step, const ROWSET_MASK * rows)

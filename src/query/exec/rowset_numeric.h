@@ -113,6 +113,17 @@ rowset_num_stored_coefficient (const unsigned char *bytes)
     }
 }
 
+/* one value as an operand of a core of numeric_opfunc.h; room: DB_NUMERIC_BUF_SIZE bytes for its digits, as long as the view is read */
+static inline void
+rowset_num_stored_view (const unsigned char *bytes, unsigned char *room, NUMERIC_VIEW * view)
+{
+  (void) numeric_repr_read_disk (room, bytes + NUMERIC_HEADER_SIZE, bytes[0] & 0x7F);
+  view->digits = room;
+  view->precision = rowset_num_stored_digits (bytes);
+  view->scale = rowset_num_stored_scale (bytes);
+  view->is_negative = rowset_num_stored_is_negative (bytes);
+}
+
 static inline void
 rowset_num_stored_read (const unsigned char *bytes, NUMERIC_RAW * raw)
 {

@@ -251,6 +251,7 @@ extern DB_COLLECTION *rowset_expr_collection_init (char *base, DB_TYPE type, str
 extern void rowset_expr_collection_sort (DB_COLLECTION * collection);
 
 extern int rowset_expr_call_batch (ROWSET_EXPR_STATE * x, const ROWSET_EXPR_STEP * step, const ROWSET_MASK * rows);
+extern int rowset_expr_cast_batch (ROWSET_EXPR_STATE * x, const ROWSET_EXPR_STEP * step, const ROWSET_MASK * rows);
 extern ROWSET_EXPR_LOOPS rowset_expr_loops (const ROWSET_EXPR_VALUE * values, const ROWSET_EXPR_STEP * step);
 extern int rowset_expr_row_by_batch (ROWSET_EXPR_STATE * x, const ROWSET_EXPR_STEP * step);
 

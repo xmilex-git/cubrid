@@ -438,6 +438,10 @@ namespace
   };
   const char *const casts[] =
   {
+    "CAST (n AS SMALLINT)", "CAST (w AS INT)", "CAST (u AS BIGINT)", "CAST (u AS DOUBLE)", "CAST (w AS FLOAT)", "CAST (h AS VARCHAR (3))",
+    "CAST (l AS VARCHAR (5))", "CAST (l AS VARCHAR)", "CAST (i AS VARCHAR (1))",
+    "CAST (l AS SMALLINT)", "CAST (f AS SMALLINT)", "CAST (d AS SMALLINT)", "CAST (f AS INT)", "CAST (d AS BIGINT)", "CAST (d AS FLOAT)",
+    "CAST (d * 1e10 AS INT)", "CAST (f * j AS BIGINT)", "CASE WHEN CAST (l AS INT) > 1 THEN 1 END",
     "CAST (i AS NUMERIC (5, 1))", "CAST (n AS INT)", "CAST (w AS BIGINT)", "CAST (u AS NUMERIC (12, 3))", "CAST (n AS NUMERIC (4, 1))",
     "CAST (d AS NUMERIC (10, 3))", "CAST (n AS DOUBLE)", "CAST (u AS FLOAT)", "CAST (d AS INT)", "CAST (l AS INT)", "CAST (i AS SMALLINT)",
     "CAST (f AS BIGINT)", "CAST (i AS VARCHAR (10))", "CAST (n AS VARCHAR (20))", "CAST (d AS VARCHAR (30))", "CAST (l AS CHAR (30))",
@@ -835,6 +839,12 @@ TEST_F (Functions, TheLoopsMakeNoDbValue)
     "TIMESTAMP (dt, tm)", "TIMESTAMP (dm, 10)", "TIMESTAMP (dm, '10:20:30')", "TIMESTAMP (dm, d)", "TIMEDIFF (tm, tm)", "TIMEDIFF (dm, dm)",
     "TIMEDIFF (ts, ts)", "TIMEDIFF (sd, sd)", "UNIX_TIMESTAMP (ts)", "UNIX_TIMESTAMP (dm)", "UNIX_TIMESTAMP (dt)", "UNIX_TIMESTAMP (tz)",
     "FROM_UNIXTIME (j)", "TIME_TO_SEC (tm)", "TIME_TO_SEC (sd)", "SEC_TO_TIME (j)",
+    "CAST (CAST (h AS INT) AS SMALLINT)", "CAST (CAST (h AS BIGINT) AS SMALLINT)", "CAST (CAST (h AS FLOAT) AS SMALLINT)",
+    "CAST (CAST (h AS DOUBLE) AS SMALLINT)", "CAST (CAST (i AS BIGINT) AS INT)", "CAST (CAST (h AS FLOAT) AS INT)",
+    "CAST (CAST (i AS DOUBLE) AS INT)", "CAST (CAST (h AS FLOAT) AS BIGINT)", "CAST (CAST (i AS DOUBLE) AS BIGINT)",
+    "CAST (CAST (f AS DOUBLE) AS FLOAT)",
+    "CAST (h - 0.5 AS SMALLINT)", "CAST (n AS INT)", "CAST (n AS BIGINT)", "CAST (n AS FLOAT)", "CAST (w AS DOUBLE)", "n * d",
+    "CAST (h AS VARCHAR (10))", "CAST (i AS VARCHAR (20))", "CAST (l AS VARCHAR (20))", "SUBSTR (i, 1, 2)", "UPPER (l)",
   };
   for (const char *expression : raw)
     {

@@ -83,9 +83,10 @@ rex_loops_of (const ROWSET_EXPR_LINK * link, const ROWSET_EXPR_VALUE * values, c
 {
   ROWSET_EXPR_LOOPS loops = rowset_expr_loops (values, step);
 
-  if (step->op == REX_CALL && link->calls[step->aux].batch != NULL)
+  if ((step->op == REX_CALL || step->op == REX_CAST) && link->calls[step->aux].batch != NULL)
     {
-      loops.batch = rowset_expr_call_batch;
+      loops.batch = step->op == REX_CALL ? rowset_expr_call_batch : rowset_expr_cast_batch;
+      loops.row = rowset_expr_row_by_batch;
     }
   return loops;
 }
@@ -619,6 +620,14 @@ rex_link_call (const XASL_PLAN_BLOB * plan, const ROWSET_EXPR_PROG * prog, TP_DO
       called->op.conv[0] = call->kind == REX_CALL_CAST
 	? tp_value_find_converter (TP_DOMAIN_TYPE (sources[0]), called->op.domain, DOMAIN_CONVERT_ASSIGN)
 	: fetch_find_operand_converter (sources[0], called->op.domain, call->code);
+      /* an operand can have a stricter conversion than a cast */
+      if (sources[0] != NULL && called->op.conv[0] != NULL
+	  && rowset_expr_values (plan, prog)[step->dst].type_id == (uint32_t) TP_DOMAIN_TYPE (called->op.domain)
+	  && called->op.conv[0] == tp_value_find_converter (TP_DOMAIN_TYPE (sources[0]), called->op.domain,
+							    DOMAIN_CONVERT_ASSIGN))
+	{
+	  called->batch = rowset_fn_find_cast (TP_DOMAIN_TYPE (sources[0]), TP_DOMAIN_TYPE (called->op.domain));
+	}
       return NO_ERROR;
     case REX_CALL_FUNCTION:
       called->function = qdata_value_function ((FUNC_CODE) call->code);

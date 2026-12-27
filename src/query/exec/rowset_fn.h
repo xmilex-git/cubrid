@@ -49,6 +49,10 @@
 #define RFN_ABSENT   (-1)
 #define RFN_STRING   (-2)	/* CHAR or VARCHAR */
 
+/* what the loop of a cast returns for a row whose value does not fit: error_row is the row, those before it have their values. The
+ * caller gives it its error, or NULL, and calls the loop again for the rows behind it */
+#define ROWSET_FN_ROW_FAILS  1
+
 typedef struct rowset_fn_call
 {
   const ROWSET_COL *args[ROWSET_FN_ARGS];	/* NULL for one that the statement leaves out */
@@ -74,7 +78,18 @@ extern const ROWSET_FN_ENTRY rowset_fn_Dates[];
 extern const ROWSET_FN_ENTRY rowset_fn_Numbers[];
 extern const ROWSET_FN_ENTRY rowset_fn_Strings[];
 
+/* a cast, or an assignment (DOMAIN_CONVERT_ASSIGN), from one DB_TYPE to another */
+typedef struct rowset_fn_cast_entry
+{
+  int8_t from;
+  int8_t to;
+  ROWSET_FN fn;			/* NULL ends a table */
+} ROWSET_FN_CAST_ENTRY;
+
+extern const ROWSET_FN_CAST_ENTRY rowset_fn_Casts[];
+
 extern ROWSET_FN rowset_fn_find (int opcode, int result, const int *types);
+extern ROWSET_FN rowset_fn_find_cast (int from, int to);
 
 /* *INDENT-OFF* */
 /* f (row) for the wanted rows of the call; an error that it returns is that of the call, at that row */

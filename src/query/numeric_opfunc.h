@@ -192,7 +192,8 @@ extern DB_VALUE_COMPARE_RESULT numeric_compare_bigint_num_exact (DB_BIGINT value
 extern void numeric_coerce_int_to_num (int arg, DB_C_NUMERIC answer, bool * is_value_negative);
 extern void numeric_coerce_bigint_to_num (DB_BIGINT arg, DB_C_NUMERIC answer, bool * is_value_negative);
 extern void numeric_coerce_num_to_int (DB_C_NUMERIC arg, int *answer, const bool is_value_negative);
-extern int numeric_coerce_num_to_bigint (DB_C_NUMERIC arg, int scale, DB_BIGINT * answer, const bool is_value_negative);
+extern int numeric_coerce_num_to_bigint (const unsigned char *arg, int scale, DB_BIGINT * answer,
+					 const bool is_value_negative);
 
 extern void numeric_coerce_dec_str_to_num (const char *dec_str, DB_C_NUMERIC result, bool * is_value_negative);
 extern void numeric_coerce_num_to_dec_str (const DB_VALUE * num_value, char *dec_str);
@@ -336,6 +337,10 @@ extern int numeric_raw_add (const NUMERIC_VIEW * a, const NUMERIC_VIEW * b, bool
 extern int numeric_raw_mul (const NUMERIC_VIEW * a, const NUMERIC_VIEW * b, NUMERIC_RAW * out);
 extern int numeric_raw_div (const NUMERIC_VIEW * a, const NUMERIC_VIEW * b, NUMERIC_RAW * out);
 extern int numeric_raw_compare (const NUMERIC_VIEW * a, const NUMERIC_VIEW * b);
+extern bool numeric_raw_to_short (const NUMERIC_VIEW * src, short *dest);
+extern bool numeric_raw_to_int (const NUMERIC_VIEW * src, int *dest);
+extern void numeric_raw_to_double (const NUMERIC_VIEW * src, double *dest);
+extern void numeric_raw_to_float (const NUMERIC_VIEW * src, float *dest);
 
 extern bool numeric_agg_expr_from_dbv (const DB_VALUE * dbv, NUMERIC_AGG_EXPR_VAL * out);
 extern bool numeric_agg_expr_from_int_dbv (const DB_VALUE * dbv, NUMERIC_AGG_EXPR_VAL * out);

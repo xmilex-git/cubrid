@@ -143,65 +143,6 @@ template <> struct tp_numeric_value<DB_TYPE_MONETARY>
   }
 };
 
-/* Whether a floating point value is out of the INTEGER range. A value above DB_INT32_MAX overflows even when it would
- * round down into the range, as it does for SMALLINT and NUMERIC: the conversions narrow ROUND (value), so the bound is
- * DB_INT32_MAX itself. It is exact in double (in float it rounds up to 2^31, which would let 2^31 through), and the
- * range is tested from the inside so that a NaN, which fails every comparison, is an overflow too. */
-static bool
-tp_double_int_overflow (double number)
-{
-  return ! (number >= DB_INT32_MIN && number <= DB_INT32_MAX);
-}
-
-template <DB_TYPE DST, typename T>
-static bool
-tp_numeric_overflow (T number)
-{
-  if constexpr (DST == DB_TYPE_SHORT)
-    {
-      /* The SHORT limits are exact in float and double; the range is tested from the inside so that a NaN, which
-       * fails every comparison, is an overflow, as it is for INTEGER and BIGINT below. */
-      if constexpr (std::is_floating_point<T>::value)
-	{
-	  return ! (number >= DB_INT16_MIN && number <= DB_INT16_MAX);
-	}
-      return OR_CHECK_SHORT_OVERFLOW (number);
-    }
-  else if constexpr (DST == DB_TYPE_INTEGER)
-    {
-      if constexpr (std::is_floating_point<T>::value)
-	{
-	  return tp_double_int_overflow (number);
-	}
-      return OR_CHECK_INT_OVERFLOW (number);
-    }
-  else if constexpr (DST == DB_TYPE_BIGINT)
-    {
-      /* DB_BIGINT_MAX is representable in neither float nor double, so comparing a floating point value against it
-       * compares against 2^63 and lets that value through. The _FROM_FP form compares against 2^63 itself. */
-      if constexpr (std::is_floating_point<T>::value)
-	{
-	  return OR_CHECK_BIGINT_OVERFLOW_FROM_FP (number);
-	}
-      return OR_CHECK_BIGINT_OVERFLOW (number);
-    }
-  else if constexpr (DST == DB_TYPE_FLOAT)
-    {
-      /* A DOUBLE or MONETARY overflows only when it rounds to infinity as a float, as a string read by strtof (), a
-       * NUMERIC and loaddb do: a value just above FLT_MAX rounds to it. */
-      if constexpr (std::is_same<T, double>::value)
-	{
-	  return isinf ((float) number);
-	}
-      return OR_CHECK_FLOAT_OVERFLOW (number);
-    }
-  else
-    {
-      static_assert (DST == DB_TYPE_DOUBLE || DST == DB_TYPE_MONETARY, "missing numeric range check");
-      return false;
-    }
-}
-
 template <DB_TYPE DST, bool STRICT>
 static int
 tp_numeric_from_num (const DB_VALUE *src, DB_VALUE *target)
@@ -451,34 +392,10 @@ tp_value_convert_number (const DB_VALUE *src, DB_VALUE *target, const TP_DOMAIN 
 	    }
 	  else
 	    {
-	      using target_type = decltype (tp_numeric_value<DST>::get (target));
-	      target_type integral = static_cast<target_type> (ROUND (number));
-	      /* Preserve the legacy assignment overflow checks, including AIX's saturating casts. */
-	      if constexpr (DST == DB_TYPE_BIGINT || (DST == DB_TYPE_INTEGER && SRC == DB_TYPE_FLOAT))
+	      decltype (tp_numeric_value<DST>::get (target)) integral;
+	      if (!tp_assign_number<DST> (number, &integral))
 		{
-#if defined (AIX)
-		  if constexpr (SRC == DB_TYPE_FLOAT || SRC == DB_TYPE_DOUBLE)
-		    {
-		      if constexpr (DST == DB_TYPE_BIGINT)
-			{
-			  if (number == static_cast<decltype (number)> (DB_BIGINT_MAX))
-			    {
-			      integral = DB_BIGINT_MIN;
-			    }
-			}
-		      else
-			{
-			  if (number == static_cast<decltype (number)> (DB_INT32_MAX))
-			    {
-			      integral = DB_INT32_MIN;
-			    }
-			}
-		    }
-#endif
-		  if (OR_CHECK_ASSIGN_OVERFLOW (integral, number))
-		    {
-		      return DOMAIN_OVERFLOW;
-		    }
+		  return DOMAIN_OVERFLOW;
 		}
 	      tp_numeric_value<DST>::make (target, integral);
 	    }
@@ -492,11 +409,12 @@ tp_value_convert_number (const DB_VALUE *src, DB_VALUE *target, const TP_DOMAIN 
 	    }
 	  else
 	    {
-	      if (tp_numeric_overflow<DST> (number))
+	      float rounded;
+	      if (!tp_assign_number<DST> (number, &rounded))
 		{
 		  return DOMAIN_OVERFLOW;
 		}
-	      tp_numeric_value<DST>::make (target, number);
+	      tp_numeric_value<DST>::make (target, rounded);
 	    }
 	}
       else
