@@ -301,9 +301,6 @@ static int qstr_eval_like (const char *tar, int tar_length, const char *expr, in
 #if defined(ENABLE_UNUSED_FUNCTION)
 static int kor_cmp (unsigned char *src, unsigned char *dest, int size);
 #endif
-static int qstr_replace (const unsigned char *src_buf, int src_len, int src_size, INTL_CODESET codeset, int coll_id,
-			 const unsigned char *srch_str_buf, int srch_str_size, const unsigned char *repl_str_buf,
-			 int repl_str_size, unsigned char **result_buf, int *result_len, int *result_size);
 static int qstr_translate (const unsigned char *src_ptr, DB_TYPE src_type, int src_size, INTL_CODESET codeset,
 			   const unsigned char *from_str_ptr, int from_str_size, const unsigned char *to_str_ptr,
 			   int to_str_size, unsigned char **result_ptr, int *result_len, int *result_size);
@@ -6765,12 +6762,11 @@ db_string_replace (const DB_VALUE * src_string, const DB_VALUE * srch_string, co
 {
   int error_status = NO_ERROR;
   unsigned char *result_ptr = NULL;
-  int result_length = 0, result_size = 0;
+  int result_length;
+  QSTR_REPLACE_PLAN plan;
   int coll_id, coll_id_tmp;
   DB_VALUE dummy_string;
   int is_repl_string_omitted = false;
-  const unsigned char *repl_string_ptr = NULL;
-  int repl_string_size = 0;
 
   assert (src_string != (DB_VALUE *) NULL);
   assert (replaced_string != (DB_VALUE *) NULL);
@@ -6857,32 +6853,32 @@ db_string_replace (const DB_VALUE * src_string, const DB_VALUE * srch_string, co
       coll_id = coll_id_tmp;
     }
 
-  if (!is_repl_string_omitted)
+  plan.src = DB_GET_UCHAR (src_string);
+  plan.src_size = db_get_string_size (src_string);
+  plan.search = DB_GET_UCHAR (srch_string);
+  plan.search_size = plan.search == NULL ? 0 : db_get_string_size (srch_string);
+  plan.replacement = is_repl_string_omitted ? NULL : DB_GET_UCHAR (repl_string);
+  plan.replacement_size = plan.replacement == NULL ? 0 : db_get_string_size (repl_string);
+  plan.codeset = db_get_string_codeset (src_string);
+  plan.coll_id = coll_id;
+  error_status = qstr_replace_plan_raw (&plan);
+  if (error_status != NO_ERROR)
     {
-      repl_string_ptr = DB_GET_UCHAR (repl_string);
-      repl_string_size = db_get_string_size (repl_string);
+      goto exit;
     }
-  error_status = qstr_replace (DB_GET_UCHAR (src_string), db_get_string_length (src_string),
-			       db_get_string_size (src_string), db_get_string_codeset (src_string), coll_id,
-			       DB_GET_UCHAR (srch_string), db_get_string_size (srch_string), repl_string_ptr,
-			       repl_string_size, &result_ptr, &result_length, &result_size);
-
-  if (error_status == NO_ERROR && result_ptr != NULL)
+  result_ptr = (unsigned char *) db_private_alloc (NULL, (size_t) plan.size + 1);
+  if (result_ptr == NULL)
     {
-      if (result_length == 0)
-	{
-	  qstr_make_typed_string (DB_TYPE_VARCHAR, replaced_string,
-				  (db_get_string_length (src_string) == 0) ? 1 : db_get_string_length (src_string),
-				  (char *) result_ptr, result_size, db_get_string_codeset (src_string), coll_id);
-	}
-      else
-	{
-	  qstr_make_typed_string (DB_TYPE_VARCHAR, replaced_string, result_length, (char *) result_ptr, result_size,
-				  db_get_string_codeset (src_string), coll_id);
-	}
-      result_ptr[result_size] = 0;
-      replaced_string->need_clear = true;
+      error_status = ER_OUT_OF_VIRTUAL_MEMORY;
+      er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, error_status, 1, (size_t) plan.size + 1);
+      goto exit;
     }
+  qstr_replace_raw (&plan, result_ptr);
+  result_ptr[plan.size] = 0;
+  result_length = plan.cnt == 0 || plan.length == 0 ? db_get_string_length (src_string) : plan.length;
+  qstr_make_typed_string (DB_TYPE_VARCHAR, replaced_string, MAX (result_length, 1), (char *) result_ptr,
+			  (int) plan.size, db_get_string_codeset (src_string), coll_id);
+  replaced_string->need_clear = true;
 
 exit:
   pr_clear_value (&dummy_string);
@@ -6890,152 +6886,94 @@ exit:
   return error_status;
 }
 
-/* qstr_replace () -
- */
-static int
-qstr_replace (const unsigned char *src_buf, int src_len, int src_size, INTL_CODESET codeset, int coll_id,
-	      const unsigned char *srch_str_buf, int srch_str_size, const unsigned char *repl_str_buf,
-	      int repl_str_size, unsigned char **result_buf, int *result_len, int *result_size)
+/* the next place of the search string from ptr on; NULL: none. passed: the characters before it */
+static const unsigned char *
+qstr_replace_next (const QSTR_REPLACE_PLAN * plan, const unsigned char *ptr, int *matched_size, int *passed)
 {
-#define REPL_POS_ARRAY_EXTENT 32
+  const unsigned char *const end = plan->src + plan->src_size;
+  int char_size;
 
-  int error_status = NO_ERROR;
-  int char_size, i;
-  const unsigned char *matched_ptr, *matched_ptr_end;
-  unsigned char *target;
-  int *repl_pos_array = NULL;
-  int repl_pos_array_size;
-  int repl_pos_array_cnt;
-  const unsigned char *src_ptr;
-  int repl_str_len;
-
-  assert (result_buf != NULL);
-
-  *result_buf = NULL;
-
-  /*
-   * if search string is NULL or is longer than source string
-   * copy source string as a result
-   */
-  if (srch_str_buf == NULL || src_size < srch_str_size)
+  for (*passed = 0; ptr < end; (*passed)++)
     {
-      *result_buf = (unsigned char *) db_private_alloc (NULL, (size_t) src_size + 1);
-      if (*result_buf == NULL)
+      if (QSTR_MATCH (plan->coll_id, ptr, CAST_BUFLEN (end - ptr), plan->search, plan->search_size, NULL, false,
+		      matched_size) == 0)
 	{
-	  error_status = ER_OUT_OF_VIRTUAL_MEMORY;
-	  er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, error_status, 1, (size_t) src_size);
-	  goto exit;
+	  return ptr;
 	}
-
-      (void) memcpy ((char *) (*result_buf), (char *) src_buf, src_size);
-      *result_len = src_len;
-      *result_size = src_size;
-      goto exit;
+      INTL_NEXT_CHAR (ptr, ptr, plan->codeset, &char_size);
     }
+  return NULL;
+}
 
-  if (repl_str_buf == NULL)
+/*
+ * qstr_replace_plan_raw () - where REPLACE finds its search string, and the size of the result
+ *   return: NO_ERROR or the error of a result that is too long
+ *   plan(in/out): src, search, replacement with their sizes, codeset and coll_id are given. cnt 0: the result is src
+ */
+int
+qstr_replace_plan_raw (QSTR_REPLACE_PLAN * plan)
+{
+  const unsigned char *ptr = plan->src, *found;
+  int matched_size, passed, replacement_length;
+
+  plan->cnt = 0;
+  plan->size = plan->src_size;
+  plan->length = 0;
+  if (plan->search_size <= 0 || plan->src_size < plan->search_size)
     {
-      repl_str_buf = (unsigned char *) "";
+      return NO_ERROR;
     }
-
-  repl_pos_array_size = REPL_POS_ARRAY_EXTENT;
-  repl_pos_array = (int *) db_private_alloc (NULL, 2 * sizeof (int) * repl_pos_array_size);
-  if (repl_pos_array == NULL)
+  (void) intl_char_count (plan->replacement, plan->replacement_size, plan->codeset, &replacement_length);
+  while ((found = qstr_replace_next (plan, ptr, &matched_size, &passed)) != NULL)
     {
-      error_status = ER_OUT_OF_VIRTUAL_MEMORY;
-      er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, error_status, 1, 2 * sizeof (int) * repl_pos_array_size);
-      goto exit;
-    }
-
-  intl_char_count (repl_str_buf, repl_str_size, codeset, &repl_str_len);
-
-  repl_pos_array_cnt = 0;
-  for (*result_size = 0, *result_len = 0, src_ptr = src_buf;
-       src_size > 0 && srch_str_size > 0 && src_ptr < src_buf + src_size;)
-    {
-      int matched_size;
-
-      if (QSTR_MATCH (coll_id, src_ptr, CAST_BUFLEN (src_buf - src_ptr) + src_size, srch_str_buf, srch_str_size, NULL,
-		      false, &matched_size) == 0)
+      if (plan->cnt < QSTR_REPLACE_PLACES)
 	{
-	  /* store byte position and size of matched string */
-	  if (repl_pos_array_cnt >= repl_pos_array_size)
-	    {
-	      repl_pos_array_size += REPL_POS_ARRAY_EXTENT;
-	      int *new_array =
-		(int *) db_private_realloc (NULL, repl_pos_array, 2 * sizeof (int) * repl_pos_array_size);
-	      if (new_array == NULL)
-		{
-		  error_status = ER_OUT_OF_VIRTUAL_MEMORY;
-		  er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, error_status, 1, 2 * sizeof (int) * repl_pos_array_size);
-		  goto exit;
-		}
-	      repl_pos_array = new_array;
-	    }
-	  repl_pos_array[repl_pos_array_cnt * 2] = CAST_BUFLEN (src_ptr - src_buf);
-	  repl_pos_array[repl_pos_array_cnt * 2 + 1] = matched_size;
-	  src_ptr += matched_size;
-	  repl_pos_array_cnt++;
-	  *result_size += repl_str_size;
-	  *result_len += repl_str_len;
+	  plan->places[plan->cnt].offset = CAST_BUFLEN (found - plan->src);
+	  plan->places[plan->cnt].size = matched_size;
+	}
+      plan->cnt++;
+      plan->size += plan->replacement_size - matched_size;
+      plan->length += passed + replacement_length;
+      ptr = found + matched_size;
+    }
+  plan->length += passed;
+  if (plan->size > DB_INT32_MAX)
+    {
+      er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, ER_QPROC_STRING_SIZE_TOO_BIG, 2, (size_t) plan->size,
+	      (int) prm_get_bigint_value (PRM_ID_STRING_MAX_SIZE_BYTES));
+      return ER_QPROC_STRING_SIZE_TOO_BIG;
+    }
+  return NO_ERROR;
+}
+
+/* the plan->size bytes of the result. The places that the plan does not keep are looked for again */
+void
+qstr_replace_raw (const QSTR_REPLACE_PLAN * plan, unsigned char *result)
+{
+  const unsigned char *ptr = plan->src, *found;
+  int i, matched_size, passed;
+
+  for (i = 0; i < plan->cnt; i++)
+    {
+      if (i < QSTR_REPLACE_PLACES)
+	{
+	  found = plan->src + plan->places[i].offset;
+	  matched_size = plan->places[i].size;
 	}
       else
 	{
-	  INTL_NEXT_CHAR (src_ptr, src_ptr, codeset, &char_size);
-	  *result_size += char_size;
-	  *result_len += 1;
+	  found = qstr_replace_next (plan, ptr, &matched_size, &passed);
 	}
-    }
-
-  if (repl_pos_array_cnt == 0)
-    {
-      *result_size = src_size;
-    }
-
-  *result_buf = (unsigned char *) db_private_alloc (NULL, (size_t) (*result_size) + 1);
-  if (*result_buf == NULL)
-    {
-      error_status = ER_OUT_OF_VIRTUAL_MEMORY;
-      er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, error_status, 1, (size_t) (*result_size + 1));
-      goto exit;
-    }
-
-  matched_ptr = matched_ptr_end = src_buf;
-  target = *result_buf;
-  for (i = 0; i < repl_pos_array_cnt; i++)
-    {
-      /* first, copy non matched original string preceeding matched part */
-      matched_ptr = src_buf + repl_pos_array[2 * i];
-      if ((matched_ptr - matched_ptr_end) > 0)
+      memcpy (result, ptr, found - ptr);
+      result += found - ptr;
+      if (plan->replacement_size > 0)
 	{
-	  (void) memcpy (target, matched_ptr_end, matched_ptr - matched_ptr_end);
-	  target += matched_ptr - matched_ptr_end;
+	  memcpy (result, plan->replacement, plan->replacement_size);
+	  result += plan->replacement_size;
 	}
-
-      /* second, copy replacing string */
-      (void) memcpy (target, repl_str_buf, repl_str_size);
-      target += repl_str_size;
-      matched_ptr_end = matched_ptr + repl_pos_array[2 * i + 1];
+      ptr = found + matched_size;
     }
-
-  /* append any trailing string (after last matched part) */
-  if (matched_ptr_end < src_buf + src_size)
-    {
-      (void) memcpy (target, matched_ptr_end, src_buf + src_size - matched_ptr_end);
-      target += src_buf + src_size - matched_ptr_end;
-    }
-
-  assert (target - *result_buf == *result_size);
-
-exit:
-  if (repl_pos_array != NULL)
-    {
-      db_private_free (NULL, repl_pos_array);
-    }
-
-  return error_status;
-
-#undef REPL_POS_ARRAY_EXTENT
+  memcpy (result, ptr, plan->src + plan->src_size - ptr);
 }
 
 /*

@@ -320,6 +320,73 @@ rfn_pad (ROWSET_FN_CALL *call)
     });
 }
 
+/* REPLACE: without a place that is replaced, the result lies in the bytes of the operand */
+static int
+rfn_replace (ROWSET_FN_CALL *call)
+{
+  const ROWSET_COL *const from = call->args[0], *const search = call->args[1], *const by = call->args[2];
+  const INTL_CODESET codeset = TP_DOMAIN_CODESET (from->domain);
+  const bool empty_is_null = prm_get_bool_value (PRM_ID_ORACLE_STYLE_EMPTY_STRING);
+  int coll_id, refused;
+
+  LANG_RT_COMMON_COLL (TP_DOMAIN_COLLATION (from->domain), TP_DOMAIN_COLLATION (search->domain), coll_id);
+  if (by != NULL && coll_id != -1)
+    {
+      const int coll_of_two = coll_id;
+
+      LANG_RT_COMMON_COLL (coll_of_two, TP_DOMAIN_COLLATION (by->domain), coll_id);
+    }
+  refused = TP_DOMAIN_CODESET (search->domain) != codeset || (by != NULL && TP_DOMAIN_CODESET (by->domain) != codeset)
+    ? ER_QSTR_INCOMPATIBLE_CODE_SETS : coll_id == -1 ? ER_QSTR_INCOMPATIBLE_COLLATIONS : NO_ERROR;
+
+  return rowset_fn_each_row (call, [=] (uint32_t row) -> int
+    {
+      const ROWSET_SLICE *const s = rfn_slice (from, row);
+      const bool has_search = rfn_has (search, row), has_by = by != NULL && rfn_has (by, row);
+      QSTR_REPLACE_PLAN plan;
+      unsigned char *bytes;
+      int error;
+
+      // a NULL is an empty string under oracle_style_empty_string, but for the first operand
+      if (!rfn_has (from, row) || (!empty_is_null && (!has_search || (by != NULL && !has_by))))
+	{
+	  rowset_fn_put_null (call->dst, row);
+	  return NO_ERROR;
+	}
+      if (__builtin_expect (refused != NO_ERROR, 0))
+	{
+	  er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, refused, 0);
+	  return refused;
+	}
+      plan.src = (const unsigned char *) s->ptr;
+      plan.src_size = (int) s->len;
+      plan.search = has_search ? (const unsigned char *) rfn_slice (search, row)->ptr : NULL;
+      plan.search_size = has_search ? (int) rfn_slice (search, row)->len : 0;
+      plan.replacement = has_by ? (const unsigned char *) rfn_slice (by, row)->ptr : NULL;
+      plan.replacement_size = has_by ? (int) rfn_slice (by, row)->len : 0;
+      plan.codeset = codeset;
+      plan.coll_id = coll_id;
+      error = qstr_replace_plan_raw (&plan);
+      if (error != NO_ERROR)
+	{
+	  return error;
+	}
+      if (plan.cnt == 0)
+	{
+	  rowset_fn_put_bytes (call->dst, row, s->ptr, s->len, empty_is_null);
+	  return NO_ERROR;
+	}
+      bytes = (unsigned char *) rowset_arena_alloc (call->arena, (size_t) plan.size);
+      if (bytes == NULL)
+	{
+	  return ER_OUT_OF_VIRTUAL_MEMORY;
+	}
+      qstr_replace_raw (&plan, bytes);
+      rowset_fn_put_bytes (call->dst, row, (const char *) bytes, (uint32_t) plan.size, empty_is_null);
+      return NO_ERROR;
+    });
+}
+
 /* REPEAT */
 static int
 rfn_repeat (ROWSET_FN_CALL *call)
@@ -441,6 +508,8 @@ const ROWSET_FN_ENTRY rowset_fn_Strings[] =
   { T_LPAD, RFN_STRING, { RFN_STRING, DB_TYPE_INTEGER, RFN_STRING }, rfn_pad<LEADING> },
   { T_RPAD, RFN_STRING, { RFN_STRING, DB_TYPE_INTEGER, RFN_ABSENT }, rfn_pad<TRAILING> },
   { T_RPAD, RFN_STRING, { RFN_STRING, DB_TYPE_INTEGER, RFN_STRING }, rfn_pad<TRAILING> },
+  { T_REPLACE, RFN_STRING, { RFN_STRING, RFN_STRING, RFN_ABSENT }, rfn_replace },
+  { T_REPLACE, RFN_STRING, { RFN_STRING, RFN_STRING, RFN_STRING }, rfn_replace },
   { T_REPEAT, RFN_STRING, { RFN_STRING, DB_TYPE_INTEGER, RFN_ABSENT }, rfn_repeat },
   { T_SPACE, RFN_STRING, { RFN_ABSENT, DB_TYPE_INTEGER, RFN_ABSENT }, rfn_space },
   { T_POSITION, DB_TYPE_INTEGER, { RFN_STRING, RFN_STRING, RFN_ABSENT }, rfn_position },

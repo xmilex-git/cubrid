@@ -247,6 +247,31 @@ struct qstr_pad_plan
   unsigned char space[2];
 };
 
+/* REPLACE: what it reads, and what qstr_replace_plan_raw () found */
+#define QSTR_REPLACE_PLACES 64
+typedef struct qstr_replace_plan QSTR_REPLACE_PLAN;
+struct qstr_replace_plan
+{
+  const unsigned char *src;
+  const unsigned char *search;
+  const unsigned char *replacement;
+  int src_size;
+  int search_size;
+  int replacement_size;
+  INTL_CODESET codeset;
+  int coll_id;
+  int cnt;			/* places that are replaced */
+  int length;			/* characters of the result, when cnt is not 0 */
+  INT64 size;			/* bytes of the result */
+  struct
+  {
+    int offset;
+    int size;
+  } places[QSTR_REPLACE_PLACES];	/* the first ones */
+};
+
+extern int qstr_replace_plan_raw (QSTR_REPLACE_PLAN * plan);
+extern void qstr_replace_raw (const QSTR_REPLACE_PLAN * plan, unsigned char *result);
 extern int qstr_pad_plan_raw (int length, const unsigned char *charset, int charset_size, const unsigned char *src,
 			      int src_size, INTL_CODESET codeset, QSTR_PAD_PLAN * plan);
 extern void qstr_pad_raw (MISC_OPERAND operand, const QSTR_PAD_PLAN * plan, unsigned char *result);
