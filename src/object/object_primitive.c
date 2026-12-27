@@ -33,6 +33,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include <type_traits>
 #include <utility>
 
 #include "area_alloc.h"
@@ -2582,6 +2583,66 @@ mr_data_readval_int (OR_BUF * buf, DB_VALUE * value, TP_DOMAIN * domain, int siz
   return rc;
 }
 
+/*
+ * An index keeps an integer, a date and a time with the greatest byte first and the sign turned: its bytes order as its
+ * values do. The table and the list file keep the sign as it is.
+ */
+static inline UINT16
+index_swap (UINT16 word)
+{
+  return htons (word);
+}
+
+static inline UINT32
+index_swap (UINT32 word)
+{
+  return htonl (word);
+}
+
+static inline UINT64
+index_swap (UINT64 word)
+{
+  return swap64 (word);
+}
+
+template <typename T>
+static inline int
+index_put (OR_BUF * buf, T value)
+{
+  typedef typename std::make_unsigned<T>::type WORD;
+  const WORD sign = std::is_signed<T>::value ? (WORD) ((WORD) 1 << (sizeof (T) * 8 - 1)) : (WORD) 0;
+  const WORD word = index_swap ((WORD) ((WORD) value ^ sign));
+
+  return or_put_data (buf, (const char *) &word, sizeof (word));
+}
+
+template <typename T>
+static inline int
+index_get (OR_BUF * buf, T * value)
+{
+  typedef typename std::make_unsigned<T>::type WORD;
+  const WORD sign = std::is_signed<T>::value ? (WORD) ((WORD) 1 << (sizeof (T) * 8 - 1)) : (WORD) 0;
+  WORD word;
+  const int rc = or_get_data (buf, (char *) &word, sizeof (word));
+
+  *value = (T) (WORD) (index_swap (word) ^ sign);
+  return rc;
+}
+
+template <typename WORD>
+static inline DB_VALUE_COMPARE_RESULT
+index_compare (const void *mem1, const void *mem2)
+{
+  WORD w1, w2;
+
+  memcpy (&w1, mem1, sizeof (WORD));
+  memcpy (&w2, mem2, sizeof (WORD));
+  w1 = index_swap (w1);
+  w2 = index_swap (w2);
+
+  return MR_CMP (w1, w2);
+}
+
 static int
 mr_index_writeval_int (OR_BUF * buf, DB_VALUE * value)
 {
@@ -2589,7 +2650,7 @@ mr_index_writeval_int (OR_BUF * buf, DB_VALUE * value)
 
   i = db_get_int (value);
 
-  return or_put_data (buf, (char *) (&i), tp_Integer.disksize);
+  return index_put (buf, i);
 }
 
 static int
@@ -2604,7 +2665,7 @@ mr_index_readval_int (OR_BUF * buf, DB_VALUE * value, TP_DOMAIN * domain, int si
     }
   else
     {
-      rc = or_get_data (buf, (char *) (&i), tp_Integer.disksize);
+      rc = index_get (buf, &i);
       if (rc == NO_ERROR)
 	{
 	  db_make_int (value, i);
@@ -2617,14 +2678,9 @@ mr_index_readval_int (OR_BUF * buf, DB_VALUE * value, TP_DOMAIN * domain, int si
 static DB_VALUE_COMPARE_RESULT
 mr_index_cmpdisk_int (void *mem1, void *mem2, TP_DOMAIN * domain, int do_coercion, int total_order, int *start_colp)
 {
-  int i1, i2;
-
   assert (domain != NULL);
 
-  COPYMEM (int, &i1, mem1);
-  COPYMEM (int, &i2, mem2);
-
-  return MR_CMP (i1, i2);
+  return index_compare<UINT32> (mem1, mem2);
 }
 
 static DB_VALUE_COMPARE_RESULT
@@ -2760,7 +2816,7 @@ mr_index_writeval_short (OR_BUF * buf, DB_VALUE * value)
 
   s = db_get_short (value);
 
-  return or_put_data (buf, (char *) (&s), tp_Short.disksize);
+  return index_put (buf, s);
 }
 
 static int
@@ -2776,7 +2832,7 @@ mr_index_readval_short (OR_BUF * buf, DB_VALUE * value, TP_DOMAIN * domain, int 
     }
   else
     {
-      rc = or_get_data (buf, (char *) (&s), tp_Short.disksize);
+      rc = index_get (buf, &s);
       if (rc == NO_ERROR)
 	{
 	  db_make_short (value, s);
@@ -2790,14 +2846,9 @@ mr_index_readval_short (OR_BUF * buf, DB_VALUE * value, TP_DOMAIN * domain, int 
 static DB_VALUE_COMPARE_RESULT
 mr_index_cmpdisk_short (void *mem1, void *mem2, TP_DOMAIN * domain, int do_coercion, int total_order, int *start_colp)
 {
-  short s1, s2;
-
   assert (domain != NULL);
 
-  COPYMEM (short, &s1, mem1);
-  COPYMEM (short, &s2, mem2);
-
-  return MR_CMP (s1, s2);
+  return index_compare<UINT16> (mem1, mem2);
 }
 
 static DB_VALUE_COMPARE_RESULT
@@ -2931,7 +2982,7 @@ mr_index_writeval_bigint (OR_BUF * buf, DB_VALUE * value)
 
   bi = db_get_bigint (value);
 
-  return or_put_data (buf, (char *) (&bi), tp_Bigint.disksize);
+  return index_put (buf, bi);
 }
 
 static int
@@ -2947,7 +2998,7 @@ mr_index_readval_bigint (OR_BUF * buf, DB_VALUE * value, TP_DOMAIN * domain, int
     }
   else
     {
-      rc = or_get_data (buf, (char *) (&bi), tp_Bigint.disksize);
+      rc = index_get (buf, &bi);
       if (rc == NO_ERROR)
 	{
 	  db_make_bigint (value, bi);
@@ -2961,14 +3012,9 @@ mr_index_readval_bigint (OR_BUF * buf, DB_VALUE * value, TP_DOMAIN * domain, int
 static DB_VALUE_COMPARE_RESULT
 mr_index_cmpdisk_bigint (void *mem1, void *mem2, TP_DOMAIN * domain, int do_coercion, int total_order, int *start_colp)
 {
-  DB_BIGINT i1, i2;
-
   assert (domain != NULL);
 
-  COPYMEM (DB_BIGINT, &i1, mem1);
-  COPYMEM (DB_BIGINT, &i2, mem2);
-
-  return MR_CMP (i1, i2);
+  return index_compare<UINT64> (mem1, mem2);
 }
 
 static DB_VALUE_COMPARE_RESULT
@@ -3475,7 +3521,7 @@ mr_index_writeval_time (OR_BUF * buf, DB_VALUE * value)
 
   tm = db_get_time (value);
 
-  return or_put_data (buf, (char *) tm, tp_Time.disksize);
+  return index_put (buf, *tm);
 }
 
 static int
@@ -3491,7 +3537,7 @@ mr_index_readval_time (OR_BUF * buf, DB_VALUE * value, TP_DOMAIN * domain, int s
     }
   else
     {
-      rc = or_get_data (buf, (char *) (&tm), tp_Time.disksize);
+      rc = index_get (buf, &tm);
       if (rc == NO_ERROR)
 	{
 	  db_value_put_encoded_time (value, &tm);
@@ -3505,14 +3551,9 @@ mr_index_readval_time (OR_BUF * buf, DB_VALUE * value, TP_DOMAIN * domain, int s
 static DB_VALUE_COMPARE_RESULT
 mr_index_cmpdisk_time (void *mem1, void *mem2, TP_DOMAIN * domain, int do_coercion, int total_order, int *start_colp)
 {
-  DB_TIME t1, t2;
-
   assert (domain != NULL);
 
-  COPYMEM (DB_TIME, &t1, mem1);
-  COPYMEM (DB_TIME, &t2, mem2);
-
-  return MR_CMP (t1, t2);
+  return index_compare<UINT32> (mem1, mem2);
 }
 
 static DB_VALUE_COMPARE_RESULT
@@ -3706,7 +3747,7 @@ mr_index_writeval_utime (OR_BUF * buf, DB_VALUE * value)
 
   utm = db_get_timestamp (value);
 
-  return or_put_data (buf, (char *) utm, tp_Utime.disksize);
+  return index_put (buf, *utm);
 }
 
 static int
@@ -3722,7 +3763,7 @@ mr_index_readval_utime (OR_BUF * buf, DB_VALUE * value, TP_DOMAIN * domain, int 
     }
   else
     {
-      rc = or_get_data (buf, (char *) (&utm), tp_Utime.disksize);
+      rc = index_get (buf, &utm);
       if (rc == NO_ERROR)
 	{
 	  db_make_utime (value, utm);
@@ -3746,7 +3787,7 @@ mr_index_readval_timestampltz (OR_BUF * buf, DB_VALUE * value, TP_DOMAIN * domai
     }
   else
     {
-      rc = or_get_data (buf, (char *) (&utm), tp_Timestampltz.disksize);
+      rc = index_get (buf, &utm);
       if (rc == NO_ERROR)
 	{
 	  db_make_timestampltz (value, utm);
@@ -3760,14 +3801,9 @@ mr_index_readval_timestampltz (OR_BUF * buf, DB_VALUE * value, TP_DOMAIN * domai
 static DB_VALUE_COMPARE_RESULT
 mr_index_cmpdisk_utime (void *mem1, void *mem2, TP_DOMAIN * domain, int do_coercion, int total_order, int *start_colp)
 {
-  DB_UTIME utm1, utm2;
-
   assert (domain != NULL);
 
-  COPYMEM (DB_UTIME, &utm1, mem1);
-  COPYMEM (DB_UTIME, &utm2, mem2);
-
-  return MR_CMP (utm1, utm2);
+  return index_compare<UINT32> (mem1, mem2);
 }
 
 static DB_VALUE_COMPARE_RESULT
@@ -3914,7 +3950,7 @@ mr_index_writeval_timestamptz (OR_BUF * buf, DB_VALUE * value)
 
   assert (tp_Timestamptz.disksize == (tp_Utime.disksize + tp_Integer.disksize));
 
-  rc = or_put_data (buf, (char *) (&ts_tz->timestamp), tp_Utime.disksize);
+  rc = index_put (buf, ts_tz->timestamp);
   if (rc == NO_ERROR)
     {
       rc = or_put_data (buf, (char *) (&ts_tz->tz_id), tp_Integer.disksize);
@@ -3936,7 +3972,11 @@ mr_index_readval_timestamptz (OR_BUF * buf, DB_VALUE * value, TP_DOMAIN * domain
     }
   else
     {
-      rc = or_get_data (buf, (char *) (&ts_tz), tp_Timestamptz.disksize);
+      rc = index_get (buf, &ts_tz.timestamp);
+      if (rc == NO_ERROR)
+	{
+	  rc = or_get_data (buf, (char *) (&ts_tz.tz_id), tp_Integer.disksize);
+	}
       if (rc == NO_ERROR)
 	{
 	  db_make_timestamptz (value, &ts_tz);
@@ -3951,15 +3991,10 @@ static DB_VALUE_COMPARE_RESULT
 mr_index_cmpdisk_timestamptz (void *mem1, void *mem2, TP_DOMAIN * domain, int do_coercion, int total_order,
 			      int *start_colp)
 {
-  DB_UTIME utm1, utm2;
-
   assert (domain != NULL);
 
   /* TIMESTAMP with TZ compares the same as TIMESTAMP (zone is not taken into account) */
-  COPYMEM (DB_UTIME, &utm1, mem1);
-  COPYMEM (DB_UTIME, &utm2, mem2);
-
-  return MR_CMP (utm1, utm2);
+  return index_compare<UINT32> (mem1, mem2);
 }
 
 static DB_VALUE_COMPARE_RESULT
@@ -4175,10 +4210,10 @@ mr_index_writeval_datetime (OR_BUF * buf, DB_VALUE * value)
 
   assert (tp_Datetime.disksize == (tp_Date.disksize + tp_Time.disksize));
 
-  rc = or_put_data (buf, (char *) (&datetime->date), tp_Date.disksize);
+  rc = index_put (buf, datetime->date);
   if (rc == NO_ERROR)
     {
-      rc = or_put_data (buf, (char *) (&datetime->time), tp_Time.disksize);
+      rc = index_put (buf, datetime->time);
     }
 
   return rc;
@@ -4199,10 +4234,10 @@ mr_index_readval_datetime (OR_BUF * buf, DB_VALUE * value, TP_DOMAIN * domain, i
     }
   else
     {
-      rc = or_get_data (buf, (char *) (&datetime.date), tp_Date.disksize);
+      rc = index_get (buf, &datetime.date);
       if (rc == NO_ERROR)
 	{
-	  rc = or_get_data (buf, (char *) (&datetime.time), tp_Time.disksize);
+	  rc = index_get (buf, &datetime.time);
 	}
 
       if (rc == NO_ERROR)
@@ -4230,10 +4265,10 @@ mr_index_readval_datetimeltz (OR_BUF * buf, DB_VALUE * value, TP_DOMAIN * domain
     }
   else
     {
-      rc = or_get_data (buf, (char *) (&datetime.date), tp_Date.disksize);
+      rc = index_get (buf, &datetime.date);
       if (rc == NO_ERROR)
 	{
-	  rc = or_get_data (buf, (char *) (&datetime.time), tp_Time.disksize);
+	  rc = index_get (buf, &datetime.time);
 	}
 
       if (rc == NO_ERROR)
@@ -4250,46 +4285,10 @@ static DB_VALUE_COMPARE_RESULT
 mr_index_cmpdisk_datetime (void *mem1, void *mem2, TP_DOMAIN * domain, int do_coercion, int total_order,
 			   int *start_colp)
 {
-  DB_VALUE_COMPARE_RESULT c;
-  DB_DATETIME dt1, dt2;
-
   assert (domain != NULL);
 
-  if (mem1 == mem2)
-    {
-      return DB_EQ;
-    }
-
-  COPYMEM (unsigned int, &dt1.date, (char *)mem1 + OR_DATETIME_DATE);
-  COPYMEM (unsigned int, &dt1.time, (char *) mem1 + OR_DATETIME_TIME);
-  COPYMEM (unsigned int, &dt2.date, (char *) mem2 + OR_DATETIME_DATE);
-  COPYMEM (unsigned int, &dt2.time, (char *) mem2 + OR_DATETIME_TIME);
-
-  if (dt1.date < dt2.date)
-    {
-      c = DB_LT;
-    }
-  else if (dt1.date > dt2.date)
-    {
-      c = DB_GT;
-    }
-  else
-    {
-      if (dt1.time < dt2.time)
-	{
-	  c = DB_LT;
-	}
-      else if (dt1.time > dt2.time)
-	{
-	  c = DB_GT;
-	}
-      else
-	{
-	  c = DB_EQ;
-	}
-    }
-
-  return c;
+  /* the date, then the time: one word */
+  return index_compare<UINT64> (mem1, mem2);
 }
 
 static DB_VALUE_COMPARE_RESULT
@@ -4487,10 +4486,10 @@ mr_index_writeval_datetimetz (OR_BUF * buf, DB_VALUE * value)
 
   assert (tp_Datetimetz.disksize == (tp_Date.disksize + tp_Time.disksize + tp_Integer.disksize));
 
-  rc = or_put_data (buf, (char *) (&datetimetz->datetime.date), tp_Date.disksize);
+  rc = index_put (buf, datetimetz->datetime.date);
   if (rc == NO_ERROR)
     {
-      rc = or_put_data (buf, (char *) (&datetimetz->datetime.time), tp_Time.disksize);
+      rc = index_put (buf, datetimetz->datetime.time);
       if (rc == NO_ERROR)
 	{
 	  rc = or_put_data (buf, (char *) (&datetimetz->tz_id), tp_Integer.disksize);
@@ -4515,10 +4514,10 @@ mr_index_readval_datetimetz (OR_BUF * buf, DB_VALUE * value, TP_DOMAIN * domain,
     }
   else
     {
-      rc = or_get_data (buf, (char *) (&datetimetz.datetime.date), tp_Date.disksize);
+      rc = index_get (buf, &datetimetz.datetime.date);
       if (rc == NO_ERROR)
 	{
-	  rc = or_get_data (buf, (char *) (&datetimetz.datetime.time), tp_Time.disksize);
+	  rc = index_get (buf, &datetimetz.datetime.time);
 	  if (rc == NO_ERROR)
 	    {
 	      rc = or_get_data (buf, (char *) (&datetimetz.tz_id), tp_Integer.disksize);
@@ -4914,7 +4913,7 @@ mr_index_writeval_date (OR_BUF * buf, DB_VALUE * value)
 
   dt = db_get_date (value);
 
-  return or_put_data (buf, (char *) dt, tp_Date.disksize);
+  return index_put (buf, *dt);
 }
 
 static int
@@ -4930,7 +4929,7 @@ mr_index_readval_date (OR_BUF * buf, DB_VALUE * value, TP_DOMAIN * domain, int s
     }
   else
     {
-      rc = or_get_data (buf, (char *) (&dt), tp_Date.disksize);
+      rc = index_get (buf, &dt);
       if (rc == NO_ERROR)
 	{
 	  db_value_put_encoded_date (value, &dt);
@@ -4944,14 +4943,9 @@ mr_index_readval_date (OR_BUF * buf, DB_VALUE * value, TP_DOMAIN * domain, int s
 static DB_VALUE_COMPARE_RESULT
 mr_index_cmpdisk_date (void *mem1, void *mem2, TP_DOMAIN * domain, int do_coercion, int total_order, int *start_colp)
 {
-  DB_DATE d1, d2;
-
   assert (domain != NULL);
 
-  COPYMEM (DB_DATE, &d1, mem1);
-  COPYMEM (DB_DATE, &d2, mem2);
-
-  return MR_CMP (d1, d2);
+  return index_compare<UINT32> (mem1, mem2);
 }
 
 static DB_VALUE_COMPARE_RESULT
@@ -15075,7 +15069,7 @@ mr_index_writeval_enumeration (OR_BUF * buf, DB_VALUE * value)
 {
   unsigned short s = db_get_enum_short (value);
 
-  return or_put_data (buf, (char *) (&s), tp_Enumeration.disksize);
+  return index_put (buf, s);
 }
 
 static int
@@ -15091,7 +15085,7 @@ mr_index_readval_enumeration (OR_BUF * buf, DB_VALUE * value, TP_DOMAIN * domain
       return rc;
     }
 
-  rc = or_get_data (buf, (char *) (&s), tp_Enumeration.disksize);
+  rc = index_get (buf, &s);
   if (rc != NO_ERROR)
     {
       return rc;
@@ -15104,14 +15098,9 @@ static DB_VALUE_COMPARE_RESULT
 mr_index_cmpdisk_enumeration (void *mem1, void *mem2, TP_DOMAIN * domain, int do_coercion, int total_order,
 			      int *start_colp)
 {
-  unsigned short s1, s2;
-
   assert (domain != NULL);
 
-  COPYMEM (unsigned short, &s1, mem1);
-  COPYMEM (unsigned short, &s2, mem2);
-
-  return MR_CMP (s1, s2);
+  return index_compare<UINT16> (mem1, mem2);
 }
 
 static DB_VALUE_COMPARE_RESULT

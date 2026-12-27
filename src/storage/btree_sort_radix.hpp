@@ -34,9 +34,7 @@
 /* what the stored key is, which says how its radix word is written to order as unsigned bytes */
 typedef enum
 {
-  RADIX_KEY_UNSIGNED = 0,	/* unsigned integer, temporal of one field: as it is */
-  RADIX_KEY_DATETIME,		/* the date, then the time, each an unsigned integer: as they are */
-  RADIX_KEY_SIGNED,		/* signed integer: the sign bit flipped */
+  RADIX_KEY_UNSIGNED = 0,	/* integer, temporal, ENUM: the stored bytes as they lie */
   RADIX_KEY_IEEE,		/* IEEE 754: the sign bit flipped, or every bit of a negative value */
   RADIX_KEY_OID,		/* OID: volume, page and slot in that order */
   RADIX_KEY_MONETARY,		/* currency then an IEEE 754 amount: the amount's word, in IEEE order */

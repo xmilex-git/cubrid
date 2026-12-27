@@ -461,15 +461,15 @@ radix_sort_resolve_key (RADIX_KEY_ENCODING *encoding, const TP_DOMAIN *key_domai
     {
     case DB_TYPE_SHORT:
       key_length = OR_SHORT_SIZE;
-      format = RADIX_KEY_SIGNED;
+      format = RADIX_KEY_UNSIGNED;
       break;
     case DB_TYPE_INTEGER:
       key_length = OR_INT_SIZE;
-      format = RADIX_KEY_SIGNED;
+      format = RADIX_KEY_UNSIGNED;
       break;
     case DB_TYPE_BIGINT:
       key_length = OR_BIGINT_SIZE;
-      format = RADIX_KEY_SIGNED;
+      format = RADIX_KEY_UNSIGNED;
       break;
 
     case DB_TYPE_FLOAT:
@@ -506,7 +506,7 @@ radix_sort_resolve_key (RADIX_KEY_ENCODING *encoding, const TP_DOMAIN *key_domai
     case DB_TYPE_DATETIMETZ:
       /* as for TIMESTAMP: the date and the time, then a zone the comparator never reads */
       key_length = OR_DATETIME_SIZE;
-      format = RADIX_KEY_DATETIME;
+      format = RADIX_KEY_UNSIGNED;
       break;
 
     case DB_TYPE_OBJECT:
@@ -613,7 +613,7 @@ namespace
   template <int WORD_WIDTH> using radix_word = typename radix_word_of<WORD_WIDTH>::type;
 }
 
-/* a signed or IEEE key's sign bit in its radix word, built from the word's bytes as the host's byte order places it */
+/* an IEEE key's sign bit in its radix word, built from the word's bytes as the host's byte order places it */
 template <int WORD_WIDTH>
 static inline radix_word<WORD_WIDTH>
 word_sign_bit ()
@@ -657,7 +657,7 @@ word_from_bytes (const unsigned char *bytes)
   return big_endian_to_host (word);
 }
 
-/* one field of a value, which the index image keeps in host order, put big-endian */
+/* one field of a FLOAT, DOUBLE, MONETARY or OID, which the index image keeps in host order, put big-endian */
 template <typename FIELD>
 static inline void
 put_field_big_endian (unsigned char *to, const unsigned char *from)
@@ -684,9 +684,8 @@ fixed_key_word (RADIX_KEY_FORMAT format, const unsigned char *key)
 
   switch (format)
     {
-    case RADIX_KEY_DATETIME:
-      put_field_big_endian<UINT32> (bytes + OR_DATETIME_DATE, key + OR_DATETIME_DATE);
-      put_field_big_endian<UINT32> (bytes + OR_DATETIME_TIME, key + OR_DATETIME_TIME);
+    case RADIX_KEY_UNSIGNED:
+      memcpy (bytes, key, WORD_WIDTH);
       break;
 
     case RADIX_KEY_OID:
@@ -802,10 +801,7 @@ fixed_word_to_order (RADIX_KEY_FORMAT format, radix_word<WORD_WIDTH> word, radix
   switch (format)
     {
     case RADIX_KEY_UNSIGNED:
-    case RADIX_KEY_DATETIME:
       return word;		/* already in unsigned order */
-    case RADIX_KEY_SIGNED:
-      return word ^ sign_bit;
     case RADIX_KEY_IEEE:
     case RADIX_KEY_MONETARY:
       return ieee_to_order (word, sign_bit);
@@ -1112,14 +1108,6 @@ encode_radix_words (const RADIX_KEY_ENCODING *encoding, const char *rec_base, co
     {
     case RADIX_KEY_UNSIGNED:
       encode_radix_words<WORD_WIDTH, RADIX_KEY_UNSIGNED> (encoding, rec_base, slots, record_count, radix_words,
-	  varying_bits);
-      break;
-    case RADIX_KEY_DATETIME:
-      encode_radix_words<WORD_WIDTH, RADIX_KEY_DATETIME> (encoding, rec_base, slots, record_count, radix_words,
-	  varying_bits);
-      break;
-    case RADIX_KEY_SIGNED:
-      encode_radix_words<WORD_WIDTH, RADIX_KEY_SIGNED> (encoding, rec_base, slots, record_count, radix_words,
 	  varying_bits);
       break;
     case RADIX_KEY_IEEE:

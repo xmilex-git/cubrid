@@ -380,8 +380,8 @@ struct btree_search_key_helper
 
 /* BTREE_IMAGE_SEARCH_KEY - CBRD-27862: a search key a node search compares with the key images of the records it
  * reads, without reading each key into a DB_VALUE. An index of one column of an integral type (SHORT, INTEGER,
- * BIGINT) keeps its keys as the type's native image (mr_index_writeval_short, _int, _bigint); a search key of that
- * type that compares as it is - a key of the index's own domain, or a bound whose comparison is the type's cmpval
+ * BIGINT) keeps its keys with the greatest byte first and the sign turned (mr_index_writeval_int ()); a search key of
+ * that type that compares as it is - a key of the index's own domain, or a bound whose comparison is the type's cmpval
  * without a conversion - orders as its value does, which the search compares with the image's.
  * The key of a NUMERIC index is the disk form of the value, whose size differs from key to key: the search key is kept
  * in that form too (numeric_disk_compare ()).
@@ -389,7 +389,7 @@ struct btree_search_key_helper
 typedef struct btree_image_search_key BTREE_IMAGE_SEARCH_KEY;
 struct btree_image_search_key
 {
-  DB_BIGINT value;		/* the search key's value */
+  UINT64 value;			/* the search key's image as an unsigned integer */
   int size;			/* the size of a key image: OR_SHORT_SIZE, OR_INT_SIZE or OR_BIGINT_SIZE; 0 when the
 				 * search reads the keys as DB_VALUEs */
   bool is_desc;			/* a descending index: its order is the values' reversed */
@@ -5357,15 +5357,15 @@ btree_image_search_key_init (const BTID_INT * btid, const TP_DOMAIN * node_key_t
   switch (type)
     {
     case DB_TYPE_SHORT:
-      search_key->value = db_get_short (key);
+      search_key->value = (UINT16) (db_get_short (key) ^ 0x8000);
       search_key->size = OR_SHORT_SIZE;
       break;
     case DB_TYPE_INTEGER:
-      search_key->value = db_get_int (key);
+      search_key->value = (UINT32) db_get_int (key) ^ 0x80000000U;
       search_key->size = OR_INT_SIZE;
       break;
     case DB_TYPE_BIGINT:
-      search_key->value = db_get_bigint (key);
+      search_key->value = (UINT64) db_get_bigint (key) ^ (1ULL << 63);
       search_key->size = OR_BIGINT_SIZE;
       break;
     case DB_TYPE_NUMERIC:
@@ -5400,7 +5400,7 @@ btree_image_search_key_init (const BTID_INT * btid, const TP_DOMAIN * node_key_t
 STATIC_INLINE DB_VALUE_COMPARE_RESULT
 btree_image_search_key_compare (const BTREE_IMAGE_SEARCH_KEY * search_key, const char *image)
 {
-  DB_BIGINT value;
+  UINT64 value;
   DB_VALUE_COMPARE_RESULT c;
 
   if (search_key->is_numeric)
@@ -5418,24 +5418,14 @@ btree_image_search_key_compare (const BTREE_IMAGE_SEARCH_KEY * search_key, const
   switch (search_key->size)
     {
     case OR_SHORT_SIZE:
-      {
-	short s;
-
-	memcpy (&s, image, sizeof (s));
-	value = s;
-      }
+      value = (UINT16) OR_GET_SHORT (image);
       break;
     case OR_INT_SIZE:
-      {
-	int i;
-
-	memcpy (&i, image, sizeof (i));
-	value = i;
-      }
+      value = (UINT32) OR_GET_INT (image);
       break;
     default:
       assert (search_key->size == OR_BIGINT_SIZE);
-      memcpy (&value, image, sizeof (value));
+      OR_GET_BIGINT (image, &value);
       break;
     }
 
