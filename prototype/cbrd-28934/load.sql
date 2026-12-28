@@ -1,0 +1,15 @@
+CREATE TABLE dg (x INT);
+INSERT INTO dg VALUES (0),(1),(2),(3),(4),(5),(6),(7),(8),(9);
+CREATE TABLE tn (id INT, p INT, a INT, b INT);
+CREATE TABLE tw (id INT, p INT, n NUMERIC(15,2), v VARCHAR(40), d DATETIME);
+CREATE TABLE o (id INT, l3 INT, l10 INT, l100 INT);
+INSERT INTO tn SELECT r, MOD (r * 37, 100), MOD (r, 1000), r FROM (SELECT ROWNUM - 1 AS r FROM dg a, dg b, dg c, dg d, dg e, dg f) q;
+INSERT INTO tw SELECT r, MOD (r * 37, 100), r * 1.37, 'row ' || r || ' of the wide table', DATETIME '2020-01-01 00:00:00' + r * 1000 FROM (SELECT ROWNUM - 1 AS r FROM dg a, dg b, dg c, dg d, dg e, dg f) q;
+INSERT INTO o SELECT r, r * 3, r * 10, r * 100 FROM (SELECT ROWNUM - 1 AS r FROM dg a, dg b, dg c, dg d) q;
+COMMIT;
+ALTER TABLE tn ADD PRIMARY KEY (id);
+ALTER TABLE tw ADD PRIMARY KEY (id);
+UPDATE STATISTICS ON tn, tw, o;
+COMMIT;
+SELECT COUNT (*), MIN (id), MAX (id) FROM tn;
+SELECT COUNT (*), MIN (id), MAX (id) FROM tw;

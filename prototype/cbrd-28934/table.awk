@@ -1,0 +1,4 @@
+# table.awk: count|name|cap|unit|form|value|min|max -> one line for a case and size, one column for a form
+BEGIN { FS = "|"; k = split ("A1 today,A2 today,A2f today,B today,A1,A2,A2f,B,C,C+,C1,C2,C2f,B ahead,B lazy,B one,B lazy ahead,B all,A1 lazy,A1 all,A2 all,A2f all,row executor", F, ","); printf "%-34s %5s", "case", "size"; for (i = 1; i <= k; i++) printf " %9s", F[i] (F[i] == "row executor" ? "" : ""); print "" }
+$1 == MODE && NF >= 8 { key = $2 "|" $3; if (!(key in seen)) { seen[key] = ++n; keys[n] = key }; v[key, $5] = $6; s[key, $5] = ($6 > 0) ? 100 * ($8 - $7) / $6 : 0 }
+END { for (j = 1; j <= n; j++) { split (keys[j], p, "|"); printf "%-34s %5s", p[1], p[2]; for (i = 1; i <= k; i++) { has = ((keys[j], F[i]) in v); printf " %9s", has ? sprintf ("%.1f", SPREAD ? s[keys[j], F[i]] : v[keys[j], F[i]]) : "-" }; print "" } }

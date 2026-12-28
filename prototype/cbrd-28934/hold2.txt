@@ -1,0 +1,296 @@
+result|narrow 100% scan[filter]>sum|1024|1000000/499500000/0/0/0.0
+hold|narrow 100% scan[filter]>sum|1024|A1|0|2190|1531|1440|2261|7535|18271
+hold|narrow 100% scan[filter]>sum|1024|B|0|2190|8018|7874|13224|23834|24512
+hold|narrow 100% scan[filter]>sum|1024|A1 all|0|2190|1599|1497|2629|5548|9395
+hold|narrow 100% scan[filter]>sum|1024|B one lazy|0|2190|7969|7435|13408|18155|27718
+hold|narrow 100% scan[filter]>sum|1024|A2 one lazy|0|2190|7101|6599|11860|14862|16581
+hold|narrow 100% scan[filter]>sum|1024|A2f one lazy|0|2190|7906|7418|13529|16852|18387
+hold|narrow 100% scan[filter]>sum|1024|B|1|2190|8170|7965|12692|16319|16715
+hold|narrow 100% scan[filter]>sum|1024|A1 all|1|2190|1537|1437|2233|7482|9575
+hold|narrow 100% scan[filter]>sum|1024|B one lazy|1|2190|7590|7428|11985|15549|18687
+hold|narrow 100% scan[filter]>sum|1024|A2 one lazy|1|2190|6633|6503|10082|13506|14014
+hold|narrow 100% scan[filter]>sum|1024|A2f one lazy|1|2190|7452|7327|11708|15198|20717
+hold|narrow 100% scan[filter]>sum|1024|A1|1|2190|1556|1471|2216|6489|12976
+hold|narrow 100% scan[filter]>sum|1024|A1 all|2|2190|1563|1421|2190|17742|26162
+hold|narrow 100% scan[filter]>sum|1024|B one lazy|2|2190|7190|7029|11431|23177|23889
+hold|narrow 100% scan[filter]>sum|1024|A2 one lazy|2|2190|6559|6392|11453|22891|23730
+hold|narrow 100% scan[filter]>sum|1024|A2f one lazy|2|2190|7447|7278|12898|23425|24527
+hold|narrow 100% scan[filter]>sum|1024|A1|2|2190|1533|1457|2182|6477|7740
+hold|narrow 100% scan[filter]>sum|1024|B|2|2190|7942|7832|13124|24222|24622
+hold|narrow 100% scan[filter]>sum|1024|B one lazy|3|2190|7433|7322|8760|23636|25352
+hold|narrow 100% scan[filter]>sum|1024|A2 one lazy|3|2190|6496|6388|7879|23399|28207
+hold|narrow 100% scan[filter]>sum|1024|A2f one lazy|3|2190|7347|7256|10857|19072|23667
+hold|narrow 100% scan[filter]>sum|1024|A1|3|2190|1508|1413|2163|3216|17794
+hold|narrow 100% scan[filter]>sum|1024|B|3|2190|7940|7742|14834|24326|28730
+hold|narrow 100% scan[filter]>sum|1024|A1 all|3|2190|1500|1409|2206|7046|17907
+hold|narrow 100% scan[filter]>sum|1024|A2 one lazy|4|2190|6469|6272|11309|23027|24256
+hold|narrow 100% scan[filter]>sum|1024|A2f one lazy|4|2190|7451|7207|15240|24144|24724
+hold|narrow 100% scan[filter]>sum|1024|A1|4|2190|1559|1461|2342|7706|18705
+hold|narrow 100% scan[filter]>sum|1024|B|4|2190|8014|7726|18583|24795|27420
+hold|narrow 100% scan[filter]>sum|1024|A1 all|4|2190|1525|1419|2236|7414|17768
+hold|narrow 100% scan[filter]>sum|1024|B one lazy|4|2190|7420|7211|13612|23758|23931
+hold|narrow 100% scan[filter]>sum|1024|row read|A1|20.07|19.80|20.20
+hold|narrow 100% scan[filter]>sum|1024|row read|B|17.86|17.69|18.21
+hold|narrow 100% scan[filter]>sum|1024|row read|A1 all|19.03|18.62|21.01
+hold|narrow 100% scan[filter]>sum|1024|row read|B one lazy|16.61|16.05|17.78
+hold|narrow 100% scan[filter]>sum|1024|row read|A2 one lazy|16.57|16.36|17.96
+hold|narrow 100% scan[filter]>sum|1024|row read|A2f one lazy|18.53|18.29|19.66
+result|narrow 1% scan[filter]>sum|1024|10000/4500000/0/0/0.0
+hold|narrow 1% scan[filter]>sum|1024|A1|0|2190|1601|1545|2309|7715|18249
+hold|narrow 1% scan[filter]>sum|1024|B|0|2190|6214|6041|11840|22539|23275
+hold|narrow 1% scan[filter]>sum|1024|A1 all|0|2190|1562|1464|2228|13034|18363
+hold|narrow 1% scan[filter]>sum|1024|B one lazy|0|2190|5818|5665|10339|21877|22245
+hold|narrow 1% scan[filter]>sum|1024|A2 one lazy|0|2190|5691|5531|9801|21895|22653
+hold|narrow 1% scan[filter]>sum|1024|A2f one lazy|0|2190|5879|5742|9401|21946|27905
+hold|narrow 1% scan[filter]>sum|1024|B|1|2190|6293|6170|11349|22264|23261
+hold|narrow 1% scan[filter]>sum|1024|A1 all|1|2190|1531|1470|2151|2756|7820
+hold|narrow 1% scan[filter]>sum|1024|B one lazy|1|2190|5872|5688|12191|22491|25238
+hold|narrow 1% scan[filter]>sum|1024|A2 one lazy|1|2190|5713|5548|10056|22286|22626
+hold|narrow 1% scan[filter]>sum|1024|A2f one lazy|1|2190|5758|5598|9627|21671|23280
+hold|narrow 1% scan[filter]>sum|1024|A1|1|2190|1588|1508|2219|13226|18689
+hold|narrow 1% scan[filter]>sum|1024|A1 all|2|2190|1547|1470|2181|6732|17557
+hold|narrow 1% scan[filter]>sum|1024|B one lazy|2|2190|5834|5692|9704|22121|27420
+hold|narrow 1% scan[filter]>sum|1024|A2 one lazy|2|2190|5769|5632|9084|16748|21943
+hold|narrow 1% scan[filter]>sum|1024|A2f one lazy|2|2190|5872|5758|9342|16704|22477
+hold|narrow 1% scan[filter]>sum|1024|A1|2|2190|1584|1555|2247|6529|18092
+hold|narrow 1% scan[filter]>sum|1024|B|2|2190|6314|6196|10029|17423|22928
+hold|narrow 1% scan[filter]>sum|1024|B one lazy|3|2190|7112|5724|8699|17159|2785771
+hold|narrow 1% scan[filter]>sum|1024|A2 one lazy|3|2190|5748|5645|7350|11461|12837
+hold|narrow 1% scan[filter]>sum|1024|A2f one lazy|3|2190|5841|5732|8703|18905|23098
+hold|narrow 1% scan[filter]>sum|1024|A1|3|2190|1596|1586|2159|2823|17778
+hold|narrow 1% scan[filter]>sum|1024|B|3|2190|6286|6207|7456|11391|14921
+hold|narrow 1% scan[filter]>sum|1024|A1 all|3|2190|1542|1485|2176|2387|5763
+hold|narrow 1% scan[filter]>sum|1024|A2 one lazy|4|2190|5728|5632|6922|11448|11770
+hold|narrow 1% scan[filter]>sum|1024|A2f one lazy|4|2190|5888|5799|8523|11767|14989
+hold|narrow 1% scan[filter]>sum|1024|A1|4|2190|1641|1632|2265|6666|7960
+hold|narrow 1% scan[filter]>sum|1024|B|4|2190|6328|6234|8535|12202|12778
+hold|narrow 1% scan[filter]>sum|1024|A1 all|4|2190|1550|1511|2162|2713|6936
+hold|narrow 1% scan[filter]>sum|1024|B one lazy|4|2190|5942|5846|8098|14158|22072
+hold|narrow 1% scan[filter]>sum|1024|row read|A1|16.48|16.38|16.77
+hold|narrow 1% scan[filter]>sum|1024|row read|B|14.11|13.94|14.19
+hold|narrow 1% scan[filter]>sum|1024|row read|A1 all|15.64|15.48|15.76
+hold|narrow 1% scan[filter]>sum|1024|row read|B one lazy|13.17|13.06|15.93
+hold|narrow 1% scan[filter]>sum|1024|row read|A2 one lazy|13.00|12.91|13.08
+hold|narrow 1% scan[filter]>sum|1024|row read|A2f one lazy|13.23|12.97|13.24
+result|wide 100% scan[filter]>sum|1024|1000000/0/68499931500000/141888890/2458861.49599000
+hold|wide 100% scan[filter]>sum|1024|A1|0|5210|1580|1498|2213|7788|18510
+hold|wide 100% scan[filter]>sum|1024|B|0|5210|6007|5838|9736|22395|28606
+hold|wide 100% scan[filter]>sum|1024|A1 all|0|5210|1575|1496|2232|7652|18112
+hold|wide 100% scan[filter]>sum|1024|B one lazy|0|5210|5837|5685|9209|21942|28083
+hold|wide 100% scan[filter]>sum|1024|A2 one lazy|0|5210|13030|12848|19161|29484|34723
+hold|wide 100% scan[filter]>sum|1024|A2f one lazy|0|5210|13456|13256|19550|29545|34547
+hold|wide 100% scan[filter]>sum|1024|B|1|5210|6007|5838|9578|22190|29174
+hold|wide 100% scan[filter]>sum|1024|A1 all|1|5210|1579|1504|2197|6737|18765
+hold|wide 100% scan[filter]>sum|1024|B one lazy|1|5210|5837|5736|7574|15707|22300
+hold|wide 100% scan[filter]>sum|1024|A2 one lazy|1|5210|13068|12926|18075|29058|33503
+hold|wide 100% scan[filter]>sum|1024|A2f one lazy|1|5210|13189|12983|21297|29762|31089
+hold|wide 100% scan[filter]>sum|1024|A1|1|5210|1568|1480|2225|12485|18321
+hold|wide 100% scan[filter]>sum|1024|A1 all|2|5210|2468|1597|6312|21713|22147
+hold|wide 100% scan[filter]>sum|1024|B one lazy|2|5210|8927|9514|14625|26492|32257
+hold|wide 100% scan[filter]>sum|1024|A2 one lazy|2|5210|13149|12947|19232|29692|33965
+hold|wide 100% scan[filter]>sum|1024|A2f one lazy|2|5210|13429|13227|20385|30508|46211
+hold|wide 100% scan[filter]>sum|1024|A1|2|5210|1574|1497|2228|7591|18498
+hold|wide 100% scan[filter]>sum|1024|B|2|5210|5841|5657|10393|22790|24577
+hold|wide 100% scan[filter]>sum|1024|B one lazy|3|5210|6347|5799|10733|14925|33444
+hold|wide 100% scan[filter]>sum|1024|A2 one lazy|3|5210|13211|13004|18458|20361|24964
+hold|wide 100% scan[filter]>sum|1024|A2f one lazy|3|5210|13405|13265|17995|28699|30569
+hold|wide 100% scan[filter]>sum|1024|A1|3|5210|1557|1492|2206|6806|8518
+hold|wide 100% scan[filter]>sum|1024|B|3|5210|6000|5850|9607|22138|27749
+hold|wide 100% scan[filter]>sum|1024|A1 all|3|5210|1546|1471|2183|6895|18215
+hold|wide 100% scan[filter]>sum|1024|A2 one lazy|4|5210|12972|12773|20228|29393|32459
+hold|wide 100% scan[filter]>sum|1024|A2f one lazy|4|5210|13344|13158|21292|30269|34883
+hold|wide 100% scan[filter]>sum|1024|A1|4|5210|1583|1500|2282|7430|18239
+hold|wide 100% scan[filter]>sum|1024|B|4|5210|6098|5958|9251|14323|38797
+hold|wide 100% scan[filter]>sum|1024|A1 all|4|5210|1582|1501|2247|7490|18484
+hold|wide 100% scan[filter]>sum|1024|B one lazy|4|5210|5880|5740|8856|14924|23947
+hold|wide 100% scan[filter]>sum|1024|row read|A1|36.57|36.53|37.17
+hold|wide 100% scan[filter]>sum|1024|row read|B|32.01|31.14|32.50
+hold|wide 100% scan[filter]>sum|1024|row read|A1 all|36.02|35.63|47.39
+hold|wide 100% scan[filter]>sum|1024|row read|B one lazy|31.38|31.15|47.35
+hold|wide 100% scan[filter]>sum|1024|row read|A2 one lazy|74.40|73.95|75.26
+hold|wide 100% scan[filter]>sum|1024|row read|A2f one lazy|76.09|74.85|76.28
+result|wide 1% scan[filter]>sum|1024|10000/0/684931500000/1418888/2458861.49500000
+hold|wide 1% scan[filter]>sum|1024|A1|0|5210|1566|1484|2187|6329|18037
+hold|wide 1% scan[filter]>sum|1024|B|0|5210|3350|3272|4583|9608|25054
+hold|wide 1% scan[filter]>sum|1024|A1 all|0|5210|1567|1479|2233|8450|18676
+hold|wide 1% scan[filter]>sum|1024|B one lazy|0|5210|3114|2981|4866|14611|26251
+hold|wide 1% scan[filter]>sum|1024|A2 one lazy|0|5210|3119|2995|4563|15071|19818
+hold|wide 1% scan[filter]>sum|1024|A2f one lazy|0|5210|3202|3099|4689|11314|19111
+hold|wide 1% scan[filter]>sum|1024|B|1|5210|3321|3225|4812|11613|22575
+hold|wide 1% scan[filter]>sum|1024|A1 all|1|5210|1563|1483|2155|4407|17671
+hold|wide 1% scan[filter]>sum|1024|B one lazy|1|5210|3067|2971|4448|9484|19310
+hold|wide 1% scan[filter]>sum|1024|A2 one lazy|1|5210|3135|3012|4627|13992|20787
+hold|wide 1% scan[filter]>sum|1024|A2f one lazy|1|5210|3159|3021|4727|19378|24607
+hold|wide 1% scan[filter]>sum|1024|A1|1|5210|1575|1481|2269|8319|21682
+hold|wide 1% scan[filter]>sum|1024|A1 all|2|5210|1565|1474|2239|7414|18319
+hold|wide 1% scan[filter]>sum|1024|B one lazy|2|5210|3124|3014|4719|10634|30925
+hold|wide 1% scan[filter]>sum|1024|A2 one lazy|2|5210|3170|3061|4585|11931|21924
+hold|wide 1% scan[filter]>sum|1024|A2f one lazy|2|5210|3240|3132|4742|12515|20698
+hold|wide 1% scan[filter]>sum|1024|A1|2|5210|1574|1492|2282|6660|18234
+hold|wide 1% scan[filter]>sum|1024|B|2|5210|3414|3276|5543|11224|12748
+hold|wide 1% scan[filter]>sum|1024|B one lazy|3|5210|3092|2991|4583|10650|26305
+hold|wide 1% scan[filter]>sum|1024|A2 one lazy|3|5210|3132|3026|4657|12077|19861
+hold|wide 1% scan[filter]>sum|1024|A2f one lazy|3|5210|3286|3088|5673|18902|20413
+hold|wide 1% scan[filter]>sum|1024|A1|3|5210|1601|1527|2351|5508|8723
+hold|wide 1% scan[filter]>sum|1024|B|3|5210|3369|3278|5022|9840|19672
+hold|wide 1% scan[filter]>sum|1024|A1 all|3|5210|1575|1499|2279|3113|8156
+hold|wide 1% scan[filter]>sum|1024|A2 one lazy|4|5210|3202|3076|4958|11340|22808
+hold|wide 1% scan[filter]>sum|1024|A2f one lazy|4|5210|3250|3120|4969|14102|20777
+hold|wide 1% scan[filter]>sum|1024|A1|4|5210|1607|1515|2417|8416|18037
+hold|wide 1% scan[filter]>sum|1024|B|4|5210|3333|3231|4979|11030|12015
+hold|wide 1% scan[filter]>sum|1024|A1 all|4|5210|1572|1495|2265|7044|8505
+hold|wide 1% scan[filter]>sum|1024|B one lazy|4|5210|3112|2976|4845|19253|20397
+hold|wide 1% scan[filter]>sum|1024|row read|A1|22.92|22.78|23.48
+hold|wide 1% scan[filter]>sum|1024|row read|B|18.20|18.01|18.57
+hold|wide 1% scan[filter]>sum|1024|row read|A1 all|21.99|21.85|29.95
+hold|wide 1% scan[filter]>sum|1024|row read|B one lazy|16.95|16.76|17.00
+hold|wide 1% scan[filter]>sum|1024|row read|A2 one lazy|17.45|17.39|17.79
+hold|wide 1% scan[filter]>sum|1024|row read|A2f one lazy|17.70|17.25|17.98
+result|TPC-H Q6|1024|122968665.0768/114050
+hold|TPC-H Q6|1024|A1|0|68416|1793|1716|2526|8478|32348
+hold|TPC-H Q6|1024|B|0|68416|6040|5960|10050|19641|29457
+hold|TPC-H Q6|1024|A1 all|0|68416|2428|1804|6212|10898|31745
+hold|TPC-H Q6|1024|B one lazy|0|68416|4416|4388|6213|16338|30818
+hold|TPC-H Q6|1024|A2 one lazy|0|68416|4128|4042|6499|20068|26982
+hold|TPC-H Q6|1024|A2f one lazy|0|68416|4577|4266|8458|14426|2164171
+hold|TPC-H Q6|1024|B|1|68416|6082|5972|10618|18515|38849
+hold|TPC-H Q6|1024|A1 all|1|68416|1768|1693|2424|12663|22365
+hold|TPC-H Q6|1024|B one lazy|1|68416|4489|4404|7331|15679|2143007
+hold|TPC-H Q6|1024|A2 one lazy|1|68416|4124|4042|6011|20474|29756
+hold|TPC-H Q6|1024|A2f one lazy|1|68416|4179|4100|6219|20588|26038
+hold|TPC-H Q6|1024|A1|1|68416|1792|1708|2642|11605|24336
+hold|TPC-H Q6|1024|A1 all|2|68416|1778|1697|2463|12744|19330
+hold|TPC-H Q6|1024|B one lazy|2|68416|4408|4364|6581|19923|31747
+hold|TPC-H Q6|1024|A2 one lazy|2|68416|4223|4117|6937|15106|25662
+hold|TPC-H Q6|1024|A2f one lazy|2|68416|4340|4213|7225|15862|1200054
+hold|TPC-H Q6|1024|A1|2|68416|1804|1718|2649|12720|18974
+hold|TPC-H Q6|1024|B|2|68416|6108|5946|11248|22088|32352
+hold|TPC-H Q6|1024|B one lazy|3|68416|4476|4380|7763|20643|841261
+hold|TPC-H Q6|1024|A2 one lazy|3|68416|4311|4094|8038|20748|35826
+hold|TPC-H Q6|1024|A2f one lazy|3|68416|4250|4159|6987|16885|24837
+hold|TPC-H Q6|1024|A1|3|68416|1796|1716|2597|8771|23362
+hold|TPC-H Q6|1024|B|3|68416|6149|5931|10574|22520|7635962
+hold|TPC-H Q6|1024|A1 all|3|68416|2418|1789|6326|11400|22414
+hold|TPC-H Q6|1024|A2 one lazy|4|68416|4132|4035|6858|20074|32112
+hold|TPC-H Q6|1024|A2f one lazy|4|68416|4238|4125|7366|20740|28921
+hold|TPC-H Q6|1024|A1|4|68416|1875|1781|2940|10264|24200
+hold|TPC-H Q6|1024|B|4|68416|7021|6176|13086|23530|34540
+hold|TPC-H Q6|1024|A1 all|4|68416|1775|1687|2507|12843|23607
+hold|TPC-H Q6|1024|B one lazy|4|68416|4487|4403|7591|20334|33782
+hold|TPC-H Q6|1024|row read|A1|65.00|64.65|71.44
+hold|TPC-H Q6|1024|row read|B|71.36|70.57|81.77
+hold|TPC-H Q6|1024|row read|A1 all|57.94|57.58|67.65
+hold|TPC-H Q6|1024|row read|B one lazy|52.81|51.94|52.88
+hold|TPC-H Q6|1024|row read|A2 one lazy|53.08|52.95|55.58
+hold|TPC-H Q6|1024|row read|A2f one lazy|50.91|50.05|54.90
+result|TPC-H Q1 without GROUP BY|1024|150793135/226107857039.44/214797205463.9751/223389560757.164613/5914223
+hold|TPC-H Q1 without GROUP BY|1024|A1|0|68416|1829|1751|3079|7912|22281
+hold|TPC-H Q1 without GROUP BY|1024|B|0|68416|12645|12396|18733|28980|164717
+hold|TPC-H Q1 without GROUP BY|1024|A1 all|0|68416|1796|1722|2624|7677|18682
+hold|TPC-H Q1 without GROUP BY|1024|B one lazy|0|68416|12317|11410|19701|30990|47705
+hold|TPC-H Q1 without GROUP BY|1024|A2 one lazy|0|68416|8849|8637|12995|25170|37145
+hold|TPC-H Q1 without GROUP BY|1024|A2f one lazy|0|68416|10135|9200|15896|26828|39873
+hold|TPC-H Q1 without GROUP BY|1024|B|1|68416|13400|12467|24109|29625|7932506
+hold|TPC-H Q1 without GROUP BY|1024|A1 all|1|68416|2169|1805|6130|11487|19805
+hold|TPC-H Q1 without GROUP BY|1024|B one lazy|1|68416|12741|11635|19219|27270|8188527
+hold|TPC-H Q1 without GROUP BY|1024|A2 one lazy|1|68416|8913|8682|13146|21437|30235
+hold|TPC-H Q1 without GROUP BY|1024|A2f one lazy|1|68416|9425|9035|14357|25157|44664
+hold|TPC-H Q1 without GROUP BY|1024|A1|1|68416|1806|1727|2643|10070|19258
+hold|TPC-H Q1 without GROUP BY|1024|A1 all|2|68416|1805|1718|2600|11626|466588
+hold|TPC-H Q1 without GROUP BY|1024|B one lazy|2|68416|11519|11227|18970|27654|51018
+hold|TPC-H Q1 without GROUP BY|1024|A2 one lazy|2|68416|8881|8629|13860|25177|43516
+hold|TPC-H Q1 without GROUP BY|1024|A2f one lazy|2|68416|9420|9040|14819|25138|721285
+hold|TPC-H Q1 without GROUP BY|1024|A1|2|68416|1868|1763|3238|10259|20747
+hold|TPC-H Q1 without GROUP BY|1024|B|2|68416|12482|12267|19346|28894|44261
+hold|TPC-H Q1 without GROUP BY|1024|B one lazy|3|68416|11609|11232|19923|28125|45559
+hold|TPC-H Q1 without GROUP BY|1024|A2 one lazy|3|68416|8937|8602|14456|25158|48269
+hold|TPC-H Q1 without GROUP BY|1024|A2f one lazy|3|68416|9231|8931|14957|25682|41354
+hold|TPC-H Q1 without GROUP BY|1024|A1|3|68416|1790|1708|2607|9464|35421
+hold|TPC-H Q1 without GROUP BY|1024|B|3|68416|12824|12199|22181|30168|4281858
+hold|TPC-H Q1 without GROUP BY|1024|A1 all|3|68416|1906|1716|5942|13051|27256
+hold|TPC-H Q1 without GROUP BY|1024|A2 one lazy|4|68416|8863|8590|14162|25111|32088
+hold|TPC-H Q1 without GROUP BY|1024|A2f one lazy|4|68416|10139|9110|18782|28535|50123
+hold|TPC-H Q1 without GROUP BY|1024|A1|4|68416|1798|1720|2629|9620|23171
+hold|TPC-H Q1 without GROUP BY|1024|B|4|68416|13437|12433|23749|32214|45334
+hold|TPC-H Q1 without GROUP BY|1024|A1 all|4|68416|1827|1737|2839|12670|27613
+hold|TPC-H Q1 without GROUP BY|1024|B one lazy|4|68416|12466|11361|21808|31104|7882577
+hold|TPC-H Q1 without GROUP BY|1024|row read|A1|140.62|138.94|144.71
+hold|TPC-H Q1 without GROUP BY|1024|row read|B|147.71|143.98|154.67
+hold|TPC-H Q1 without GROUP BY|1024|row read|A1 all|139.37|137.83|147.50
+hold|TPC-H Q1 without GROUP BY|1024|row read|B one lazy|142.18|133.03|146.68
+hold|TPC-H Q1 without GROUP BY|1024|row read|A2 one lazy|193.54|192.75|194.82
+hold|TPC-H Q1 without GROUP BY|1024|row read|A2f one lazy|194.18|189.63|199.93
+result|wide small 100% scan[filter]>sum|1024|1000000/0/6849931500000/140888900/2458851.13599000
+hold|wide small 100% scan[filter]>sum|1024|A1|0|5220|1253|1199|1893|5875|18300
+hold|wide small 100% scan[filter]>sum|1024|B|0|5220|5550|5500|8249|21970|28186
+hold|wide small 100% scan[filter]>sum|1024|A1 all|0|5220|1138|1068|1694|7522|17799
+hold|wide small 100% scan[filter]>sum|1024|B one lazy|0|5220|5485|5435|7111|12335|21803
+hold|wide small 100% scan[filter]>sum|1024|A2 one lazy|0|5220|12877|12695|23395|29865|34127
+hold|wide small 100% scan[filter]>sum|1024|A2f one lazy|0|5220|13212|13084|21081|30312|33277
+hold|wide small 100% scan[filter]>sum|1024|B|1|5220|5948|5848|8824|15197|19267
+hold|wide small 100% scan[filter]>sum|1024|A1 all|1|5220|1300|1227|1952|7532|17488
+hold|wide small 100% scan[filter]>sum|1024|B one lazy|1|5220|5478|5354|9376|22096|22600
+hold|wide small 100% scan[filter]>sum|1024|A2 one lazy|1|5220|12841|12678|23030|29618|36566
+hold|wide small 100% scan[filter]>sum|1024|A2f one lazy|1|5220|13415|13310|18897|29725|30784
+hold|wide small 100% scan[filter]>sum|1024|A1|1|5220|1358|1283|2001|12295|18216
+hold|wide small 100% scan[filter]>sum|1024|A1 all|2|5220|1235|1161|1825|7966|18424
+hold|wide small 100% scan[filter]>sum|1024|B one lazy|2|5220|5562|5466|8672|13701|23512
+hold|wide small 100% scan[filter]>sum|1024|A2 one lazy|2|5220|13133|12853|20123|29389|51431
+hold|wide small 100% scan[filter]>sum|1024|A2f one lazy|2|5220|13567|13423|18843|21963|41985
+hold|wide small 100% scan[filter]>sum|1024|A1|2|5220|1290|1234|1947|7164|9531
+hold|wide small 100% scan[filter]>sum|1024|B|2|5220|5754|5696|7233|12600|18341
+hold|wide small 100% scan[filter]>sum|1024|B one lazy|3|5220|5553|5500|6704|11629|21785
+hold|wide small 100% scan[filter]>sum|1024|A2 one lazy|3|5220|12868|12787|18372|29132|32485
+hold|wide small 100% scan[filter]>sum|1024|A2f one lazy|3|5220|13216|13132|19378|29739|30621
+hold|wide small 100% scan[filter]>sum|1024|A1|3|5220|1271|1204|1923|6582|17474
+hold|wide small 100% scan[filter]>sum|1024|B|3|5220|5700|5604|9574|22167|24441
+hold|wide small 100% scan[filter]>sum|1024|A1 all|3|5220|1202|1128|1792|6545|18199
+hold|wide small 100% scan[filter]>sum|1024|A2 one lazy|4|5220|12997|12885|18274|29456|32675
+hold|wide small 100% scan[filter]>sum|1024|A2f one lazy|4|5220|13437|13328|19063|28662|30967
+hold|wide small 100% scan[filter]>sum|1024|A1|4|5220|1296|1232|1887|6674|20001
+hold|wide small 100% scan[filter]>sum|1024|B|4|5220|5704|5606|10506|22096|26582
+hold|wide small 100% scan[filter]>sum|1024|A1 all|4|5220|1247|1160|1837|12440|17941
+hold|wide small 100% scan[filter]>sum|1024|B one lazy|4|5220|5579|5483|9239|21844|23302
+hold|wide small 100% scan[filter]>sum|1024|row read|A1|35.26|34.94|35.49
+hold|wide small 100% scan[filter]>sum|1024|row read|B|30.42|29.61|31.67
+hold|wide small 100% scan[filter]>sum|1024|row read|A1 all|33.85|33.50|34.81
+hold|wide small 100% scan[filter]>sum|1024|row read|B one lazy|29.63|29.21|29.76
+hold|wide small 100% scan[filter]>sum|1024|row read|A2 one lazy|73.41|73.14|74.89
+hold|wide small 100% scan[filter]>sum|1024|row read|A2f one lazy|76.18|75.02|76.96
+result|wide small 1% scan[filter]>sum|1024|10000/0/68431500000/1408880/2458851.13500000
+hold|wide small 1% scan[filter]>sum|1024|A1|0|5220|1077|1015|1589|7410|18211
+hold|wide small 1% scan[filter]>sum|1024|B|0|5220|2920|2858|4269|12712|20843
+hold|wide small 1% scan[filter]>sum|1024|A1 all|0|5220|1072|1015|1607|5708|12025
+hold|wide small 1% scan[filter]>sum|1024|B one lazy|0|5220|2643|2610|3273|9272|19582
+hold|wide small 1% scan[filter]>sum|1024|A2 one lazy|0|5220|2694|2656|3532|8561|11156
+hold|wide small 1% scan[filter]>sum|1024|A2f one lazy|0|5220|2818|2772|3520|9246|10873
+hold|wide small 1% scan[filter]>sum|1024|B|1|5220|2898|2860|3509|8763|10379
+hold|wide small 1% scan[filter]>sum|1024|A1 all|1|5220|1074|1023|1525|1920|6620
+hold|wide small 1% scan[filter]>sum|1024|B one lazy|1|5220|2639|2606|3269|8808|23927
+hold|wide small 1% scan[filter]>sum|1024|A2 one lazy|1|5220|2690|2654|3398|9165|16847
+hold|wide small 1% scan[filter]>sum|1024|A2f one lazy|1|5220|2836|2732|4628|10462|19499
+hold|wide small 1% scan[filter]>sum|1024|A1|1|5220|1121|1057|1639|6543|18042
+hold|wide small 1% scan[filter]>sum|1024|A1 all|2|5220|1120|1064|1631|2159|10413
+hold|wide small 1% scan[filter]>sum|1024|B one lazy|2|5220|2639|2601|3480|8870|19635
+hold|wide small 1% scan[filter]>sum|1024|A2 one lazy|2|5220|2717|2664|3417|9339|38349
+hold|wide small 1% scan[filter]>sum|1024|A2f one lazy|2|5220|4101|2861|5177|14747|5411207
+hold|wide small 1% scan[filter]>sum|1024|A1|2|5220|1216|1150|1836|7869|9699
+hold|wide small 1% scan[filter]>sum|1024|B|2|5220|2954|2901|3679|10976|13729
+hold|wide small 1% scan[filter]>sum|1024|B one lazy|3|5220|2720|2659|3657|9327|12434
+hold|wide small 1% scan[filter]>sum|1024|A2 one lazy|3|5220|2780|2711|4194|9514|12395
+hold|wide small 1% scan[filter]>sum|1024|A2f one lazy|3|5220|2869|2799|4169|9254|22013
+hold|wide small 1% scan[filter]>sum|1024|A1|3|5220|1178|1117|1746|2291|14805
+hold|wide small 1% scan[filter]>sum|1024|B|3|5220|2940|2889|3860|8806|10130
+hold|wide small 1% scan[filter]>sum|1024|A1 all|3|5220|1062|1006|1554|2194|7023
+hold|wide small 1% scan[filter]>sum|1024|A2 one lazy|4|5220|2709|2664|3378|9359|19293
+hold|wide small 1% scan[filter]>sum|1024|A2f one lazy|4|5220|2769|2724|3542|14227|19979
+hold|wide small 1% scan[filter]>sum|1024|A1|4|5220|1120|1052|1657|7219|17284
+hold|wide small 1% scan[filter]>sum|1024|B|4|5220|2955|2878|4212|14794|19817
+hold|wide small 1% scan[filter]>sum|1024|A1 all|4|5220|1155|1071|1692|12455|17813
+hold|wide small 1% scan[filter]>sum|1024|B one lazy|4|5220|2619|2566|3507|14058|19489
+hold|wide small 1% scan[filter]>sum|1024|row read|A1|20.35|19.95|21.02
+hold|wide small 1% scan[filter]>sum|1024|row read|B|15.99|15.76|16.06
+hold|wide small 1% scan[filter]>sum|1024|row read|A1 all|19.30|19.03|19.56
+hold|wide small 1% scan[filter]>sum|1024|row read|B one lazy|14.42|14.30|14.84
+hold|wide small 1% scan[filter]>sum|1024|row read|A2 one lazy|15.13|15.07|15.55
+hold|wide small 1% scan[filter]>sum|1024|row read|A2f one lazy|15.53|15.15|22.21

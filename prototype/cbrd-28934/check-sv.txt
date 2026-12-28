@@ -1,0 +1,12 @@
+result|TPC-H Q6|1024|1165995.8798/1037
+count|TPC-H Q6|1024|row read|A1|3.45|3.45|3.45
+count|TPC-H Q6|1024|row read|A2|3.15|3.15|3.15
+count|TPC-H Q6|1024|row read|A2f|3.09|3.09|3.09
+count|TPC-H Q6|1024|row read|B|3.13|3.13|3.13
+count|TPC-H Q6|1024|row read|C|3.13|3.13|3.13
+result|TPC-H Q1 without GROUP BY|1024|1253239/1877116175.79/1783243516.3412/1854640486.152169/49158
+count|TPC-H Q1 without GROUP BY|1024|row read|A1|8.38|8.38|8.38
+count|TPC-H Q1 without GROUP BY|1024|row read|A2|8.92|8.92|8.92
+count|TPC-H Q1 without GROUP BY|1024|row read|A2f|8.72|8.72|8.72
+count|TPC-H Q1 without GROUP BY|1024|row read|B|8.06|8.06|8.06
+count|TPC-H Q1 without GROUP BY|1024|row read|C|8.06|8.06|8.06

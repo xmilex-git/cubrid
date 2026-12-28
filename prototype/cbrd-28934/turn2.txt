@@ -1,0 +1,186 @@
+result|narrow 100% scan[filter]>sum|1024|1000000/499500000/0/0/0.0
+result of row executor|narrow 100% scan[filter]>sum|499500000
+time|narrow 100% scan[filter]>sum|1024|row read|A1|19.21|18.81|22.31
+elapsed|narrow 100% scan[filter]>sum|1024|ms|A1|19.29|18.88|22.44
+time|narrow 100% scan[filter]>sum|1024|row read|B|16.77|16.44|17.20
+elapsed|narrow 100% scan[filter]>sum|1024|ms|B|16.85|16.52|17.28
+time|narrow 100% scan[filter]>sum|1024|row read|C|16.81|16.41|17.26
+elapsed|narrow 100% scan[filter]>sum|1024|ms|C|16.88|16.48|17.34
+time|narrow 100% scan[filter]>sum|1024|row read|B all|17.68|17.38|29.86
+elapsed|narrow 100% scan[filter]>sum|1024|ms|B all|17.75|17.44|30.00
+time|narrow 100% scan[filter]>sum|1024|row read|A1 all|18.37|17.70|18.83
+elapsed|narrow 100% scan[filter]>sum|1024|ms|A1 all|18.45|17.76|18.90
+time|narrow 100% scan[filter]>sum|1024|row read|B one lazy|16.44|15.79|18.96
+elapsed|narrow 100% scan[filter]>sum|1024|ms|B one lazy|16.51|15.85|19.05
+time|narrow 100% scan[filter]>sum|1024|row read|B next lazy|17.73|17.50|18.10
+elapsed|narrow 100% scan[filter]>sum|1024|ms|B next lazy|17.81|17.57|18.19
+time|narrow 100% scan[filter]>sum|1024|row read|A2 one lazy|15.97|15.73|16.34
+elapsed|narrow 100% scan[filter]>sum|1024|ms|A2 one lazy|16.04|15.80|16.48
+time|narrow 100% scan[filter]>sum|1024|row read|A2f one lazy|17.93|17.54|18.33
+elapsed|narrow 100% scan[filter]>sum|1024|ms|A2f one lazy|18.00|17.62|18.44
+time|narrow 100% scan[filter]>sum|1024|row read|C one lazy|16.10|15.38|25.91
+elapsed|narrow 100% scan[filter]>sum|1024|ms|C one lazy|16.17|15.44|26.09
+time|narrow 100% scan[filter]>sum|1024|row read|row executor|37.48|35.92|58.16
+elapsed|narrow 100% scan[filter]>sum|1024|ms|row executor|37.67|36.08|58.63
+result|narrow 1% scan[filter]>sum|1024|10000/4500000/0/0/0.0
+result of row executor|narrow 1% scan[filter]>sum|4500000
+time|narrow 1% scan[filter]>sum|1024|row read|A1|15.89|15.65|22.47
+elapsed|narrow 1% scan[filter]>sum|1024|ms|A1|15.96|15.71|22.61
+time|narrow 1% scan[filter]>sum|1024|row read|B|13.25|13.03|14.38
+elapsed|narrow 1% scan[filter]>sum|1024|ms|B|13.31|13.10|14.45
+time|narrow 1% scan[filter]>sum|1024|row read|C|13.35|13.13|14.50
+elapsed|narrow 1% scan[filter]>sum|1024|ms|C|13.40|13.18|14.57
+time|narrow 1% scan[filter]>sum|1024|row read|B all|14.15|14.04|14.97
+elapsed|narrow 1% scan[filter]>sum|1024|ms|B all|14.21|14.10|15.04
+time|narrow 1% scan[filter]>sum|1024|row read|A1 all|15.07|14.90|16.10
+elapsed|narrow 1% scan[filter]>sum|1024|ms|A1 all|15.16|14.97|16.18
+time|narrow 1% scan[filter]>sum|1024|row read|B one lazy|12.41|12.31|14.27
+elapsed|narrow 1% scan[filter]>sum|1024|ms|B one lazy|12.46|12.36|14.34
+time|narrow 1% scan[filter]>sum|1024|row read|B next lazy|14.38|14.25|27.19
+elapsed|narrow 1% scan[filter]>sum|1024|ms|B next lazy|14.44|14.30|27.31
+time|narrow 1% scan[filter]>sum|1024|row read|A2 one lazy|12.56|12.32|13.18
+elapsed|narrow 1% scan[filter]>sum|1024|ms|A2 one lazy|12.63|12.37|13.26
+time|narrow 1% scan[filter]>sum|1024|row read|A2f one lazy|12.65|12.36|13.13
+elapsed|narrow 1% scan[filter]>sum|1024|ms|A2f one lazy|12.71|12.42|13.21
+time|narrow 1% scan[filter]>sum|1024|row read|C one lazy|12.73|12.18|13.95
+elapsed|narrow 1% scan[filter]>sum|1024|ms|C one lazy|12.78|12.23|14.02
+time|narrow 1% scan[filter]>sum|1024|row read|row executor|29.56|28.95|42.32
+elapsed|narrow 1% scan[filter]>sum|1024|ms|row executor|29.70|29.09|42.64
+result|wide 100% scan[filter]>sum|1024|1000000/0/68499931500000/141888890/2458861.49599000
+result of row executor|wide 100% scan[filter]>sum|684999315000/27888890/01/12/2020'
+time|wide 100% scan[filter]>sum|1024|row read|A1|36.64|36.11|37.88
+elapsed|wide 100% scan[filter]>sum|1024|ms|A1|36.81|36.27|38.04
+time|wide 100% scan[filter]>sum|1024|row read|B|33.04|31.60|34.98
+elapsed|wide 100% scan[filter]>sum|1024|ms|B|33.18|31.76|35.17
+time|wide 100% scan[filter]>sum|1024|row read|C|32.03|31.22|35.66
+elapsed|wide 100% scan[filter]>sum|1024|ms|C|32.17|31.37|35.87
+time|wide 100% scan[filter]>sum|1024|row read|B all|34.43|33.61|36.13
+elapsed|wide 100% scan[filter]>sum|1024|ms|B all|34.62|33.75|36.35
+time|wide 100% scan[filter]>sum|1024|row read|A1 all|35.02|34.51|37.04
+elapsed|wide 100% scan[filter]>sum|1024|ms|A1 all|35.20|34.65|37.23
+time|wide 100% scan[filter]>sum|1024|row read|B one lazy|31.38|30.67|32.20
+elapsed|wide 100% scan[filter]>sum|1024|ms|B one lazy|31.53|30.80|32.36
+time|wide 100% scan[filter]>sum|1024|row read|B next lazy|30.70|30.52|32.00
+elapsed|wide 100% scan[filter]>sum|1024|ms|B next lazy|30.85|30.64|32.16
+time|wide 100% scan[filter]>sum|1024|row read|A2 one lazy|74.19|73.72|77.02
+elapsed|wide 100% scan[filter]>sum|1024|ms|A2 one lazy|74.50|74.05|77.37
+time|wide 100% scan[filter]>sum|1024|row read|A2f one lazy|76.43|75.14|78.80
+elapsed|wide 100% scan[filter]>sum|1024|ms|A2f one lazy|76.77|75.45|79.17
+time|wide 100% scan[filter]>sum|1024|row read|C one lazy|32.36|31.04|48.93
+elapsed|wide 100% scan[filter]>sum|1024|ms|C one lazy|32.52|31.18|49.27
+time|wide 100% scan[filter]>sum|1024|row read|row executor|414.39|409.42|441.89
+elapsed|wide 100% scan[filter]>sum|1024|ms|row executor|415.92|410.73|443.63
+result|wide 1% scan[filter]>sum|1024|10000/0/684931500000/1418888/2458861.49500000
+result of row executor|wide 1% scan[filter]>sum|6849315000/278888/01/12/2020'
+time|wide 1% scan[filter]>sum|1024|row read|A1|22.05|21.66|22.73
+elapsed|wide 1% scan[filter]>sum|1024|ms|A1|22.15|21.75|22.85
+time|wide 1% scan[filter]>sum|1024|row read|B|17.32|17.09|17.50
+elapsed|wide 1% scan[filter]>sum|1024|ms|B|17.40|17.16|17.58
+time|wide 1% scan[filter]>sum|1024|row read|C|17.50|17.17|18.53
+elapsed|wide 1% scan[filter]>sum|1024|ms|C|17.59|17.25|18.63
+time|wide 1% scan[filter]>sum|1024|row read|B all|19.32|19.20|21.81
+elapsed|wide 1% scan[filter]>sum|1024|ms|B all|19.40|19.30|21.94
+time|wide 1% scan[filter]>sum|1024|row read|A1 all|20.73|20.39|21.63
+elapsed|wide 1% scan[filter]>sum|1024|ms|A1 all|20.81|20.48|21.75
+time|wide 1% scan[filter]>sum|1024|row read|B one lazy|16.33|16.27|17.04
+elapsed|wide 1% scan[filter]>sum|1024|ms|B one lazy|16.40|16.34|17.13
+time|wide 1% scan[filter]>sum|1024|row read|B next lazy|16.79|16.56|17.76
+elapsed|wide 1% scan[filter]>sum|1024|ms|B next lazy|16.86|16.63|17.84
+time|wide 1% scan[filter]>sum|1024|row read|A2 one lazy|16.84|16.56|16.96
+elapsed|wide 1% scan[filter]>sum|1024|ms|A2 one lazy|16.90|16.64|17.03
+time|wide 1% scan[filter]>sum|1024|row read|A2f one lazy|16.91|16.75|17.53
+elapsed|wide 1% scan[filter]>sum|1024|ms|A2f one lazy|16.98|16.83|17.64
+time|wide 1% scan[filter]>sum|1024|row read|C one lazy|16.77|16.43|17.56
+elapsed|wide 1% scan[filter]>sum|1024|ms|C one lazy|16.85|16.49|17.63
+time|wide 1% scan[filter]>sum|1024|row read|row executor|40.05|39.27|40.86
+elapsed|wide 1% scan[filter]>sum|1024|ms|row executor|40.24|39.45|41.07
+result|TPC-H Q6|1024|122968665.0768/114050
+result of row executor|TPC-H Q6|122968665.0768/114050
+time|TPC-H Q6|1024|row read|A1|61.85|60.16|64.26
+elapsed|TPC-H Q6|1024|ms|A1|374.20|362.45|387.60
+time|TPC-H Q6|1024|row read|B|67.71|66.52|72.10
+elapsed|TPC-H Q6|1024|ms|B|408.06|400.98|435.51
+time|TPC-H Q6|1024|row read|C|67.39|66.43|68.93
+elapsed|TPC-H Q6|1024|ms|C|406.15|400.29|415.77
+time|TPC-H Q6|1024|row read|B all|50.47|49.82|53.58
+elapsed|TPC-H Q6|1024|ms|B all|304.04|300.38|322.99
+time|TPC-H Q6|1024|row read|A1 all|54.45|53.16|56.26
+elapsed|TPC-H Q6|1024|ms|A1 all|328.28|320.53|339.28
+time|TPC-H Q6|1024|row read|B one lazy|49.33|48.59|52.57
+elapsed|TPC-H Q6|1024|ms|B one lazy|297.58|292.78|319.92
+time|TPC-H Q6|1024|row read|B next lazy|45.70|44.24|46.70
+elapsed|TPC-H Q6|1024|ms|B next lazy|275.77|266.59|281.51
+time|TPC-H Q6|1024|row read|A2 one lazy|50.77|48.60|51.84
+elapsed|TPC-H Q6|1024|ms|A2 one lazy|306.37|292.79|313.19
+time|TPC-H Q6|1024|row read|A2f one lazy|47.41|46.61|48.66
+elapsed|TPC-H Q6|1024|ms|A2f one lazy|285.80|280.83|294.10
+time|TPC-H Q6|1024|row read|C one lazy|49.77|47.95|51.81
+elapsed|TPC-H Q6|1024|ms|C one lazy|300.01|288.86|312.63
+time|TPC-H Q6|1024|row read|row executor|58.28|56.69|59.70
+elapsed|TPC-H Q6|1024|ms|row executor|352.53|341.53|359.87
+result|TPC-H Q1 without GROUP BY|1024|150793135/226107857039.44/214797205463.9751/223389560757.164613/5914223
+result of row executor|TPC-H Q1 without GROUP BY|150793135/226107857039.44/214797205463.9751/223389560757.164613/5914223
+time|TPC-H Q1 without GROUP BY|1024|row read|A1|135.34|133.63|137.35
+elapsed|TPC-H Q1 without GROUP BY|1024|ms|A1|816.25|805.97|828.26
+time|TPC-H Q1 without GROUP BY|1024|row read|B|140.62|139.36|142.16
+elapsed|TPC-H Q1 without GROUP BY|1024|ms|B|848.02|839.80|856.76
+time|TPC-H Q1 without GROUP BY|1024|row read|C|140.96|140.00|142.60
+elapsed|TPC-H Q1 without GROUP BY|1024|ms|C|849.63|843.51|859.45
+time|TPC-H Q1 without GROUP BY|1024|row read|B all|128.93|127.45|131.32
+elapsed|TPC-H Q1 without GROUP BY|1024|ms|B all|777.42|767.88|791.99
+time|TPC-H Q1 without GROUP BY|1024|row read|A1 all|132.11|130.21|134.84
+elapsed|TPC-H Q1 without GROUP BY|1024|ms|A1 all|796.20|784.43|812.70
+time|TPC-H Q1 without GROUP BY|1024|row read|B one lazy|128.08|125.53|132.02
+elapsed|TPC-H Q1 without GROUP BY|1024|ms|B one lazy|772.03|756.28|796.44
+time|TPC-H Q1 without GROUP BY|1024|row read|B next lazy|124.02|122.48|124.40
+elapsed|TPC-H Q1 without GROUP BY|1024|ms|B next lazy|747.36|737.75|749.85
+time|TPC-H Q1 without GROUP BY|1024|row read|A2 one lazy|187.87|186.05|191.61
+elapsed|TPC-H Q1 without GROUP BY|1024|ms|A2 one lazy|1133.05|1120.79|1155.94
+time|TPC-H Q1 without GROUP BY|1024|row read|A2f one lazy|184.25|183.52|188.11
+elapsed|TPC-H Q1 without GROUP BY|1024|ms|A2f one lazy|1110.16|1106.43|1133.66
+time|TPC-H Q1 without GROUP BY|1024|row read|C one lazy|128.09|127.69|132.84
+elapsed|TPC-H Q1 without GROUP BY|1024|ms|C one lazy|771.91|769.92|800.99
+time|TPC-H Q1 without GROUP BY|1024|row read|row executor|217.90|213.30|222.93
+elapsed|TPC-H Q1 without GROUP BY|1024|ms|row executor|1314.52|1284.67|1344.76
+result|wide small 100% scan[filter]>sum|1024|1000000/0/6849931500000/140888900/2458851.13599000
+time|wide small 100% scan[filter]>sum|1024|row read|A1|34.95|33.73|35.07
+elapsed|wide small 100% scan[filter]>sum|1024|ms|A1|35.13|33.90|35.24
+time|wide small 100% scan[filter]>sum|1024|row read|B|30.04|29.34|31.08
+elapsed|wide small 100% scan[filter]>sum|1024|ms|B|30.21|29.49|31.23
+time|wide small 100% scan[filter]>sum|1024|row read|C|30.41|29.43|30.89
+elapsed|wide small 100% scan[filter]>sum|1024|ms|C|30.57|29.60|31.04
+time|wide small 100% scan[filter]>sum|1024|row read|B all|31.26|30.60|32.56
+elapsed|wide small 100% scan[filter]>sum|1024|ms|B all|31.40|30.77|32.74
+time|wide small 100% scan[filter]>sum|1024|row read|A1 all|33.05|32.29|36.49
+elapsed|wide small 100% scan[filter]>sum|1024|ms|A1 all|33.27|32.46|36.71
+time|wide small 100% scan[filter]>sum|1024|row read|B one lazy|29.31|28.49|31.48
+elapsed|wide small 100% scan[filter]>sum|1024|ms|B one lazy|29.48|28.62|31.69
+time|wide small 100% scan[filter]>sum|1024|row read|B next lazy|30.39|29.83|31.50
+elapsed|wide small 100% scan[filter]>sum|1024|ms|B next lazy|30.58|29.99|31.68
+time|wide small 100% scan[filter]>sum|1024|row read|A2 one lazy|72.80|72.51|75.98
+elapsed|wide small 100% scan[filter]>sum|1024|ms|A2 one lazy|73.25|72.96|76.48
+time|wide small 100% scan[filter]>sum|1024|row read|A2f one lazy|75.57|73.70|76.89
+elapsed|wide small 100% scan[filter]>sum|1024|ms|A2f one lazy|75.93|74.15|77.29
+time|wide small 100% scan[filter]>sum|1024|row read|C one lazy|29.24|28.70|30.29
+elapsed|wide small 100% scan[filter]>sum|1024|ms|C one lazy|29.40|28.85|30.46
+result|wide small 1% scan[filter]>sum|1024|10000/0/68431500000/1408880/2458851.13500000
+time|wide small 1% scan[filter]>sum|1024|row read|A1|19.52|19.33|20.09
+elapsed|wide small 1% scan[filter]>sum|1024|ms|A1|19.63|19.44|20.21
+time|wide small 1% scan[filter]>sum|1024|row read|B|15.13|14.54|15.36
+elapsed|wide small 1% scan[filter]>sum|1024|ms|B|15.24|14.61|15.45
+time|wide small 1% scan[filter]>sum|1024|row read|C|15.36|14.79|15.51
+elapsed|wide small 1% scan[filter]>sum|1024|ms|C|15.46|14.87|15.59
+time|wide small 1% scan[filter]>sum|1024|row read|B all|16.53|16.33|16.97
+elapsed|wide small 1% scan[filter]>sum|1024|ms|B all|16.63|16.41|17.06
+time|wide small 1% scan[filter]>sum|1024|row read|A1 all|18.99|18.21|19.79
+elapsed|wide small 1% scan[filter]>sum|1024|ms|A1 all|19.08|18.30|19.92
+time|wide small 1% scan[filter]>sum|1024|row read|B one lazy|14.51|14.11|16.10
+elapsed|wide small 1% scan[filter]>sum|1024|ms|B one lazy|14.59|14.19|16.20
+time|wide small 1% scan[filter]>sum|1024|row read|B next lazy|15.86|15.58|16.05
+elapsed|wide small 1% scan[filter]>sum|1024|ms|B next lazy|15.93|15.67|16.14
+time|wide small 1% scan[filter]>sum|1024|row read|A2 one lazy|14.96|14.43|16.25
+elapsed|wide small 1% scan[filter]>sum|1024|ms|A2 one lazy|15.03|14.51|16.41
+time|wide small 1% scan[filter]>sum|1024|row read|A2f one lazy|14.67|14.59|15.60
+elapsed|wide small 1% scan[filter]>sum|1024|ms|A2f one lazy|14.74|14.67|15.70
+time|wide small 1% scan[filter]>sum|1024|row read|C one lazy|14.08|13.90|14.62
+elapsed|wide small 1% scan[filter]>sum|1024|ms|C one lazy|14.15|13.96|14.71

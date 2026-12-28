@@ -1,0 +1,336 @@
+result|narrow 100% scan[filter]>sum|1|1000000/499500000/0/0/0.0
+count|narrow 100% scan[filter]>sum|1|row read|A1 today|735.80|735.80|735.80
+count|narrow 100% scan[filter]>sum|1|row read|A2 today|1616.41|1616.41|1616.41
+count|narrow 100% scan[filter]>sum|1|row read|A2f today|1762.41|1762.41|1762.41
+count|narrow 100% scan[filter]>sum|1|row read|A1|688.91|688.91|688.91
+count|narrow 100% scan[filter]>sum|1|row read|A2|1569.51|1569.51|1569.51
+count|narrow 100% scan[filter]>sum|1|row read|A2f|1715.52|1715.52|1715.52
+count|narrow 100% scan[filter]>sum|1|row read|B today|695.40|695.40|695.40
+count|narrow 100% scan[filter]>sum|1|row read|B|648.51|648.51|648.51
+count|narrow 100% scan[filter]>sum|1|row read|C|656.51|656.51|656.51
+count|narrow 100% scan[filter]>sum|1|row read|C1|661.91|661.91|661.91
+count|narrow 100% scan[filter]>sum|1|row read|C2f|1729.52|1729.52|1729.52
+count|narrow 100% scan[filter]>sum|1|row read|C+|603.46|603.46|603.46
+count|narrow 100% scan[filter]>sum|1|row read|B ahead|651.34|651.34|651.34
+count|narrow 100% scan[filter]>sum|1|row read|B lazy|684.35|684.35|684.35
+count|narrow 100% scan[filter]>sum|1|row read|B one|706.45|706.45|706.45
+count|narrow 100% scan[filter]>sum|1|row read|B lazy ahead|687.18|687.18|687.18
+count|narrow 100% scan[filter]>sum|1|row read|B all|655.28|655.28|655.28
+count|narrow 100% scan[filter]>sum|1|row read|A1 lazy|691.75|691.75|691.75
+count|narrow 100% scan[filter]>sum|1|row read|A1 all|659.85|659.85|659.85
+count|narrow 100% scan[filter]>sum|1|row read|A2 all|1576.28|1576.28|1576.28
+count|narrow 100% scan[filter]>sum|1|row read|A2f all|1722.28|1722.28|1722.28
+result|narrow 100% scan[filter]>sum|64|1000000/499500000/0/0/0.0
+count|narrow 100% scan[filter]>sum|64|row read|A1 today|183.49|183.49|183.49
+count|narrow 100% scan[filter]>sum|64|row read|A2 today|190.69|190.69|190.69
+count|narrow 100% scan[filter]>sum|64|row read|A2f today|206.71|206.71|206.71
+count|narrow 100% scan[filter]>sum|64|row read|A1|182.77|182.77|182.77
+count|narrow 100% scan[filter]>sum|64|row read|A2|189.98|189.98|189.98
+count|narrow 100% scan[filter]>sum|64|row read|A2f|206.07|206.07|206.07
+count|narrow 100% scan[filter]>sum|64|row read|B today|175.51|175.51|175.51
+count|narrow 100% scan[filter]>sum|64|row read|B|174.80|174.80|174.80
+count|narrow 100% scan[filter]>sum|64|row read|C|174.94|174.94|174.94
+count|narrow 100% scan[filter]>sum|64|row read|C1|182.30|182.30|182.30
+count|narrow 100% scan[filter]>sum|64|row read|C2f|206.36|206.36|206.36
+count|narrow 100% scan[filter]>sum|64|row read|C+|173.02|173.02|173.02
+count|narrow 100% scan[filter]>sum|64|row read|B ahead|177.63|177.63|177.63
+count|narrow 100% scan[filter]>sum|64|row read|B lazy|175.43|175.43|175.43
+count|narrow 100% scan[filter]>sum|64|row read|B one|166.46|166.46|166.46
+count|narrow 100% scan[filter]>sum|64|row read|B lazy ahead|178.26|178.26|178.26
+count|narrow 100% scan[filter]>sum|64|row read|B all|168.34|168.34|168.34
+count|narrow 100% scan[filter]>sum|64|row read|A1 lazy|182.83|182.83|182.83
+count|narrow 100% scan[filter]>sum|64|row read|A1 all|172.92|172.92|172.92
+count|narrow 100% scan[filter]>sum|64|row read|A2 all|183.53|183.53|183.53
+count|narrow 100% scan[filter]>sum|64|row read|A2f all|199.62|199.62|199.62
+result|narrow 100% scan[filter]>sum|256|1000000/499500000/0/0/0.0
+count|narrow 100% scan[filter]>sum|256|row read|A1 today|174.57|174.57|174.57
+count|narrow 100% scan[filter]>sum|256|row read|A2 today|170.06|170.06|170.06
+count|narrow 100% scan[filter]>sum|256|row read|A2f today|185.78|185.78|185.78
+count|narrow 100% scan[filter]>sum|256|row read|A1|174.48|174.48|174.48
+count|narrow 100% scan[filter]>sum|256|row read|A2|169.96|169.96|169.96
+count|narrow 100% scan[filter]>sum|256|row read|A2f|185.68|185.68|185.68
+count|narrow 100% scan[filter]>sum|256|row read|B today|167.03|167.03|167.03
+count|narrow 100% scan[filter]>sum|256|row read|B|166.93|166.93|166.93
+count|narrow 100% scan[filter]>sum|256|row read|C|166.97|166.97|166.97
+count|narrow 100% scan[filter]>sum|256|row read|C1|174.36|174.36|174.36
+count|narrow 100% scan[filter]>sum|256|row read|C2f|185.75|185.75|185.75
+count|narrow 100% scan[filter]>sum|256|row read|C+|165.73|165.73|165.73
+count|narrow 100% scan[filter]>sum|256|row read|B ahead|169.76|169.76|169.76
+count|narrow 100% scan[filter]>sum|256|row read|B lazy|167.09|167.09|167.09
+count|narrow 100% scan[filter]>sum|256|row read|B one|157.98|157.98|157.98
+count|narrow 100% scan[filter]>sum|256|row read|B lazy ahead|169.92|169.92|169.92
+count|narrow 100% scan[filter]>sum|256|row read|B all|160.57|160.57|160.57
+count|narrow 100% scan[filter]>sum|256|row read|A1 lazy|174.49|174.49|174.49
+count|narrow 100% scan[filter]>sum|256|row read|A1 all|165.14|165.14|165.14
+count|narrow 100% scan[filter]>sum|256|row read|A2 all|163.60|163.60|163.60
+count|narrow 100% scan[filter]>sum|256|row read|A2f all|179.32|179.32|179.32
+result|narrow 100% scan[filter]>sum|1024|1000000/499500000/0/0/0.0
+result of row executor|narrow 100% scan[filter]>sum|499500000
+count|narrow 100% scan[filter]>sum|1024|row read|A1 today|173.35|173.35|173.35
+count|narrow 100% scan[filter]>sum|1024|row read|A2 today|166.87|166.87|166.87
+count|narrow 100% scan[filter]>sum|1024|row read|A2f today|182.53|182.53|182.53
+count|narrow 100% scan[filter]>sum|1024|row read|A1|173.35|173.35|173.35
+count|narrow 100% scan[filter]>sum|1024|row read|A2|166.88|166.88|166.88
+count|narrow 100% scan[filter]>sum|1024|row read|A2f|182.59|182.59|182.59
+count|narrow 100% scan[filter]>sum|1024|row read|B today|165.88|165.88|165.88
+count|narrow 100% scan[filter]>sum|1024|row read|B|165.88|165.88|165.88
+count|narrow 100% scan[filter]>sum|1024|row read|C|165.90|165.90|165.90
+count|narrow 100% scan[filter]>sum|1024|row read|C1|173.29|173.29|173.29
+count|narrow 100% scan[filter]>sum|1024|row read|C2f|182.65|182.65|182.65
+count|narrow 100% scan[filter]>sum|1024|row read|C+|164.78|164.78|164.78
+count|narrow 100% scan[filter]>sum|1024|row read|B ahead|168.71|168.71|168.71
+count|narrow 100% scan[filter]>sum|1024|row read|B lazy|165.96|165.96|165.96
+count|narrow 100% scan[filter]>sum|1024|row read|B one|156.96|156.96|156.96
+count|narrow 100% scan[filter]>sum|1024|row read|B lazy ahead|168.79|168.79|168.79
+count|narrow 100% scan[filter]>sum|1024|row read|B all|159.66|159.66|159.66
+count|narrow 100% scan[filter]>sum|1024|row read|A1 lazy|173.36|173.36|173.36
+count|narrow 100% scan[filter]>sum|1024|row read|A1 all|164.24|164.24|164.24
+count|narrow 100% scan[filter]>sum|1024|row read|A2 all|160.66|160.66|160.66
+count|narrow 100% scan[filter]>sum|1024|row read|A2f all|176.31|176.31|176.31
+count|narrow 100% scan[filter]>sum|1024|row read|row executor|310.54|310.54|310.54
+result|narrow 1% scan[filter]>sum|1|10000/4500000/0/0/0.0
+count|narrow 1% scan[filter]>sum|1|row read|A1 today|494.24|494.24|494.24
+count|narrow 1% scan[filter]>sum|1|row read|A2 today|1381.78|1381.78|1381.78
+count|narrow 1% scan[filter]>sum|1|row read|A2f today|1357.50|1357.50|1357.50
+count|narrow 1% scan[filter]>sum|1|row read|A1|493.88|493.88|493.88
+count|narrow 1% scan[filter]>sum|1|row read|A2|1381.41|1381.41|1381.41
+count|narrow 1% scan[filter]>sum|1|row read|A2f|1357.14|1357.14|1357.14
+count|narrow 1% scan[filter]>sum|1|row read|B today|453.84|453.84|453.84
+count|narrow 1% scan[filter]>sum|1|row read|B|453.48|453.48|453.48
+count|narrow 1% scan[filter]>sum|1|row read|C|486.23|486.23|486.23
+count|narrow 1% scan[filter]>sum|1|row read|C1|493.61|493.61|493.61
+count|narrow 1% scan[filter]>sum|1|row read|C2f|1396.88|1396.88|1396.88
+count|narrow 1% scan[filter]>sum|1|row read|C+|430.21|430.21|430.21
+count|narrow 1% scan[filter]>sum|1|row read|B ahead|456.31|456.31|456.31
+count|narrow 1% scan[filter]>sum|1|row read|B lazy|484.37|484.37|484.37
+count|narrow 1% scan[filter]>sum|1|row read|B one|506.47|506.47|506.47
+count|narrow 1% scan[filter]>sum|1|row read|B lazy ahead|487.20|487.20|487.20
+count|narrow 1% scan[filter]>sum|1|row read|B all|455.30|455.30|455.30
+count|narrow 1% scan[filter]>sum|1|row read|A1 lazy|491.77|491.77|491.77
+count|narrow 1% scan[filter]>sum|1|row read|A1 all|459.87|459.87|459.87
+count|narrow 1% scan[filter]>sum|1|row read|A2 all|1383.23|1383.23|1383.23
+count|narrow 1% scan[filter]>sum|1|row read|A2f all|1360.93|1360.93|1360.93
+result|narrow 1% scan[filter]>sum|1024|10000/4500000/0/0/0.0
+result of row executor|narrow 1% scan[filter]>sum|4500000
+count|narrow 1% scan[filter]>sum|1024|row read|A1 today|133.00|133.00|133.00
+count|narrow 1% scan[filter]>sum|1024|row read|A2 today|125.54|125.54|125.54
+count|narrow 1% scan[filter]>sum|1024|row read|A2f today|125.83|125.83|125.83
+count|narrow 1% scan[filter]>sum|1024|row read|A1|133.01|133.01|133.01
+count|narrow 1% scan[filter]>sum|1024|row read|A2|125.54|125.54|125.54
+count|narrow 1% scan[filter]>sum|1024|row read|A2f|125.93|125.93|125.93
+count|narrow 1% scan[filter]>sum|1024|row read|B today|125.53|125.53|125.53
+count|narrow 1% scan[filter]>sum|1024|row read|B|125.54|125.54|125.54
+count|narrow 1% scan[filter]>sum|1024|row read|C|125.55|125.55|125.55
+count|narrow 1% scan[filter]>sum|1024|row read|C1|132.95|132.95|132.95
+count|narrow 1% scan[filter]>sum|1024|row read|C2f|126.02|126.02|126.02
+count|narrow 1% scan[filter]>sum|1024|row read|C+|124.43|124.43|124.43
+count|narrow 1% scan[filter]>sum|1024|row read|B ahead|128.36|128.36|128.36
+count|narrow 1% scan[filter]>sum|1024|row read|B lazy|125.61|125.61|125.61
+count|narrow 1% scan[filter]>sum|1024|row read|B one|116.61|116.61|116.61
+count|narrow 1% scan[filter]>sum|1024|row read|B lazy ahead|128.44|128.44|128.44
+count|narrow 1% scan[filter]>sum|1024|row read|B all|119.32|119.32|119.32
+count|narrow 1% scan[filter]>sum|1024|row read|A1 lazy|133.01|133.01|133.01
+count|narrow 1% scan[filter]>sum|1024|row read|A1 all|123.89|123.89|123.89
+count|narrow 1% scan[filter]>sum|1024|row read|A2 all|119.33|119.33|119.33
+count|narrow 1% scan[filter]>sum|1024|row read|A2f all|119.67|119.67|119.67
+count|narrow 1% scan[filter]>sum|1024|row read|row executor|235.14|235.14|235.14
+result|wide 100% scan[filter]>sum|1|1000000/0/68499931500000/141888890/2458861.49599000
+count|wide 100% scan[filter]>sum|1|row read|A1 today|1099.22|1099.22|1099.22
+count|wide 100% scan[filter]>sum|1|row read|A2 today|2031.62|2031.62|2031.62
+count|wide 100% scan[filter]>sum|1|row read|A2f today|2240.64|2240.64|2240.64
+count|wide 100% scan[filter]>sum|1|row read|A1|1052.47|1052.47|1052.47
+count|wide 100% scan[filter]>sum|1|row read|A2|1984.88|1984.88|1984.88
+count|wide 100% scan[filter]>sum|1|row read|A2f|2193.89|2193.89|2193.89
+count|wide 100% scan[filter]>sum|1|row read|B today|1048.62|1048.62|1048.62
+count|wide 100% scan[filter]>sum|1|row read|B|1001.87|1001.87|1001.87
+count|wide 100% scan[filter]>sum|1|row read|C|1009.88|1009.88|1009.88
+count|wide 100% scan[filter]>sum|1|row read|C1|1025.47|1025.47|1025.47
+count|wide 100% scan[filter]>sum|1|row read|C2f|2207.89|2207.89|2207.89
+count|wide 100% scan[filter]>sum|1|row read|C+|956.75|956.75|956.75
+count|wide 100% scan[filter]>sum|1|row read|B ahead|1008.60|1008.60|1008.60
+count|wide 100% scan[filter]>sum|1|row read|B lazy|1037.50|1037.50|1037.50
+count|wide 100% scan[filter]>sum|1|row read|B one|1059.74|1059.74|1059.74
+count|wide 100% scan[filter]>sum|1|row read|B lazy ahead|1044.22|1044.22|1044.22
+count|wide 100% scan[filter]>sum|1|row read|B all|1012.45|1012.45|1012.45
+count|wide 100% scan[filter]>sum|1|row read|A1 lazy|1055.10|1055.10|1055.10
+count|wide 100% scan[filter]>sum|1|row read|A1 all|1023.32|1023.32|1023.32
+count|wide 100% scan[filter]>sum|1|row read|A2 all|1995.46|1995.46|1995.46
+count|wide 100% scan[filter]>sum|1|row read|A2f all|2204.46|2204.46|2204.46
+result|wide 100% scan[filter]>sum|64|1000000/0/68499931500000/141888890/2458861.49599000
+count|wide 100% scan[filter]>sum|64|row read|A1 today|296.98|296.98|296.98
+count|wide 100% scan[filter]>sum|64|row read|A2 today|352.64|352.64|352.64
+count|wide 100% scan[filter]>sum|64|row read|A2f today|372.83|372.83|372.83
+count|wide 100% scan[filter]>sum|64|row read|A1|296.50|296.50|296.50
+count|wide 100% scan[filter]>sum|64|row read|A2|352.16|352.16|352.16
+count|wide 100% scan[filter]>sum|64|row read|A2f|372.35|372.35|372.35
+count|wide 100% scan[filter]>sum|64|row read|B today|278.86|278.86|278.86
+count|wide 100% scan[filter]>sum|64|row read|B|278.38|278.38|278.38
+count|wide 100% scan[filter]>sum|64|row read|C|278.51|278.51|278.51
+count|wide 100% scan[filter]>sum|64|row read|C1|296.08|296.08|296.08
+count|wide 100% scan[filter]>sum|64|row read|C2f|372.78|372.78|372.78
+count|wide 100% scan[filter]>sum|64|row read|C+|276.57|276.57|276.57
+count|wide 100% scan[filter]>sum|64|row read|B ahead|285.11|285.11|285.11
+count|wide 100% scan[filter]>sum|64|row read|B lazy|278.58|278.58|278.58
+count|wide 100% scan[filter]>sum|64|row read|B one|269.84|269.84|269.84
+count|wide 100% scan[filter]>sum|64|row read|B lazy ahead|285.30|285.30|285.30
+count|wide 100% scan[filter]>sum|64|row read|B all|275.71|275.71|275.71
+count|wide 100% scan[filter]>sum|64|row read|A1 lazy|296.17|296.17|296.17
+count|wide 100% scan[filter]>sum|64|row read|A1 all|286.59|286.59|286.59
+count|wide 100% scan[filter]>sum|64|row read|A2 all|349.49|349.49|349.49
+count|wide 100% scan[filter]>sum|64|row read|A2f all|369.74|369.74|369.74
+result|wide 100% scan[filter]>sum|256|1000000/0/68499931500000/141888890/2458861.49599000
+count|wide 100% scan[filter]>sum|256|row read|A1 today|286.42|286.42|286.42
+count|wide 100% scan[filter]>sum|256|row read|A2 today|327.77|327.77|327.77
+count|wide 100% scan[filter]>sum|256|row read|A2f today|344.17|344.17|344.17
+count|wide 100% scan[filter]>sum|256|row read|A1|286.43|286.43|286.43
+count|wide 100% scan[filter]>sum|256|row read|A2|327.78|327.78|327.78
+count|wide 100% scan[filter]>sum|256|row read|A2f|344.18|344.18|344.18
+count|wide 100% scan[filter]>sum|256|row read|B today|268.65|268.65|268.65
+count|wide 100% scan[filter]>sum|256|row read|B|268.66|268.66|268.66
+count|wide 100% scan[filter]>sum|256|row read|C|268.71|268.71|268.71
+count|wide 100% scan[filter]>sum|256|row read|C1|286.29|286.29|286.29
+count|wide 100% scan[filter]>sum|256|row read|C2f|344.26|344.26|344.26
+count|wide 100% scan[filter]>sum|256|row read|C+|267.41|267.41|267.41
+count|wide 100% scan[filter]>sum|256|row read|B ahead|275.38|275.38|275.38
+count|wide 100% scan[filter]>sum|256|row read|B lazy|268.85|268.85|268.85
+count|wide 100% scan[filter]>sum|256|row read|B one|259.80|259.80|259.80
+count|wide 100% scan[filter]>sum|256|row read|B lazy ahead|275.57|275.57|275.57
+count|wide 100% scan[filter]>sum|256|row read|B all|266.25|266.25|266.25
+count|wide 100% scan[filter]>sum|256|row read|A1 lazy|286.45|286.45|286.45
+count|wide 100% scan[filter]>sum|256|row read|A1 all|277.12|277.12|277.12
+count|wide 100% scan[filter]>sum|256|row read|A2 all|325.37|325.37|325.37
+count|wide 100% scan[filter]>sum|256|row read|A2f all|341.77|341.77|341.77
+result|wide 100% scan[filter]>sum|1024|1000000/0/68499931500000/141888890/2458861.49599000
+result of row executor|wide 100% scan[filter]>sum|684999315000/27888890/01/12/2020'
+count|wide 100% scan[filter]>sum|1024|row read|A1 today|286.92|286.92|286.92
+count|wide 100% scan[filter]>sum|1024|row read|A2 today|328.27|328.27|328.27
+count|wide 100% scan[filter]>sum|1024|row read|A2f today|344.52|344.52|344.52
+count|wide 100% scan[filter]>sum|1024|row read|A1|286.93|286.93|286.93
+count|wide 100% scan[filter]>sum|1024|row read|A2|328.28|328.28|328.28
+count|wide 100% scan[filter]>sum|1024|row read|A2f|344.69|344.69|344.69
+count|wide 100% scan[filter]>sum|1024|row read|B today|269.15|269.15|269.15
+count|wide 100% scan[filter]>sum|1024|row read|B|269.16|269.16|269.16
+count|wide 100% scan[filter]>sum|1024|row read|C|269.21|269.21|269.21
+count|wide 100% scan[filter]>sum|1024|row read|C1|286.79|286.79|286.79
+count|wide 100% scan[filter]>sum|1024|row read|C2f|344.86|344.86|344.86
+count|wide 100% scan[filter]>sum|1024|row read|C+|267.91|267.91|267.91
+count|wide 100% scan[filter]>sum|1024|row read|B ahead|275.89|275.89|275.89
+count|wide 100% scan[filter]>sum|1024|row read|B lazy|269.35|269.35|269.35
+count|wide 100% scan[filter]>sum|1024|row read|B one|260.78|260.78|260.78
+count|wide 100% scan[filter]>sum|1024|row read|B lazy ahead|276.07|276.07|276.07
+count|wide 100% scan[filter]>sum|1024|row read|B all|267.23|267.23|267.23
+count|wide 100% scan[filter]>sum|1024|row read|A1 lazy|286.95|286.95|286.95
+count|wide 100% scan[filter]>sum|1024|row read|A1 all|278.10|278.10|278.10
+count|wide 100% scan[filter]>sum|1024|row read|A2 all|326.35|326.35|326.35
+count|wide 100% scan[filter]>sum|1024|row read|A2f all|342.65|342.65|342.65
+count|wide 100% scan[filter]>sum|1024|row read|row executor|3274.41|3274.41|3274.41
+result|wide 1% scan[filter]>sum|1|10000/0/684931500000/1418888/2458861.49500000
+count|wide 1% scan[filter]>sum|1|row read|A1 today|583.28|583.28|583.28
+count|wide 1% scan[filter]>sum|1|row read|A2 today|1461.23|1461.23|1461.23
+count|wide 1% scan[filter]>sum|1|row read|A2f today|1437.60|1437.60|1437.60
+count|wide 1% scan[filter]>sum|1|row read|A1|583.06|583.06|583.06
+count|wide 1% scan[filter]>sum|1|row read|A2|1461.02|1461.02|1461.02
+count|wide 1% scan[filter]>sum|1|row read|A2f|1437.39|1437.39|1437.39
+count|wide 1% scan[filter]>sum|1|row read|B today|532.68|532.68|532.68
+count|wide 1% scan[filter]>sum|1|row read|B|532.46|532.46|532.46
+count|wide 1% scan[filter]>sum|1|row read|C|565.22|565.22|565.22
+count|wide 1% scan[filter]>sum|1|row read|C1|582.79|582.79|582.79
+count|wide 1% scan[filter]>sum|1|row read|C2f|1477.13|1477.13|1477.13
+count|wide 1% scan[filter]>sum|1|row read|C+|509.12|509.12|509.12
+count|wide 1% scan[filter]>sum|1|row read|B ahead|539.19|539.19|539.19
+count|wide 1% scan[filter]>sum|1|row read|B lazy|563.14|563.14|563.14
+count|wide 1% scan[filter]>sum|1|row read|B one|585.38|585.38|585.38
+count|wide 1% scan[filter]>sum|1|row read|B lazy ahead|569.86|569.86|569.86
+count|wide 1% scan[filter]>sum|1|row read|B all|538.09|538.09|538.09
+count|wide 1% scan[filter]>sum|1|row read|A1 lazy|580.74|580.74|580.74
+count|wide 1% scan[filter]>sum|1|row read|A1 all|548.97|548.97|548.97
+count|wide 1% scan[filter]>sum|1|row read|A2 all|1466.65|1466.65|1466.65
+count|wide 1% scan[filter]>sum|1|row read|A2f all|1444.98|1444.98|1444.98
+result|wide 1% scan[filter]>sum|1024|10000/0/684931500000/1418888/2458861.49500000
+result of row executor|wide 1% scan[filter]>sum|6849315000/278888/01/12/2020'
+count|wide 1% scan[filter]>sum|1024|row read|A1 today|152.78|152.78|152.78
+count|wide 1% scan[filter]>sum|1024|row read|A2 today|135.72|135.72|135.72
+count|wide 1% scan[filter]>sum|1024|row read|A2f today|135.47|135.47|135.47
+count|wide 1% scan[filter]>sum|1024|row read|A1|152.79|152.79|152.79
+count|wide 1% scan[filter]>sum|1024|row read|A2|135.73|135.73|135.73
+count|wide 1% scan[filter]>sum|1024|row read|A2f|135.72|135.72|135.72
+count|wide 1% scan[filter]>sum|1024|row read|B today|135.01|135.01|135.01
+count|wide 1% scan[filter]>sum|1024|row read|B|135.02|135.02|135.02
+count|wide 1% scan[filter]>sum|1024|row read|C|135.07|135.07|135.07
+count|wide 1% scan[filter]>sum|1024|row read|C1|152.65|152.65|152.65
+count|wide 1% scan[filter]>sum|1024|row read|C2f|135.93|135.93|135.93
+count|wide 1% scan[filter]>sum|1024|row read|C+|133.77|133.77|133.77
+count|wide 1% scan[filter]>sum|1024|row read|B ahead|141.74|141.74|141.74
+count|wide 1% scan[filter]>sum|1024|row read|B lazy|135.21|135.21|135.21
+count|wide 1% scan[filter]>sum|1024|row read|B one|126.64|126.64|126.64
+count|wide 1% scan[filter]>sum|1024|row read|B lazy ahead|141.93|141.93|141.93
+count|wide 1% scan[filter]>sum|1024|row read|B all|133.08|133.08|133.08
+count|wide 1% scan[filter]>sum|1024|row read|A1 lazy|152.81|152.81|152.81
+count|wide 1% scan[filter]>sum|1024|row read|A1 all|143.96|143.96|143.96
+count|wide 1% scan[filter]>sum|1024|row read|A2 all|133.79|133.79|133.79
+count|wide 1% scan[filter]>sum|1024|row read|A2f all|133.66|133.66|133.66
+count|wide 1% scan[filter]>sum|1024|row read|row executor|278.25|278.25|278.25
+result|TPC-H Q6|1024|122968665.0768/114050
+result of row executor|TPC-H Q6|122968665.0768/114050
+count|TPC-H Q6|1024|row read|A1|378.89|378.89|378.89
+count|TPC-H Q6|1024|row read|A2|342.31|342.31|342.31
+count|TPC-H Q6|1024|row read|A2f|322.42|322.42|322.42
+count|TPC-H Q6|1024|row read|B|339.99|339.99|339.99
+count|TPC-H Q6|1024|row read|C|340.16|340.16|340.16
+count|TPC-H Q6|1024|row read|B ahead|354.71|354.71|354.71
+count|TPC-H Q6|1024|row read|B lazy|288.52|288.52|288.52
+count|TPC-H Q6|1024|row read|B one|335.17|335.17|335.17
+count|TPC-H Q6|1024|row read|B lazy ahead|303.24|303.24|303.24
+count|TPC-H Q6|1024|row read|B all|294.80|294.80|294.80
+count|TPC-H Q6|1024|row read|A1 lazy|327.04|327.04|327.04
+count|TPC-H Q6|1024|row read|A1 all|318.60|318.60|318.60
+count|TPC-H Q6|1024|row read|A2 all|297.13|297.13|297.13
+count|TPC-H Q6|1024|row read|A2f all|276.95|276.95|276.95
+count|TPC-H Q6|1024|row read|row executor|360.06|360.06|360.06
+result|TPC-H Q1 without GROUP BY|1024|150793135/226107857039.44/214797205463.9751/223389560757.164613/5914223
+result of row executor|TPC-H Q1 without GROUP BY|150793135/226107857039.44/214797205463.9751/223389560757.164613/5914223
+count|TPC-H Q1 without GROUP BY|1024|row read|A1|1001.91|1001.91|1001.91
+count|TPC-H Q1 without GROUP BY|1024|row read|A2|1067.53|1067.53|1067.53
+count|TPC-H Q1 without GROUP BY|1024|row read|A2f|1039.48|1039.48|1039.48
+count|TPC-H Q1 without GROUP BY|1024|row read|B|963.01|963.01|963.01
+count|TPC-H Q1 without GROUP BY|1024|row read|C|963.11|963.11|963.11
+count|TPC-H Q1 without GROUP BY|1024|row read|B ahead|977.73|977.73|977.73
+count|TPC-H Q1 without GROUP BY|1024|row read|B lazy|963.42|963.42|963.42
+count|TPC-H Q1 without GROUP BY|1024|row read|B one|955.59|955.59|955.59
+count|TPC-H Q1 without GROUP BY|1024|row read|B lazy ahead|978.14|978.14|978.14
+count|TPC-H Q1 without GROUP BY|1024|row read|B all|969.70|969.70|969.70
+count|TPC-H Q1 without GROUP BY|1024|row read|A1 lazy|1001.94|1001.94|1001.94
+count|TPC-H Q1 without GROUP BY|1024|row read|A1 all|993.50|993.50|993.50
+count|TPC-H Q1 without GROUP BY|1024|row read|A2 all|1074.22|1074.22|1074.22
+count|TPC-H Q1 without GROUP BY|1024|row read|A2f all|1045.94|1045.94|1045.94
+count|TPC-H Q1 without GROUP BY|1024|row read|row executor|1616.10|1616.10|1616.10
+result|wide small 100% scan[filter]>sum|1024|1000000/0/6849931500000/140888900/2458851.13599000
+count|wide small 100% scan[filter]>sum|1024|row read|A1|287.34|287.34|287.34
+count|wide small 100% scan[filter]>sum|1024|row read|A2|328.65|328.65|328.65
+count|wide small 100% scan[filter]>sum|1024|row read|A2f|345.06|345.06|345.06
+count|wide small 100% scan[filter]>sum|1024|row read|B|269.53|269.53|269.53
+count|wide small 100% scan[filter]>sum|1024|row read|C|269.58|269.58|269.58
+count|wide small 100% scan[filter]>sum|1024|row read|B ahead|276.27|276.27|276.27
+count|wide small 100% scan[filter]>sum|1024|row read|B lazy|269.72|269.72|269.72
+count|wide small 100% scan[filter]>sum|1024|row read|B one|261.14|261.14|261.14
+count|wide small 100% scan[filter]>sum|1024|row read|B lazy ahead|276.45|276.45|276.45
+count|wide small 100% scan[filter]>sum|1024|row read|B all|267.60|267.60|267.60
+count|wide small 100% scan[filter]>sum|1024|row read|A1 lazy|287.35|287.35|287.35
+count|wide small 100% scan[filter]>sum|1024|row read|A1 all|278.49|278.49|278.49
+count|wide small 100% scan[filter]>sum|1024|row read|A2 all|326.72|326.72|326.72
+count|wide small 100% scan[filter]>sum|1024|row read|A2f all|343.03|343.03|343.03
+result|wide small 1% scan[filter]>sum|1024|10000/0/68431500000/1408880/2458851.13500000
+count|wide small 1% scan[filter]>sum|1024|row read|A1|152.91|152.91|152.91
+count|wide small 1% scan[filter]>sum|1024|row read|A2|135.81|135.81|135.81
+count|wide small 1% scan[filter]>sum|1024|row read|A2f|135.77|135.77|135.77
+count|wide small 1% scan[filter]>sum|1024|row read|B|135.10|135.10|135.10
+count|wide small 1% scan[filter]>sum|1024|row read|C|135.15|135.15|135.15
+count|wide small 1% scan[filter]>sum|1024|row read|B ahead|141.84|141.84|141.84
+count|wide small 1% scan[filter]>sum|1024|row read|B lazy|135.29|135.29|135.29
+count|wide small 1% scan[filter]>sum|1024|row read|B one|126.71|126.71|126.71
+count|wide small 1% scan[filter]>sum|1024|row read|B lazy ahead|142.03|142.03|142.03
+count|wide small 1% scan[filter]>sum|1024|row read|B all|133.17|133.17|133.17
+count|wide small 1% scan[filter]>sum|1024|row read|A1 lazy|152.92|152.92|152.92
+count|wide small 1% scan[filter]>sum|1024|row read|A1 all|144.07|144.07|144.07
+count|wide small 1% scan[filter]>sum|1024|row read|A2 all|133.88|133.88|133.88
+count|wide small 1% scan[filter]>sum|1024|row read|A2f all|133.71|133.71|133.71

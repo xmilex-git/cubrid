@@ -1,0 +1,28 @@
+result|TPC-H Q6|1024|1165995.8798/1037
+result of row executor|TPC-H Q6|1165995.8798/1037
+time|TPC-H Q6|1024|row read|A1|0.48|0.48|0.48
+elapsed|TPC-H Q6|1024|ms|A1|2.91|2.88|2.91
+time|TPC-H Q6|1024|row read|A2|0.44|0.43|0.44
+elapsed|TPC-H Q6|1024|ms|A2|2.62|2.59|2.62
+time|TPC-H Q6|1024|row read|A2f|0.43|0.42|0.43
+elapsed|TPC-H Q6|1024|ms|A2f|2.57|2.54|2.57
+time|TPC-H Q6|1024|row read|B|0.44|0.40|0.44
+elapsed|TPC-H Q6|1024|ms|B|2.63|2.41|2.63
+time|TPC-H Q6|1024|row read|C|0.42|0.41|0.42
+elapsed|TPC-H Q6|1024|ms|C|2.55|2.46|2.55
+time|TPC-H Q6|1024|row read|row executor|0.49|0.47|0.49
+elapsed|TPC-H Q6|1024|ms|row executor|2.96|2.83|2.96
+result|TPC-H Q1 without GROUP BY|1024|1253239/1877116175.79/1783243516.3412/1854640486.152169/49158
+result of row executor|TPC-H Q1 without GROUP BY|1253239/1877116175.79/1783243516.3412/1854640486.152169/49158
+time|TPC-H Q1 without GROUP BY|1024|row read|A1|1.04|1.01|1.04
+elapsed|TPC-H Q1 without GROUP BY|1024|ms|A1|6.30|6.10|6.30
+time|TPC-H Q1 without GROUP BY|1024|row read|A2|1.49|1.43|1.49
+elapsed|TPC-H Q1 without GROUP BY|1024|ms|A2|9.00|8.59|9.00
+time|TPC-H Q1 without GROUP BY|1024|row read|A2f|1.47|1.43|1.47
+elapsed|TPC-H Q1 without GROUP BY|1024|ms|A2f|8.88|8.64|8.88
+time|TPC-H Q1 without GROUP BY|1024|row read|B|0.98|0.98|0.98
+elapsed|TPC-H Q1 without GROUP BY|1024|ms|B|5.89|5.89|5.89
+time|TPC-H Q1 without GROUP BY|1024|row read|C|0.98|0.97|0.98
+elapsed|TPC-H Q1 without GROUP BY|1024|ms|C|5.88|5.86|5.88
+time|TPC-H Q1 without GROUP BY|1024|row read|row executor|1.70|1.67|1.70
+elapsed|TPC-H Q1 without GROUP BY|1024|ms|row executor|10.26|10.03|10.26

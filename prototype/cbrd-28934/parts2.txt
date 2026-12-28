@@ -1,0 +1,1672 @@
+result|narrow 100% scan[filter]>sum|1024|1000000/499500000/0/0/0.0
+part|narrow 100% scan[filter]>sum|1024|B|0|fix|0.65|0.004|0.6
+part|narrow 100% scan[filter]>sum|1024|B|0|walk|9.81|0.002|0.4
+part|narrow 100% scan[filter]>sum|1024|B|0|decode 1|2.00|0.000|0.0
+part|narrow 100% scan[filter]>sum|1024|B|0|test 1|1.45|0.000|0.0
+part|narrow 100% scan[filter]>sum|1024|B|0|decode 2|0.00|0.000|0.0
+part|narrow 100% scan[filter]>sum|1024|B|0|test 2|0.00|0.000|0.0
+part|narrow 100% scan[filter]>sum|1024|B|0|decode 3|0.00|0.000|0.0
+part|narrow 100% scan[filter]>sum|1024|B|0|test 3|0.00|0.000|0.0
+part|narrow 100% scan[filter]>sum|1024|B|0|decode late|1.90|0.000|0.0
+part|narrow 100% scan[filter]>sum|1024|B|0|parent|1.90|0.000|0.0
+part|narrow 100% scan[filter]>sum|1024|A1 all|0|fix|5.08|0.120|4.6
+part|narrow 100% scan[filter]>sum|1024|A1 all|0|walk|16.03|0.000|0.0
+part|narrow 100% scan[filter]>sum|1024|A1 all|0|decode 1|0.00|0.000|0.0
+part|narrow 100% scan[filter]>sum|1024|A1 all|0|test 1|2.56|0.000|0.0
+part|narrow 100% scan[filter]>sum|1024|A1 all|0|decode 2|0.00|0.000|0.0
+part|narrow 100% scan[filter]>sum|1024|A1 all|0|test 2|0.00|0.000|0.0
+part|narrow 100% scan[filter]>sum|1024|A1 all|0|decode 3|0.00|0.000|0.0
+part|narrow 100% scan[filter]>sum|1024|A1 all|0|test 3|0.00|0.000|0.0
+part|narrow 100% scan[filter]>sum|1024|A1 all|0|decode late|3.35|0.000|0.0
+part|narrow 100% scan[filter]>sum|1024|A1 all|0|parent|3.33|0.000|0.0
+part|narrow 100% scan[filter]>sum|1024|B one lazy|0|fix|0.76|0.003|0.6
+part|narrow 100% scan[filter]>sum|1024|B one lazy|0|walk|11.31|0.002|0.3
+part|narrow 100% scan[filter]>sum|1024|B one lazy|0|decode 1|0.00|0.000|0.0
+part|narrow 100% scan[filter]>sum|1024|B one lazy|0|test 1|1.69|0.000|0.0
+part|narrow 100% scan[filter]>sum|1024|B one lazy|0|decode 2|0.00|0.000|0.0
+part|narrow 100% scan[filter]>sum|1024|B one lazy|0|test 2|0.00|0.000|0.0
+part|narrow 100% scan[filter]>sum|1024|B one lazy|0|decode 3|0.00|0.000|0.0
+part|narrow 100% scan[filter]>sum|1024|B one lazy|0|test 3|0.00|0.000|0.0
+part|narrow 100% scan[filter]>sum|1024|B one lazy|0|decode late|2.17|0.000|0.0
+part|narrow 100% scan[filter]>sum|1024|B one lazy|0|parent|2.19|0.000|0.0
+part|narrow 100% scan[filter]>sum|1024|B next lazy|0|fix|0.68|0.003|0.5
+part|narrow 100% scan[filter]>sum|1024|B next lazy|0|walk|12.12|0.001|0.2
+part|narrow 100% scan[filter]>sum|1024|B next lazy|0|decode 1|0.00|0.000|0.0
+part|narrow 100% scan[filter]>sum|1024|B next lazy|0|test 1|1.53|0.000|0.0
+part|narrow 100% scan[filter]>sum|1024|B next lazy|0|decode 2|0.00|0.000|0.0
+part|narrow 100% scan[filter]>sum|1024|B next lazy|0|test 2|0.00|0.000|0.0
+part|narrow 100% scan[filter]>sum|1024|B next lazy|0|decode 3|0.00|0.000|0.0
+part|narrow 100% scan[filter]>sum|1024|B next lazy|0|test 3|0.00|0.000|0.0
+part|narrow 100% scan[filter]>sum|1024|B next lazy|0|decode late|2.00|0.000|0.0
+part|narrow 100% scan[filter]>sum|1024|B next lazy|0|parent|1.97|0.000|0.0
+part|narrow 100% scan[filter]>sum|1024|A1 all|1|fix|3.85|0.178|3.8
+part|narrow 100% scan[filter]>sum|1024|A1 all|1|walk|9.61|0.000|0.0
+part|narrow 100% scan[filter]>sum|1024|A1 all|1|decode 1|0.00|0.000|0.0
+part|narrow 100% scan[filter]>sum|1024|A1 all|1|test 1|1.61|0.000|0.0
+part|narrow 100% scan[filter]>sum|1024|A1 all|1|decode 2|0.00|0.000|0.0
+part|narrow 100% scan[filter]>sum|1024|A1 all|1|test 2|0.00|0.000|0.0
+part|narrow 100% scan[filter]>sum|1024|A1 all|1|decode 3|0.00|0.000|0.0
+part|narrow 100% scan[filter]>sum|1024|A1 all|1|test 3|0.00|0.000|0.0
+part|narrow 100% scan[filter]>sum|1024|A1 all|1|decode late|2.02|0.000|0.0
+part|narrow 100% scan[filter]>sum|1024|A1 all|1|parent|2.00|0.000|0.0
+part|narrow 100% scan[filter]>sum|1024|B one lazy|1|fix|0.72|0.003|0.6
+part|narrow 100% scan[filter]>sum|1024|B one lazy|1|walk|10.79|0.002|0.4
+part|narrow 100% scan[filter]>sum|1024|B one lazy|1|decode 1|0.00|0.000|0.0
+part|narrow 100% scan[filter]>sum|1024|B one lazy|1|test 1|1.59|0.000|0.0
+part|narrow 100% scan[filter]>sum|1024|B one lazy|1|decode 2|0.00|0.000|0.0
+part|narrow 100% scan[filter]>sum|1024|B one lazy|1|test 2|0.00|0.000|0.0
+part|narrow 100% scan[filter]>sum|1024|B one lazy|1|decode 3|0.00|0.000|0.0
+part|narrow 100% scan[filter]>sum|1024|B one lazy|1|test 3|0.00|0.000|0.0
+part|narrow 100% scan[filter]>sum|1024|B one lazy|1|decode late|2.06|0.000|0.0
+part|narrow 100% scan[filter]>sum|1024|B one lazy|1|parent|2.06|0.000|0.0
+part|narrow 100% scan[filter]>sum|1024|B next lazy|1|fix|0.72|0.003|0.5
+part|narrow 100% scan[filter]>sum|1024|B next lazy|1|walk|13.17|0.001|0.3
+part|narrow 100% scan[filter]>sum|1024|B next lazy|1|decode 1|0.00|0.000|0.0
+part|narrow 100% scan[filter]>sum|1024|B next lazy|1|test 1|1.64|0.000|0.0
+part|narrow 100% scan[filter]>sum|1024|B next lazy|1|decode 2|0.00|0.000|0.0
+part|narrow 100% scan[filter]>sum|1024|B next lazy|1|test 2|0.00|0.000|0.0
+part|narrow 100% scan[filter]>sum|1024|B next lazy|1|decode 3|0.00|0.000|0.0
+part|narrow 100% scan[filter]>sum|1024|B next lazy|1|test 3|0.00|0.000|0.0
+part|narrow 100% scan[filter]>sum|1024|B next lazy|1|decode late|2.15|0.000|0.0
+part|narrow 100% scan[filter]>sum|1024|B next lazy|1|parent|2.10|0.000|0.0
+part|narrow 100% scan[filter]>sum|1024|B|1|fix|1.01|0.004|0.7
+part|narrow 100% scan[filter]>sum|1024|B|1|walk|13.93|0.002|0.4
+part|narrow 100% scan[filter]>sum|1024|B|1|decode 1|3.07|0.000|0.0
+part|narrow 100% scan[filter]>sum|1024|B|1|test 1|2.25|0.000|0.0
+part|narrow 100% scan[filter]>sum|1024|B|1|decode 2|0.00|0.000|0.0
+part|narrow 100% scan[filter]>sum|1024|B|1|test 2|0.00|0.000|0.0
+part|narrow 100% scan[filter]>sum|1024|B|1|decode 3|0.00|0.000|0.0
+part|narrow 100% scan[filter]>sum|1024|B|1|test 3|0.00|0.000|0.0
+part|narrow 100% scan[filter]>sum|1024|B|1|decode late|2.96|0.000|0.0
+part|narrow 100% scan[filter]>sum|1024|B|1|parent|2.98|0.000|0.0
+part|narrow 100% scan[filter]>sum|1024|B one lazy|2|fix|0.66|0.003|0.6
+part|narrow 100% scan[filter]>sum|1024|B one lazy|2|walk|10.39|0.002|0.4
+part|narrow 100% scan[filter]>sum|1024|B one lazy|2|decode 1|0.00|0.000|0.0
+part|narrow 100% scan[filter]>sum|1024|B one lazy|2|test 1|1.56|0.000|0.0
+part|narrow 100% scan[filter]>sum|1024|B one lazy|2|decode 2|0.00|0.000|0.0
+part|narrow 100% scan[filter]>sum|1024|B one lazy|2|test 2|0.00|0.000|0.0
+part|narrow 100% scan[filter]>sum|1024|B one lazy|2|decode 3|0.00|0.000|0.0
+part|narrow 100% scan[filter]>sum|1024|B one lazy|2|test 3|0.00|0.000|0.0
+part|narrow 100% scan[filter]>sum|1024|B one lazy|2|decode late|1.98|0.000|0.0
+part|narrow 100% scan[filter]>sum|1024|B one lazy|2|parent|1.96|0.000|0.0
+part|narrow 100% scan[filter]>sum|1024|B next lazy|2|fix|0.69|0.003|0.5
+part|narrow 100% scan[filter]>sum|1024|B next lazy|2|walk|12.46|0.001|0.3
+part|narrow 100% scan[filter]>sum|1024|B next lazy|2|decode 1|0.00|0.000|0.0
+part|narrow 100% scan[filter]>sum|1024|B next lazy|2|test 1|1.57|0.000|0.0
+part|narrow 100% scan[filter]>sum|1024|B next lazy|2|decode 2|0.00|0.000|0.0
+part|narrow 100% scan[filter]>sum|1024|B next lazy|2|test 2|0.00|0.000|0.0
+part|narrow 100% scan[filter]>sum|1024|B next lazy|2|decode 3|0.00|0.000|0.0
+part|narrow 100% scan[filter]>sum|1024|B next lazy|2|test 3|0.00|0.000|0.0
+part|narrow 100% scan[filter]>sum|1024|B next lazy|2|decode late|2.03|0.000|0.0
+part|narrow 100% scan[filter]>sum|1024|B next lazy|2|parent|1.99|0.000|0.0
+part|narrow 100% scan[filter]>sum|1024|B|2|fix|0.98|0.004|0.7
+part|narrow 100% scan[filter]>sum|1024|B|2|walk|13.74|0.002|0.5
+part|narrow 100% scan[filter]>sum|1024|B|2|decode 1|3.02|0.000|0.0
+part|narrow 100% scan[filter]>sum|1024|B|2|test 1|2.23|0.000|0.0
+part|narrow 100% scan[filter]>sum|1024|B|2|decode 2|0.00|0.000|0.0
+part|narrow 100% scan[filter]>sum|1024|B|2|test 2|0.00|0.000|0.0
+part|narrow 100% scan[filter]>sum|1024|B|2|decode 3|0.00|0.000|0.0
+part|narrow 100% scan[filter]>sum|1024|B|2|test 3|0.00|0.000|0.0
+part|narrow 100% scan[filter]>sum|1024|B|2|decode late|2.92|0.000|0.0
+part|narrow 100% scan[filter]>sum|1024|B|2|parent|2.97|0.000|0.0
+part|narrow 100% scan[filter]>sum|1024|A1 all|2|fix|3.96|0.171|3.9
+part|narrow 100% scan[filter]>sum|1024|A1 all|2|walk|9.79|0.000|0.0
+part|narrow 100% scan[filter]>sum|1024|A1 all|2|decode 1|0.00|0.000|0.0
+part|narrow 100% scan[filter]>sum|1024|A1 all|2|test 1|1.63|0.000|0.0
+part|narrow 100% scan[filter]>sum|1024|A1 all|2|decode 2|0.00|0.000|0.0
+part|narrow 100% scan[filter]>sum|1024|A1 all|2|test 2|0.00|0.000|0.0
+part|narrow 100% scan[filter]>sum|1024|A1 all|2|decode 3|0.00|0.000|0.0
+part|narrow 100% scan[filter]>sum|1024|A1 all|2|test 3|0.00|0.000|0.0
+part|narrow 100% scan[filter]>sum|1024|A1 all|2|decode late|2.05|0.000|0.0
+part|narrow 100% scan[filter]>sum|1024|A1 all|2|parent|2.01|0.000|0.0
+part|narrow 100% scan[filter]>sum|1024|B next lazy|3|fix|0.75|0.003|0.6
+part|narrow 100% scan[filter]>sum|1024|B next lazy|3|walk|13.30|0.001|0.3
+part|narrow 100% scan[filter]>sum|1024|B next lazy|3|decode 1|0.00|0.000|0.0
+part|narrow 100% scan[filter]>sum|1024|B next lazy|3|test 1|1.68|0.000|0.0
+part|narrow 100% scan[filter]>sum|1024|B next lazy|3|decode 2|0.00|0.000|0.0
+part|narrow 100% scan[filter]>sum|1024|B next lazy|3|test 2|0.00|0.000|0.0
+part|narrow 100% scan[filter]>sum|1024|B next lazy|3|decode 3|0.00|0.000|0.0
+part|narrow 100% scan[filter]>sum|1024|B next lazy|3|test 3|0.00|0.000|0.0
+part|narrow 100% scan[filter]>sum|1024|B next lazy|3|decode late|2.15|0.000|0.0
+part|narrow 100% scan[filter]>sum|1024|B next lazy|3|parent|2.15|0.000|0.0
+part|narrow 100% scan[filter]>sum|1024|B|3|fix|0.75|0.004|0.7
+part|narrow 100% scan[filter]>sum|1024|B|3|walk|10.74|0.002|0.4
+part|narrow 100% scan[filter]>sum|1024|B|3|decode 1|2.22|0.000|0.0
+part|narrow 100% scan[filter]>sum|1024|B|3|test 1|1.61|0.000|0.0
+part|narrow 100% scan[filter]>sum|1024|B|3|decode 2|0.00|0.000|0.0
+part|narrow 100% scan[filter]>sum|1024|B|3|test 2|0.00|0.000|0.0
+part|narrow 100% scan[filter]>sum|1024|B|3|decode 3|0.00|0.000|0.0
+part|narrow 100% scan[filter]>sum|1024|B|3|test 3|0.00|0.000|0.0
+part|narrow 100% scan[filter]>sum|1024|B|3|decode late|2.10|0.000|0.0
+part|narrow 100% scan[filter]>sum|1024|B|3|parent|2.11|0.000|0.0
+part|narrow 100% scan[filter]>sum|1024|A1 all|3|fix|3.90|0.182|3.8
+part|narrow 100% scan[filter]>sum|1024|A1 all|3|walk|9.87|0.000|0.0
+part|narrow 100% scan[filter]>sum|1024|A1 all|3|decode 1|0.00|0.000|0.0
+part|narrow 100% scan[filter]>sum|1024|A1 all|3|test 1|1.63|0.000|0.0
+part|narrow 100% scan[filter]>sum|1024|A1 all|3|decode 2|0.00|0.000|0.0
+part|narrow 100% scan[filter]>sum|1024|A1 all|3|test 2|0.00|0.000|0.0
+part|narrow 100% scan[filter]>sum|1024|A1 all|3|decode 3|0.00|0.000|0.0
+part|narrow 100% scan[filter]>sum|1024|A1 all|3|test 3|0.00|0.000|0.0
+part|narrow 100% scan[filter]>sum|1024|A1 all|3|decode late|2.07|0.000|0.0
+part|narrow 100% scan[filter]>sum|1024|A1 all|3|parent|2.07|0.000|0.0
+part|narrow 100% scan[filter]>sum|1024|B one lazy|3|fix|0.69|0.003|0.6
+part|narrow 100% scan[filter]>sum|1024|B one lazy|3|walk|13.04|0.002|0.3
+part|narrow 100% scan[filter]>sum|1024|B one lazy|3|decode 1|0.00|0.000|0.0
+part|narrow 100% scan[filter]>sum|1024|B one lazy|3|test 1|1.55|0.000|0.0
+part|narrow 100% scan[filter]>sum|1024|B one lazy|3|decode 2|0.00|0.000|0.0
+part|narrow 100% scan[filter]>sum|1024|B one lazy|3|test 2|0.00|0.000|0.0
+part|narrow 100% scan[filter]>sum|1024|B one lazy|3|decode 3|0.00|0.000|0.0
+part|narrow 100% scan[filter]>sum|1024|B one lazy|3|test 3|0.00|0.000|0.0
+part|narrow 100% scan[filter]>sum|1024|B one lazy|3|decode late|2.01|0.000|0.0
+part|narrow 100% scan[filter]>sum|1024|B one lazy|3|parent|1.98|0.000|0.0
+part|narrow 100% scan[filter]>sum|1024|B|4|fix|0.66|0.004|0.6
+part|narrow 100% scan[filter]>sum|1024|B|4|walk|10.14|0.002|0.4
+part|narrow 100% scan[filter]>sum|1024|B|4|decode 1|2.01|0.000|0.0
+part|narrow 100% scan[filter]>sum|1024|B|4|test 1|1.49|0.000|0.0
+part|narrow 100% scan[filter]>sum|1024|B|4|decode 2|0.00|0.000|0.0
+part|narrow 100% scan[filter]>sum|1024|B|4|test 2|0.00|0.000|0.0
+part|narrow 100% scan[filter]>sum|1024|B|4|decode 3|0.00|0.000|0.0
+part|narrow 100% scan[filter]>sum|1024|B|4|test 3|0.00|0.000|0.0
+part|narrow 100% scan[filter]>sum|1024|B|4|decode late|1.95|0.000|0.0
+part|narrow 100% scan[filter]>sum|1024|B|4|parent|1.96|0.000|0.0
+part|narrow 100% scan[filter]>sum|1024|A1 all|4|fix|3.86|0.216|4.0
+part|narrow 100% scan[filter]>sum|1024|A1 all|4|walk|9.36|0.000|0.0
+part|narrow 100% scan[filter]>sum|1024|A1 all|4|decode 1|0.00|0.000|0.0
+part|narrow 100% scan[filter]>sum|1024|A1 all|4|test 1|1.58|0.000|0.0
+part|narrow 100% scan[filter]>sum|1024|A1 all|4|decode 2|0.00|0.000|0.0
+part|narrow 100% scan[filter]>sum|1024|A1 all|4|test 2|0.00|0.000|0.0
+part|narrow 100% scan[filter]>sum|1024|A1 all|4|decode 3|0.00|0.000|0.0
+part|narrow 100% scan[filter]>sum|1024|A1 all|4|test 3|0.00|0.000|0.0
+part|narrow 100% scan[filter]>sum|1024|A1 all|4|decode late|1.95|0.000|0.0
+part|narrow 100% scan[filter]>sum|1024|A1 all|4|parent|1.93|0.000|0.0
+part|narrow 100% scan[filter]>sum|1024|B one lazy|4|fix|0.67|0.003|0.6
+part|narrow 100% scan[filter]>sum|1024|B one lazy|4|walk|10.32|0.002|0.4
+part|narrow 100% scan[filter]>sum|1024|B one lazy|4|decode 1|0.00|0.000|0.0
+part|narrow 100% scan[filter]>sum|1024|B one lazy|4|test 1|1.55|0.000|0.0
+part|narrow 100% scan[filter]>sum|1024|B one lazy|4|decode 2|0.00|0.000|0.0
+part|narrow 100% scan[filter]>sum|1024|B one lazy|4|test 2|0.00|0.000|0.0
+part|narrow 100% scan[filter]>sum|1024|B one lazy|4|decode 3|0.00|0.000|0.0
+part|narrow 100% scan[filter]>sum|1024|B one lazy|4|test 3|0.00|0.000|0.0
+part|narrow 100% scan[filter]>sum|1024|B one lazy|4|decode late|1.98|0.000|0.0
+part|narrow 100% scan[filter]>sum|1024|B one lazy|4|parent|1.94|0.000|0.0
+part|narrow 100% scan[filter]>sum|1024|B next lazy|4|fix|0.69|0.003|0.5
+part|narrow 100% scan[filter]>sum|1024|B next lazy|4|walk|12.00|0.001|0.2
+part|narrow 100% scan[filter]>sum|1024|B next lazy|4|decode 1|0.00|0.000|0.0
+part|narrow 100% scan[filter]>sum|1024|B next lazy|4|test 1|1.51|0.000|0.0
+part|narrow 100% scan[filter]>sum|1024|B next lazy|4|decode 2|0.00|0.000|0.0
+part|narrow 100% scan[filter]>sum|1024|B next lazy|4|test 2|0.00|0.000|0.0
+part|narrow 100% scan[filter]>sum|1024|B next lazy|4|decode 3|0.00|0.000|0.0
+part|narrow 100% scan[filter]>sum|1024|B next lazy|4|test 3|0.00|0.000|0.0
+part|narrow 100% scan[filter]>sum|1024|B next lazy|4|decode late|1.97|0.000|0.0
+part|narrow 100% scan[filter]>sum|1024|B next lazy|4|parent|1.95|0.000|0.0
+time|narrow 100% scan[filter]>sum|1024|row read|B|25.80|18.19|217.70
+elapsed|narrow 100% scan[filter]>sum|1024|ms|B|25.96|18.28|218.41
+time|narrow 100% scan[filter]>sum|1024|row read|A1 all|19.46|18.71|30.24
+elapsed|narrow 100% scan[filter]>sum|1024|ms|A1 all|19.55|18.79|30.46
+time|narrow 100% scan[filter]>sum|1024|row read|B one lazy|17.25|16.46|19.28
+elapsed|narrow 100% scan[filter]>sum|1024|ms|B one lazy|17.33|16.52|19.37
+time|narrow 100% scan[filter]>sum|1024|row read|B next lazy|18.73|18.10|19.98
+elapsed|narrow 100% scan[filter]>sum|1024|ms|B next lazy|18.82|18.19|20.11
+result|narrow 1% scan[filter]>sum|1024|10000/4500000/0/0/0.0
+part|narrow 1% scan[filter]>sum|1024|B|0|fix|0.66|0.003|0.5
+part|narrow 1% scan[filter]>sum|1024|B|0|walk|9.81|0.002|0.3
+part|narrow 1% scan[filter]>sum|1024|B|0|decode 1|1.97|0.000|0.0
+part|narrow 1% scan[filter]>sum|1024|B|0|test 1|1.45|0.000|0.0
+part|narrow 1% scan[filter]>sum|1024|B|0|decode 2|0.00|0.000|0.0
+part|narrow 1% scan[filter]>sum|1024|B|0|test 2|0.00|0.000|0.0
+part|narrow 1% scan[filter]>sum|1024|B|0|decode 3|0.00|0.000|0.0
+part|narrow 1% scan[filter]>sum|1024|B|0|test 3|0.00|0.000|0.0
+part|narrow 1% scan[filter]>sum|1024|B|0|decode late|0.15|0.000|0.0
+part|narrow 1% scan[filter]>sum|1024|B|0|parent|0.13|0.000|0.0
+part|narrow 1% scan[filter]>sum|1024|A1 all|0|fix|3.86|0.207|4.1
+part|narrow 1% scan[filter]>sum|1024|A1 all|0|walk|9.17|0.000|0.0
+part|narrow 1% scan[filter]>sum|1024|A1 all|0|decode 1|0.00|0.000|0.0
+part|narrow 1% scan[filter]>sum|1024|A1 all|0|test 1|1.54|0.000|0.0
+part|narrow 1% scan[filter]>sum|1024|A1 all|0|decode 2|0.00|0.000|0.0
+part|narrow 1% scan[filter]>sum|1024|A1 all|0|test 2|0.00|0.000|0.0
+part|narrow 1% scan[filter]>sum|1024|A1 all|0|decode 3|0.00|0.000|0.0
+part|narrow 1% scan[filter]>sum|1024|A1 all|0|test 3|0.00|0.000|0.0
+part|narrow 1% scan[filter]>sum|1024|A1 all|0|decode late|0.18|0.000|0.0
+part|narrow 1% scan[filter]>sum|1024|A1 all|0|parent|0.14|0.000|0.0
+part|narrow 1% scan[filter]>sum|1024|B one lazy|0|fix|0.62|0.003|0.5
+part|narrow 1% scan[filter]>sum|1024|B one lazy|0|walk|10.14|0.002|0.3
+part|narrow 1% scan[filter]>sum|1024|B one lazy|0|decode 1|0.00|0.000|0.0
+part|narrow 1% scan[filter]>sum|1024|B one lazy|0|test 1|1.51|0.000|0.0
+part|narrow 1% scan[filter]>sum|1024|B one lazy|0|decode 2|0.00|0.000|0.0
+part|narrow 1% scan[filter]>sum|1024|B one lazy|0|test 2|0.00|0.000|0.0
+part|narrow 1% scan[filter]>sum|1024|B one lazy|0|decode 3|0.00|0.000|0.0
+part|narrow 1% scan[filter]>sum|1024|B one lazy|0|test 3|0.00|0.000|0.0
+part|narrow 1% scan[filter]>sum|1024|B one lazy|0|decode late|0.16|0.000|0.0
+part|narrow 1% scan[filter]>sum|1024|B one lazy|0|parent|0.14|0.000|0.0
+part|narrow 1% scan[filter]>sum|1024|B next lazy|0|fix|0.63|0.003|0.5
+part|narrow 1% scan[filter]>sum|1024|B next lazy|0|walk|11.94|0.001|0.3
+part|narrow 1% scan[filter]>sum|1024|B next lazy|0|decode 1|0.00|0.000|0.0
+part|narrow 1% scan[filter]>sum|1024|B next lazy|0|test 1|1.49|0.000|0.0
+part|narrow 1% scan[filter]>sum|1024|B next lazy|0|decode 2|0.00|0.000|0.0
+part|narrow 1% scan[filter]>sum|1024|B next lazy|0|test 2|0.00|0.000|0.0
+part|narrow 1% scan[filter]>sum|1024|B next lazy|0|decode 3|0.00|0.000|0.0
+part|narrow 1% scan[filter]>sum|1024|B next lazy|0|test 3|0.00|0.000|0.0
+part|narrow 1% scan[filter]>sum|1024|B next lazy|0|decode late|0.16|0.000|0.0
+part|narrow 1% scan[filter]>sum|1024|B next lazy|0|parent|0.14|0.000|0.0
+part|narrow 1% scan[filter]>sum|1024|A1 all|1|fix|3.83|0.205|3.9
+part|narrow 1% scan[filter]>sum|1024|A1 all|1|walk|9.24|0.000|0.0
+part|narrow 1% scan[filter]>sum|1024|A1 all|1|decode 1|0.00|0.000|0.0
+part|narrow 1% scan[filter]>sum|1024|A1 all|1|test 1|1.50|0.000|0.0
+part|narrow 1% scan[filter]>sum|1024|A1 all|1|decode 2|0.00|0.000|0.0
+part|narrow 1% scan[filter]>sum|1024|A1 all|1|test 2|0.00|0.000|0.0
+part|narrow 1% scan[filter]>sum|1024|A1 all|1|decode 3|0.00|0.000|0.0
+part|narrow 1% scan[filter]>sum|1024|A1 all|1|test 3|0.00|0.000|0.0
+part|narrow 1% scan[filter]>sum|1024|A1 all|1|decode late|0.18|0.000|0.0
+part|narrow 1% scan[filter]>sum|1024|A1 all|1|parent|0.16|0.000|0.0
+part|narrow 1% scan[filter]>sum|1024|B one lazy|1|fix|0.63|0.003|0.5
+part|narrow 1% scan[filter]>sum|1024|B one lazy|1|walk|10.17|0.002|0.3
+part|narrow 1% scan[filter]>sum|1024|B one lazy|1|decode 1|0.00|0.000|0.0
+part|narrow 1% scan[filter]>sum|1024|B one lazy|1|test 1|1.47|0.000|0.0
+part|narrow 1% scan[filter]>sum|1024|B one lazy|1|decode 2|0.00|0.000|0.0
+part|narrow 1% scan[filter]>sum|1024|B one lazy|1|test 2|0.00|0.000|0.0
+part|narrow 1% scan[filter]>sum|1024|B one lazy|1|decode 3|0.00|0.000|0.0
+part|narrow 1% scan[filter]>sum|1024|B one lazy|1|test 3|0.00|0.000|0.0
+part|narrow 1% scan[filter]>sum|1024|B one lazy|1|decode late|0.15|0.000|0.0
+part|narrow 1% scan[filter]>sum|1024|B one lazy|1|parent|0.15|0.000|0.0
+part|narrow 1% scan[filter]>sum|1024|B next lazy|1|fix|0.64|0.003|0.5
+part|narrow 1% scan[filter]>sum|1024|B next lazy|1|walk|13.61|0.001|0.2
+part|narrow 1% scan[filter]>sum|1024|B next lazy|1|decode 1|0.00|0.000|0.0
+part|narrow 1% scan[filter]>sum|1024|B next lazy|1|test 1|1.48|0.000|0.0
+part|narrow 1% scan[filter]>sum|1024|B next lazy|1|decode 2|0.00|0.000|0.0
+part|narrow 1% scan[filter]>sum|1024|B next lazy|1|test 2|0.00|0.000|0.0
+part|narrow 1% scan[filter]>sum|1024|B next lazy|1|decode 3|0.00|0.000|0.0
+part|narrow 1% scan[filter]>sum|1024|B next lazy|1|test 3|0.00|0.000|0.0
+part|narrow 1% scan[filter]>sum|1024|B next lazy|1|decode late|0.16|0.000|0.0
+part|narrow 1% scan[filter]>sum|1024|B next lazy|1|parent|0.14|0.000|0.0
+part|narrow 1% scan[filter]>sum|1024|B|1|fix|0.67|0.003|0.5
+part|narrow 1% scan[filter]>sum|1024|B|1|walk|9.74|0.002|0.3
+part|narrow 1% scan[filter]>sum|1024|B|1|decode 1|2.03|0.000|0.0
+part|narrow 1% scan[filter]>sum|1024|B|1|test 1|1.43|0.000|0.0
+part|narrow 1% scan[filter]>sum|1024|B|1|decode 2|0.00|0.000|0.0
+part|narrow 1% scan[filter]>sum|1024|B|1|test 2|0.00|0.000|0.0
+part|narrow 1% scan[filter]>sum|1024|B|1|decode 3|0.00|0.000|0.0
+part|narrow 1% scan[filter]>sum|1024|B|1|test 3|0.00|0.000|0.0
+part|narrow 1% scan[filter]>sum|1024|B|1|decode late|0.16|0.000|0.0
+part|narrow 1% scan[filter]>sum|1024|B|1|parent|0.14|0.000|0.0
+part|narrow 1% scan[filter]>sum|1024|B one lazy|2|fix|0.63|0.003|0.5
+part|narrow 1% scan[filter]>sum|1024|B one lazy|2|walk|10.18|0.002|0.3
+part|narrow 1% scan[filter]>sum|1024|B one lazy|2|decode 1|0.00|0.000|0.0
+part|narrow 1% scan[filter]>sum|1024|B one lazy|2|test 1|1.47|0.000|0.0
+part|narrow 1% scan[filter]>sum|1024|B one lazy|2|decode 2|0.00|0.000|0.0
+part|narrow 1% scan[filter]>sum|1024|B one lazy|2|test 2|0.00|0.000|0.0
+part|narrow 1% scan[filter]>sum|1024|B one lazy|2|decode 3|0.00|0.000|0.0
+part|narrow 1% scan[filter]>sum|1024|B one lazy|2|test 3|0.00|0.000|0.0
+part|narrow 1% scan[filter]>sum|1024|B one lazy|2|decode late|0.16|0.000|0.0
+part|narrow 1% scan[filter]>sum|1024|B one lazy|2|parent|0.14|0.000|0.0
+part|narrow 1% scan[filter]>sum|1024|B next lazy|2|fix|0.67|0.003|0.5
+part|narrow 1% scan[filter]>sum|1024|B next lazy|2|walk|11.81|0.001|0.2
+part|narrow 1% scan[filter]>sum|1024|B next lazy|2|decode 1|0.00|0.000|0.0
+part|narrow 1% scan[filter]>sum|1024|B next lazy|2|test 1|1.49|0.000|0.0
+part|narrow 1% scan[filter]>sum|1024|B next lazy|2|decode 2|0.00|0.000|0.0
+part|narrow 1% scan[filter]>sum|1024|B next lazy|2|test 2|0.00|0.000|0.0
+part|narrow 1% scan[filter]>sum|1024|B next lazy|2|decode 3|0.00|0.000|0.0
+part|narrow 1% scan[filter]>sum|1024|B next lazy|2|test 3|0.00|0.000|0.0
+part|narrow 1% scan[filter]>sum|1024|B next lazy|2|decode late|0.17|0.000|0.0
+part|narrow 1% scan[filter]>sum|1024|B next lazy|2|parent|0.13|0.000|0.0
+part|narrow 1% scan[filter]>sum|1024|B|2|fix|0.64|0.003|0.5
+part|narrow 1% scan[filter]>sum|1024|B|2|walk|9.86|0.002|0.3
+part|narrow 1% scan[filter]>sum|1024|B|2|decode 1|2.00|0.000|0.0
+part|narrow 1% scan[filter]>sum|1024|B|2|test 1|1.51|0.000|0.0
+part|narrow 1% scan[filter]>sum|1024|B|2|decode 2|0.00|0.000|0.0
+part|narrow 1% scan[filter]>sum|1024|B|2|test 2|0.00|0.000|0.0
+part|narrow 1% scan[filter]>sum|1024|B|2|decode 3|0.00|0.000|0.0
+part|narrow 1% scan[filter]>sum|1024|B|2|test 3|0.00|0.000|0.0
+part|narrow 1% scan[filter]>sum|1024|B|2|decode late|0.15|0.000|0.0
+part|narrow 1% scan[filter]>sum|1024|B|2|parent|0.13|0.000|0.0
+part|narrow 1% scan[filter]>sum|1024|A1 all|2|fix|3.80|0.165|3.6
+part|narrow 1% scan[filter]>sum|1024|A1 all|2|walk|9.35|0.000|0.0
+part|narrow 1% scan[filter]>sum|1024|A1 all|2|decode 1|0.00|0.000|0.0
+part|narrow 1% scan[filter]>sum|1024|A1 all|2|test 1|1.56|0.000|0.0
+part|narrow 1% scan[filter]>sum|1024|A1 all|2|decode 2|0.00|0.000|0.0
+part|narrow 1% scan[filter]>sum|1024|A1 all|2|test 2|0.00|0.000|0.0
+part|narrow 1% scan[filter]>sum|1024|A1 all|2|decode 3|0.00|0.000|0.0
+part|narrow 1% scan[filter]>sum|1024|A1 all|2|test 3|0.00|0.000|0.0
+part|narrow 1% scan[filter]>sum|1024|A1 all|2|decode late|0.16|0.000|0.0
+part|narrow 1% scan[filter]>sum|1024|A1 all|2|parent|0.15|0.000|0.0
+part|narrow 1% scan[filter]>sum|1024|B next lazy|3|fix|0.66|0.003|0.5
+part|narrow 1% scan[filter]>sum|1024|B next lazy|3|walk|11.78|0.001|0.2
+part|narrow 1% scan[filter]>sum|1024|B next lazy|3|decode 1|0.00|0.000|0.0
+part|narrow 1% scan[filter]>sum|1024|B next lazy|3|test 1|1.44|0.000|0.0
+part|narrow 1% scan[filter]>sum|1024|B next lazy|3|decode 2|0.00|0.000|0.0
+part|narrow 1% scan[filter]>sum|1024|B next lazy|3|test 2|0.00|0.000|0.0
+part|narrow 1% scan[filter]>sum|1024|B next lazy|3|decode 3|0.00|0.000|0.0
+part|narrow 1% scan[filter]>sum|1024|B next lazy|3|test 3|0.00|0.000|0.0
+part|narrow 1% scan[filter]>sum|1024|B next lazy|3|decode late|0.15|0.000|0.0
+part|narrow 1% scan[filter]>sum|1024|B next lazy|3|parent|0.14|0.000|0.0
+part|narrow 1% scan[filter]>sum|1024|B|3|fix|0.64|0.003|0.5
+part|narrow 1% scan[filter]>sum|1024|B|3|walk|9.78|0.002|0.3
+part|narrow 1% scan[filter]>sum|1024|B|3|decode 1|2.00|0.000|0.0
+part|narrow 1% scan[filter]>sum|1024|B|3|test 1|1.45|0.000|0.0
+part|narrow 1% scan[filter]>sum|1024|B|3|decode 2|0.00|0.000|0.0
+part|narrow 1% scan[filter]>sum|1024|B|3|test 2|0.00|0.000|0.0
+part|narrow 1% scan[filter]>sum|1024|B|3|decode 3|0.00|0.000|0.0
+part|narrow 1% scan[filter]>sum|1024|B|3|test 3|0.00|0.000|0.0
+part|narrow 1% scan[filter]>sum|1024|B|3|decode late|0.15|0.000|0.0
+part|narrow 1% scan[filter]>sum|1024|B|3|parent|0.13|0.000|0.0
+part|narrow 1% scan[filter]>sum|1024|A1 all|3|fix|3.88|0.162|3.7
+part|narrow 1% scan[filter]>sum|1024|A1 all|3|walk|9.34|0.000|0.0
+part|narrow 1% scan[filter]>sum|1024|A1 all|3|decode 1|0.00|0.000|0.0
+part|narrow 1% scan[filter]>sum|1024|A1 all|3|test 1|1.54|0.000|0.0
+part|narrow 1% scan[filter]>sum|1024|A1 all|3|decode 2|0.00|0.000|0.0
+part|narrow 1% scan[filter]>sum|1024|A1 all|3|test 2|0.00|0.000|0.0
+part|narrow 1% scan[filter]>sum|1024|A1 all|3|decode 3|0.00|0.000|0.0
+part|narrow 1% scan[filter]>sum|1024|A1 all|3|test 3|0.00|0.000|0.0
+part|narrow 1% scan[filter]>sum|1024|A1 all|3|decode late|0.15|0.000|0.0
+part|narrow 1% scan[filter]>sum|1024|A1 all|3|parent|0.17|0.000|0.0
+part|narrow 1% scan[filter]>sum|1024|B one lazy|3|fix|0.65|0.003|0.5
+part|narrow 1% scan[filter]>sum|1024|B one lazy|3|walk|10.08|0.002|0.3
+part|narrow 1% scan[filter]>sum|1024|B one lazy|3|decode 1|0.00|0.000|0.0
+part|narrow 1% scan[filter]>sum|1024|B one lazy|3|test 1|1.50|0.000|0.0
+part|narrow 1% scan[filter]>sum|1024|B one lazy|3|decode 2|0.00|0.000|0.0
+part|narrow 1% scan[filter]>sum|1024|B one lazy|3|test 2|0.00|0.000|0.0
+part|narrow 1% scan[filter]>sum|1024|B one lazy|3|decode 3|0.00|0.000|0.0
+part|narrow 1% scan[filter]>sum|1024|B one lazy|3|test 3|0.00|0.000|0.0
+part|narrow 1% scan[filter]>sum|1024|B one lazy|3|decode late|0.15|0.000|0.0
+part|narrow 1% scan[filter]>sum|1024|B one lazy|3|parent|0.14|0.000|0.0
+part|narrow 1% scan[filter]>sum|1024|B|4|fix|0.61|0.003|0.5
+part|narrow 1% scan[filter]>sum|1024|B|4|walk|9.41|0.002|0.3
+part|narrow 1% scan[filter]>sum|1024|B|4|decode 1|1.93|0.000|0.0
+part|narrow 1% scan[filter]>sum|1024|B|4|test 1|1.41|0.000|0.0
+part|narrow 1% scan[filter]>sum|1024|B|4|decode 2|0.00|0.000|0.0
+part|narrow 1% scan[filter]>sum|1024|B|4|test 2|0.00|0.000|0.0
+part|narrow 1% scan[filter]>sum|1024|B|4|decode 3|0.00|0.000|0.0
+part|narrow 1% scan[filter]>sum|1024|B|4|test 3|0.00|0.000|0.0
+part|narrow 1% scan[filter]>sum|1024|B|4|decode late|0.15|0.000|0.0
+part|narrow 1% scan[filter]>sum|1024|B|4|parent|0.12|0.000|0.0
+part|narrow 1% scan[filter]>sum|1024|A1 all|4|fix|3.83|0.181|3.8
+part|narrow 1% scan[filter]>sum|1024|A1 all|4|walk|9.34|0.000|0.0
+part|narrow 1% scan[filter]>sum|1024|A1 all|4|decode 1|0.00|0.000|0.0
+part|narrow 1% scan[filter]>sum|1024|A1 all|4|test 1|1.52|0.000|0.0
+part|narrow 1% scan[filter]>sum|1024|A1 all|4|decode 2|0.00|0.000|0.0
+part|narrow 1% scan[filter]>sum|1024|A1 all|4|test 2|0.00|0.000|0.0
+part|narrow 1% scan[filter]>sum|1024|A1 all|4|decode 3|0.00|0.000|0.0
+part|narrow 1% scan[filter]>sum|1024|A1 all|4|test 3|0.00|0.000|0.0
+part|narrow 1% scan[filter]>sum|1024|A1 all|4|decode late|0.16|0.000|0.0
+part|narrow 1% scan[filter]>sum|1024|A1 all|4|parent|0.16|0.000|0.0
+part|narrow 1% scan[filter]>sum|1024|B one lazy|4|fix|0.64|0.003|0.5
+part|narrow 1% scan[filter]>sum|1024|B one lazy|4|walk|10.20|0.002|0.3
+part|narrow 1% scan[filter]>sum|1024|B one lazy|4|decode 1|0.00|0.000|0.0
+part|narrow 1% scan[filter]>sum|1024|B one lazy|4|test 1|1.53|0.000|0.0
+part|narrow 1% scan[filter]>sum|1024|B one lazy|4|decode 2|0.00|0.000|0.0
+part|narrow 1% scan[filter]>sum|1024|B one lazy|4|test 2|0.00|0.000|0.0
+part|narrow 1% scan[filter]>sum|1024|B one lazy|4|decode 3|0.00|0.000|0.0
+part|narrow 1% scan[filter]>sum|1024|B one lazy|4|test 3|0.00|0.000|0.0
+part|narrow 1% scan[filter]>sum|1024|B one lazy|4|decode late|0.15|0.000|0.0
+part|narrow 1% scan[filter]>sum|1024|B one lazy|4|parent|0.14|0.000|0.0
+part|narrow 1% scan[filter]>sum|1024|B next lazy|4|fix|0.65|0.003|0.5
+part|narrow 1% scan[filter]>sum|1024|B next lazy|4|walk|12.04|0.001|0.3
+part|narrow 1% scan[filter]>sum|1024|B next lazy|4|decode 1|0.00|0.000|0.0
+part|narrow 1% scan[filter]>sum|1024|B next lazy|4|test 1|1.49|0.000|0.0
+part|narrow 1% scan[filter]>sum|1024|B next lazy|4|decode 2|0.00|0.000|0.0
+part|narrow 1% scan[filter]>sum|1024|B next lazy|4|test 2|0.00|0.000|0.0
+part|narrow 1% scan[filter]>sum|1024|B next lazy|4|decode 3|0.00|0.000|0.0
+part|narrow 1% scan[filter]>sum|1024|B next lazy|4|test 3|0.00|0.000|0.0
+part|narrow 1% scan[filter]>sum|1024|B next lazy|4|decode late|0.16|0.000|0.0
+part|narrow 1% scan[filter]>sum|1024|B next lazy|4|parent|0.13|0.000|0.0
+time|narrow 1% scan[filter]>sum|1024|row read|B|14.17|13.63|14.29
+elapsed|narrow 1% scan[filter]>sum|1024|ms|B|14.22|13.69|14.35
+time|narrow 1% scan[filter]>sum|1024|row read|A1 all|15.02|14.87|15.07
+elapsed|narrow 1% scan[filter]>sum|1024|ms|A1 all|15.09|14.95|15.14
+time|narrow 1% scan[filter]>sum|1024|row read|B one lazy|12.58|12.53|12.66
+elapsed|narrow 1% scan[filter]>sum|1024|ms|B one lazy|12.63|12.58|12.72
+time|narrow 1% scan[filter]>sum|1024|row read|B next lazy|14.36|14.17|16.04
+elapsed|narrow 1% scan[filter]>sum|1024|ms|B next lazy|14.42|14.23|16.10
+result|wide 100% scan[filter]>sum|1024|1000000/0/68499931500000/141888890/2458861.49599000
+part|wide 100% scan[filter]>sum|1024|B|0|fix|1.73|0.007|1.3
+part|wide 100% scan[filter]>sum|1024|B|0|walk|13.00|0.010|1.5
+part|wide 100% scan[filter]>sum|1024|B|0|decode 1|2.48|0.000|0.1
+part|wide 100% scan[filter]>sum|1024|B|0|test 1|1.77|0.000|0.0
+part|wide 100% scan[filter]>sum|1024|B|0|decode 2|0.00|0.000|0.0
+part|wide 100% scan[filter]>sum|1024|B|0|test 2|0.00|0.000|0.0
+part|wide 100% scan[filter]>sum|1024|B|0|decode 3|0.00|0.000|0.0
+part|wide 100% scan[filter]>sum|1024|B|0|test 3|0.00|0.000|0.0
+part|wide 100% scan[filter]>sum|1024|B|0|decode late|10.04|0.000|0.0
+part|wide 100% scan[filter]>sum|1024|B|0|parent|6.00|0.000|0.0
+part|wide 100% scan[filter]>sum|1024|A1 all|0|fix|9.51|0.442|9.5
+part|wide 100% scan[filter]>sum|1024|A1 all|0|walk|10.20|0.000|0.0
+part|wide 100% scan[filter]>sum|1024|A1 all|0|decode 1|0.00|0.000|0.0
+part|wide 100% scan[filter]>sum|1024|A1 all|0|test 1|1.87|0.000|0.0
+part|wide 100% scan[filter]>sum|1024|A1 all|0|decode 2|0.00|0.000|0.0
+part|wide 100% scan[filter]>sum|1024|A1 all|0|test 2|0.00|0.000|0.0
+part|wide 100% scan[filter]>sum|1024|A1 all|0|decode 3|0.00|0.000|0.0
+part|wide 100% scan[filter]>sum|1024|A1 all|0|test 3|0.00|0.000|0.0
+part|wide 100% scan[filter]>sum|1024|A1 all|0|decode late|10.04|0.000|0.0
+part|wide 100% scan[filter]>sum|1024|A1 all|0|parent|5.92|0.000|0.0
+part|wide 100% scan[filter]>sum|1024|B one lazy|0|fix|1.78|0.007|1.3
+part|wide 100% scan[filter]>sum|1024|B one lazy|0|walk|18.61|0.007|0.9
+part|wide 100% scan[filter]>sum|1024|B one lazy|0|decode 1|0.00|0.000|0.0
+part|wide 100% scan[filter]>sum|1024|B one lazy|0|test 1|1.84|0.000|0.0
+part|wide 100% scan[filter]>sum|1024|B one lazy|0|decode 2|0.00|0.000|0.0
+part|wide 100% scan[filter]>sum|1024|B one lazy|0|test 2|0.00|0.000|0.0
+part|wide 100% scan[filter]>sum|1024|B one lazy|0|decode 3|0.00|0.000|0.0
+part|wide 100% scan[filter]>sum|1024|B one lazy|0|test 3|0.00|0.000|0.0
+part|wide 100% scan[filter]>sum|1024|B one lazy|0|decode late|9.96|0.000|0.0
+part|wide 100% scan[filter]>sum|1024|B one lazy|0|parent|5.93|0.000|0.0
+part|wide 100% scan[filter]>sum|1024|B next lazy|0|fix|1.78|0.007|1.2
+part|wide 100% scan[filter]>sum|1024|B next lazy|0|walk|14.34|0.002|0.4
+part|wide 100% scan[filter]>sum|1024|B next lazy|0|decode 1|0.00|0.000|0.0
+part|wide 100% scan[filter]>sum|1024|B next lazy|0|test 1|1.92|0.000|0.0
+part|wide 100% scan[filter]>sum|1024|B next lazy|0|decode 2|0.00|0.000|0.0
+part|wide 100% scan[filter]>sum|1024|B next lazy|0|test 2|0.00|0.000|0.0
+part|wide 100% scan[filter]>sum|1024|B next lazy|0|decode 3|0.00|0.000|0.0
+part|wide 100% scan[filter]>sum|1024|B next lazy|0|test 3|0.00|0.000|0.0
+part|wide 100% scan[filter]>sum|1024|B next lazy|0|decode late|10.22|0.000|0.0
+part|wide 100% scan[filter]>sum|1024|B next lazy|0|parent|6.04|0.000|0.0
+part|wide 100% scan[filter]>sum|1024|A1 all|1|fix|9.67|0.423|9.6
+part|wide 100% scan[filter]>sum|1024|A1 all|1|walk|10.63|0.000|0.0
+part|wide 100% scan[filter]>sum|1024|A1 all|1|decode 1|0.00|0.000|0.0
+part|wide 100% scan[filter]>sum|1024|A1 all|1|test 1|1.94|0.000|0.0
+part|wide 100% scan[filter]>sum|1024|A1 all|1|decode 2|0.00|0.000|0.0
+part|wide 100% scan[filter]>sum|1024|A1 all|1|test 2|0.00|0.000|0.0
+part|wide 100% scan[filter]>sum|1024|A1 all|1|decode 3|0.00|0.000|0.0
+part|wide 100% scan[filter]>sum|1024|A1 all|1|test 3|0.00|0.000|0.0
+part|wide 100% scan[filter]>sum|1024|A1 all|1|decode late|10.43|0.000|0.0
+part|wide 100% scan[filter]>sum|1024|A1 all|1|parent|6.13|0.000|0.0
+part|wide 100% scan[filter]>sum|1024|B one lazy|1|fix|1.80|0.007|1.3
+part|wide 100% scan[filter]>sum|1024|B one lazy|1|walk|13.77|0.006|0.8
+part|wide 100% scan[filter]>sum|1024|B one lazy|1|decode 1|0.00|0.000|0.0
+part|wide 100% scan[filter]>sum|1024|B one lazy|1|test 1|1.94|0.000|0.0
+part|wide 100% scan[filter]>sum|1024|B one lazy|1|decode 2|0.00|0.000|0.0
+part|wide 100% scan[filter]>sum|1024|B one lazy|1|test 2|0.00|0.000|0.0
+part|wide 100% scan[filter]>sum|1024|B one lazy|1|decode 3|0.00|0.000|0.0
+part|wide 100% scan[filter]>sum|1024|B one lazy|1|test 3|0.00|0.000|0.0
+part|wide 100% scan[filter]>sum|1024|B one lazy|1|decode late|10.53|0.000|0.0
+part|wide 100% scan[filter]>sum|1024|B one lazy|1|parent|6.22|0.000|0.0
+part|wide 100% scan[filter]>sum|1024|B next lazy|1|fix|1.81|0.007|1.3
+part|wide 100% scan[filter]>sum|1024|B next lazy|1|walk|14.50|0.002|0.4
+part|wide 100% scan[filter]>sum|1024|B next lazy|1|decode 1|0.00|0.000|0.0
+part|wide 100% scan[filter]>sum|1024|B next lazy|1|test 1|1.92|0.000|0.0
+part|wide 100% scan[filter]>sum|1024|B next lazy|1|decode 2|0.00|0.000|0.0
+part|wide 100% scan[filter]>sum|1024|B next lazy|1|test 2|0.00|0.000|0.0
+part|wide 100% scan[filter]>sum|1024|B next lazy|1|decode 3|0.00|0.000|0.0
+part|wide 100% scan[filter]>sum|1024|B next lazy|1|test 3|0.00|0.000|0.0
+part|wide 100% scan[filter]>sum|1024|B next lazy|1|decode late|10.47|0.000|0.0
+part|wide 100% scan[filter]>sum|1024|B next lazy|1|parent|6.15|0.000|0.0
+part|wide 100% scan[filter]>sum|1024|B|1|fix|1.99|0.007|1.4
+part|wide 100% scan[filter]>sum|1024|B|1|walk|14.18|0.011|1.6
+part|wide 100% scan[filter]>sum|1024|B|1|decode 1|2.83|0.000|0.1
+part|wide 100% scan[filter]>sum|1024|B|1|test 1|2.00|0.000|0.0
+part|wide 100% scan[filter]>sum|1024|B|1|decode 2|0.00|0.000|0.0
+part|wide 100% scan[filter]>sum|1024|B|1|test 2|0.00|0.000|0.0
+part|wide 100% scan[filter]>sum|1024|B|1|decode 3|0.00|0.000|0.0
+part|wide 100% scan[filter]>sum|1024|B|1|test 3|0.00|0.000|0.0
+part|wide 100% scan[filter]>sum|1024|B|1|decode late|11.54|0.000|0.0
+part|wide 100% scan[filter]>sum|1024|B|1|parent|6.78|0.000|0.0
+part|wide 100% scan[filter]>sum|1024|B one lazy|2|fix|1.78|0.007|1.3
+part|wide 100% scan[filter]>sum|1024|B one lazy|2|walk|13.61|0.006|0.8
+part|wide 100% scan[filter]>sum|1024|B one lazy|2|decode 1|0.00|0.000|0.0
+part|wide 100% scan[filter]>sum|1024|B one lazy|2|test 1|1.93|0.000|0.0
+part|wide 100% scan[filter]>sum|1024|B one lazy|2|decode 2|0.00|0.000|0.0
+part|wide 100% scan[filter]>sum|1024|B one lazy|2|test 2|0.00|0.000|0.0
+part|wide 100% scan[filter]>sum|1024|B one lazy|2|decode 3|0.00|0.000|0.0
+part|wide 100% scan[filter]>sum|1024|B one lazy|2|test 3|0.00|0.000|0.0
+part|wide 100% scan[filter]>sum|1024|B one lazy|2|decode late|10.46|0.000|0.0
+part|wide 100% scan[filter]>sum|1024|B one lazy|2|parent|6.17|0.000|0.0
+part|wide 100% scan[filter]>sum|1024|B next lazy|2|fix|2.35|0.007|1.4
+part|wide 100% scan[filter]>sum|1024|B next lazy|2|walk|18.42|0.003|0.5
+part|wide 100% scan[filter]>sum|1024|B next lazy|2|decode 1|0.00|0.000|0.0
+part|wide 100% scan[filter]>sum|1024|B next lazy|2|test 1|2.42|0.000|0.0
+part|wide 100% scan[filter]>sum|1024|B next lazy|2|decode 2|0.00|0.000|0.0
+part|wide 100% scan[filter]>sum|1024|B next lazy|2|test 2|0.00|0.000|0.0
+part|wide 100% scan[filter]>sum|1024|B next lazy|2|decode 3|0.00|0.000|0.0
+part|wide 100% scan[filter]>sum|1024|B next lazy|2|test 3|0.00|0.000|0.0
+part|wide 100% scan[filter]>sum|1024|B next lazy|2|decode late|13.21|0.000|0.0
+part|wide 100% scan[filter]>sum|1024|B next lazy|2|parent|7.66|0.000|0.0
+part|wide 100% scan[filter]>sum|1024|B|2|fix|2.56|0.007|1.5
+part|wide 100% scan[filter]>sum|1024|B|2|walk|16.32|0.011|1.9
+part|wide 100% scan[filter]>sum|1024|B|2|decode 1|3.46|0.000|0.1
+part|wide 100% scan[filter]>sum|1024|B|2|test 1|2.38|0.000|0.0
+part|wide 100% scan[filter]>sum|1024|B|2|decode 2|0.00|0.000|0.0
+part|wide 100% scan[filter]>sum|1024|B|2|test 2|0.00|0.000|0.0
+part|wide 100% scan[filter]>sum|1024|B|2|decode 3|0.00|0.000|0.0
+part|wide 100% scan[filter]>sum|1024|B|2|test 3|0.00|0.000|0.0
+part|wide 100% scan[filter]>sum|1024|B|2|decode late|13.88|0.000|0.0
+part|wide 100% scan[filter]>sum|1024|B|2|parent|8.08|0.000|0.0
+part|wide 100% scan[filter]>sum|1024|A1 all|2|fix|10.25|0.392|9.9
+part|wide 100% scan[filter]>sum|1024|A1 all|2|walk|12.09|0.000|0.0
+part|wide 100% scan[filter]>sum|1024|A1 all|2|decode 1|0.00|0.000|0.0
+part|wide 100% scan[filter]>sum|1024|A1 all|2|test 1|2.18|0.000|0.0
+part|wide 100% scan[filter]>sum|1024|A1 all|2|decode 2|0.00|0.000|0.0
+part|wide 100% scan[filter]>sum|1024|A1 all|2|test 2|0.00|0.000|0.0
+part|wide 100% scan[filter]>sum|1024|A1 all|2|decode 3|0.00|0.000|0.0
+part|wide 100% scan[filter]>sum|1024|A1 all|2|test 3|0.00|0.000|0.0
+part|wide 100% scan[filter]>sum|1024|A1 all|2|decode late|14.86|0.000|0.0
+part|wide 100% scan[filter]>sum|1024|A1 all|2|parent|6.85|0.000|0.0
+part|wide 100% scan[filter]>sum|1024|B next lazy|3|fix|2.26|0.007|1.4
+part|wide 100% scan[filter]>sum|1024|B next lazy|3|walk|18.82|0.003|0.5
+part|wide 100% scan[filter]>sum|1024|B next lazy|3|decode 1|0.00|0.000|0.0
+part|wide 100% scan[filter]>sum|1024|B next lazy|3|test 1|2.50|0.000|0.0
+part|wide 100% scan[filter]>sum|1024|B next lazy|3|decode 2|0.00|0.000|0.0
+part|wide 100% scan[filter]>sum|1024|B next lazy|3|test 2|0.00|0.000|0.0
+part|wide 100% scan[filter]>sum|1024|B next lazy|3|decode 3|0.00|0.000|0.0
+part|wide 100% scan[filter]>sum|1024|B next lazy|3|test 3|0.00|0.000|0.0
+part|wide 100% scan[filter]>sum|1024|B next lazy|3|decode late|13.58|0.000|0.0
+part|wide 100% scan[filter]>sum|1024|B next lazy|3|parent|7.79|0.000|0.0
+part|wide 100% scan[filter]>sum|1024|B|3|fix|2.01|0.007|1.4
+part|wide 100% scan[filter]>sum|1024|B|3|walk|14.14|0.011|1.6
+part|wide 100% scan[filter]>sum|1024|B|3|decode 1|2.84|0.000|0.1
+part|wide 100% scan[filter]>sum|1024|B|3|test 1|1.98|0.000|0.0
+part|wide 100% scan[filter]>sum|1024|B|3|decode 2|0.00|0.000|0.0
+part|wide 100% scan[filter]>sum|1024|B|3|test 2|0.00|0.000|0.0
+part|wide 100% scan[filter]>sum|1024|B|3|decode 3|0.00|0.000|0.0
+part|wide 100% scan[filter]>sum|1024|B|3|test 3|0.00|0.000|0.0
+part|wide 100% scan[filter]>sum|1024|B|3|decode late|11.37|0.000|0.0
+part|wide 100% scan[filter]>sum|1024|B|3|parent|6.78|0.000|0.0
+part|wide 100% scan[filter]>sum|1024|A1 all|3|fix|9.52|0.452|9.6
+part|wide 100% scan[filter]>sum|1024|A1 all|3|walk|10.20|0.000|0.0
+part|wide 100% scan[filter]>sum|1024|A1 all|3|decode 1|0.00|0.000|0.0
+part|wide 100% scan[filter]>sum|1024|A1 all|3|test 1|1.89|0.000|0.0
+part|wide 100% scan[filter]>sum|1024|A1 all|3|decode 2|0.00|0.000|0.0
+part|wide 100% scan[filter]>sum|1024|A1 all|3|test 2|0.00|0.000|0.0
+part|wide 100% scan[filter]>sum|1024|A1 all|3|decode 3|0.00|0.000|0.0
+part|wide 100% scan[filter]>sum|1024|A1 all|3|test 3|0.00|0.000|0.0
+part|wide 100% scan[filter]>sum|1024|A1 all|3|decode late|10.03|0.000|0.0
+part|wide 100% scan[filter]>sum|1024|A1 all|3|parent|5.92|0.000|0.0
+part|wide 100% scan[filter]>sum|1024|B one lazy|3|fix|2.56|0.008|1.4
+part|wide 100% scan[filter]>sum|1024|B one lazy|3|walk|18.87|0.010|1.6
+part|wide 100% scan[filter]>sum|1024|B one lazy|3|decode 1|0.00|0.000|0.0
+part|wide 100% scan[filter]>sum|1024|B one lazy|3|test 1|2.81|0.000|0.0
+part|wide 100% scan[filter]>sum|1024|B one lazy|3|decode 2|0.00|0.000|0.0
+part|wide 100% scan[filter]>sum|1024|B one lazy|3|test 2|0.00|0.000|0.0
+part|wide 100% scan[filter]>sum|1024|B one lazy|3|decode 3|0.00|0.000|0.0
+part|wide 100% scan[filter]>sum|1024|B one lazy|3|test 3|0.00|0.000|0.0
+part|wide 100% scan[filter]>sum|1024|B one lazy|3|decode late|16.10|0.000|0.0
+part|wide 100% scan[filter]>sum|1024|B one lazy|3|parent|9.33|0.000|0.0
+part|wide 100% scan[filter]>sum|1024|B|4|fix|2.55|0.007|1.3
+part|wide 100% scan[filter]>sum|1024|B|4|walk|18.28|0.008|1.4
+part|wide 100% scan[filter]>sum|1024|B|4|decode 1|3.86|0.000|0.0
+part|wide 100% scan[filter]>sum|1024|B|4|test 1|2.95|0.000|0.0
+part|wide 100% scan[filter]>sum|1024|B|4|decode 2|0.00|0.000|0.0
+part|wide 100% scan[filter]>sum|1024|B|4|test 2|0.00|0.000|0.0
+part|wide 100% scan[filter]>sum|1024|B|4|decode 3|0.00|0.000|0.0
+part|wide 100% scan[filter]>sum|1024|B|4|test 3|0.00|0.000|0.0
+part|wide 100% scan[filter]>sum|1024|B|4|decode late|17.34|0.000|0.0
+part|wide 100% scan[filter]>sum|1024|B|4|parent|9.37|0.000|0.0
+part|wide 100% scan[filter]>sum|1024|A1 all|4|fix|11.29|0.285|9.4
+part|wide 100% scan[filter]>sum|1024|A1 all|4|walk|21.39|0.000|0.0
+part|wide 100% scan[filter]>sum|1024|A1 all|4|decode 1|0.00|0.000|0.0
+part|wide 100% scan[filter]>sum|1024|A1 all|4|test 1|3.28|0.000|0.0
+part|wide 100% scan[filter]>sum|1024|A1 all|4|decode 2|0.00|0.000|0.0
+part|wide 100% scan[filter]>sum|1024|A1 all|4|test 2|0.00|0.000|0.0
+part|wide 100% scan[filter]>sum|1024|A1 all|4|decode 3|0.00|0.000|0.0
+part|wide 100% scan[filter]>sum|1024|A1 all|4|test 3|0.00|0.000|0.0
+part|wide 100% scan[filter]>sum|1024|A1 all|4|decode late|17.70|0.000|0.0
+part|wide 100% scan[filter]>sum|1024|A1 all|4|parent|9.78|0.000|0.0
+part|wide 100% scan[filter]>sum|1024|B one lazy|4|fix|2.52|0.007|1.2
+part|wide 100% scan[filter]>sum|1024|B one lazy|4|walk|19.33|0.003|0.6
+part|wide 100% scan[filter]>sum|1024|B one lazy|4|decode 1|0.00|0.000|0.0
+part|wide 100% scan[filter]>sum|1024|B one lazy|4|test 1|3.16|0.000|0.0
+part|wide 100% scan[filter]>sum|1024|B one lazy|4|decode 2|0.00|0.000|0.0
+part|wide 100% scan[filter]>sum|1024|B one lazy|4|test 2|0.00|0.000|0.0
+part|wide 100% scan[filter]>sum|1024|B one lazy|4|decode 3|0.00|0.000|0.0
+part|wide 100% scan[filter]>sum|1024|B one lazy|4|test 3|0.00|0.000|0.0
+part|wide 100% scan[filter]>sum|1024|B one lazy|4|decode late|17.67|0.000|0.0
+part|wide 100% scan[filter]>sum|1024|B one lazy|4|parent|9.42|0.000|0.0
+part|wide 100% scan[filter]>sum|1024|B next lazy|4|fix|2.50|0.007|1.5
+part|wide 100% scan[filter]>sum|1024|B next lazy|4|walk|20.27|0.005|0.9
+part|wide 100% scan[filter]>sum|1024|B next lazy|4|decode 1|0.00|0.000|0.0
+part|wide 100% scan[filter]>sum|1024|B next lazy|4|test 1|2.51|0.000|0.0
+part|wide 100% scan[filter]>sum|1024|B next lazy|4|decode 2|0.00|0.000|0.0
+part|wide 100% scan[filter]>sum|1024|B next lazy|4|test 2|0.00|0.000|0.0
+part|wide 100% scan[filter]>sum|1024|B next lazy|4|decode 3|0.00|0.000|0.0
+part|wide 100% scan[filter]>sum|1024|B next lazy|4|test 3|0.00|0.000|0.0
+part|wide 100% scan[filter]>sum|1024|B next lazy|4|decode late|14.58|0.000|0.0
+part|wide 100% scan[filter]>sum|1024|B next lazy|4|parent|8.59|0.000|0.0
+time|wide 100% scan[filter]>sum|1024|row read|B|39.23|34.96|54.29
+elapsed|wide 100% scan[filter]>sum|1024|ms|B|39.46|35.15|54.54
+time|wide 100% scan[filter]>sum|1024|row read|A1 all|38.74|37.46|63.42
+elapsed|wide 100% scan[filter]>sum|1024|ms|A1 all|38.93|37.68|63.69
+time|wide 100% scan[filter]>sum|1024|row read|B one lazy|38.00|33.91|52.03
+elapsed|wide 100% scan[filter]>sum|1024|ms|B one lazy|38.27|34.08|52.28
+time|wide 100% scan[filter]>sum|1024|row read|B next lazy|43.99|34.25|48.42
+elapsed|wide 100% scan[filter]>sum|1024|ms|B next lazy|44.23|34.43|48.62
+result|wide 1% scan[filter]>sum|1024|10000/0/684931500000/1418888/2458861.49500000
+part|wide 1% scan[filter]>sum|1024|B|0|fix|1.55|0.007|1.3
+part|wide 1% scan[filter]>sum|1024|B|0|walk|12.32|0.010|1.5
+part|wide 1% scan[filter]>sum|1024|B|0|decode 1|2.24|0.000|0.1
+part|wide 1% scan[filter]>sum|1024|B|0|test 1|1.63|0.000|0.0
+part|wide 1% scan[filter]>sum|1024|B|0|decode 2|0.00|0.000|0.0
+part|wide 1% scan[filter]>sum|1024|B|0|test 2|0.00|0.000|0.0
+part|wide 1% scan[filter]>sum|1024|B|0|decode 3|0.00|0.000|0.0
+part|wide 1% scan[filter]>sum|1024|B|0|test 3|0.00|0.000|0.0
+part|wide 1% scan[filter]>sum|1024|B|0|decode late|0.54|0.000|0.0
+part|wide 1% scan[filter]>sum|1024|B|0|parent|0.42|0.000|0.0
+part|wide 1% scan[filter]>sum|1024|A1 all|0|fix|9.48|0.505|10.0
+part|wide 1% scan[filter]>sum|1024|A1 all|0|walk|9.82|0.000|0.0
+part|wide 1% scan[filter]>sum|1024|A1 all|0|decode 1|0.00|0.000|0.0
+part|wide 1% scan[filter]>sum|1024|A1 all|0|test 1|1.75|0.000|0.0
+part|wide 1% scan[filter]>sum|1024|A1 all|0|decode 2|0.00|0.000|0.0
+part|wide 1% scan[filter]>sum|1024|A1 all|0|test 2|0.00|0.000|0.0
+part|wide 1% scan[filter]>sum|1024|A1 all|0|decode 3|0.00|0.000|0.0
+part|wide 1% scan[filter]>sum|1024|A1 all|0|test 3|0.00|0.000|0.0
+part|wide 1% scan[filter]>sum|1024|A1 all|0|decode late|0.56|0.000|0.0
+part|wide 1% scan[filter]>sum|1024|A1 all|0|parent|0.39|0.000|0.0
+part|wide 1% scan[filter]>sum|1024|B one lazy|0|fix|1.57|0.007|1.3
+part|wide 1% scan[filter]>sum|1024|B one lazy|0|walk|12.99|0.006|0.8
+part|wide 1% scan[filter]>sum|1024|B one lazy|0|decode 1|0.00|0.000|0.0
+part|wide 1% scan[filter]>sum|1024|B one lazy|0|test 1|1.72|0.000|0.0
+part|wide 1% scan[filter]>sum|1024|B one lazy|0|decode 2|0.00|0.000|0.0
+part|wide 1% scan[filter]>sum|1024|B one lazy|0|test 2|0.00|0.000|0.0
+part|wide 1% scan[filter]>sum|1024|B one lazy|0|decode 3|0.00|0.000|0.0
+part|wide 1% scan[filter]>sum|1024|B one lazy|0|test 3|0.00|0.000|0.0
+part|wide 1% scan[filter]>sum|1024|B one lazy|0|decode late|0.54|0.000|0.0
+part|wide 1% scan[filter]>sum|1024|B one lazy|0|parent|0.39|0.000|0.0
+part|wide 1% scan[filter]>sum|1024|B next lazy|0|fix|1.58|0.007|1.3
+part|wide 1% scan[filter]>sum|1024|B next lazy|0|walk|13.27|0.002|0.3
+part|wide 1% scan[filter]>sum|1024|B next lazy|0|decode 1|0.00|0.000|0.0
+part|wide 1% scan[filter]>sum|1024|B next lazy|0|test 1|1.75|0.000|0.0
+part|wide 1% scan[filter]>sum|1024|B next lazy|0|decode 2|0.00|0.000|0.0
+part|wide 1% scan[filter]>sum|1024|B next lazy|0|test 2|0.00|0.000|0.0
+part|wide 1% scan[filter]>sum|1024|B next lazy|0|decode 3|0.00|0.000|0.0
+part|wide 1% scan[filter]>sum|1024|B next lazy|0|test 3|0.00|0.000|0.0
+part|wide 1% scan[filter]>sum|1024|B next lazy|0|decode late|0.57|0.000|0.0
+part|wide 1% scan[filter]>sum|1024|B next lazy|0|parent|0.38|0.000|0.0
+part|wide 1% scan[filter]>sum|1024|A1 all|1|fix|9.50|0.478|10.1
+part|wide 1% scan[filter]>sum|1024|A1 all|1|walk|9.61|0.000|0.0
+part|wide 1% scan[filter]>sum|1024|A1 all|1|decode 1|0.00|0.000|0.0
+part|wide 1% scan[filter]>sum|1024|A1 all|1|test 1|1.76|0.000|0.0
+part|wide 1% scan[filter]>sum|1024|A1 all|1|decode 2|0.00|0.000|0.0
+part|wide 1% scan[filter]>sum|1024|A1 all|1|test 2|0.00|0.000|0.0
+part|wide 1% scan[filter]>sum|1024|A1 all|1|decode 3|0.00|0.000|0.0
+part|wide 1% scan[filter]>sum|1024|A1 all|1|test 3|0.00|0.000|0.0
+part|wide 1% scan[filter]>sum|1024|A1 all|1|decode late|0.56|0.000|0.0
+part|wide 1% scan[filter]>sum|1024|A1 all|1|parent|0.39|0.000|0.0
+part|wide 1% scan[filter]>sum|1024|B one lazy|1|fix|1.66|0.007|1.3
+part|wide 1% scan[filter]>sum|1024|B one lazy|1|walk|13.35|0.006|0.8
+part|wide 1% scan[filter]>sum|1024|B one lazy|1|decode 1|0.00|0.000|0.0
+part|wide 1% scan[filter]>sum|1024|B one lazy|1|test 1|1.81|0.000|0.0
+part|wide 1% scan[filter]>sum|1024|B one lazy|1|decode 2|0.00|0.000|0.0
+part|wide 1% scan[filter]>sum|1024|B one lazy|1|test 2|0.00|0.000|0.0
+part|wide 1% scan[filter]>sum|1024|B one lazy|1|decode 3|0.00|0.000|0.0
+part|wide 1% scan[filter]>sum|1024|B one lazy|1|test 3|0.00|0.000|0.0
+part|wide 1% scan[filter]>sum|1024|B one lazy|1|decode late|0.57|0.000|0.0
+part|wide 1% scan[filter]>sum|1024|B one lazy|1|parent|0.43|0.000|0.0
+part|wide 1% scan[filter]>sum|1024|B next lazy|1|fix|1.56|0.007|1.3
+part|wide 1% scan[filter]>sum|1024|B next lazy|1|walk|13.20|0.002|0.3
+part|wide 1% scan[filter]>sum|1024|B next lazy|1|decode 1|0.00|0.000|0.0
+part|wide 1% scan[filter]>sum|1024|B next lazy|1|test 1|1.74|0.000|0.0
+part|wide 1% scan[filter]>sum|1024|B next lazy|1|decode 2|0.00|0.000|0.0
+part|wide 1% scan[filter]>sum|1024|B next lazy|1|test 2|0.00|0.000|0.0
+part|wide 1% scan[filter]>sum|1024|B next lazy|1|decode 3|0.00|0.000|0.0
+part|wide 1% scan[filter]>sum|1024|B next lazy|1|test 3|0.00|0.000|0.0
+part|wide 1% scan[filter]>sum|1024|B next lazy|1|decode late|0.57|0.000|0.0
+part|wide 1% scan[filter]>sum|1024|B next lazy|1|parent|0.38|0.000|0.0
+part|wide 1% scan[filter]>sum|1024|B|1|fix|1.58|0.007|1.3
+part|wide 1% scan[filter]>sum|1024|B|1|walk|12.48|0.010|1.5
+part|wide 1% scan[filter]>sum|1024|B|1|decode 1|2.32|0.000|0.1
+part|wide 1% scan[filter]>sum|1024|B|1|test 1|1.63|0.000|0.0
+part|wide 1% scan[filter]>sum|1024|B|1|decode 2|0.00|0.000|0.0
+part|wide 1% scan[filter]>sum|1024|B|1|test 2|0.00|0.000|0.0
+part|wide 1% scan[filter]>sum|1024|B|1|decode 3|0.00|0.000|0.0
+part|wide 1% scan[filter]>sum|1024|B|1|test 3|0.00|0.000|0.0
+part|wide 1% scan[filter]>sum|1024|B|1|decode late|0.55|0.000|0.0
+part|wide 1% scan[filter]>sum|1024|B|1|parent|0.40|0.000|0.0
+part|wide 1% scan[filter]>sum|1024|B one lazy|2|fix|1.56|0.007|1.3
+part|wide 1% scan[filter]>sum|1024|B one lazy|2|walk|12.76|0.006|0.8
+part|wide 1% scan[filter]>sum|1024|B one lazy|2|decode 1|0.00|0.000|0.0
+part|wide 1% scan[filter]>sum|1024|B one lazy|2|test 1|1.74|0.000|0.0
+part|wide 1% scan[filter]>sum|1024|B one lazy|2|decode 2|0.00|0.000|0.0
+part|wide 1% scan[filter]>sum|1024|B one lazy|2|test 2|0.00|0.000|0.0
+part|wide 1% scan[filter]>sum|1024|B one lazy|2|decode 3|0.00|0.000|0.0
+part|wide 1% scan[filter]>sum|1024|B one lazy|2|test 3|0.00|0.000|0.0
+part|wide 1% scan[filter]>sum|1024|B one lazy|2|decode late|0.54|0.000|0.0
+part|wide 1% scan[filter]>sum|1024|B one lazy|2|parent|0.38|0.000|0.0
+part|wide 1% scan[filter]>sum|1024|B next lazy|2|fix|1.59|0.007|1.3
+part|wide 1% scan[filter]>sum|1024|B next lazy|2|walk|13.29|0.002|0.3
+part|wide 1% scan[filter]>sum|1024|B next lazy|2|decode 1|0.00|0.000|0.0
+part|wide 1% scan[filter]>sum|1024|B next lazy|2|test 1|1.74|0.000|0.0
+part|wide 1% scan[filter]>sum|1024|B next lazy|2|decode 2|0.00|0.000|0.0
+part|wide 1% scan[filter]>sum|1024|B next lazy|2|test 2|0.00|0.000|0.0
+part|wide 1% scan[filter]>sum|1024|B next lazy|2|decode 3|0.00|0.000|0.0
+part|wide 1% scan[filter]>sum|1024|B next lazy|2|test 3|0.00|0.000|0.0
+part|wide 1% scan[filter]>sum|1024|B next lazy|2|decode late|0.57|0.000|0.0
+part|wide 1% scan[filter]>sum|1024|B next lazy|2|parent|0.38|0.000|0.0
+part|wide 1% scan[filter]>sum|1024|B|2|fix|1.58|0.007|1.3
+part|wide 1% scan[filter]>sum|1024|B|2|walk|12.48|0.010|1.5
+part|wide 1% scan[filter]>sum|1024|B|2|decode 1|2.30|0.000|0.1
+part|wide 1% scan[filter]>sum|1024|B|2|test 1|1.66|0.000|0.0
+part|wide 1% scan[filter]>sum|1024|B|2|decode 2|0.00|0.000|0.0
+part|wide 1% scan[filter]>sum|1024|B|2|test 2|0.00|0.000|0.0
+part|wide 1% scan[filter]>sum|1024|B|2|decode 3|0.00|0.000|0.0
+part|wide 1% scan[filter]>sum|1024|B|2|test 3|0.00|0.000|0.0
+part|wide 1% scan[filter]>sum|1024|B|2|decode late|0.56|0.000|0.0
+part|wide 1% scan[filter]>sum|1024|B|2|parent|0.40|0.000|0.0
+part|wide 1% scan[filter]>sum|1024|A1 all|2|fix|9.48|0.461|9.7
+part|wide 1% scan[filter]>sum|1024|A1 all|2|walk|9.79|0.000|0.0
+part|wide 1% scan[filter]>sum|1024|A1 all|2|decode 1|0.00|0.000|0.0
+part|wide 1% scan[filter]>sum|1024|A1 all|2|test 1|1.78|0.000|0.0
+part|wide 1% scan[filter]>sum|1024|A1 all|2|decode 2|0.00|0.000|0.0
+part|wide 1% scan[filter]>sum|1024|A1 all|2|test 2|0.00|0.000|0.0
+part|wide 1% scan[filter]>sum|1024|A1 all|2|decode 3|0.00|0.000|0.0
+part|wide 1% scan[filter]>sum|1024|A1 all|2|test 3|0.00|0.000|0.0
+part|wide 1% scan[filter]>sum|1024|A1 all|2|decode late|0.58|0.000|0.0
+part|wide 1% scan[filter]>sum|1024|A1 all|2|parent|0.40|0.000|0.0
+part|wide 1% scan[filter]>sum|1024|B next lazy|3|fix|1.60|0.007|1.3
+part|wide 1% scan[filter]>sum|1024|B next lazy|3|walk|13.36|0.002|0.3
+part|wide 1% scan[filter]>sum|1024|B next lazy|3|decode 1|0.00|0.000|0.0
+part|wide 1% scan[filter]>sum|1024|B next lazy|3|test 1|1.77|0.000|0.0
+part|wide 1% scan[filter]>sum|1024|B next lazy|3|decode 2|0.00|0.000|0.0
+part|wide 1% scan[filter]>sum|1024|B next lazy|3|test 2|0.00|0.000|0.0
+part|wide 1% scan[filter]>sum|1024|B next lazy|3|decode 3|0.00|0.000|0.0
+part|wide 1% scan[filter]>sum|1024|B next lazy|3|test 3|0.00|0.000|0.0
+part|wide 1% scan[filter]>sum|1024|B next lazy|3|decode late|0.58|0.000|0.0
+part|wide 1% scan[filter]>sum|1024|B next lazy|3|parent|0.38|0.000|0.0
+part|wide 1% scan[filter]>sum|1024|B|3|fix|1.77|0.008|1.4
+part|wide 1% scan[filter]>sum|1024|B|3|walk|12.94|0.011|1.6
+part|wide 1% scan[filter]>sum|1024|B|3|decode 1|6.95|0.001|0.1
+part|wide 1% scan[filter]>sum|1024|B|3|test 1|1.69|0.000|0.0
+part|wide 1% scan[filter]>sum|1024|B|3|decode 2|0.00|0.000|0.0
+part|wide 1% scan[filter]>sum|1024|B|3|test 2|0.00|0.000|0.0
+part|wide 1% scan[filter]>sum|1024|B|3|decode 3|0.00|0.000|0.0
+part|wide 1% scan[filter]>sum|1024|B|3|test 3|0.00|0.000|0.0
+part|wide 1% scan[filter]>sum|1024|B|3|decode late|0.58|0.000|0.0
+part|wide 1% scan[filter]>sum|1024|B|3|parent|0.41|0.000|0.0
+part|wide 1% scan[filter]>sum|1024|A1 all|3|fix|9.44|0.441|9.7
+part|wide 1% scan[filter]>sum|1024|A1 all|3|walk|9.58|0.000|0.0
+part|wide 1% scan[filter]>sum|1024|A1 all|3|decode 1|0.00|0.000|0.0
+part|wide 1% scan[filter]>sum|1024|A1 all|3|test 1|1.75|0.000|0.0
+part|wide 1% scan[filter]>sum|1024|A1 all|3|decode 2|0.00|0.000|0.0
+part|wide 1% scan[filter]>sum|1024|A1 all|3|test 2|0.00|0.000|0.0
+part|wide 1% scan[filter]>sum|1024|A1 all|3|decode 3|0.00|0.000|0.0
+part|wide 1% scan[filter]>sum|1024|A1 all|3|test 3|0.00|0.000|0.0
+part|wide 1% scan[filter]>sum|1024|A1 all|3|decode late|0.57|0.000|0.0
+part|wide 1% scan[filter]>sum|1024|A1 all|3|parent|0.39|0.000|0.0
+part|wide 1% scan[filter]>sum|1024|B one lazy|3|fix|1.65|0.007|1.2
+part|wide 1% scan[filter]>sum|1024|B one lazy|3|walk|12.96|0.006|0.7
+part|wide 1% scan[filter]>sum|1024|B one lazy|3|decode 1|0.00|0.000|0.0
+part|wide 1% scan[filter]>sum|1024|B one lazy|3|test 1|1.77|0.000|0.0
+part|wide 1% scan[filter]>sum|1024|B one lazy|3|decode 2|0.00|0.000|0.0
+part|wide 1% scan[filter]>sum|1024|B one lazy|3|test 2|0.00|0.000|0.0
+part|wide 1% scan[filter]>sum|1024|B one lazy|3|decode 3|0.00|0.000|0.0
+part|wide 1% scan[filter]>sum|1024|B one lazy|3|test 3|0.00|0.000|0.0
+part|wide 1% scan[filter]>sum|1024|B one lazy|3|decode late|0.56|0.000|0.0
+part|wide 1% scan[filter]>sum|1024|B one lazy|3|parent|0.39|0.000|0.0
+part|wide 1% scan[filter]>sum|1024|B|4|fix|1.55|0.007|1.3
+part|wide 1% scan[filter]>sum|1024|B|4|walk|12.15|0.010|1.4
+part|wide 1% scan[filter]>sum|1024|B|4|decode 1|2.25|0.000|0.1
+part|wide 1% scan[filter]>sum|1024|B|4|test 1|1.63|0.000|0.0
+part|wide 1% scan[filter]>sum|1024|B|4|decode 2|0.00|0.000|0.0
+part|wide 1% scan[filter]>sum|1024|B|4|test 2|0.00|0.000|0.0
+part|wide 1% scan[filter]>sum|1024|B|4|decode 3|0.00|0.000|0.0
+part|wide 1% scan[filter]>sum|1024|B|4|test 3|0.00|0.000|0.0
+part|wide 1% scan[filter]>sum|1024|B|4|decode late|0.55|0.000|0.0
+part|wide 1% scan[filter]>sum|1024|B|4|parent|0.39|0.000|0.0
+part|wide 1% scan[filter]>sum|1024|A1 all|4|fix|9.33|0.485|9.6
+part|wide 1% scan[filter]>sum|1024|A1 all|4|walk|9.73|0.000|0.0
+part|wide 1% scan[filter]>sum|1024|A1 all|4|decode 1|0.00|0.000|0.0
+part|wide 1% scan[filter]>sum|1024|A1 all|4|test 1|1.77|0.000|0.0
+part|wide 1% scan[filter]>sum|1024|A1 all|4|decode 2|0.00|0.000|0.0
+part|wide 1% scan[filter]>sum|1024|A1 all|4|test 2|0.00|0.000|0.0
+part|wide 1% scan[filter]>sum|1024|A1 all|4|decode 3|0.00|0.000|0.0
+part|wide 1% scan[filter]>sum|1024|A1 all|4|test 3|0.00|0.000|0.0
+part|wide 1% scan[filter]>sum|1024|A1 all|4|decode late|0.57|0.000|0.0
+part|wide 1% scan[filter]>sum|1024|A1 all|4|parent|0.39|0.000|0.0
+part|wide 1% scan[filter]>sum|1024|B one lazy|4|fix|1.69|0.006|1.2
+part|wide 1% scan[filter]>sum|1024|B one lazy|4|walk|13.55|0.005|0.7
+part|wide 1% scan[filter]>sum|1024|B one lazy|4|decode 1|0.00|0.000|0.0
+part|wide 1% scan[filter]>sum|1024|B one lazy|4|test 1|1.86|0.000|0.0
+part|wide 1% scan[filter]>sum|1024|B one lazy|4|decode 2|0.00|0.000|0.0
+part|wide 1% scan[filter]>sum|1024|B one lazy|4|test 2|0.00|0.000|0.0
+part|wide 1% scan[filter]>sum|1024|B one lazy|4|decode 3|0.00|0.000|0.0
+part|wide 1% scan[filter]>sum|1024|B one lazy|4|test 3|0.00|0.000|0.0
+part|wide 1% scan[filter]>sum|1024|B one lazy|4|decode late|0.58|0.000|0.0
+part|wide 1% scan[filter]>sum|1024|B one lazy|4|parent|0.41|0.000|0.0
+part|wide 1% scan[filter]>sum|1024|B next lazy|4|fix|1.56|0.007|1.2
+part|wide 1% scan[filter]>sum|1024|B next lazy|4|walk|13.22|0.002|0.3
+part|wide 1% scan[filter]>sum|1024|B next lazy|4|decode 1|0.00|0.000|0.0
+part|wide 1% scan[filter]>sum|1024|B next lazy|4|test 1|1.75|0.000|0.0
+part|wide 1% scan[filter]>sum|1024|B next lazy|4|decode 2|0.00|0.000|0.0
+part|wide 1% scan[filter]>sum|1024|B next lazy|4|test 2|0.00|0.000|0.0
+part|wide 1% scan[filter]>sum|1024|B next lazy|4|decode 3|0.00|0.000|0.0
+part|wide 1% scan[filter]>sum|1024|B next lazy|4|test 3|0.00|0.000|0.0
+part|wide 1% scan[filter]>sum|1024|B next lazy|4|decode late|0.58|0.000|0.0
+part|wide 1% scan[filter]>sum|1024|B next lazy|4|parent|0.38|0.000|0.0
+time|wide 1% scan[filter]>sum|1024|row read|B|18.96|18.51|24.31
+elapsed|wide 1% scan[filter]>sum|1024|ms|B|19.04|18.58|24.44
+time|wide 1% scan[filter]>sum|1024|row read|A1 all|21.79|21.71|22.03
+elapsed|wide 1% scan[filter]>sum|1024|ms|A1 all|21.91|21.81|22.13
+time|wide 1% scan[filter]>sum|1024|row read|B one lazy|17.33|16.98|18.09
+elapsed|wide 1% scan[filter]>sum|1024|ms|B one lazy|17.40|17.05|18.18
+time|wide 1% scan[filter]>sum|1024|row read|B next lazy|17.54|17.46|17.67
+elapsed|wide 1% scan[filter]>sum|1024|ms|B next lazy|17.62|17.52|17.76
+result|TPC-H Q6|1024|122968665.0768/114050
+part|TPC-H Q6|1024|B|0|fix|3.92|0.015|3.3
+part|TPC-H Q6|1024|B|0|walk|34.47|0.688|49.3
+part|TPC-H Q6|1024|B|0|decode 1|3.69|0.020|1.8
+part|TPC-H Q6|1024|B|0|test 1|4.23|0.000|0.0
+part|TPC-H Q6|1024|B|0|decode 2|4.04|0.002|0.3
+part|TPC-H Q6|1024|B|0|test 2|9.47|0.000|0.0
+part|TPC-H Q6|1024|B|0|decode 3|3.88|0.000|0.0
+part|TPC-H Q6|1024|B|0|test 3|5.78|0.000|0.0
+part|TPC-H Q6|1024|B|0|decode late|0.65|0.000|0.0
+part|TPC-H Q6|1024|B|0|parent|4.27|0.000|0.0
+part|TPC-H Q6|1024|A1 all|0|fix|24.14|0.833|23.3
+part|TPC-H Q6|1024|A1 all|0|walk|13.35|0.000|0.0
+part|TPC-H Q6|1024|A1 all|0|decode 1|0.00|0.000|0.0
+part|TPC-H Q6|1024|A1 all|0|test 1|5.00|0.000|0.0
+part|TPC-H Q6|1024|A1 all|0|decode 2|1.49|0.000|0.0
+part|TPC-H Q6|1024|A1 all|0|test 2|10.17|0.000|0.0
+part|TPC-H Q6|1024|A1 all|0|decode 3|0.94|0.000|0.0
+part|TPC-H Q6|1024|A1 all|0|test 3|6.46|0.000|0.0
+part|TPC-H Q6|1024|A1 all|0|decode late|0.71|0.000|0.0
+part|TPC-H Q6|1024|A1 all|0|parent|5.82|0.000|0.0
+part|TPC-H Q6|1024|B one lazy|0|fix|4.46|0.017|3.5
+part|TPC-H Q6|1024|B one lazy|0|walk|25.98|0.400|21.8
+part|TPC-H Q6|1024|B one lazy|0|decode 1|0.00|0.000|0.0
+part|TPC-H Q6|1024|B one lazy|0|test 1|4.62|0.000|0.0
+part|TPC-H Q6|1024|B one lazy|0|decode 2|1.50|0.000|0.1
+part|TPC-H Q6|1024|B one lazy|0|test 2|10.70|0.000|0.0
+part|TPC-H Q6|1024|B one lazy|0|decode 3|0.85|0.000|0.0
+part|TPC-H Q6|1024|B one lazy|0|test 3|5.95|0.000|0.0
+part|TPC-H Q6|1024|B one lazy|0|decode late|0.66|0.000|0.0
+part|TPC-H Q6|1024|B one lazy|0|parent|4.75|0.000|0.0
+part|TPC-H Q6|1024|B next lazy|0|fix|3.92|0.016|3.3
+part|TPC-H Q6|1024|B next lazy|0|walk|19.04|0.044|4.6
+part|TPC-H Q6|1024|B next lazy|0|decode 1|0.00|0.000|0.0
+part|TPC-H Q6|1024|B next lazy|0|test 1|4.42|0.000|0.0
+part|TPC-H Q6|1024|B next lazy|0|decode 2|1.34|0.001|0.2
+part|TPC-H Q6|1024|B next lazy|0|test 2|9.60|0.000|0.0
+part|TPC-H Q6|1024|B next lazy|0|decode 3|0.79|0.000|0.0
+part|TPC-H Q6|1024|B next lazy|0|test 3|5.80|0.000|0.0
+part|TPC-H Q6|1024|B next lazy|0|decode late|0.63|0.000|0.0
+part|TPC-H Q6|1024|B next lazy|0|parent|4.37|0.000|0.0
+part|TPC-H Q6|1024|A1 all|1|fix|21.79|0.949|22.0
+part|TPC-H Q6|1024|A1 all|1|walk|11.35|0.000|0.0
+part|TPC-H Q6|1024|A1 all|1|decode 1|0.00|0.000|0.0
+part|TPC-H Q6|1024|A1 all|1|test 1|4.55|0.000|0.0
+part|TPC-H Q6|1024|A1 all|1|decode 2|1.32|0.000|0.0
+part|TPC-H Q6|1024|A1 all|1|test 2|9.40|0.000|0.0
+part|TPC-H Q6|1024|A1 all|1|decode 3|0.83|0.000|0.0
+part|TPC-H Q6|1024|A1 all|1|test 3|5.81|0.000|0.0
+part|TPC-H Q6|1024|A1 all|1|decode late|0.64|0.000|0.0
+part|TPC-H Q6|1024|A1 all|1|parent|4.58|0.000|0.0
+part|TPC-H Q6|1024|B one lazy|1|fix|3.71|0.016|3.2
+part|TPC-H Q6|1024|B one lazy|1|walk|22.73|0.407|19.7
+part|TPC-H Q6|1024|B one lazy|1|decode 1|0.00|0.000|0.0
+part|TPC-H Q6|1024|B one lazy|1|test 1|4.09|0.000|0.0
+part|TPC-H Q6|1024|B one lazy|1|decode 2|1.23|0.000|0.1
+part|TPC-H Q6|1024|B one lazy|1|test 2|9.05|0.000|0.0
+part|TPC-H Q6|1024|B one lazy|1|decode 3|0.77|0.000|0.0
+part|TPC-H Q6|1024|B one lazy|1|test 3|5.44|0.000|0.0
+part|TPC-H Q6|1024|B one lazy|1|decode late|0.60|0.000|0.0
+part|TPC-H Q6|1024|B one lazy|1|parent|4.13|0.000|0.0
+part|TPC-H Q6|1024|B next lazy|1|fix|3.64|0.016|3.2
+part|TPC-H Q6|1024|B next lazy|1|walk|18.08|0.044|4.4
+part|TPC-H Q6|1024|B next lazy|1|decode 1|0.00|0.000|0.0
+part|TPC-H Q6|1024|B next lazy|1|test 1|4.15|0.000|0.0
+part|TPC-H Q6|1024|B next lazy|1|decode 2|1.26|0.001|0.2
+part|TPC-H Q6|1024|B next lazy|1|test 2|8.97|0.000|0.0
+part|TPC-H Q6|1024|B next lazy|1|decode 3|0.75|0.000|0.0
+part|TPC-H Q6|1024|B next lazy|1|test 3|5.41|0.000|0.0
+part|TPC-H Q6|1024|B next lazy|1|decode late|0.60|0.000|0.0
+part|TPC-H Q6|1024|B next lazy|1|parent|4.14|0.000|0.0
+part|TPC-H Q6|1024|B|1|fix|3.77|0.016|3.2
+part|TPC-H Q6|1024|B|1|walk|32.41|0.698|46.4
+part|TPC-H Q6|1024|B|1|decode 1|3.53|0.019|1.6
+part|TPC-H Q6|1024|B|1|test 1|4.12|0.000|0.0
+part|TPC-H Q6|1024|B|1|decode 2|3.96|0.002|0.3
+part|TPC-H Q6|1024|B|1|test 2|9.29|0.000|0.0
+part|TPC-H Q6|1024|B|1|decode 3|3.81|0.000|0.0
+part|TPC-H Q6|1024|B|1|test 3|5.63|0.000|0.0
+part|TPC-H Q6|1024|B|1|decode late|0.63|0.000|0.0
+part|TPC-H Q6|1024|B|1|parent|4.15|0.000|0.0
+part|TPC-H Q6|1024|B one lazy|2|fix|3.91|0.015|3.2
+part|TPC-H Q6|1024|B one lazy|2|walk|23.20|0.387|19.5
+part|TPC-H Q6|1024|B one lazy|2|decode 1|0.00|0.000|0.0
+part|TPC-H Q6|1024|B one lazy|2|test 1|4.29|0.000|0.0
+part|TPC-H Q6|1024|B one lazy|2|decode 2|1.29|0.000|0.1
+part|TPC-H Q6|1024|B one lazy|2|test 2|9.45|0.000|0.0
+part|TPC-H Q6|1024|B one lazy|2|decode 3|0.79|0.000|0.0
+part|TPC-H Q6|1024|B one lazy|2|test 3|5.70|0.000|0.0
+part|TPC-H Q6|1024|B one lazy|2|decode late|0.62|0.000|0.0
+part|TPC-H Q6|1024|B one lazy|2|parent|4.33|0.000|0.0
+part|TPC-H Q6|1024|B next lazy|2|fix|3.73|0.016|3.2
+part|TPC-H Q6|1024|B next lazy|2|walk|18.19|0.044|4.4
+part|TPC-H Q6|1024|B next lazy|2|decode 1|0.00|0.000|0.0
+part|TPC-H Q6|1024|B next lazy|2|test 1|4.20|0.000|0.0
+part|TPC-H Q6|1024|B next lazy|2|decode 2|1.27|0.001|0.2
+part|TPC-H Q6|1024|B next lazy|2|test 2|9.14|0.000|0.0
+part|TPC-H Q6|1024|B next lazy|2|decode 3|0.76|0.000|0.0
+part|TPC-H Q6|1024|B next lazy|2|test 3|5.48|0.000|0.0
+part|TPC-H Q6|1024|B next lazy|2|decode late|0.60|0.000|0.0
+part|TPC-H Q6|1024|B next lazy|2|parent|4.16|0.000|0.0
+part|TPC-H Q6|1024|B|2|fix|3.61|0.016|3.2
+part|TPC-H Q6|1024|B|2|walk|31.96|0.706|46.7
+part|TPC-H Q6|1024|B|2|decode 1|3.44|0.019|1.6
+part|TPC-H Q6|1024|B|2|test 1|4.01|0.000|0.0
+part|TPC-H Q6|1024|B|2|decode 2|3.81|0.001|0.3
+part|TPC-H Q6|1024|B|2|test 2|8.97|0.000|0.0
+part|TPC-H Q6|1024|B|2|decode 3|3.67|0.000|0.0
+part|TPC-H Q6|1024|B|2|test 3|5.42|0.000|0.0
+part|TPC-H Q6|1024|B|2|decode late|0.61|0.000|0.0
+part|TPC-H Q6|1024|B|2|parent|3.99|0.000|0.0
+part|TPC-H Q6|1024|A1 all|2|fix|20.84|0.990|21.3
+part|TPC-H Q6|1024|A1 all|2|walk|10.44|0.000|0.0
+part|TPC-H Q6|1024|A1 all|2|decode 1|0.00|0.000|0.0
+part|TPC-H Q6|1024|A1 all|2|test 1|4.26|0.000|0.0
+part|TPC-H Q6|1024|A1 all|2|decode 2|1.23|0.000|0.0
+part|TPC-H Q6|1024|A1 all|2|test 2|8.81|0.000|0.0
+part|TPC-H Q6|1024|A1 all|2|decode 3|0.78|0.000|0.0
+part|TPC-H Q6|1024|A1 all|2|test 3|5.40|0.000|0.0
+part|TPC-H Q6|1024|A1 all|2|decode late|0.61|0.000|0.0
+part|TPC-H Q6|1024|A1 all|2|parent|4.29|0.000|0.0
+part|TPC-H Q6|1024|B next lazy|3|fix|3.86|0.015|3.1
+part|TPC-H Q6|1024|B next lazy|3|walk|18.65|0.043|4.5
+part|TPC-H Q6|1024|B next lazy|3|decode 1|0.00|0.000|0.0
+part|TPC-H Q6|1024|B next lazy|3|test 1|4.32|0.000|0.0
+part|TPC-H Q6|1024|B next lazy|3|decode 2|1.31|0.001|0.2
+part|TPC-H Q6|1024|B next lazy|3|test 2|9.39|0.000|0.0
+part|TPC-H Q6|1024|B next lazy|3|decode 3|0.78|0.000|0.0
+part|TPC-H Q6|1024|B next lazy|3|test 3|5.68|0.000|0.0
+part|TPC-H Q6|1024|B next lazy|3|decode late|0.62|0.000|0.0
+part|TPC-H Q6|1024|B next lazy|3|parent|4.31|0.000|0.0
+part|TPC-H Q6|1024|B|3|fix|3.66|0.016|3.1
+part|TPC-H Q6|1024|B|3|walk|31.60|0.703|45.8
+part|TPC-H Q6|1024|B|3|decode 1|3.41|0.018|1.6
+part|TPC-H Q6|1024|B|3|test 1|3.98|0.000|0.0
+part|TPC-H Q6|1024|B|3|decode 2|3.80|0.001|0.3
+part|TPC-H Q6|1024|B|3|test 2|8.98|0.000|0.0
+part|TPC-H Q6|1024|B|3|decode 3|3.66|0.000|0.0
+part|TPC-H Q6|1024|B|3|test 3|5.44|0.000|0.0
+part|TPC-H Q6|1024|B|3|decode late|0.61|0.000|0.0
+part|TPC-H Q6|1024|B|3|parent|3.99|0.000|0.0
+part|TPC-H Q6|1024|A1 all|3|fix|20.58|0.960|21.3
+part|TPC-H Q6|1024|A1 all|3|walk|10.27|0.000|0.0
+part|TPC-H Q6|1024|A1 all|3|decode 1|0.00|0.000|0.0
+part|TPC-H Q6|1024|A1 all|3|test 1|4.16|0.000|0.0
+part|TPC-H Q6|1024|A1 all|3|decode 2|1.22|0.000|0.0
+part|TPC-H Q6|1024|A1 all|3|test 2|8.66|0.000|0.0
+part|TPC-H Q6|1024|A1 all|3|decode 3|0.77|0.000|0.0
+part|TPC-H Q6|1024|A1 all|3|test 3|5.29|0.000|0.0
+part|TPC-H Q6|1024|A1 all|3|decode late|0.60|0.000|0.0
+part|TPC-H Q6|1024|A1 all|3|parent|4.20|0.000|0.0
+part|TPC-H Q6|1024|B one lazy|3|fix|3.64|0.016|3.2
+part|TPC-H Q6|1024|B one lazy|3|walk|22.35|0.405|19.7
+part|TPC-H Q6|1024|B one lazy|3|decode 1|0.00|0.000|0.0
+part|TPC-H Q6|1024|B one lazy|3|test 1|4.04|0.000|0.0
+part|TPC-H Q6|1024|B one lazy|3|decode 2|1.20|0.000|0.1
+part|TPC-H Q6|1024|B one lazy|3|test 2|8.93|0.000|0.0
+part|TPC-H Q6|1024|B one lazy|3|decode 3|0.75|0.000|0.0
+part|TPC-H Q6|1024|B one lazy|3|test 3|5.36|0.000|0.0
+part|TPC-H Q6|1024|B one lazy|3|decode late|0.59|0.000|0.0
+part|TPC-H Q6|1024|B one lazy|3|parent|4.06|0.000|0.0
+part|TPC-H Q6|1024|B|4|fix|3.75|0.016|3.1
+part|TPC-H Q6|1024|B|4|walk|32.30|0.698|45.9
+part|TPC-H Q6|1024|B|4|decode 1|3.55|0.019|1.6
+part|TPC-H Q6|1024|B|4|test 1|4.10|0.000|0.0
+part|TPC-H Q6|1024|B|4|decode 2|3.91|0.001|0.3
+part|TPC-H Q6|1024|B|4|test 2|9.23|0.000|0.0
+part|TPC-H Q6|1024|B|4|decode 3|3.76|0.000|0.0
+part|TPC-H Q6|1024|B|4|test 3|5.59|0.000|0.0
+part|TPC-H Q6|1024|B|4|decode late|0.63|0.000|0.0
+part|TPC-H Q6|1024|B|4|parent|4.11|0.000|0.0
+part|TPC-H Q6|1024|A1 all|4|fix|20.80|0.966|21.5
+part|TPC-H Q6|1024|A1 all|4|walk|10.37|0.000|0.0
+part|TPC-H Q6|1024|A1 all|4|decode 1|0.00|0.000|0.0
+part|TPC-H Q6|1024|A1 all|4|test 1|4.22|0.000|0.0
+part|TPC-H Q6|1024|A1 all|4|decode 2|1.23|0.000|0.0
+part|TPC-H Q6|1024|A1 all|4|test 2|8.71|0.000|0.0
+part|TPC-H Q6|1024|A1 all|4|decode 3|0.77|0.000|0.0
+part|TPC-H Q6|1024|A1 all|4|test 3|5.37|0.000|0.0
+part|TPC-H Q6|1024|A1 all|4|decode late|0.60|0.000|0.0
+part|TPC-H Q6|1024|A1 all|4|parent|4.26|0.000|0.0
+part|TPC-H Q6|1024|B one lazy|4|fix|3.60|0.016|3.2
+part|TPC-H Q6|1024|B one lazy|4|walk|22.16|0.400|19.3
+part|TPC-H Q6|1024|B one lazy|4|decode 1|0.00|0.000|0.0
+part|TPC-H Q6|1024|B one lazy|4|test 1|4.04|0.000|0.0
+part|TPC-H Q6|1024|B one lazy|4|decode 2|1.20|0.000|0.1
+part|TPC-H Q6|1024|B one lazy|4|test 2|8.87|0.000|0.0
+part|TPC-H Q6|1024|B one lazy|4|decode 3|0.75|0.000|0.0
+part|TPC-H Q6|1024|B one lazy|4|test 3|5.33|0.000|0.0
+part|TPC-H Q6|1024|B one lazy|4|decode late|0.59|0.000|0.0
+part|TPC-H Q6|1024|B one lazy|4|parent|4.03|0.000|0.0
+part|TPC-H Q6|1024|B next lazy|4|fix|4.87|0.014|3.7
+part|TPC-H Q6|1024|B next lazy|4|walk|22.31|0.041|5.6
+part|TPC-H Q6|1024|B next lazy|4|decode 1|0.00|0.000|0.0
+part|TPC-H Q6|1024|B next lazy|4|test 1|4.98|0.000|0.0
+part|TPC-H Q6|1024|B next lazy|4|decode 2|1.58|0.001|0.2
+part|TPC-H Q6|1024|B next lazy|4|test 2|10.60|0.000|0.0
+part|TPC-H Q6|1024|B next lazy|4|decode 3|0.95|0.000|0.0
+part|TPC-H Q6|1024|B next lazy|4|test 3|6.61|0.000|0.0
+part|TPC-H Q6|1024|B next lazy|4|decode late|0.71|0.000|0.0
+part|TPC-H Q6|1024|B next lazy|4|parent|5.08|0.000|0.0
+time|TPC-H Q6|1024|row read|B|70.80|69.03|74.10
+elapsed|TPC-H Q6|1024|ms|B|426.83|416.01|447.68
+time|TPC-H Q6|1024|row read|A1 all|56.58|55.65|67.97
+elapsed|TPC-H Q6|1024|ms|A1 all|340.89|335.42|409.72
+time|TPC-H Q6|1024|row read|B one lazy|51.67|50.52|59.38
+elapsed|TPC-H Q6|1024|ms|B one lazy|311.33|304.39|357.87
+time|TPC-H Q6|1024|row read|B next lazy|48.82|46.94|57.58
+elapsed|TPC-H Q6|1024|ms|B next lazy|294.35|282.84|347.15
+result|TPC-H Q1 without GROUP BY|1024|150793135/226107857039.44/214797205463.9751/223389560757.164613/5914223
+part|TPC-H Q1 without GROUP BY|1024|B|0|fix|4.07|0.016|3.4
+part|TPC-H Q1 without GROUP BY|1024|B|0|walk|34.59|0.706|50.4
+part|TPC-H Q1 without GROUP BY|1024|B|0|decode 1|4.13|0.030|2.3
+part|TPC-H Q1 without GROUP BY|1024|B|0|test 1|2.37|0.000|0.0
+part|TPC-H Q1 without GROUP BY|1024|B|0|decode 2|0.00|0.000|0.0
+part|TPC-H Q1 without GROUP BY|1024|B|0|test 2|0.00|0.000|0.0
+part|TPC-H Q1 without GROUP BY|1024|B|0|decode 3|0.00|0.000|0.0
+part|TPC-H Q1 without GROUP BY|1024|B|0|test 3|0.00|0.000|0.0
+part|TPC-H Q1 without GROUP BY|1024|B|0|decode late|14.05|0.002|0.4
+part|TPC-H Q1 without GROUP BY|1024|B|0|parent|89.95|0.000|0.0
+part|TPC-H Q1 without GROUP BY|1024|A1 all|0|fix|22.18|0.933|22.2
+part|TPC-H Q1 without GROUP BY|1024|A1 all|0|walk|11.76|0.000|0.0
+part|TPC-H Q1 without GROUP BY|1024|A1 all|0|decode 1|0.00|0.000|0.0
+part|TPC-H Q1 without GROUP BY|1024|A1 all|0|test 1|2.78|0.000|0.0
+part|TPC-H Q1 without GROUP BY|1024|A1 all|0|decode 2|0.00|0.000|0.0
+part|TPC-H Q1 without GROUP BY|1024|A1 all|0|test 2|0.00|0.000|0.0
+part|TPC-H Q1 without GROUP BY|1024|A1 all|0|decode 3|0.00|0.000|0.0
+part|TPC-H Q1 without GROUP BY|1024|A1 all|0|test 3|0.00|0.000|0.0
+part|TPC-H Q1 without GROUP BY|1024|A1 all|0|decode late|14.21|0.000|0.0
+part|TPC-H Q1 without GROUP BY|1024|A1 all|0|parent|91.89|0.000|0.0
+part|TPC-H Q1 without GROUP BY|1024|B one lazy|0|fix|4.11|0.016|3.4
+part|TPC-H Q1 without GROUP BY|1024|B one lazy|0|walk|23.89|0.412|20.9
+part|TPC-H Q1 without GROUP BY|1024|B one lazy|0|decode 1|0.00|0.000|0.0
+part|TPC-H Q1 without GROUP BY|1024|B one lazy|0|test 1|2.46|0.000|0.0
+part|TPC-H Q1 without GROUP BY|1024|B one lazy|0|decode 2|0.00|0.000|0.0
+part|TPC-H Q1 without GROUP BY|1024|B one lazy|0|test 2|0.00|0.000|0.0
+part|TPC-H Q1 without GROUP BY|1024|B one lazy|0|decode 3|0.00|0.000|0.0
+part|TPC-H Q1 without GROUP BY|1024|B one lazy|0|test 3|0.00|0.000|0.0
+part|TPC-H Q1 without GROUP BY|1024|B one lazy|0|decode late|14.17|0.005|0.9
+part|TPC-H Q1 without GROUP BY|1024|B one lazy|0|parent|90.26|0.000|0.0
+part|TPC-H Q1 without GROUP BY|1024|B next lazy|0|fix|4.50|0.016|3.5
+part|TPC-H Q1 without GROUP BY|1024|B next lazy|0|walk|20.00|0.042|4.9
+part|TPC-H Q1 without GROUP BY|1024|B next lazy|0|decode 1|0.00|0.000|0.0
+part|TPC-H Q1 without GROUP BY|1024|B next lazy|0|test 1|2.67|0.000|0.0
+part|TPC-H Q1 without GROUP BY|1024|B next lazy|0|decode 2|0.00|0.000|0.0
+part|TPC-H Q1 without GROUP BY|1024|B next lazy|0|test 2|0.00|0.000|0.0
+part|TPC-H Q1 without GROUP BY|1024|B next lazy|0|decode 3|0.00|0.000|0.0
+part|TPC-H Q1 without GROUP BY|1024|B next lazy|0|test 3|0.00|0.000|0.0
+part|TPC-H Q1 without GROUP BY|1024|B next lazy|0|decode late|15.37|0.008|1.6
+part|TPC-H Q1 without GROUP BY|1024|B next lazy|0|parent|95.90|0.000|0.1
+part|TPC-H Q1 without GROUP BY|1024|A1 all|1|fix|25.59|0.813|26.1
+part|TPC-H Q1 without GROUP BY|1024|A1 all|1|walk|14.82|0.000|0.0
+part|TPC-H Q1 without GROUP BY|1024|A1 all|1|decode 1|0.00|0.000|0.0
+part|TPC-H Q1 without GROUP BY|1024|A1 all|1|test 1|3.19|0.000|0.0
+part|TPC-H Q1 without GROUP BY|1024|A1 all|1|decode 2|0.00|0.000|0.0
+part|TPC-H Q1 without GROUP BY|1024|A1 all|1|test 2|0.00|0.000|0.0
+part|TPC-H Q1 without GROUP BY|1024|A1 all|1|decode 3|0.00|0.000|0.0
+part|TPC-H Q1 without GROUP BY|1024|A1 all|1|test 3|0.00|0.000|0.0
+part|TPC-H Q1 without GROUP BY|1024|A1 all|1|decode late|16.96|0.000|0.0
+part|TPC-H Q1 without GROUP BY|1024|A1 all|1|parent|112.96|0.000|0.0
+part|TPC-H Q1 without GROUP BY|1024|B one lazy|1|fix|4.96|0.017|3.7
+part|TPC-H Q1 without GROUP BY|1024|B one lazy|1|walk|27.48|0.371|23.7
+part|TPC-H Q1 without GROUP BY|1024|B one lazy|1|decode 1|0.00|0.000|0.0
+part|TPC-H Q1 without GROUP BY|1024|B one lazy|1|test 1|2.71|0.000|0.0
+part|TPC-H Q1 without GROUP BY|1024|B one lazy|1|decode 2|0.00|0.000|0.0
+part|TPC-H Q1 without GROUP BY|1024|B one lazy|1|test 2|0.00|0.000|0.0
+part|TPC-H Q1 without GROUP BY|1024|B one lazy|1|decode 3|0.00|0.000|0.0
+part|TPC-H Q1 without GROUP BY|1024|B one lazy|1|test 3|0.00|0.000|0.0
+part|TPC-H Q1 without GROUP BY|1024|B one lazy|1|decode late|16.34|0.005|1.1
+part|TPC-H Q1 without GROUP BY|1024|B one lazy|1|parent|106.25|0.000|0.0
+part|TPC-H Q1 without GROUP BY|1024|B next lazy|1|fix|5.25|0.017|3.6
+part|TPC-H Q1 without GROUP BY|1024|B next lazy|1|walk|21.63|0.047|5.7
+part|TPC-H Q1 without GROUP BY|1024|B next lazy|1|decode 1|0.00|0.000|0.0
+part|TPC-H Q1 without GROUP BY|1024|B next lazy|1|test 1|2.89|0.000|0.0
+part|TPC-H Q1 without GROUP BY|1024|B next lazy|1|decode 2|0.00|0.000|0.0
+part|TPC-H Q1 without GROUP BY|1024|B next lazy|1|test 2|0.00|0.000|0.0
+part|TPC-H Q1 without GROUP BY|1024|B next lazy|1|decode 3|0.00|0.000|0.0
+part|TPC-H Q1 without GROUP BY|1024|B next lazy|1|test 3|0.00|0.000|0.0
+part|TPC-H Q1 without GROUP BY|1024|B next lazy|1|decode late|16.75|0.009|1.7
+part|TPC-H Q1 without GROUP BY|1024|B next lazy|1|parent|102.54|0.000|0.1
+part|TPC-H Q1 without GROUP BY|1024|B|1|fix|5.06|0.017|3.7
+part|TPC-H Q1 without GROUP BY|1024|B|1|walk|37.96|0.707|55.8
+part|TPC-H Q1 without GROUP BY|1024|B|1|decode 1|5.50|0.033|2.7
+part|TPC-H Q1 without GROUP BY|1024|B|1|test 1|2.64|0.000|0.0
+part|TPC-H Q1 without GROUP BY|1024|B|1|decode 2|0.00|0.000|0.0
+part|TPC-H Q1 without GROUP BY|1024|B|1|test 2|0.00|0.000|0.0
+part|TPC-H Q1 without GROUP BY|1024|B|1|decode 3|0.00|0.000|0.0
+part|TPC-H Q1 without GROUP BY|1024|B|1|test 3|0.00|0.000|0.0
+part|TPC-H Q1 without GROUP BY|1024|B|1|decode late|15.89|0.003|0.6
+part|TPC-H Q1 without GROUP BY|1024|B|1|parent|99.87|0.000|0.1
+part|TPC-H Q1 without GROUP BY|1024|B one lazy|2|fix|6.45|0.018|3.9
+part|TPC-H Q1 without GROUP BY|1024|B one lazy|2|walk|30.04|0.388|24.5
+part|TPC-H Q1 without GROUP BY|1024|B one lazy|2|decode 1|0.00|0.000|0.0
+part|TPC-H Q1 without GROUP BY|1024|B one lazy|2|test 1|3.19|0.000|0.0
+part|TPC-H Q1 without GROUP BY|1024|B one lazy|2|decode 2|0.00|0.000|0.0
+part|TPC-H Q1 without GROUP BY|1024|B one lazy|2|test 2|0.00|0.000|0.0
+part|TPC-H Q1 without GROUP BY|1024|B one lazy|2|decode 3|0.00|0.000|0.0
+part|TPC-H Q1 without GROUP BY|1024|B one lazy|2|test 3|0.00|0.000|0.0
+part|TPC-H Q1 without GROUP BY|1024|B one lazy|2|decode late|19.14|0.007|1.2
+part|TPC-H Q1 without GROUP BY|1024|B one lazy|2|parent|112.90|0.000|0.1
+part|TPC-H Q1 without GROUP BY|1024|B next lazy|2|fix|4.49|0.016|3.4
+part|TPC-H Q1 without GROUP BY|1024|B next lazy|2|walk|19.86|0.043|4.9
+part|TPC-H Q1 without GROUP BY|1024|B next lazy|2|decode 1|0.00|0.000|0.0
+part|TPC-H Q1 without GROUP BY|1024|B next lazy|2|test 1|2.88|0.000|0.0
+part|TPC-H Q1 without GROUP BY|1024|B next lazy|2|decode 2|0.00|0.000|0.0
+part|TPC-H Q1 without GROUP BY|1024|B next lazy|2|test 2|0.00|0.000|0.0
+part|TPC-H Q1 without GROUP BY|1024|B next lazy|2|decode 3|0.00|0.000|0.0
+part|TPC-H Q1 without GROUP BY|1024|B next lazy|2|test 3|0.00|0.000|0.0
+part|TPC-H Q1 without GROUP BY|1024|B next lazy|2|decode late|15.27|0.008|1.5
+part|TPC-H Q1 without GROUP BY|1024|B next lazy|2|parent|95.38|0.000|0.1
+part|TPC-H Q1 without GROUP BY|1024|B|2|fix|5.34|0.018|3.8
+part|TPC-H Q1 without GROUP BY|1024|B|2|walk|38.33|0.712|56.1
+part|TPC-H Q1 without GROUP BY|1024|B|2|decode 1|6.10|0.034|2.9
+part|TPC-H Q1 without GROUP BY|1024|B|2|test 1|2.73|0.000|0.0
+part|TPC-H Q1 without GROUP BY|1024|B|2|decode 2|0.00|0.000|0.0
+part|TPC-H Q1 without GROUP BY|1024|B|2|test 2|0.00|0.000|0.0
+part|TPC-H Q1 without GROUP BY|1024|B|2|decode 3|0.00|0.000|0.0
+part|TPC-H Q1 without GROUP BY|1024|B|2|test 3|0.00|0.000|0.0
+part|TPC-H Q1 without GROUP BY|1024|B|2|decode late|16.48|0.004|0.7
+part|TPC-H Q1 without GROUP BY|1024|B|2|parent|103.62|0.000|0.1
+part|TPC-H Q1 without GROUP BY|1024|A1 all|2|fix|22.43|0.916|22.1
+part|TPC-H Q1 without GROUP BY|1024|A1 all|2|walk|11.70|0.000|0.0
+part|TPC-H Q1 without GROUP BY|1024|A1 all|2|decode 1|0.00|0.000|0.0
+part|TPC-H Q1 without GROUP BY|1024|A1 all|2|test 1|2.70|0.000|0.0
+part|TPC-H Q1 without GROUP BY|1024|A1 all|2|decode 2|0.00|0.000|0.0
+part|TPC-H Q1 without GROUP BY|1024|A1 all|2|test 2|0.00|0.000|0.0
+part|TPC-H Q1 without GROUP BY|1024|A1 all|2|decode 3|0.00|0.000|0.0
+part|TPC-H Q1 without GROUP BY|1024|A1 all|2|test 3|0.00|0.000|0.0
+part|TPC-H Q1 without GROUP BY|1024|A1 all|2|decode late|14.27|0.000|0.0
+part|TPC-H Q1 without GROUP BY|1024|A1 all|2|parent|92.19|0.000|0.1
+part|TPC-H Q1 without GROUP BY|1024|B next lazy|3|fix|4.08|0.015|3.2
+part|TPC-H Q1 without GROUP BY|1024|B next lazy|3|walk|18.85|0.042|4.3
+part|TPC-H Q1 without GROUP BY|1024|B next lazy|3|decode 1|0.00|0.000|0.0
+part|TPC-H Q1 without GROUP BY|1024|B next lazy|3|test 1|2.58|0.000|0.0
+part|TPC-H Q1 without GROUP BY|1024|B next lazy|3|decode 2|0.00|0.000|0.0
+part|TPC-H Q1 without GROUP BY|1024|B next lazy|3|test 2|0.00|0.000|0.0
+part|TPC-H Q1 without GROUP BY|1024|B next lazy|3|decode 3|0.00|0.000|0.0
+part|TPC-H Q1 without GROUP BY|1024|B next lazy|3|test 3|0.00|0.000|0.0
+part|TPC-H Q1 without GROUP BY|1024|B next lazy|3|decode late|14.47|0.008|1.4
+part|TPC-H Q1 without GROUP BY|1024|B next lazy|3|parent|90.29|0.000|0.0
+part|TPC-H Q1 without GROUP BY|1024|B|3|fix|4.91|0.017|3.7
+part|TPC-H Q1 without GROUP BY|1024|B|3|walk|37.41|0.685|54.3
+part|TPC-H Q1 without GROUP BY|1024|B|3|decode 1|4.38|0.027|2.3
+part|TPC-H Q1 without GROUP BY|1024|B|3|test 1|2.61|0.000|0.0
+part|TPC-H Q1 without GROUP BY|1024|B|3|decode 2|0.00|0.000|0.0
+part|TPC-H Q1 without GROUP BY|1024|B|3|test 2|0.00|0.000|0.0
+part|TPC-H Q1 without GROUP BY|1024|B|3|decode 3|0.00|0.000|0.0
+part|TPC-H Q1 without GROUP BY|1024|B|3|test 3|0.00|0.000|0.0
+part|TPC-H Q1 without GROUP BY|1024|B|3|decode late|15.47|0.002|0.4
+part|TPC-H Q1 without GROUP BY|1024|B|3|parent|101.20|0.000|0.1
+part|TPC-H Q1 without GROUP BY|1024|A1 all|3|fix|21.73|0.927|21.3
+part|TPC-H Q1 without GROUP BY|1024|A1 all|3|walk|11.19|0.000|0.0
+part|TPC-H Q1 without GROUP BY|1024|A1 all|3|decode 1|0.00|0.000|0.0
+part|TPC-H Q1 without GROUP BY|1024|A1 all|3|test 1|2.73|0.000|0.0
+part|TPC-H Q1 without GROUP BY|1024|A1 all|3|decode 2|0.00|0.000|0.0
+part|TPC-H Q1 without GROUP BY|1024|A1 all|3|test 2|0.00|0.000|0.0
+part|TPC-H Q1 without GROUP BY|1024|A1 all|3|decode 3|0.00|0.000|0.0
+part|TPC-H Q1 without GROUP BY|1024|A1 all|3|test 3|0.00|0.000|0.0
+part|TPC-H Q1 without GROUP BY|1024|A1 all|3|decode late|13.69|0.000|0.0
+part|TPC-H Q1 without GROUP BY|1024|A1 all|3|parent|88.64|0.000|0.0
+part|TPC-H Q1 without GROUP BY|1024|B one lazy|3|fix|4.05|0.016|3.3
+part|TPC-H Q1 without GROUP BY|1024|B one lazy|3|walk|23.16|0.427|20.8
+part|TPC-H Q1 without GROUP BY|1024|B one lazy|3|decode 1|0.00|0.000|0.0
+part|TPC-H Q1 without GROUP BY|1024|B one lazy|3|test 1|2.38|0.000|0.0
+part|TPC-H Q1 without GROUP BY|1024|B one lazy|3|decode 2|0.00|0.000|0.0
+part|TPC-H Q1 without GROUP BY|1024|B one lazy|3|test 2|0.00|0.000|0.0
+part|TPC-H Q1 without GROUP BY|1024|B one lazy|3|decode 3|0.00|0.000|0.0
+part|TPC-H Q1 without GROUP BY|1024|B one lazy|3|test 3|0.00|0.000|0.0
+part|TPC-H Q1 without GROUP BY|1024|B one lazy|3|decode late|13.53|0.005|0.9
+part|TPC-H Q1 without GROUP BY|1024|B one lazy|3|parent|85.61|0.000|0.0
+part|TPC-H Q1 without GROUP BY|1024|B|4|fix|3.87|0.016|3.2
+part|TPC-H Q1 without GROUP BY|1024|B|4|walk|32.27|0.697|46.2
+part|TPC-H Q1 without GROUP BY|1024|B|4|decode 1|3.78|0.028|2.0
+part|TPC-H Q1 without GROUP BY|1024|B|4|test 1|2.31|0.000|0.0
+part|TPC-H Q1 without GROUP BY|1024|B|4|decode 2|0.00|0.000|0.0
+part|TPC-H Q1 without GROUP BY|1024|B|4|test 2|0.00|0.000|0.0
+part|TPC-H Q1 without GROUP BY|1024|B|4|decode 3|0.00|0.000|0.0
+part|TPC-H Q1 without GROUP BY|1024|B|4|test 3|0.00|0.000|0.0
+part|TPC-H Q1 without GROUP BY|1024|B|4|decode late|13.53|0.002|0.4
+part|TPC-H Q1 without GROUP BY|1024|B|4|parent|86.80|0.000|0.0
+part|TPC-H Q1 without GROUP BY|1024|A1 all|4|fix|21.01|0.967|21.1
+part|TPC-H Q1 without GROUP BY|1024|A1 all|4|walk|10.84|0.000|0.0
+part|TPC-H Q1 without GROUP BY|1024|A1 all|4|decode 1|0.00|0.000|0.0
+part|TPC-H Q1 without GROUP BY|1024|A1 all|4|test 1|2.65|0.000|0.0
+part|TPC-H Q1 without GROUP BY|1024|A1 all|4|decode 2|0.00|0.000|0.0
+part|TPC-H Q1 without GROUP BY|1024|A1 all|4|test 2|0.00|0.000|0.0
+part|TPC-H Q1 without GROUP BY|1024|A1 all|4|decode 3|0.00|0.000|0.0
+part|TPC-H Q1 without GROUP BY|1024|A1 all|4|test 3|0.00|0.000|0.0
+part|TPC-H Q1 without GROUP BY|1024|A1 all|4|decode late|13.37|0.000|0.0
+part|TPC-H Q1 without GROUP BY|1024|A1 all|4|parent|86.35|0.000|0.0
+part|TPC-H Q1 without GROUP BY|1024|B one lazy|4|fix|3.98|0.016|3.2
+part|TPC-H Q1 without GROUP BY|1024|B one lazy|4|walk|22.84|0.398|19.6
+part|TPC-H Q1 without GROUP BY|1024|B one lazy|4|decode 1|0.00|0.000|0.0
+part|TPC-H Q1 without GROUP BY|1024|B one lazy|4|test 1|2.40|0.000|0.0
+part|TPC-H Q1 without GROUP BY|1024|B one lazy|4|decode 2|0.00|0.000|0.0
+part|TPC-H Q1 without GROUP BY|1024|B one lazy|4|test 2|0.00|0.000|0.0
+part|TPC-H Q1 without GROUP BY|1024|B one lazy|4|decode 3|0.00|0.000|0.0
+part|TPC-H Q1 without GROUP BY|1024|B one lazy|4|test 3|0.00|0.000|0.0
+part|TPC-H Q1 without GROUP BY|1024|B one lazy|4|decode late|13.74|0.005|0.9
+part|TPC-H Q1 without GROUP BY|1024|B one lazy|4|parent|87.19|0.000|0.0
+part|TPC-H Q1 without GROUP BY|1024|B next lazy|4|fix|3.97|0.015|3.1
+part|TPC-H Q1 without GROUP BY|1024|B next lazy|4|walk|18.41|0.042|4.3
+part|TPC-H Q1 without GROUP BY|1024|B next lazy|4|decode 1|0.00|0.000|0.0
+part|TPC-H Q1 without GROUP BY|1024|B next lazy|4|test 1|2.46|0.000|0.0
+part|TPC-H Q1 without GROUP BY|1024|B next lazy|4|decode 2|0.00|0.000|0.0
+part|TPC-H Q1 without GROUP BY|1024|B next lazy|4|test 2|0.00|0.000|0.0
+part|TPC-H Q1 without GROUP BY|1024|B next lazy|4|decode 3|0.00|0.000|0.0
+part|TPC-H Q1 without GROUP BY|1024|B next lazy|4|test 3|0.00|0.000|0.0
+part|TPC-H Q1 without GROUP BY|1024|B next lazy|4|decode late|14.10|0.008|1.5
+part|TPC-H Q1 without GROUP BY|1024|B next lazy|4|parent|87.42|0.000|0.0
+time|TPC-H Q1 without GROUP BY|1024|row read|B|165.35|142.33|172.15
+elapsed|TPC-H Q1 without GROUP BY|1024|ms|B|998.78|857.80|1038.66
+time|TPC-H Q1 without GROUP BY|1024|row read|A1 all|142.59|134.03|173.11
+elapsed|TPC-H Q1 without GROUP BY|1024|ms|A1 all|859.41|807.62|1044.20
+time|TPC-H Q1 without GROUP BY|1024|row read|B one lazy|134.69|128.29|171.26
+elapsed|TPC-H Q1 without GROUP BY|1024|ms|B one lazy|811.61|774.66|1033.29
+time|TPC-H Q1 without GROUP BY|1024|row read|B next lazy|137.44|126.17|148.74
+elapsed|TPC-H Q1 without GROUP BY|1024|ms|B next lazy|829.65|760.37|896.89
+result|wide small 100% scan[filter]>sum|1024|1000000/0/6849931500000/140888900/2458851.13599000
+part|wide small 100% scan[filter]>sum|1024|B|0|fix|1.48|0.001|0.2
+part|wide small 100% scan[filter]>sum|1024|B|0|walk|10.28|0.003|0.4
+part|wide small 100% scan[filter]>sum|1024|B|0|decode 1|2.33|0.000|0.0
+part|wide small 100% scan[filter]>sum|1024|B|0|test 1|1.65|0.000|0.0
+part|wide small 100% scan[filter]>sum|1024|B|0|decode 2|0.00|0.000|0.0
+part|wide small 100% scan[filter]>sum|1024|B|0|test 2|0.00|0.000|0.0
+part|wide small 100% scan[filter]>sum|1024|B|0|decode 3|0.00|0.000|0.0
+part|wide small 100% scan[filter]>sum|1024|B|0|test 3|0.00|0.000|0.0
+part|wide small 100% scan[filter]>sum|1024|B|0|decode late|9.43|0.000|0.0
+part|wide small 100% scan[filter]>sum|1024|B|0|parent|5.72|0.000|0.0
+part|wide small 100% scan[filter]>sum|1024|A1 all|0|fix|6.86|0.102|3.7
+part|wide small 100% scan[filter]>sum|1024|A1 all|0|walk|9.33|0.000|0.0
+part|wide small 100% scan[filter]>sum|1024|A1 all|0|decode 1|0.00|0.000|0.0
+part|wide small 100% scan[filter]>sum|1024|A1 all|0|test 1|1.73|0.000|0.0
+part|wide small 100% scan[filter]>sum|1024|A1 all|0|decode 2|0.00|0.000|0.0
+part|wide small 100% scan[filter]>sum|1024|A1 all|0|test 2|0.00|0.000|0.0
+part|wide small 100% scan[filter]>sum|1024|A1 all|0|decode 3|0.00|0.000|0.0
+part|wide small 100% scan[filter]>sum|1024|A1 all|0|test 3|0.00|0.000|0.0
+part|wide small 100% scan[filter]>sum|1024|A1 all|0|decode late|9.14|0.000|0.0
+part|wide small 100% scan[filter]>sum|1024|A1 all|0|parent|5.53|0.000|0.0
+part|wide small 100% scan[filter]>sum|1024|B one lazy|0|fix|1.48|0.001|0.2
+part|wide small 100% scan[filter]>sum|1024|B one lazy|0|walk|10.76|0.001|0.2
+part|wide small 100% scan[filter]>sum|1024|B one lazy|0|decode 1|0.00|0.000|0.0
+part|wide small 100% scan[filter]>sum|1024|B one lazy|0|test 1|1.71|0.000|0.0
+part|wide small 100% scan[filter]>sum|1024|B one lazy|0|decode 2|0.00|0.000|0.0
+part|wide small 100% scan[filter]>sum|1024|B one lazy|0|test 2|0.00|0.000|0.0
+part|wide small 100% scan[filter]>sum|1024|B one lazy|0|decode 3|0.00|0.000|0.0
+part|wide small 100% scan[filter]>sum|1024|B one lazy|0|test 3|0.00|0.000|0.0
+part|wide small 100% scan[filter]>sum|1024|B one lazy|0|decode late|9.43|0.000|0.0
+part|wide small 100% scan[filter]>sum|1024|B one lazy|0|parent|5.65|0.000|0.0
+part|wide small 100% scan[filter]>sum|1024|B next lazy|0|fix|1.45|0.001|0.2
+part|wide small 100% scan[filter]>sum|1024|B next lazy|0|walk|12.00|0.000|0.1
+part|wide small 100% scan[filter]>sum|1024|B next lazy|0|decode 1|0.00|0.000|0.0
+part|wide small 100% scan[filter]>sum|1024|B next lazy|0|test 1|1.70|0.000|0.0
+part|wide small 100% scan[filter]>sum|1024|B next lazy|0|decode 2|0.00|0.000|0.0
+part|wide small 100% scan[filter]>sum|1024|B next lazy|0|test 2|0.00|0.000|0.0
+part|wide small 100% scan[filter]>sum|1024|B next lazy|0|decode 3|0.00|0.000|0.0
+part|wide small 100% scan[filter]>sum|1024|B next lazy|0|test 3|0.00|0.000|0.0
+part|wide small 100% scan[filter]>sum|1024|B next lazy|0|decode late|9.29|0.000|0.0
+part|wide small 100% scan[filter]>sum|1024|B next lazy|0|parent|5.44|0.000|0.0
+part|wide small 100% scan[filter]>sum|1024|A1 all|1|fix|6.98|0.105|3.9
+part|wide small 100% scan[filter]>sum|1024|A1 all|1|walk|9.45|0.000|0.0
+part|wide small 100% scan[filter]>sum|1024|A1 all|1|decode 1|0.00|0.000|0.0
+part|wide small 100% scan[filter]>sum|1024|A1 all|1|test 1|1.82|0.000|0.0
+part|wide small 100% scan[filter]>sum|1024|A1 all|1|decode 2|0.00|0.000|0.0
+part|wide small 100% scan[filter]>sum|1024|A1 all|1|test 2|0.00|0.000|0.0
+part|wide small 100% scan[filter]>sum|1024|A1 all|1|decode 3|0.00|0.000|0.0
+part|wide small 100% scan[filter]>sum|1024|A1 all|1|test 3|0.00|0.000|0.0
+part|wide small 100% scan[filter]>sum|1024|A1 all|1|decode late|9.26|0.000|0.0
+part|wide small 100% scan[filter]>sum|1024|A1 all|1|parent|5.65|0.000|0.0
+part|wide small 100% scan[filter]>sum|1024|B one lazy|1|fix|1.43|0.001|0.2
+part|wide small 100% scan[filter]>sum|1024|B one lazy|1|walk|10.68|0.001|0.2
+part|wide small 100% scan[filter]>sum|1024|B one lazy|1|decode 1|0.00|0.000|0.0
+part|wide small 100% scan[filter]>sum|1024|B one lazy|1|test 1|1.70|0.000|0.0
+part|wide small 100% scan[filter]>sum|1024|B one lazy|1|decode 2|0.00|0.000|0.0
+part|wide small 100% scan[filter]>sum|1024|B one lazy|1|test 2|0.00|0.000|0.0
+part|wide small 100% scan[filter]>sum|1024|B one lazy|1|decode 3|0.00|0.000|0.0
+part|wide small 100% scan[filter]>sum|1024|B one lazy|1|test 3|0.00|0.000|0.0
+part|wide small 100% scan[filter]>sum|1024|B one lazy|1|decode late|9.31|0.000|0.0
+part|wide small 100% scan[filter]>sum|1024|B one lazy|1|parent|5.58|0.000|0.0
+part|wide small 100% scan[filter]>sum|1024|B next lazy|1|fix|1.46|0.001|0.2
+part|wide small 100% scan[filter]>sum|1024|B next lazy|1|walk|12.16|0.000|0.1
+part|wide small 100% scan[filter]>sum|1024|B next lazy|1|decode 1|0.00|0.000|0.0
+part|wide small 100% scan[filter]>sum|1024|B next lazy|1|test 1|1.73|0.000|0.0
+part|wide small 100% scan[filter]>sum|1024|B next lazy|1|decode 2|0.00|0.000|0.0
+part|wide small 100% scan[filter]>sum|1024|B next lazy|1|test 2|0.00|0.000|0.0
+part|wide small 100% scan[filter]>sum|1024|B next lazy|1|decode 3|0.00|0.000|0.0
+part|wide small 100% scan[filter]>sum|1024|B next lazy|1|test 3|0.00|0.000|0.0
+part|wide small 100% scan[filter]>sum|1024|B next lazy|1|decode late|9.40|0.000|0.0
+part|wide small 100% scan[filter]>sum|1024|B next lazy|1|parent|5.64|0.000|0.0
+part|wide small 100% scan[filter]>sum|1024|B|1|fix|1.47|0.001|0.2
+part|wide small 100% scan[filter]>sum|1024|B|1|walk|10.39|0.002|0.3
+part|wide small 100% scan[filter]>sum|1024|B|1|decode 1|2.22|0.000|0.0
+part|wide small 100% scan[filter]>sum|1024|B|1|test 1|1.67|0.000|0.0
+part|wide small 100% scan[filter]>sum|1024|B|1|decode 2|0.00|0.000|0.0
+part|wide small 100% scan[filter]>sum|1024|B|1|test 2|0.00|0.000|0.0
+part|wide small 100% scan[filter]>sum|1024|B|1|decode 3|0.00|0.000|0.0
+part|wide small 100% scan[filter]>sum|1024|B|1|test 3|0.00|0.000|0.0
+part|wide small 100% scan[filter]>sum|1024|B|1|decode late|9.20|0.000|0.0
+part|wide small 100% scan[filter]>sum|1024|B|1|parent|5.57|0.000|0.0
+part|wide small 100% scan[filter]>sum|1024|B one lazy|2|fix|1.43|0.001|0.1
+part|wide small 100% scan[filter]>sum|1024|B one lazy|2|walk|10.50|0.001|0.1
+part|wide small 100% scan[filter]>sum|1024|B one lazy|2|decode 1|0.00|0.000|0.0
+part|wide small 100% scan[filter]>sum|1024|B one lazy|2|test 1|1.69|0.000|0.0
+part|wide small 100% scan[filter]>sum|1024|B one lazy|2|decode 2|0.00|0.000|0.0
+part|wide small 100% scan[filter]>sum|1024|B one lazy|2|test 2|0.00|0.000|0.0
+part|wide small 100% scan[filter]>sum|1024|B one lazy|2|decode 3|0.00|0.000|0.0
+part|wide small 100% scan[filter]>sum|1024|B one lazy|2|test 3|0.00|0.000|0.0
+part|wide small 100% scan[filter]>sum|1024|B one lazy|2|decode late|9.33|0.000|0.0
+part|wide small 100% scan[filter]>sum|1024|B one lazy|2|parent|5.53|0.000|0.0
+part|wide small 100% scan[filter]>sum|1024|B next lazy|2|fix|1.50|0.001|0.2
+part|wide small 100% scan[filter]>sum|1024|B next lazy|2|walk|12.47|0.000|0.1
+part|wide small 100% scan[filter]>sum|1024|B next lazy|2|decode 1|0.00|0.000|0.0
+part|wide small 100% scan[filter]>sum|1024|B next lazy|2|test 1|1.78|0.000|0.0
+part|wide small 100% scan[filter]>sum|1024|B next lazy|2|decode 2|0.00|0.000|0.0
+part|wide small 100% scan[filter]>sum|1024|B next lazy|2|test 2|0.00|0.000|0.0
+part|wide small 100% scan[filter]>sum|1024|B next lazy|2|decode 3|0.00|0.000|0.0
+part|wide small 100% scan[filter]>sum|1024|B next lazy|2|test 3|0.00|0.000|0.0
+part|wide small 100% scan[filter]>sum|1024|B next lazy|2|decode late|9.68|0.000|0.0
+part|wide small 100% scan[filter]>sum|1024|B next lazy|2|parent|5.74|0.000|0.0
+part|wide small 100% scan[filter]>sum|1024|B|2|fix|1.46|0.001|0.3
+part|wide small 100% scan[filter]>sum|1024|B|2|walk|10.58|0.003|0.4
+part|wide small 100% scan[filter]>sum|1024|B|2|decode 1|2.26|0.000|0.0
+part|wide small 100% scan[filter]>sum|1024|B|2|test 1|1.65|0.000|0.0
+part|wide small 100% scan[filter]>sum|1024|B|2|decode 2|0.00|0.000|0.0
+part|wide small 100% scan[filter]>sum|1024|B|2|test 2|0.00|0.000|0.0
+part|wide small 100% scan[filter]>sum|1024|B|2|decode 3|0.00|0.000|0.0
+part|wide small 100% scan[filter]>sum|1024|B|2|test 3|0.00|0.000|0.0
+part|wide small 100% scan[filter]>sum|1024|B|2|decode late|9.29|0.000|0.0
+part|wide small 100% scan[filter]>sum|1024|B|2|parent|5.66|0.000|0.0
+part|wide small 100% scan[filter]>sum|1024|A1 all|2|fix|6.79|0.084|3.1
+part|wide small 100% scan[filter]>sum|1024|A1 all|2|walk|9.63|0.000|0.0
+part|wide small 100% scan[filter]>sum|1024|A1 all|2|decode 1|0.00|0.000|0.0
+part|wide small 100% scan[filter]>sum|1024|A1 all|2|test 1|1.79|0.000|0.0
+part|wide small 100% scan[filter]>sum|1024|A1 all|2|decode 2|0.00|0.000|0.0
+part|wide small 100% scan[filter]>sum|1024|A1 all|2|test 2|0.00|0.000|0.0
+part|wide small 100% scan[filter]>sum|1024|A1 all|2|decode 3|0.00|0.000|0.0
+part|wide small 100% scan[filter]>sum|1024|A1 all|2|test 3|0.00|0.000|0.0
+part|wide small 100% scan[filter]>sum|1024|A1 all|2|decode late|9.48|0.000|0.0
+part|wide small 100% scan[filter]>sum|1024|A1 all|2|parent|5.66|0.000|0.0
+part|wide small 100% scan[filter]>sum|1024|B next lazy|3|fix|1.45|0.001|0.1
+part|wide small 100% scan[filter]>sum|1024|B next lazy|3|walk|12.14|0.000|0.0
+part|wide small 100% scan[filter]>sum|1024|B next lazy|3|decode 1|0.00|0.000|0.0
+part|wide small 100% scan[filter]>sum|1024|B next lazy|3|test 1|1.75|0.000|0.0
+part|wide small 100% scan[filter]>sum|1024|B next lazy|3|decode 2|0.00|0.000|0.0
+part|wide small 100% scan[filter]>sum|1024|B next lazy|3|test 2|0.00|0.000|0.0
+part|wide small 100% scan[filter]>sum|1024|B next lazy|3|decode 3|0.00|0.000|0.0
+part|wide small 100% scan[filter]>sum|1024|B next lazy|3|test 3|0.00|0.000|0.0
+part|wide small 100% scan[filter]>sum|1024|B next lazy|3|decode late|9.49|0.000|0.0
+part|wide small 100% scan[filter]>sum|1024|B next lazy|3|parent|5.63|0.000|0.0
+part|wide small 100% scan[filter]>sum|1024|B|3|fix|1.57|0.002|0.4
+part|wide small 100% scan[filter]>sum|1024|B|3|walk|11.77|0.005|0.7
+part|wide small 100% scan[filter]>sum|1024|B|3|decode 1|2.51|0.000|0.0
+part|wide small 100% scan[filter]>sum|1024|B|3|test 1|1.76|0.000|0.0
+part|wide small 100% scan[filter]>sum|1024|B|3|decode 2|0.00|0.000|0.0
+part|wide small 100% scan[filter]>sum|1024|B|3|test 2|0.00|0.000|0.0
+part|wide small 100% scan[filter]>sum|1024|B|3|decode 3|0.00|0.000|0.0
+part|wide small 100% scan[filter]>sum|1024|B|3|test 3|0.00|0.000|0.0
+part|wide small 100% scan[filter]>sum|1024|B|3|decode late|10.06|0.000|0.0
+part|wide small 100% scan[filter]>sum|1024|B|3|parent|6.05|0.000|0.0
+part|wide small 100% scan[filter]>sum|1024|A1 all|3|fix|8.33|0.308|7.4
+part|wide small 100% scan[filter]>sum|1024|A1 all|3|walk|9.81|0.000|0.0
+part|wide small 100% scan[filter]>sum|1024|A1 all|3|decode 1|0.00|0.000|0.0
+part|wide small 100% scan[filter]>sum|1024|A1 all|3|test 1|1.84|0.000|0.0
+part|wide small 100% scan[filter]>sum|1024|A1 all|3|decode 2|0.00|0.000|0.0
+part|wide small 100% scan[filter]>sum|1024|A1 all|3|test 2|0.00|0.000|0.0
+part|wide small 100% scan[filter]>sum|1024|A1 all|3|decode 3|0.00|0.000|0.0
+part|wide small 100% scan[filter]>sum|1024|A1 all|3|test 3|0.00|0.000|0.0
+part|wide small 100% scan[filter]>sum|1024|A1 all|3|decode late|9.66|0.000|0.0
+part|wide small 100% scan[filter]>sum|1024|A1 all|3|parent|5.77|0.000|0.0
+part|wide small 100% scan[filter]>sum|1024|B one lazy|3|fix|1.71|0.004|0.8
+part|wide small 100% scan[filter]>sum|1024|B one lazy|3|walk|13.39|0.005|0.6
+part|wide small 100% scan[filter]>sum|1024|B one lazy|3|decode 1|0.00|0.000|0.0
+part|wide small 100% scan[filter]>sum|1024|B one lazy|3|test 1|1.87|0.000|0.0
+part|wide small 100% scan[filter]>sum|1024|B one lazy|3|decode 2|0.00|0.000|0.0
+part|wide small 100% scan[filter]>sum|1024|B one lazy|3|test 2|0.00|0.000|0.0
+part|wide small 100% scan[filter]>sum|1024|B one lazy|3|decode 3|0.00|0.000|0.0
+part|wide small 100% scan[filter]>sum|1024|B one lazy|3|test 3|0.00|0.000|0.0
+part|wide small 100% scan[filter]>sum|1024|B one lazy|3|decode late|10.47|0.000|0.0
+part|wide small 100% scan[filter]>sum|1024|B one lazy|3|parent|6.18|0.000|0.0
+part|wide small 100% scan[filter]>sum|1024|B|4|fix|1.54|0.003|0.5
+part|wide small 100% scan[filter]>sum|1024|B|4|walk|11.66|0.005|0.7
+part|wide small 100% scan[filter]>sum|1024|B|4|decode 1|2.39|0.000|0.0
+part|wide small 100% scan[filter]>sum|1024|B|4|test 1|1.70|0.000|0.0
+part|wide small 100% scan[filter]>sum|1024|B|4|decode 2|0.00|0.000|0.0
+part|wide small 100% scan[filter]>sum|1024|B|4|test 2|0.00|0.000|0.0
+part|wide small 100% scan[filter]>sum|1024|B|4|decode 3|0.00|0.000|0.0
+part|wide small 100% scan[filter]>sum|1024|B|4|test 3|0.00|0.000|0.0
+part|wide small 100% scan[filter]>sum|1024|B|4|decode late|9.69|0.000|0.0
+part|wide small 100% scan[filter]>sum|1024|B|4|parent|5.84|0.000|0.0
+part|wide small 100% scan[filter]>sum|1024|A1 all|4|fix|7.98|0.246|6.5
+part|wide small 100% scan[filter]>sum|1024|A1 all|4|walk|9.63|0.000|0.0
+part|wide small 100% scan[filter]>sum|1024|A1 all|4|decode 1|0.00|0.000|0.0
+part|wide small 100% scan[filter]>sum|1024|A1 all|4|test 1|1.79|0.000|0.0
+part|wide small 100% scan[filter]>sum|1024|A1 all|4|decode 2|0.00|0.000|0.0
+part|wide small 100% scan[filter]>sum|1024|A1 all|4|test 2|0.00|0.000|0.0
+part|wide small 100% scan[filter]>sum|1024|A1 all|4|decode 3|0.00|0.000|0.0
+part|wide small 100% scan[filter]>sum|1024|A1 all|4|test 3|0.00|0.000|0.0
+part|wide small 100% scan[filter]>sum|1024|A1 all|4|decode late|9.50|0.000|0.0
+part|wide small 100% scan[filter]>sum|1024|A1 all|4|parent|5.69|0.000|0.0
+part|wide small 100% scan[filter]>sum|1024|B one lazy|4|fix|1.48|0.002|0.3
+part|wide small 100% scan[filter]>sum|1024|B one lazy|4|walk|11.15|0.002|0.3
+part|wide small 100% scan[filter]>sum|1024|B one lazy|4|decode 1|0.00|0.000|0.0
+part|wide small 100% scan[filter]>sum|1024|B one lazy|4|test 1|1.72|0.000|0.0
+part|wide small 100% scan[filter]>sum|1024|B one lazy|4|decode 2|0.00|0.000|0.0
+part|wide small 100% scan[filter]>sum|1024|B one lazy|4|test 2|0.00|0.000|0.0
+part|wide small 100% scan[filter]>sum|1024|B one lazy|4|decode 3|0.00|0.000|0.0
+part|wide small 100% scan[filter]>sum|1024|B one lazy|4|test 3|0.00|0.000|0.0
+part|wide small 100% scan[filter]>sum|1024|B one lazy|4|decode late|9.51|0.000|0.0
+part|wide small 100% scan[filter]>sum|1024|B one lazy|4|parent|5.64|0.000|0.0
+part|wide small 100% scan[filter]>sum|1024|B next lazy|4|fix|1.45|0.001|0.3
+part|wide small 100% scan[filter]>sum|1024|B next lazy|4|walk|12.48|0.001|0.1
+part|wide small 100% scan[filter]>sum|1024|B next lazy|4|decode 1|0.00|0.000|0.0
+part|wide small 100% scan[filter]>sum|1024|B next lazy|4|test 1|1.74|0.000|0.0
+part|wide small 100% scan[filter]>sum|1024|B next lazy|4|decode 2|0.00|0.000|0.0
+part|wide small 100% scan[filter]>sum|1024|B next lazy|4|test 2|0.00|0.000|0.0
+part|wide small 100% scan[filter]>sum|1024|B next lazy|4|decode 3|0.00|0.000|0.0
+part|wide small 100% scan[filter]>sum|1024|B next lazy|4|test 3|0.00|0.000|0.0
+part|wide small 100% scan[filter]>sum|1024|B next lazy|4|decode late|9.54|0.000|0.0
+part|wide small 100% scan[filter]>sum|1024|B next lazy|4|parent|5.64|0.000|0.0
+time|wide small 100% scan[filter]>sum|1024|row read|B|30.88|30.49|33.68
+elapsed|wide small 100% scan[filter]>sum|1024|ms|B|31.03|30.63|33.84
+time|wide small 100% scan[filter]>sum|1024|row read|A1 all|33.33|32.59|35.36
+elapsed|wide small 100% scan[filter]>sum|1024|ms|A1 all|33.47|32.72|35.54
+time|wide small 100% scan[filter]>sum|1024|row read|B one lazy|29.00|28.46|33.56
+elapsed|wide small 100% scan[filter]>sum|1024|ms|B one lazy|29.14|28.58|33.75
+time|wide small 100% scan[filter]>sum|1024|row read|B next lazy|30.43|29.87|31.15
+elapsed|wide small 100% scan[filter]>sum|1024|ms|B next lazy|30.57|30.00|31.29
+result|wide small 1% scan[filter]>sum|1024|10000/0/68431500000/1408880/2458851.13500000
+part|wide small 1% scan[filter]>sum|1024|B|0|fix|1.44|0.001|0.2
+part|wide small 1% scan[filter]>sum|1024|B|0|walk|10.78|0.003|0.4
+part|wide small 1% scan[filter]>sum|1024|B|0|decode 1|2.27|0.000|0.0
+part|wide small 1% scan[filter]>sum|1024|B|0|test 1|1.64|0.000|0.0
+part|wide small 1% scan[filter]>sum|1024|B|0|decode 2|0.00|0.000|0.0
+part|wide small 1% scan[filter]>sum|1024|B|0|test 2|0.00|0.000|0.0
+part|wide small 1% scan[filter]>sum|1024|B|0|decode 3|0.00|0.000|0.0
+part|wide small 1% scan[filter]>sum|1024|B|0|test 3|0.00|0.000|0.0
+part|wide small 1% scan[filter]>sum|1024|B|0|decode late|0.55|0.000|0.0
+part|wide small 1% scan[filter]>sum|1024|B|0|parent|0.41|0.000|0.0
+part|wide small 1% scan[filter]>sum|1024|A1 all|0|fix|7.06|0.084|3.6
+part|wide small 1% scan[filter]>sum|1024|A1 all|0|walk|9.83|0.000|0.0
+part|wide small 1% scan[filter]>sum|1024|A1 all|0|decode 1|0.00|0.000|0.0
+part|wide small 1% scan[filter]>sum|1024|A1 all|0|test 1|1.80|0.000|0.0
+part|wide small 1% scan[filter]>sum|1024|A1 all|0|decode 2|0.00|0.000|0.0
+part|wide small 1% scan[filter]>sum|1024|A1 all|0|test 2|0.00|0.000|0.0
+part|wide small 1% scan[filter]>sum|1024|A1 all|0|decode 3|0.00|0.000|0.0
+part|wide small 1% scan[filter]>sum|1024|A1 all|0|test 3|0.00|0.000|0.0
+part|wide small 1% scan[filter]>sum|1024|A1 all|0|decode late|0.56|0.000|0.0
+part|wide small 1% scan[filter]>sum|1024|A1 all|0|parent|0.41|0.000|0.0
+part|wide small 1% scan[filter]>sum|1024|B one lazy|0|fix|1.49|0.001|0.1
+part|wide small 1% scan[filter]>sum|1024|B one lazy|0|walk|11.04|0.001|0.1
+part|wide small 1% scan[filter]>sum|1024|B one lazy|0|decode 1|0.00|0.000|0.0
+part|wide small 1% scan[filter]>sum|1024|B one lazy|0|test 1|1.77|0.000|0.0
+part|wide small 1% scan[filter]>sum|1024|B one lazy|0|decode 2|0.00|0.000|0.0
+part|wide small 1% scan[filter]>sum|1024|B one lazy|0|test 2|0.00|0.000|0.0
+part|wide small 1% scan[filter]>sum|1024|B one lazy|0|decode 3|0.00|0.000|0.0
+part|wide small 1% scan[filter]>sum|1024|B one lazy|0|test 3|0.00|0.000|0.0
+part|wide small 1% scan[filter]>sum|1024|B one lazy|0|decode late|0.55|0.000|0.0
+part|wide small 1% scan[filter]>sum|1024|B one lazy|0|parent|0.40|0.000|0.0
+part|wide small 1% scan[filter]>sum|1024|B next lazy|0|fix|1.45|0.001|0.1
+part|wide small 1% scan[filter]>sum|1024|B next lazy|0|walk|12.12|0.000|0.0
+part|wide small 1% scan[filter]>sum|1024|B next lazy|0|decode 1|0.00|0.000|0.0
+part|wide small 1% scan[filter]>sum|1024|B next lazy|0|test 1|1.73|0.000|0.0
+part|wide small 1% scan[filter]>sum|1024|B next lazy|0|decode 2|0.00|0.000|0.0
+part|wide small 1% scan[filter]>sum|1024|B next lazy|0|test 2|0.00|0.000|0.0
+part|wide small 1% scan[filter]>sum|1024|B next lazy|0|decode 3|0.00|0.000|0.0
+part|wide small 1% scan[filter]>sum|1024|B next lazy|0|test 3|0.00|0.000|0.0
+part|wide small 1% scan[filter]>sum|1024|B next lazy|0|decode late|0.56|0.000|0.0
+part|wide small 1% scan[filter]>sum|1024|B next lazy|0|parent|0.40|0.000|0.0
+part|wide small 1% scan[filter]>sum|1024|A1 all|1|fix|6.89|0.064|3.0
+part|wide small 1% scan[filter]>sum|1024|A1 all|1|walk|9.67|0.000|0.0
+part|wide small 1% scan[filter]>sum|1024|A1 all|1|decode 1|0.00|0.000|0.0
+part|wide small 1% scan[filter]>sum|1024|A1 all|1|test 1|1.78|0.000|0.0
+part|wide small 1% scan[filter]>sum|1024|A1 all|1|decode 2|0.00|0.000|0.0
+part|wide small 1% scan[filter]>sum|1024|A1 all|1|test 2|0.00|0.000|0.0
+part|wide small 1% scan[filter]>sum|1024|A1 all|1|decode 3|0.00|0.000|0.0
+part|wide small 1% scan[filter]>sum|1024|A1 all|1|test 3|0.00|0.000|0.0
+part|wide small 1% scan[filter]>sum|1024|A1 all|1|decode late|0.55|0.000|0.0
+part|wide small 1% scan[filter]>sum|1024|A1 all|1|parent|0.40|0.000|0.0
+part|wide small 1% scan[filter]>sum|1024|B one lazy|1|fix|1.43|0.000|0.1
+part|wide small 1% scan[filter]>sum|1024|B one lazy|1|walk|10.34|0.001|0.1
+part|wide small 1% scan[filter]>sum|1024|B one lazy|1|decode 1|0.00|0.000|0.0
+part|wide small 1% scan[filter]>sum|1024|B one lazy|1|test 1|1.72|0.000|0.0
+part|wide small 1% scan[filter]>sum|1024|B one lazy|1|decode 2|0.00|0.000|0.0
+part|wide small 1% scan[filter]>sum|1024|B one lazy|1|test 2|0.00|0.000|0.0
+part|wide small 1% scan[filter]>sum|1024|B one lazy|1|decode 3|0.00|0.000|0.0
+part|wide small 1% scan[filter]>sum|1024|B one lazy|1|test 3|0.00|0.000|0.0
+part|wide small 1% scan[filter]>sum|1024|B one lazy|1|decode late|0.54|0.000|0.0
+part|wide small 1% scan[filter]>sum|1024|B one lazy|1|parent|0.38|0.000|0.0
+part|wide small 1% scan[filter]>sum|1024|B next lazy|1|fix|1.43|0.000|0.1
+part|wide small 1% scan[filter]>sum|1024|B next lazy|1|walk|11.97|0.000|0.0
+part|wide small 1% scan[filter]>sum|1024|B next lazy|1|decode 1|0.00|0.000|0.0
+part|wide small 1% scan[filter]>sum|1024|B next lazy|1|test 1|1.73|0.000|0.0
+part|wide small 1% scan[filter]>sum|1024|B next lazy|1|decode 2|0.00|0.000|0.0
+part|wide small 1% scan[filter]>sum|1024|B next lazy|1|test 2|0.00|0.000|0.0
+part|wide small 1% scan[filter]>sum|1024|B next lazy|1|decode 3|0.00|0.000|0.0
+part|wide small 1% scan[filter]>sum|1024|B next lazy|1|test 3|0.00|0.000|0.0
+part|wide small 1% scan[filter]>sum|1024|B next lazy|1|decode late|0.56|0.000|0.0
+part|wide small 1% scan[filter]>sum|1024|B next lazy|1|parent|0.38|0.000|0.0
+part|wide small 1% scan[filter]>sum|1024|B|1|fix|1.46|0.001|0.1
+part|wide small 1% scan[filter]>sum|1024|B|1|walk|10.34|0.001|0.2
+part|wide small 1% scan[filter]>sum|1024|B|1|decode 1|2.26|0.000|0.0
+part|wide small 1% scan[filter]>sum|1024|B|1|test 1|1.65|0.000|0.0
+part|wide small 1% scan[filter]>sum|1024|B|1|decode 2|0.00|0.000|0.0
+part|wide small 1% scan[filter]>sum|1024|B|1|test 2|0.00|0.000|0.0
+part|wide small 1% scan[filter]>sum|1024|B|1|decode 3|0.00|0.000|0.0
+part|wide small 1% scan[filter]>sum|1024|B|1|test 3|0.00|0.000|0.0
+part|wide small 1% scan[filter]>sum|1024|B|1|decode late|0.55|0.000|0.0
+part|wide small 1% scan[filter]>sum|1024|B|1|parent|0.39|0.000|0.0
+part|wide small 1% scan[filter]>sum|1024|B one lazy|2|fix|1.42|0.000|0.1
+part|wide small 1% scan[filter]>sum|1024|B one lazy|2|walk|10.35|0.000|0.1
+part|wide small 1% scan[filter]>sum|1024|B one lazy|2|decode 1|0.00|0.000|0.0
+part|wide small 1% scan[filter]>sum|1024|B one lazy|2|test 1|1.71|0.000|0.0
+part|wide small 1% scan[filter]>sum|1024|B one lazy|2|decode 2|0.00|0.000|0.0
+part|wide small 1% scan[filter]>sum|1024|B one lazy|2|test 2|0.00|0.000|0.0
+part|wide small 1% scan[filter]>sum|1024|B one lazy|2|decode 3|0.00|0.000|0.0
+part|wide small 1% scan[filter]>sum|1024|B one lazy|2|test 3|0.00|0.000|0.0
+part|wide small 1% scan[filter]>sum|1024|B one lazy|2|decode late|0.54|0.000|0.0
+part|wide small 1% scan[filter]>sum|1024|B one lazy|2|parent|0.38|0.000|0.0
+part|wide small 1% scan[filter]>sum|1024|B next lazy|2|fix|1.51|0.001|0.1
+part|wide small 1% scan[filter]>sum|1024|B next lazy|2|walk|12.66|0.000|0.0
+part|wide small 1% scan[filter]>sum|1024|B next lazy|2|decode 1|0.00|0.000|0.0
+part|wide small 1% scan[filter]>sum|1024|B next lazy|2|test 1|1.81|0.000|0.0
+part|wide small 1% scan[filter]>sum|1024|B next lazy|2|decode 2|0.00|0.000|0.0
+part|wide small 1% scan[filter]>sum|1024|B next lazy|2|test 2|0.00|0.000|0.0
+part|wide small 1% scan[filter]>sum|1024|B next lazy|2|decode 3|0.00|0.000|0.0
+part|wide small 1% scan[filter]>sum|1024|B next lazy|2|test 3|0.00|0.000|0.0
+part|wide small 1% scan[filter]>sum|1024|B next lazy|2|decode late|0.57|0.000|0.0
+part|wide small 1% scan[filter]>sum|1024|B next lazy|2|parent|0.40|0.000|0.0
+part|wide small 1% scan[filter]>sum|1024|B|2|fix|1.44|0.001|0.1
+part|wide small 1% scan[filter]>sum|1024|B|2|walk|10.24|0.001|0.2
+part|wide small 1% scan[filter]>sum|1024|B|2|decode 1|2.27|0.000|0.0
+part|wide small 1% scan[filter]>sum|1024|B|2|test 1|1.63|0.000|0.0
+part|wide small 1% scan[filter]>sum|1024|B|2|decode 2|0.00|0.000|0.0
+part|wide small 1% scan[filter]>sum|1024|B|2|test 2|0.00|0.000|0.0
+part|wide small 1% scan[filter]>sum|1024|B|2|decode 3|0.00|0.000|0.0
+part|wide small 1% scan[filter]>sum|1024|B|2|test 3|0.00|0.000|0.0
+part|wide small 1% scan[filter]>sum|1024|B|2|decode late|0.54|0.000|0.0
+part|wide small 1% scan[filter]>sum|1024|B|2|parent|0.40|0.000|0.0
+part|wide small 1% scan[filter]>sum|1024|A1 all|2|fix|6.94|0.070|3.1
+part|wide small 1% scan[filter]>sum|1024|A1 all|2|walk|9.68|0.000|0.0
+part|wide small 1% scan[filter]>sum|1024|A1 all|2|decode 1|0.00|0.000|0.0
+part|wide small 1% scan[filter]>sum|1024|A1 all|2|test 1|1.78|0.000|0.0
+part|wide small 1% scan[filter]>sum|1024|A1 all|2|decode 2|0.00|0.000|0.0
+part|wide small 1% scan[filter]>sum|1024|A1 all|2|test 2|0.00|0.000|0.0
+part|wide small 1% scan[filter]>sum|1024|A1 all|2|decode 3|0.00|0.000|0.0
+part|wide small 1% scan[filter]>sum|1024|A1 all|2|test 3|0.00|0.000|0.0
+part|wide small 1% scan[filter]>sum|1024|A1 all|2|decode late|0.55|0.000|0.0
+part|wide small 1% scan[filter]>sum|1024|A1 all|2|parent|0.40|0.000|0.0
+part|wide small 1% scan[filter]>sum|1024|B next lazy|3|fix|1.45|0.001|0.1
+part|wide small 1% scan[filter]>sum|1024|B next lazy|3|walk|12.05|0.000|0.0
+part|wide small 1% scan[filter]>sum|1024|B next lazy|3|decode 1|0.00|0.000|0.0
+part|wide small 1% scan[filter]>sum|1024|B next lazy|3|test 1|1.73|0.000|0.0
+part|wide small 1% scan[filter]>sum|1024|B next lazy|3|decode 2|0.00|0.000|0.0
+part|wide small 1% scan[filter]>sum|1024|B next lazy|3|test 2|0.00|0.000|0.0
+part|wide small 1% scan[filter]>sum|1024|B next lazy|3|decode 3|0.00|0.000|0.0
+part|wide small 1% scan[filter]>sum|1024|B next lazy|3|test 3|0.00|0.000|0.0
+part|wide small 1% scan[filter]>sum|1024|B next lazy|3|decode late|0.55|0.000|0.0
+part|wide small 1% scan[filter]>sum|1024|B next lazy|3|parent|0.39|0.000|0.0
+part|wide small 1% scan[filter]>sum|1024|B|3|fix|1.47|0.000|0.1
+part|wide small 1% scan[filter]>sum|1024|B|3|walk|10.21|0.001|0.2
+part|wide small 1% scan[filter]>sum|1024|B|3|decode 1|2.31|0.000|0.0
+part|wide small 1% scan[filter]>sum|1024|B|3|test 1|1.65|0.000|0.0
+part|wide small 1% scan[filter]>sum|1024|B|3|decode 2|0.00|0.000|0.0
+part|wide small 1% scan[filter]>sum|1024|B|3|test 2|0.00|0.000|0.0
+part|wide small 1% scan[filter]>sum|1024|B|3|decode 3|0.00|0.000|0.0
+part|wide small 1% scan[filter]>sum|1024|B|3|test 3|0.00|0.000|0.0
+part|wide small 1% scan[filter]>sum|1024|B|3|decode late|0.54|0.000|0.0
+part|wide small 1% scan[filter]>sum|1024|B|3|parent|0.40|0.000|0.0
+part|wide small 1% scan[filter]>sum|1024|A1 all|3|fix|7.44|0.097|4.3
+part|wide small 1% scan[filter]>sum|1024|A1 all|3|walk|10.20|0.000|0.0
+part|wide small 1% scan[filter]>sum|1024|A1 all|3|decode 1|0.00|0.000|0.0
+part|wide small 1% scan[filter]>sum|1024|A1 all|3|test 1|1.87|0.000|0.0
+part|wide small 1% scan[filter]>sum|1024|A1 all|3|decode 2|0.00|0.000|0.0
+part|wide small 1% scan[filter]>sum|1024|A1 all|3|test 2|0.00|0.000|0.0
+part|wide small 1% scan[filter]>sum|1024|A1 all|3|decode 3|0.00|0.000|0.0
+part|wide small 1% scan[filter]>sum|1024|A1 all|3|test 3|0.00|0.000|0.0
+part|wide small 1% scan[filter]>sum|1024|A1 all|3|decode late|0.58|0.000|0.0
+part|wide small 1% scan[filter]>sum|1024|A1 all|3|parent|0.43|0.000|0.0
+part|wide small 1% scan[filter]>sum|1024|B one lazy|3|fix|1.56|0.001|0.2
+part|wide small 1% scan[filter]>sum|1024|B one lazy|3|walk|11.42|0.001|0.1
+part|wide small 1% scan[filter]>sum|1024|B one lazy|3|decode 1|0.00|0.000|0.0
+part|wide small 1% scan[filter]>sum|1024|B one lazy|3|test 1|1.84|0.000|0.0
+part|wide small 1% scan[filter]>sum|1024|B one lazy|3|decode 2|0.00|0.000|0.0
+part|wide small 1% scan[filter]>sum|1024|B one lazy|3|test 2|0.00|0.000|0.0
+part|wide small 1% scan[filter]>sum|1024|B one lazy|3|decode 3|0.00|0.000|0.0
+part|wide small 1% scan[filter]>sum|1024|B one lazy|3|test 3|0.00|0.000|0.0
+part|wide small 1% scan[filter]>sum|1024|B one lazy|3|decode late|0.59|0.000|0.0
+part|wide small 1% scan[filter]>sum|1024|B one lazy|3|parent|0.43|0.000|0.0
+part|wide small 1% scan[filter]>sum|1024|B|4|fix|1.59|0.001|0.2
+part|wide small 1% scan[filter]>sum|1024|B|4|walk|11.07|0.002|0.3
+part|wide small 1% scan[filter]>sum|1024|B|4|decode 1|2.46|0.000|0.0
+part|wide small 1% scan[filter]>sum|1024|B|4|test 1|1.74|0.000|0.0
+part|wide small 1% scan[filter]>sum|1024|B|4|decode 2|0.00|0.000|0.0
+part|wide small 1% scan[filter]>sum|1024|B|4|test 2|0.00|0.000|0.0
+part|wide small 1% scan[filter]>sum|1024|B|4|decode 3|0.00|0.000|0.0
+part|wide small 1% scan[filter]>sum|1024|B|4|test 3|0.00|0.000|0.0
+part|wide small 1% scan[filter]>sum|1024|B|4|decode late|0.58|0.000|0.0
+part|wide small 1% scan[filter]>sum|1024|B|4|parent|0.43|0.000|0.0
+part|wide small 1% scan[filter]>sum|1024|A1 all|4|fix|7.56|0.105|4.5
+part|wide small 1% scan[filter]>sum|1024|A1 all|4|walk|10.30|0.000|0.0
+part|wide small 1% scan[filter]>sum|1024|A1 all|4|decode 1|0.00|0.000|0.0
+part|wide small 1% scan[filter]>sum|1024|A1 all|4|test 1|1.87|0.000|0.0
+part|wide small 1% scan[filter]>sum|1024|A1 all|4|decode 2|0.00|0.000|0.0
+part|wide small 1% scan[filter]>sum|1024|A1 all|4|test 2|0.00|0.000|0.0
+part|wide small 1% scan[filter]>sum|1024|A1 all|4|decode 3|0.00|0.000|0.0
+part|wide small 1% scan[filter]>sum|1024|A1 all|4|test 3|0.00|0.000|0.0
+part|wide small 1% scan[filter]>sum|1024|A1 all|4|decode late|0.58|0.000|0.0
+part|wide small 1% scan[filter]>sum|1024|A1 all|4|parent|0.43|0.000|0.0
+part|wide small 1% scan[filter]>sum|1024|B one lazy|4|fix|1.51|0.001|0.2
+part|wide small 1% scan[filter]>sum|1024|B one lazy|4|walk|11.15|0.001|0.2
+part|wide small 1% scan[filter]>sum|1024|B one lazy|4|decode 1|0.00|0.000|0.0
+part|wide small 1% scan[filter]>sum|1024|B one lazy|4|test 1|1.80|0.000|0.0
+part|wide small 1% scan[filter]>sum|1024|B one lazy|4|decode 2|0.00|0.000|0.0
+part|wide small 1% scan[filter]>sum|1024|B one lazy|4|test 2|0.00|0.000|0.0
+part|wide small 1% scan[filter]>sum|1024|B one lazy|4|decode 3|0.00|0.000|0.0
+part|wide small 1% scan[filter]>sum|1024|B one lazy|4|test 3|0.00|0.000|0.0
+part|wide small 1% scan[filter]>sum|1024|B one lazy|4|decode late|0.57|0.000|0.0
+part|wide small 1% scan[filter]>sum|1024|B one lazy|4|parent|0.42|0.000|0.0
+part|wide small 1% scan[filter]>sum|1024|B next lazy|4|fix|1.63|0.001|0.2
+part|wide small 1% scan[filter]>sum|1024|B next lazy|4|walk|13.50|0.000|0.1
+part|wide small 1% scan[filter]>sum|1024|B next lazy|4|decode 1|0.00|0.000|0.0
+part|wide small 1% scan[filter]>sum|1024|B next lazy|4|test 1|1.88|0.000|0.0
+part|wide small 1% scan[filter]>sum|1024|B next lazy|4|decode 2|0.00|0.000|0.0
+part|wide small 1% scan[filter]>sum|1024|B next lazy|4|test 2|0.00|0.000|0.0
+part|wide small 1% scan[filter]>sum|1024|B next lazy|4|decode 3|0.00|0.000|0.0
+part|wide small 1% scan[filter]>sum|1024|B next lazy|4|test 3|0.00|0.000|0.0
+part|wide small 1% scan[filter]>sum|1024|B next lazy|4|decode late|0.61|0.000|0.0
+part|wide small 1% scan[filter]>sum|1024|B next lazy|4|parent|0.43|0.000|0.0
+time|wide small 1% scan[filter]>sum|1024|row read|B|16.64|16.53|17.85
+elapsed|wide small 1% scan[filter]>sum|1024|ms|B|16.72|16.61|17.97
+time|wide small 1% scan[filter]>sum|1024|row read|A1 all|19.63|19.28|20.71
+elapsed|wide small 1% scan[filter]>sum|1024|ms|A1 all|19.74|19.36|20.83
+time|wide small 1% scan[filter]>sum|1024|row read|B one lazy|15.24|14.39|15.79
+elapsed|wide small 1% scan[filter]>sum|1024|ms|B one lazy|15.33|14.47|15.91
+time|wide small 1% scan[filter]>sum|1024|row read|B next lazy|16.24|16.07|18.02
+elapsed|wide small 1% scan[filter]>sum|1024|ms|B next lazy|16.32|16.14|18.13
