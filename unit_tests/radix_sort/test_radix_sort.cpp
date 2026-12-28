@@ -1365,13 +1365,12 @@ namespace
     return digits;
   }
 
-  /* the image the NUMERIC writer stores for the digits: a byte of size and sign, the precision, the scale, then the
-   * magnitude with its leading zero bytes dropped. A NUMERIC without a precision (is_float) keeps the value's own */
+  /* the key the NUMERIC writer stores for the digits */
   sample
   numeric_sample (const std::string &digits, int precision, int scale, bool is_float, bool negative, unsigned int oid)
   {
     unsigned char num[DB_NUMERIC_BUF_SIZE];
-    char image[NUMERIC_HEADER_SIZE + DB_NUMERIC_BUF_SIZE];
+    char image[NUMERIC_DISK_MAX_SIZE];
     bool spelt_negative;
     DB_VALUE value;
     OR_BUF buf;
@@ -1381,8 +1380,9 @@ namespace
     /* a float value's precision is the digits of its coefficient, zero has one, not the length of the spelt
      * string, which may lead with zeros */
     const int coefficient_digits = std::max (numeric_get_precision_digits (num), 1);
-    if (db_make_numeric (&value, num, is_float ? coefficient_digits : precision, scale, DB_NUMERIC_BUF_SIZE,
-			 negative, coefficient_digits, is_float) != NO_ERROR)
+    if ((is_float ? numeric_make_float (&value, num, scale, negative)
+	 : db_make_numeric (&value, num, precision, scale, DB_NUMERIC_BUF_SIZE, negative, coefficient_digits, false))
+	!= NO_ERROR)
       {
 	FAIL ("db_make_numeric: " << digits);
       }
@@ -1398,20 +1398,20 @@ namespace
   }
 }
 
-/* a NUMERIC key: the magnitude of the value scaled by the domain's scale, right aligned behind a byte for the sign */
+/* a NUMERIC key: the bytes of its stored form behind the length byte */
 TEST_CASE ("radix sorts NUMERIC keys as numeric_db_value_compare () does", "[radix_sort]")
 {
   struct numeric_case
   {
     int precision;
     int scale;
-    int key_length;		/* the widest magnitude the writer keeps for the precision, and a byte for the sign */
+    int key_length;		/* the head, the pairs and the end of a negative value, in whole words */
   };
 
   const std::vector<numeric_case> cases =
   {
-    { 1, 0, 2 }, { 2, 0, 2 }, { 9, 2, 6 }, { 12, 4, 6 }, { 13, 0, 10 }, { 20, 5, 10 }, { 21, 3, 10 }, { 31, 0, 14 },
-    { 32, 8, 18 }, { DB_MAX_FIXED_NUMERIC_PRECISION, 10, 18 },
+    { 1, 0, 8 }, { 2, 0, 8 }, { 9, 2, 8 }, { 11, 4, 8 }, { 12, 4, 16 }, { 20, 5, 16 }, { 27, 3, 16 }, { 28, 0, 24 },
+    { 32, 8, 24 }, { DB_MAX_FIXED_NUMERIC_PRECISION, 10, 24 },
   };
 
   for (const numeric_case &c : cases)
@@ -1422,10 +1422,10 @@ TEST_CASE ("radix sorts NUMERIC keys as numeric_db_value_compare () does", "[rad
 
       INFO ("numeric(" << c.precision << "," << c.scale << ")");
       REQUIRE (radix_sort_resolve_key (&encoding, &domain));
-      REQUIRE (encoding.format == RADIX_KEY_FIXED_NUMERIC);
+      REQUIRE (encoding.format == RADIX_KEY_NUMERIC);
       REQUIRE (encoding.key_length == c.key_length);
       REQUIRE (encoding.word_width == ((c.key_length <= OR_SHORT_SIZE) ? OR_SHORT_SIZE : OR_BIGINT_SIZE));
-      REQUIRE (encoding.min_key_length == NUMERIC_HEADER_SIZE + OR_BYTE_SIZE);
+      REQUIRE (encoding.min_key_length == 2);
       REQUIRE_FALSE (encoding.shorter_first);
 
       for (bool desc : KEY_DIRECTIONS)
@@ -1466,8 +1466,7 @@ TEST_CASE ("radix sorts NUMERIC keys as numeric_db_value_compare () does", "[rad
     }
 }
 
-/* a NUMERIC without a precision: each value its own scale, so the decimal exponent orders first, then the magnitude
- * made 40 digits */
+/* a NUMERIC without a precision: values of any scale */
 TEST_CASE ("radix sorts NUMERIC keys without a precision as numeric_db_value_compare () does", "[radix_sort]")
 {
   struct float_case
@@ -1491,7 +1490,7 @@ TEST_CASE ("radix sorts NUMERIC keys without a precision as numeric_db_value_com
     { "wide", DB_MAX_NUMERIC_PRECISION, wide_scales },
     {
       "extreme scales", DB_MAX_NUMERIC_PRECISION,
-      { DB_MIN_NUMERIC_SCALE, DB_MIN_NUMERIC_SCALE + 1, -1, 0, 1, DB_MAX_NUMERIC_SCALE - 1, DB_MAX_NUMERIC_SCALE }
+      { -86, -85, -1, 0, 1, 129, 130 }
     },
   };
   const TP_DOMAIN domain = *tp_domain_resolve_default (DB_TYPE_NUMERIC);
@@ -1500,10 +1499,10 @@ TEST_CASE ("radix sorts NUMERIC keys without a precision as numeric_db_value_com
 
   REQUIRE (domain.precision == DB_DEFAULT_NUMERIC_PRECISION);
   REQUIRE (radix_sort_resolve_key (&encoding, &domain));
-  REQUIRE (encoding.format == RADIX_KEY_FLOAT_NUMERIC);
-  REQUIRE (encoding.key_length == DB_ALIGN (OR_BYTE_SIZE + OR_SHORT_SIZE + DB_NUMERIC_BUF_SIZE, OR_BIGINT_SIZE));
+  REQUIRE (encoding.format == RADIX_KEY_NUMERIC);
+  REQUIRE (encoding.key_length == 24);
   REQUIRE (encoding.word_width == OR_BIGINT_SIZE);
-  REQUIRE (encoding.min_key_length == NUMERIC_HEADER_SIZE + OR_BYTE_SIZE);
+  REQUIRE (encoding.min_key_length == 2);
   REQUIRE_FALSE (encoding.shorter_first);
 
   for (const float_case &c : cases)
@@ -1694,20 +1693,19 @@ TEST_CASE ("radix key table", "[radix_sort]")
       }
   }
 
-  /* a NUMERIC: the widest magnitude the writer keeps for the precision and a byte for the sign, or without a precision
-   * a sign, an exponent and 40 digits */
+  /* a NUMERIC: the bytes of its stored form behind the length byte */
   SECTION ("a numeric is taken up to the fixed precision, and without a precision")
   {
     TP_DOMAIN numeric = *tp_domain_resolve_default (DB_TYPE_NUMERIC);
     const int TAKEN[] = { 1, 2, 3, 12, 13, 21, 22, 31, 32, DB_MAX_FIXED_NUMERIC_PRECISION };
-    const int KEY_LENGTH[] = { 2, 2, 6, 6, 10, 10, 14, 14, 18, 18 };
+    const int KEY_LENGTH[] = { 8, 8, 8, 16, 16, 16, 16, 24, 24, 24 };
     const int DECLINED[] = { TP_FLOATING_PRECISION_VALUE, 0, DB_MAX_FIXED_NUMERIC_PRECISION + 1 };
 
     numeric.precision = DB_DEFAULT_NUMERIC_PRECISION;
     REQUIRE (radix_sort_resolve_key (&encoding, &numeric));
-    REQUIRE (encoding.format == RADIX_KEY_FLOAT_NUMERIC);
-    REQUIRE (encoding.key_length == DB_ALIGN (OR_BYTE_SIZE + OR_SHORT_SIZE + DB_NUMERIC_BUF_SIZE, OR_BIGINT_SIZE));
-    REQUIRE (encoding.min_key_length == NUMERIC_HEADER_SIZE + OR_BYTE_SIZE);
+    REQUIRE (encoding.format == RADIX_KEY_NUMERIC);
+    REQUIRE (encoding.key_length == 24);
+    REQUIRE (encoding.min_key_length == 2);
 
     numeric.scale = 0;
     for (size_t at = 0; at < sizeof (TAKEN) / sizeof (TAKEN[0]); at++)
@@ -1715,9 +1713,9 @@ TEST_CASE ("radix key table", "[radix_sort]")
 	INFO ("precision " << TAKEN[at]);
 	numeric.precision = TAKEN[at];
 	REQUIRE (radix_sort_resolve_key (&encoding, &numeric));
-	REQUIRE (encoding.format == RADIX_KEY_FIXED_NUMERIC);
+	REQUIRE (encoding.format == RADIX_KEY_NUMERIC);
 	REQUIRE (encoding.key_length == KEY_LENGTH[at]);
-	REQUIRE (encoding.min_key_length == NUMERIC_HEADER_SIZE + OR_BYTE_SIZE);
+	REQUIRE (encoding.min_key_length == 2);
 	REQUIRE (encoding.word_width == ((KEY_LENGTH[at] <= OR_SHORT_SIZE) ? OR_SHORT_SIZE : OR_BIGINT_SIZE));
       }
     for (int precision : DECLINED)

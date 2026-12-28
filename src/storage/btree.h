@@ -30,6 +30,7 @@
 #error Belongs to server module
 #endif /* !defined (SERVER_MODE) && !defined (SA_MODE) */
 
+#include "numeric_opfunc.h"
 #include "access_spec.hpp"
 #include "config.h"
 #include "disk_manager.h"
@@ -183,6 +184,25 @@ typedef enum bts_key_status BTS_KEY_STATUS;
 #endif
 // *INDENT-ON*
 
+/* BTREE_IMAGE_SEARCH_KEY - CBRD-27862: a search key a node search compares with the key images of the records it
+ * reads, without reading each key into a DB_VALUE. An index of one column of an integral type (SHORT, INTEGER,
+ * BIGINT) keeps its keys as the type's native image (mr_index_writeval_short, _int, _bigint); a search key of that
+ * type that compares as it is - a key of the index's own domain, or a bound whose comparison is the type's cmpval
+ * without a conversion - orders as its value does, which the search compares with the image's.
+ * The key of a NUMERIC index is the disk form of the value, whose size differs from key to key: the search key is kept
+ * in that form too (numeric_disk_compare ()).
+ */
+typedef struct btree_image_search_key BTREE_IMAGE_SEARCH_KEY;
+struct btree_image_search_key
+{
+  DB_BIGINT value;		/* the search key's value */
+  int size;			/* the size of a key image: OR_SHORT_SIZE, OR_INT_SIZE or OR_BIGINT_SIZE; 0 when the
+				 * search reads the keys as DB_VALUEs */
+  bool is_desc;			/* a descending index: its order is the values' reversed */
+  bool is_numeric;		/* compare numeric, not value; size is the least size of a disk value */
+  unsigned char numeric[DB_ALIGN (NUMERIC_DISK_MAX_SIZE, INT_ALIGNMENT)];	/* the search key in its disk form */
+};
+
 typedef struct btree_scan BTREE_SCAN;	/* BTS */
 struct btree_scan
 {
@@ -222,6 +242,9 @@ struct btree_scan
 
   DB_VALUE cur_key;		/* current key value */
   bool clear_cur_key;		/* clear flag for current key value */
+  bool is_cur_key_unread;	/* cur_key is not made yet: btree_scan_read_cur_key () makes it from key_record. Only an
+				 * ascending scan of a NUMERIC index sets it */
+  BTREE_IMAGE_SEARCH_KEY upper_image;	/* of such a scan: the upper key as bytes; size 0 when it does not compare so */
 
   //---------------------------------------------------------------------------------------------   
 #if defined(CHECK_VERIFY_COMMON_PREFIX_PAGE_INFO)
@@ -338,6 +361,7 @@ struct btree_scan
     COMMON_PREFIX_PAGE_DEBUG_INFO_RESET((bts));         \
     db_make_null (&(bts)->cur_key);			\
     (bts)->clear_cur_key = false;			\
+    (bts)->is_cur_key_unread = false;			\
     (bts)->is_btid_int_valid = false;			\
     (bts)->read_uncommitted = false;			\
     (bts)->kv_range = NULL;				\
@@ -395,6 +419,7 @@ struct btree_scan
     pr_clear_value (&(bts)->cur_key);			\
     db_make_null (&(bts)->cur_key);			\
     (bts)->clear_cur_key = false;			\
+    (bts)->is_cur_key_unread = false;			\
     (bts)->is_scan_started = false;			\
     /* a scan stopped inside a key's overflow OIDs and rewound reads its next key from the leaf record */ \
     (bts)->is_key_partially_processed = false;		\

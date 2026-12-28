@@ -166,12 +166,6 @@ rk_fold_cell (uint64_t h, const CELL &cell)
     }
 }
 
-static inline uint64_t
-rk_fold_cell (uint64_t h, const ROWSET_NUM_DECIMAL &cell)
-{
-  return rk_fold (rk_fold (rk_fold (h ^ cell.low, RK_STEP) ^ cell.high, RK_STEP) ^ cell.rest, RK_STEP);
-}
-
 template <typename CELL>
 static int
 rk_hash_cells (const ROWSET_KEY *, const ROWSET_COL *col, const ROWSET_MASK *rows, uint32_t cnt, int at, uint64_t *hash,
@@ -232,15 +226,13 @@ rk_fold_bytes (uint64_t h, const char *bytes, uint32_t size)
 /* the values of a slice whose bytes tell whether two are equal */
 struct rk_numeric
 {
-  static inline bool is_sound (const ROWSET_KEY *key, const ROWSET_SLICE *slice)
+  static inline bool is_sound (const ROWSET_KEY *, const ROWSET_SLICE *slice)
   {
-    const unsigned char *const bytes = (const unsigned char *) slice->ptr;
-
-    return rowset_num_stored_is_sound (bytes, slice->len) && rowset_num_stored_scale (bytes) == key->scale;
+    return numeric_disk_is_sound ((const unsigned char *) slice->ptr, slice->len);
   }
-  static inline uint32_t size (const ROWSET_SLICE *slice)
+  static inline const char *bytes (const ROWSET_SLICE *slice, uint32_t *size)
   {
-    return rowset_num_stored_compared ((const unsigned char *) slice->ptr, slice->len);
+    return (const char *) rowset_num_stored_compared ((const unsigned char *) slice->ptr, size);
   }
 };
 
@@ -251,9 +243,10 @@ struct rk_bits
     return true;
   }
   /* whole bytes, as bit_compare () */
-  static inline uint32_t size (const ROWSET_SLICE *slice)
+  static inline const char *bytes (const ROWSET_SLICE *slice, uint32_t *size)
   {
-    return (slice->len + 7U) / 8U;
+    *size = (slice->len + 7U) / 8U;
+    return slice->ptr;
   }
 };
 
@@ -268,9 +261,11 @@ rk_hash_slices (const ROWSET_KEY *key, const ROWSET_COL *col, const ROWSET_MASK 
   rk_hash_rows (col, rows, cnt, at, hash, [=] (uint64_t h, uint32_t row)
     {
       const ROWSET_SLICE *const slice = &slices[row & mask];
+      uint32_t size;
+      const char *const bytes = FORM::bytes (slice, &size);
 
       assert (FORM::is_sound (key, slice));
-      return rk_fold_bytes<false> (h, slice->ptr, FORM::size (slice));
+      return rk_fold_bytes<false> (h, bytes, size);
     });
   return NO_ERROR;
 }
@@ -365,12 +360,6 @@ rk_equal_rows (const ROWSET_COL *a, const ROWSET_COL *b, ROWSET_MASK *rows, uint
     }
 }
 
-static inline int
-rk_same_cell (const ROWSET_NUM_DECIMAL &a, const ROWSET_NUM_DECIMAL &b)
-{
-  return ((a.low ^ b.low) | (a.high ^ b.high) | (a.rest ^ b.rest)) == 0;
-}
-
 template <typename CELL>
 static inline int
 rk_same_cell (const CELL &a, const CELL &b)
@@ -392,11 +381,24 @@ static inline bool
 rk_same_bytes (const char *a, const char *b, uint32_t size)
 {
   uint64_t word_a, word_b;
-  uint32_t at;
+  uint32_t half_a[2], half_b[2], at;
 
   if (size < sizeof (word_a))
     {
-      return memcmp (a, b, size) == 0;
+      if (size < sizeof (half_a[0]))
+	{
+	  for (at = 0; at < size && a[at] == b[at]; at++)
+	    {
+	      ;
+	    }
+	  return at == size;
+	}
+      /* two halves that overlap: no call for a short key */
+      memcpy (&half_a[0], a, sizeof (half_a[0]));
+      memcpy (&half_b[0], b, sizeof (half_b[0]));
+      memcpy (&half_a[1], a + size - sizeof (half_a[1]), sizeof (half_a[1]));
+      memcpy (&half_b[1], b + size - sizeof (half_b[1]), sizeof (half_b[1]));
+      return ((half_a[0] ^ half_b[0]) | (half_a[1] ^ half_b[1])) == 0;
     }
   for (at = 0;; at = MIN (at + (uint32_t) sizeof (word_a), size - (uint32_t) sizeof (word_a)))
     {
@@ -421,9 +423,10 @@ rk_equal_slices (const ROWSET_KEY *, const ROWSET_COL *a, const ROWSET_COL *b, R
 
   rk_equal_rows (a, b, rows, cnt, [=] (uint32_t i, uint32_t j)
     {
-      const uint32_t size = FORM::size (&slices_a[i]);
+      uint32_t size_a, size_b;
+      const char *const bytes_a = FORM::bytes (&slices_a[i], &size_a), *const bytes_b = FORM::bytes (&slices_b[j], &size_b);
 
-      return size == FORM::size (&slices_b[j]) && rk_same_bytes (slices_a[i].ptr, slices_b[j].ptr, size);
+      return size_a == size_b && rk_same_bytes (bytes_a, bytes_b, size_a);
     });
   return NO_ERROR;
 }
@@ -473,10 +476,14 @@ rk_make_scaled (const ROWSET_KEY *key, const ROWSET_COL *from, const uint64_t *w
   return NO_ERROR;
 }
 
+/* an integer as a NUMERIC: the slices, and their bytes behind them */
 static int
-rk_make_decimal (const ROWSET_KEY *, const ROWSET_COL *from, const uint64_t *wanted, uint32_t cnt, void *cells)
+rk_make_stored (const ROWSET_KEY *, const ROWSET_COL *from, const uint64_t *wanted, uint32_t cnt, void *cells)
 {
-  rowset_num_load_decimal (from, wanted, cnt, (ROWSET_NUM_DECIMAL *) cells);
+  static_assert (sizeof (ROWSET_SLICE) + ROWSET_NUM_INTEGER_MAX <= ROWSET_KEY_CELL_MAX, "the room of a made cell");
+  ROWSET_SLICE *const slices = (ROWSET_SLICE *) cells;
+
+  rowset_num_from_integers (from, wanted, cnt, slices, (unsigned char *) (slices + cnt));
   return NO_ERROR;
 }
 
@@ -543,21 +550,12 @@ rk_digits_of (const TP_DOMAIN * domain, int *whole, int *scale)
 static void
 rk_settle_numeric (const TP_DOMAIN * domain_a, const TP_DOMAIN * domain_b, ROWSET_KEY * key)
 {
-  int whole[2], scale[2], digits;
+  const bool is_numeric_a = TP_DOMAIN_TYPE (domain_a) == DB_TYPE_NUMERIC;
+  const bool is_numeric_b = TP_DOMAIN_TYPE (domain_b) == DB_TYPE_NUMERIC;
+  int whole[2], scale[2], digits = RK_DIGITS_128 + 1;
 
-  if (TP_DOMAIN_TYPE (domain_a) == DB_TYPE_NUMERIC && TP_DOMAIN_TYPE (domain_b) == DB_TYPE_NUMERIC
-      && rowset_num_stored_tells (domain_a->precision, domain_a->scale, domain_b->precision, domain_b->scale))
-    {
-      /* *INDENT-OFF* */
-      key->scale = (int16_t) domain_a->scale;
-      key->hash = rk_hash_slices<rk_numeric>;
-      key->equal = rk_equal_slices<rk_numeric>;
-      /* *INDENT-ON* */
-      return;
-    }
-
-  digits = RK_DIGITS_128 + 1;
-  if (rk_digits_of (domain_a, &whole[0], &scale[0]) && rk_digits_of (domain_b, &whole[1], &scale[1]))
+  if (!(is_numeric_a && is_numeric_b) && rk_digits_of (domain_a, &whole[0], &scale[0])
+      && rk_digits_of (domain_b, &whole[1], &scale[1]))
     {
       key->scale = (int16_t) MAX (scale[0], scale[1]);
       digits = MAX (whole[0], whole[1]) + key->scale;
@@ -575,8 +573,12 @@ rk_settle_numeric (const TP_DOMAIN * domain_a, const TP_DOMAIN * domain_b, ROWSE
     }
   else
     {
-      rk_use_cells<ROWSET_NUM_DECIMAL> (key, ROWSET_TYPE_KEY);
-      key->make[0] = key->make[1] = rk_make_decimal;
+      /* the compared bytes tell, whatever the scales are */
+      key->hash = rk_hash_slices<rk_numeric>;
+      key->equal = rk_equal_slices<rk_numeric>;
+      key->made_type = is_numeric_a && is_numeric_b ? 0 : DB_TYPE_NUMERIC;
+      key->make[0] = is_numeric_a ? NULL : rk_make_stored;
+      key->make[1] = is_numeric_b ? NULL : rk_make_stored;
     }
   /* *INDENT-ON* */
 }
@@ -681,9 +683,9 @@ rowset_key_make (const ROWSET_KEY * key, int side, const ROWSET_COL * from, cons
 
   assert (key->make[side] != NULL && rowset_col_ready (from->owner, from->pos));
   assert ((uintptr_t) to->data % ROWSET_KEY_ALIGN == 0);
-  to->fmt = RCOL_FMT_FIXED;
+  to->fmt = key->made_type == DB_TYPE_NUMERIC ? RCOL_FMT_SLICE : RCOL_FMT_FIXED;
   to->type_id = key->made_type;
-  to->elem_size = key->made_size;
+  to->elem_size = key->made_type == DB_TYPE_NUMERIC ? (uint16_t) sizeof (ROWSET_SLICE) : key->made_size;
   to->flags = from->flags & RCOL_FLAG_CONST;
   to->owner = from->owner;
   to->pos = from->pos;

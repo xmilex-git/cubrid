@@ -32,16 +32,15 @@
  *   it is:
  *     a string      its characters, decompressed;
  *     BIT           its bits; the length counts bits;
- *     NUMERIC       the bytes a list file has for it: a header with sign, digits and scale, then the coefficient, big endian;
+ *     NUMERIC       the bytes a list file has for it (numeric_disk_write ());
  *     JSON          the serialized document, 4-aligned.
  *   A NULL is only the NULL bit, for a length of 0 is an empty string.
  * - RCOL_FMT_DBVAL: a DB_VALUE, what is left: collections and LOBs. For a collection need_clear says that the cell owns it.
  *   pr_clear_value () does not look at that and gives a collection back in any case, so nobody calls it for one without the
  *   flag.
  *
- * Who reads a form: a hash and a sort key of a NUMERIC take the header and the coefficient (numeric_hash_magnitude (),
- * float_numeric_normalize_for_sort ()), and two of one scale are equal when their bytes are; a spill and an output list copy
- * the bytes of a NUMERIC and a JSON document, and swap a FIXED value.
+ * Who reads a form: a hash and an order of a NUMERIC take the bytes behind its length byte, and two are equal when their bytes
+ * are; a spill and an output list copy the bytes of a NUMERIC and a JSON document, and swap a FIXED value.
  *
  * Whose bytes a slice points at: they live until the next reset of the rowset that owns the column. They are in the input of the
  * producer when that says so (rowset_input.stable_lo: a page it holds a copy of or a work buffer, which it gives back only
@@ -125,11 +124,10 @@ typedef struct rowset_slice
   uint32_t flags;		/* RCOL_SLICE_* */
 } ROWSET_SLICE;
 
-/* the head of the data of an RCOL_FMT_NUMBERS column; the values follow it, then a scale for each */
+/* the head of the data of an RCOL_FMT_NUMBERS column; the values follow it */
 typedef struct rowset_num
 {
   uint8_t form;			/* ROWSET_NUM_FORM (rowset_numeric.h) */
-  bool is_mixed;		/* integers: scales[] is set */
   int16_t scale;		/* integers: that of all values */
   uint32_t cap;
 } ROWSET_NUM;

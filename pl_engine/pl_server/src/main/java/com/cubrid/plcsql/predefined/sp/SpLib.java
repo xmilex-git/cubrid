@@ -2398,37 +2398,18 @@ public class SpLib {
         if (l == null || r == null) {
             return null;
         }
-        if (r.equals(BigDecimal.ZERO)) {
+        if (r.signum() == 0) {
             throw new ZERO_DIVIDE();
         }
 
-        BigDecimal ret =
-                l.divide(
-                        r,
-                        new MathContext(
-                                NumericValue.DB_MAX_NUMERIC_PRECISION, RoundingMode.HALF_UP));
+        // the digits of a value depend on how many of them stand before the decimal point
+        BigDecimal first = l.divide(r, new MathContext(1, RoundingMode.DOWN));
+        int digits = NumericValue.maxDigits(first.precision() - first.scale());
 
-        if (!Context.getSystemParameterBool(SysParam.ORACLE_COMPAT_NUMBER_BEHAVIOR)) {
-            int ret_precision = ret.precision();
-            int ret_scale = ret.scale();
-
-            if (ret_precision < NumericValue.DB_MAX_NUMERIC_PRECISION) {
-                /* adjust division result to match server behavior: fill trailing zeros to reach max_precision (40)
-                 * case1) 10 (2,0) / 1.00000.. (40,39) = prec 1, scale -1 -> prec 40, scale 38
-                 * case2) 0.000..001 (1,50) / 1 (1,0) = prec 1, scale 50 -> prec 40, scale 89
-                 */
-                int extra_digits = NumericValue.DB_MAX_NUMERIC_PRECISION - ret_precision;
-                int tmp_scale = ret_scale + extra_digits;
-                tmp_scale = Math.min(tmp_scale, NumericValue.DB_MAX_NUMERIC_SCALE);
-
-                if (tmp_scale >= ret_scale) {
-                    ret = ret.setScale(tmp_scale, RoundingMode.HALF_UP);
-                }
-            }
-        }
+        BigDecimal ret = l.divide(r, new MathContext(digits, RoundingMode.HALF_UP));
 
         ret = NumericValue.adjustPrecisionScale(ret);
-        if (ret == null) {
+        if (ret == null || (ret.signum() == 0 && l.signum() != 0)) {
             throw new VALUE_ERROR("data overflow in division of NUMERIC values");
         }
 
@@ -3505,11 +3486,8 @@ public class SpLib {
             return null;
         }
 
-        if (Context.getSystemParameterBool(SysParam.ORACLE_COMPAT_NUMBER_BEHAVIOR)) {
-            return detachTrailingZeros(e.toPlainString());
-        } else {
-            return e.toPlainString();
-        }
+        // a value does not tell with how many zeros at the end it was written
+        return detachTrailingZeros(e.toPlainString());
     }
 
     public static Double convNumericToDouble(BigDecimal e) {

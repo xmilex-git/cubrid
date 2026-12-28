@@ -565,18 +565,9 @@ db_value_domain_min (DB_VALUE * value, const DB_TYPE type,
 	if (value->domain.numeric_info.precision == DB_DEFAULT_NUMERIC_PRECISION)
 	  {
 	    memset (str + 1, '9', DB_MAX_NUMERIC_PRECISION);
-	    /* why the scale is always set to DB_MIN_NUMERIC_SCALE for float numeric:
-	     * if a decimal value exceeding the maximum precision (40) is given
-	     * (e.g., -0.00...999...9 (41,252))
-	     * the engine's precision rules will automatically round it up at the 41st decimal place,
-	     * resulting internally in -1.000... (40,39)
-	     *
-	     * since the engine handles these decimal edge cases gracefully via rounding,
-	     * this function only needs to consider the maximum integer magnitude case
-	     * by setting the scale to its minimum value.
-	     */
+	    /* 40 digits, all before the decimal point, as far up as the stored form goes */
 	    value->data.num.header.precision = DB_MAX_NUMERIC_PRECISION;
-	    value->data.num.header.scale = DB_MIN_NUMERIC_SCALE;
+	    value->data.num.header.scale = DB_MAX_NUMERIC_PRECISION - NUMERIC_MAX_WHOLE_DIGITS;
 	    value->domain.numeric_info.scale = DB_DEFAULT_NUMERIC_SCALE;
 	  }
 	else
@@ -781,18 +772,9 @@ db_value_domain_max (DB_VALUE * value, const DB_TYPE type,
 	if (value->domain.numeric_info.precision == DB_DEFAULT_NUMERIC_PRECISION)
 	  {
 	    memset (str, '9', DB_MAX_NUMERIC_PRECISION);
-	    /* why the scale is always set to DB_MIN_NUMERIC_SCALE for float numeric:
-	     * if a decimal value exceeding the maximum precision (40) is given
-	     * (e.g., 0.00...999...9 (41,252))
-	     * the engine's precision rules will automatically round it up at the 41st decimal place,
-	     * resulting internally in 1.000... (40,39)
-	     *
-	     * since the engine handles these decimal edge cases gracefully via rounding,
-	     * this function only needs to consider the maximum integer magnitude case
-	     * by setting the scale to its minimum value.
-	     */
+	    /* 40 digits, all before the decimal point, as far up as the stored form goes */
 	    value->data.num.header.precision = DB_MAX_NUMERIC_PRECISION;
-	    value->data.num.header.scale = DB_MIN_NUMERIC_SCALE;
+	    value->data.num.header.scale = DB_MAX_NUMERIC_PRECISION - NUMERIC_MAX_WHOLE_DIGITS;
 	    value->domain.numeric_info.scale = DB_DEFAULT_NUMERIC_SCALE;
 	  }
 	else

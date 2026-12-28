@@ -76,7 +76,7 @@ static int db_mod_double (DB_VALUE * value, DB_VALUE * value1, DB_VALUE * value2
 static int db_mod_string (DB_VALUE * value, DB_VALUE * value1, DB_VALUE * value2);
 static int db_mod_numeric (DB_VALUE * value, DB_VALUE * value1, DB_VALUE * value2);
 static int db_mod_monetary (DB_VALUE * value, DB_VALUE * value1, DB_VALUE * value2);
-static void db_make_floor_ceil_numeric (DB_VALUE * result, char *num_str, int scale);
+static void db_make_floor_ceil_numeric (DB_VALUE * result, const char *num_str, int scale);
 static double round_double (double num, double integer);
 static int move_n_days (int *monthp, int *dayp, int *yearp, const int interval);
 static int round_date (DB_VALUE * result, DB_VALUE * value1, DB_VALUE * value2);
@@ -96,30 +96,19 @@ static bool is_nan_number (const DB_VALUE * value);
  * db_make_floor_ceil_numeric () - make the float NUMERIC result of FLOOR or CEIL from its decimal string
  *   return: none
  *   result(out)    : resultant db_value
- *   num_str(in/out): the decimal digits of the result with its sign, the last scale digits zeros
+ *   num_str(in)    : the decimal digits of the result with its sign, the last scale digits zeros
  *   scale(in)      : scale of the result
  *
- * Note: A carry that grew the value past 40 digits drops its last fraction digit, a zero, from the scale,
- *       as ROUND does.
+ * Note: A carry can give the digits one more than a value has; the last ones are zeros, and numeric_make_float () drops them.
  */
 static void
-db_make_floor_ceil_numeric (DB_VALUE * result, char *num_str, int scale)
+db_make_floor_ceil_numeric (DB_VALUE * result, const char *num_str, int scale)
 {
   unsigned char num[DB_NUMERIC_BUF_SIZE];
   bool is_value_negative = false;
-  int precision;
 
   numeric_coerce_dec_str_to_num (num_str, num, &is_value_negative);
-  precision = numeric_get_precision_digits (num);
-  if (precision > DB_MAX_NUMERIC_PRECISION)
-    {
-      num_str[strlen (num_str) - 1] = '\0';
-      scale--;
-      numeric_coerce_dec_str_to_num (num_str, num, &is_value_negative);
-      precision = DB_MAX_NUMERIC_PRECISION;
-    }
-
-  db_make_numeric (result, num, precision, scale, DB_NUMERIC_BUF_SIZE, is_value_negative, precision, true);
+  (void) numeric_make_float (result, num, scale, is_value_negative);
 }
 
 /*
@@ -2680,49 +2669,21 @@ db_round_dbval (DB_VALUE * result, DB_VALUE * value1, DB_VALUE * value2)
 		    }
 		}
 
-	      for (ptr = num_string; ptr < end; ptr++)
-		{
-		  if ('1' <= *ptr && *ptr <= '9')
-		    {
-		      int length = strlen (ptr);
-
-		      if (length > DB_MAX_NUMERIC_PRECISION)
-			{
-			  /* The round up grew a value at the max precision by one digit; the buffer fits
-			   * 41 digits, so give that digit to the scale. It is a '0' cleared above. */
-			  assert (length == DB_MAX_NUMERIC_PRECISION + 1 && end[-1] == '0');
-
-			  s--;
-
-			  end--;
-			  *end = '\0';
-			}
-
-		      if (s < DB_MIN_NUMERIC_SCALE)
-			{
-			  /* overflow happened during round up */
-			  if (prm_get_bool_value (PRM_ID_RETURN_NULL_ON_FUNCTION_ERRORS))
-			    {
-			      er_clear ();
-			      return NO_ERROR;
-			    }
-			  else
-			    {
-			      domain = tp_domain_resolve_default (DB_TYPE_NUMERIC);
-			      er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, ER_IT_DATA_OVERFLOW, 1,
-				      pr_type_name (TP_DOMAIN_TYPE (domain)));
-			      return ER_IT_DATA_OVERFLOW;
-			    }
-			}
-		      break;
-		    }
-		}
 	    }
 	}
 
       numeric_coerce_dec_str_to_num (num_string, num, &is_value_negative);
-      digits = numeric_get_precision_digits (num);
-      db_make_numeric (result, num, digits, s, DB_NUMERIC_BUF_SIZE, is_value_negative, digits, true);
+      if (numeric_make_float (result, num, s, is_value_negative) != NO_ERROR)
+	{
+	  /* the round up passed the greatest value */
+	  er_clear ();
+	  if (prm_get_bool_value (PRM_ID_RETURN_NULL_ON_FUNCTION_ERRORS))
+	    {
+	      return NO_ERROR;
+	    }
+	  er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, ER_IT_DATA_OVERFLOW, 1, pr_type_name (DB_TYPE_NUMERIC));
+	  return ER_IT_DATA_OVERFLOW;
+	}
       break;
     case DB_TYPE_MONETARY:
       d1 = (db_get_monetary (value1))->amount;

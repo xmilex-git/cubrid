@@ -28,18 +28,17 @@
  *
  * - Values that the comparison of the row path finds equal have equal hashes, and are equal here; no others are.
  * - Two types meet in one key form, which each side makes for the whole batch before the hash. So neither the hash nor the
- *   equality sees two types: integers as BIGINT; FLOAT, DOUBLE and MONETARY as DOUBLE; an integer with a NUMERIC, and two
- *   NUMERICs of different scales, as integers of the greater scale, in 64 or in 128 bits; where that is too narrow, and for a
- *   NUMERIC without a precision, as ROWSET_NUM_DECIMAL. A pair of two families (a DATE with a DATETIME, a string with a number)
- *   is refused: the statement converts both to the common type first (domain_decide_hash_join_key ()), as the row path does.
- * - A made column is an ordinary column of a fixed size: whoever keeps rows copies its cells as they are. Only the functions
- *   here read them.
+ *   equality sees two types: integers as BIGINT; FLOAT, DOUBLE and MONETARY as DOUBLE; an integer with a NUMERIC as integers of
+ *   the greater scale, in 64 or in 128 bits; where that is too narrow, and for a NUMERIC without a precision, the integer as a
+ *   NUMERIC. A pair of two families (a DATE with a DATETIME, a string with a number) is refused: the statement converts both to the
+ *   common type first (domain_decide_hash_join_key ()), as the row path does.
+ * - A made column is an ordinary column, of a fixed size or of slices, whose bytes lie in its data too: whoever keeps rows copies
+ *   it as any other. Only the functions here read the cells of a type of their own.
  * - NULL is a value of its own that equals NULL, as in a GROUP BY. A join takes the rows with a NULL key out of its mask before.
  * - The hash is of one execution; it is never stored in the database and is not the one of mht_valhash64 (). Use of its bits: a
  *   partition takes the top ones, one that is cut again the next lower ones, a bucket the low ones, a tag 16 bits from bit 32. Then
  *   nothing is hashed two times.
- * - The bytes of a NUMERIC are compared as they are when both sides have one scale. So a decoder must give each value the size
- *   that a list file gives it (rowset.h), also from a heap that keeps a wider one (_db_serial).
+ * - Two NUMERICs are compared by their stored bytes, whatever their scales are; the length byte is not compared (rowset_numeric.h).
  */
 
 #ifndef _ROWSET_KEY_H_
@@ -51,7 +50,7 @@
 #include "rowset_string.h"
 
 #define ROWSET_KEY_ALIGN      16U	/* the data of a made column */
-#define ROWSET_KEY_CELL_MAX   24U	/* its widest cell */
+#define ROWSET_KEY_CELL_MAX   32U	/* its widest cell */
 #define ROWSET_TYPE_KEY       0xFE	/* the type_id of a made column whose cells are of no DB_TYPE */
 
 #define ROWSET_KEY_FIRST      0x1	/* the first column of a key: hash[] is not read */

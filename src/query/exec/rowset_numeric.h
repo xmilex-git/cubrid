@@ -23,19 +23,20 @@
  * in one of three forms for the whole batch, and the ones after it go on with these. Who needs the stored form again, a column of
  * the select list or a function, has it written one time.
  *
- * - RNUM_INT64, RNUM_INT128: a signed integer for each value, all with one scale. Values with different scales are brought to the
- *   greatest one; scales[] then says the scale each has of its own, for the scale of a result can be seen, as in 1 + 2.50 and 1 + 2.
+ * - RNUM_INT64, RNUM_INT128: a signed integer for each value, all with one scale. A value does not tell the scale it was written
+ *   with, so it does not matter that the scale of the batch is greater than that of a value.
  * - RNUM_RAW: a coefficient of up to 40 digits with a scale for each value.
  *
  * An operation starts with the narrower form that both sides have and takes the next one when a value of the batch does not fit:
  * the statement goes on, and the next batch starts from the narrowest again. As long as an integer fits, nothing is rounded, so
- * the value and its scale are those that float_numeric_db_value_add () and its kind give; RNUM_RAW calls their cores.
+ * the value is the one that float_numeric_db_value_add () and its kind give; RNUM_RAW calls their cores.
  *
  * A NULL and a row that is not asked for has an integer that fits, so a loop needs no test for each row. At worst such a row
  * takes the batch to the next form.
  *
- * Measured, cycles for a value with the read of both operands, + over 15 digits: integers 31, words with a scale each 68, the
- * stored bytes 153.
+ * A column is read as a batch, with the scale of its domain or the greatest that a value of the batch shows: the count of the
+ * bytes and the sign of a value say what to cut and to subtract, so nothing is tested for it, and the digits of two values are
+ * joined at once.
  */
 
 #ifndef _ROWSET_NUMERIC_H_
@@ -60,100 +61,67 @@ typedef enum rowset_num_op
 } ROWSET_NUM_OP;
 
 /******************************************************************************
- * the stored form: its size and sign, its number of digits and the sign of its scale, its scale, its digits. Nothing else in this
- * directory knows a byte of it. It stands in the header, for the client checks the literals of a plan too
+ * the stored form (numeric_disk_write ()). Nothing else in this directory knows a byte of it, but the batch read in rowset_numeric.c
+ *
+ * Equal values have equal bytes. An order takes the bytes behind the length byte.
  ******************************************************************************/
 
-#define ROWSET_NUM_STORED_MAX  (NUMERIC_HEADER_SIZE + DB_NUMERIC_BUF_SIZE)
+#define ROWSET_NUM_STORED_MAX  NUMERIC_DISK_MAX_SIZE
+#define ROWSET_NUM_INTEGER_MAX 16U	/* a BIGINT has up to 13 */
 
+/* a stored value as an integer and a scale that it shows; false when it has more than 38 digits */
+static inline bool
+rowset_num_stored_integer (const unsigned char *bytes, unsigned __int128 * coefficient, int *scale, bool * is_negative)
+{
+  uint64_t small;
+  int digits;
+
+  if (numeric_disk_read_u64 (bytes, &small, scale, is_negative))
+    {
+      *coefficient = small;
+      return true;
+    }
+  return numeric_disk_read_u128 (bytes, coefficient, scale, is_negative, &digits);
+}
+
+/* the decimals that the bytes show, negative for a value that ends before the point */
 static inline int
 rowset_num_stored_scale (const unsigned char *bytes)
 {
-  return (bytes[1] & NUMERIC_HEADER_SCALE_SIGN_BIT_MASK) ? -(int) bytes[2] : (int) bytes[2];
-}
-
-static inline int
-rowset_num_stored_digits (const unsigned char *bytes)
-{
-  return bytes[1] & 0x7F;
-}
-
-static inline bool
-rowset_num_stored_is_negative (const unsigned char *bytes)
-{
-  return (bytes[0] & NUMERIC_VALUE_SIGN_BIT_MASK) != 0;
-}
-
-/* the coefficient of a stored value of at most 38 digits */
-static inline unsigned __int128
-rowset_num_stored_coefficient (const unsigned char *bytes)
-{
-  uint64_t high, low;
-  uint32_t last;
-
-  switch (bytes[0] & 0x7F)
-    {
-    case 4:
-      return bytes[3];
-    case 8:
-      memcpy (&last, bytes + 4, sizeof (last));
-      return ((uint64_t) bytes[3] << 32) | NUMERIC_BSWAP32 (last);
-    case 12:
-      memcpy (&low, bytes + 4, sizeof (low));
-      return ((unsigned __int128) bytes[3] << 64) | NUMERIC_BSWAP64 (low);
-    case 16:
-      memcpy (&last, bytes + 4, sizeof (last));
-      memcpy (&low, bytes + 8, sizeof (low));
-      return ((unsigned __int128) (((uint64_t) bytes[3] << 32) | NUMERIC_BSWAP32 (last)) << 64) | NUMERIC_BSWAP64 (low);
-    default:
-      assert ((bytes[0] & 0x7F) == 20 && bytes[3] == 0);
-      memcpy (&high, bytes + 4, sizeof (high));
-      memcpy (&low, bytes + 12, sizeof (low));
-      return ((unsigned __int128) NUMERIC_BSWAP64 (high) << 64) | NUMERIC_BSWAP64 (low);
-    }
+  return numeric_disk_scale (bytes, numeric_disk_pairs (bytes));
 }
 
 /* one value as an operand of a core of numeric_opfunc.h; room: DB_NUMERIC_BUF_SIZE bytes for its digits, as long as the view is read */
 static inline void
 rowset_num_stored_view (const unsigned char *bytes, unsigned char *room, NUMERIC_VIEW * view)
 {
-  (void) numeric_repr_read_disk (room, bytes + NUMERIC_HEADER_SIZE, bytes[0] & 0x7F);
   view->digits = room;
-  view->precision = rowset_num_stored_digits (bytes);
-  view->scale = rowset_num_stored_scale (bytes);
-  view->is_negative = rowset_num_stored_is_negative (bytes);
+  (void) numeric_disk_read (bytes, room, &view->scale, &view->is_negative, &view->precision);
 }
 
 static inline void
 rowset_num_stored_read (const unsigned char *bytes, NUMERIC_RAW * raw)
 {
-  (void) numeric_repr_read_disk (raw->digits, bytes + NUMERIC_HEADER_SIZE, bytes[0] & 0x7F);
-  raw->is_negative = rowset_num_stored_is_negative (bytes);
-  raw->precision = rowset_num_stored_digits (bytes);
-  raw->scale = (int16_t) rowset_num_stored_scale (bytes);
+  int scale, digits;
+
+  (void) numeric_disk_read (bytes, raw->digits, &scale, &raw->is_negative, &digits);
+  raw->precision = (uint8_t) digits;
+  raw->scale = (int16_t) scale;
 }
 
 /* returns the bytes that it writes, at most ROWSET_NUM_STORED_MAX */
 static inline uint32_t
 rowset_num_stored_write (const NUMERIC_VIEW & view, unsigned char *bytes)
 {
-  const int size = numeric_repr_disk_size_by_precision (view.precision);
-
-  bytes[0] = (unsigned char) (size | (view.is_negative ? NUMERIC_VALUE_SIGN_BIT_MASK : 0));
-  bytes[1] = (unsigned char) (view.precision | (view.scale < 0 ? NUMERIC_HEADER_SCALE_SIGN_BIT_MASK : 0));
-  bytes[2] = (unsigned char) (view.scale < 0 ? -view.scale : view.scale);
-  numeric_repr_write_disk (bytes + NUMERIC_HEADER_SIZE, view.digits, size);
-  return (uint32_t) size;
+  return (uint32_t) numeric_disk_write (bytes, view.digits, view.scale, view.is_negative);
 }
 
-/* a value of size bytes that can be read */
-static inline bool
-rowset_num_stored_is_sound (const unsigned char *bytes, uint32_t size)
+/* where the compared bytes begin, and how many there are */
+static inline const unsigned char *
+rowset_num_stored_compared (const unsigned char *bytes, uint32_t * size)
 {
-  const int digits = size > NUMERIC_HEADER_SIZE ? rowset_num_stored_digits (bytes) : 0;
-
-  return digits >= 1 && digits <= DB_MAX_NUMERIC_PRECISION && (bytes[0] & 0x7FU) == size
-    && (uint32_t) numeric_repr_disk_size_by_precision (digits) == size;
+  *size = (uint32_t) numeric_disk_compared_size (bytes);
+  return bytes + 1;
 }
 
 /* whether all values of a domain of this precision have the scale of the domain; else each has its own */
@@ -163,33 +131,11 @@ rowset_num_has_one_scale (int precision)
   return precision >= 1 && precision <= DB_MAX_FIXED_NUMERIC_PRECISION;
 }
 
-/* whether two values of these domains are equal exactly when their compared bytes are: 1.5 and 1.50 have different bytes */
-static inline bool
-rowset_num_stored_tells (int precision_a, int scale_a, int precision_b, int scale_b)
-{
-  return rowset_num_has_one_scale (precision_a) && rowset_num_has_one_scale (precision_b) && scale_a == scale_b;
-}
-
-/* how many of the first bytes of a stored value are compared */
-static inline uint32_t
-rowset_num_stored_compared (const unsigned char *, uint32_t size)
-{
-  return size;
-}
-
-/* a value that has one form only, whatever its scale is: the coefficient without the zeros at its end */
-typedef struct rowset_num_decimal
-{
-  uint64_t low;
-  uint64_t high;
-  uint64_t rest;		/* the bits above them, the scale and the sign */
-} ROWSET_NUM_DECIMAL;
-
 /* the bytes of a column of numbers for cap rows */
 static inline size_t
 rowset_num_bytes (uint32_t cap)
 {
-  return ROWSET_NUM_HEAD + (size_t) cap *(ROWSET_NUM_VALUE + sizeof (int16_t));
+  return ROWSET_NUM_HEAD + (size_t) cap *ROWSET_NUM_VALUE;
 }
 
 static inline int64_t *
@@ -210,22 +156,16 @@ rowset_num_raw (const ROWSET_NUM * num)
   return (NUMERIC_RAW *) ((char *) num + ROWSET_NUM_HEAD);
 }
 
-static inline int16_t *
-rowset_num_scales (const ROWSET_NUM * num)
-{
-  return (int16_t *) ((char *) num + ROWSET_NUM_HEAD + (size_t) num->cap * ROWSET_NUM_VALUE);
-}
-
 extern void rowset_num_load (ROWSET_NUM * num, const ROWSET_COL * col, const uint64_t * wanted, uint32_t cnt);
 extern int rowset_num_compute (ROWSET_NUM_OP op, const ROWSET_NUM * a, bool a_is_const, const ROWSET_NUM * b,
 			       bool b_is_const, ROWSET_NUM * dst, const uint64_t * wanted, uint32_t cnt,
-			       uint64_t * nulls, uint32_t * error_row);
+			       uint32_t * error_row);
 extern void rowset_num_compare (const ROWSET_NUM * a, bool a_is_const, const ROWSET_NUM * b, bool b_is_const,
 				uint64_t * less, uint64_t * equal, const uint64_t * wanted, uint32_t cnt);
 extern bool rowset_num_load_scaled (const ROWSET_COL * col, int scale, bool is_wide, const uint64_t * wanted,
 				    uint32_t cnt, void *values);
-extern void rowset_num_load_decimal (const ROWSET_COL * col, const uint64_t * wanted, uint32_t cnt,
-				     ROWSET_NUM_DECIMAL * values);
+extern void rowset_num_from_integers (const ROWSET_COL * col, const uint64_t * wanted, uint32_t cnt,
+				      ROWSET_SLICE * slices, unsigned char *bytes);
 extern int rowset_num_store (const ROWSET_NUM * num, ROWSET_ARENA * arena, ROWSET_SLICE * slices,
 			     const uint64_t * wanted, uint32_t cnt);
 

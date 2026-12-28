@@ -25,8 +25,13 @@
 #include <assert.h>
 #include <string.h>
 
+#if defined (__SSE2__)
+#include <emmintrin.h>
+#endif
+
 #include "error_manager.h"
 #include "exec_test_hooks.h"
+#include "object_primitive.h"
 #include "object_representation.h"
 
 // XXX: SHOULD BE THE LAST INCLUDE HEADER
@@ -40,69 +45,201 @@ typedef unsigned __int128 rn_uint128;
 #define RN_WORDS(cnt)      (((cnt) + 63U) / 64U)
 
 /* *INDENT-OFF* */
-typedef enum rn_fit
+/* what the count of the compared bytes and the sign say of a value of up to 16 pairs: the bytes to keep, and what to subtract from each
+ * once those of a negative value are turned (~(101 - P) = P + 154). In two words, the greatest pair first */
+struct rn_shape
 {
-  RN_FITS,
-  RN_TOO_WIDE,			/* a value has more digits than the integer */
-  RN_OTHER_SCALE		/* not all have the scale of the first */
-} RN_FIT;
+  uint64_t keep[2];
+  uint64_t bias[2];
+};
 
-/* the integers of stored values, with the scale of all or, when they are mixed, brought to the greatest */
-template <typename T, bool IS_MIXED>
-static RN_FIT
-rn_load_integers (const ROWSET_SLICE *slices, T *values, int scale, const uint64_t *wanted, uint32_t cnt)
+struct rn_shapes
+{
+  rn_shape of[2][NUMERIC_DISK_MAX_SIZE];
+
+  constexpr rn_shapes () : of ()
+  {
+    for (int negative = 0; negative < 2; negative++)
+      {
+	for (int size = 0; size < NUMERIC_DISK_MAX_SIZE; size++)
+	  {
+	    const int pairs = size - 1 - negative;
+
+	    for (int word = 0; word < 2; word++)
+	      {
+		const int here = pairs - 8 * word;
+		const uint64_t keep = here <= 0 ? 0 : here >= 8 ? ~(uint64_t) 0 : ~(~(uint64_t) 0 >> (8 * here));
+
+		of[negative][size].keep[word] = keep;
+		of[negative][size].bias[word] = keep & 0x0101010101010101ULL * (negative ? 154 : 1);
+	      }
+	  }
+      }
+  }
+};
+static constexpr rn_shapes rn_Shapes;
+
+#define RN_BATCH_SCALE_MAX    100	/* above it a zero needs a test of its own (rn_read_pairs ()) */
+
+/* each of the cnt numbers has 8 pairs of digits, a byte each: they become integers below 10^16 */
+static void
+rn_join_pairs (uint64_t *numbers, uint32_t cnt)
+{
+  uint32_t i = 0;
+
+#if defined (__SSE2__)
+  const __m128i zero = _mm_setzero_si128 (), hundreds = _mm_set1_epi32 (100 << 16 | 1);
+  const __m128i ten_thousands = _mm_set1_epi32 (10000 << 16 | 1), rest = _mm_set1_epi64x (100000000);
+
+  for (; i + 2 <= cnt; i += 2)
+    {
+      __m128i two = _mm_loadu_si128 ((const __m128i *) (numbers + i));
+
+      two = _mm_packs_epi32 (_mm_madd_epi16 (_mm_unpacklo_epi8 (two, zero), hundreds),
+			     _mm_madd_epi16 (_mm_unpackhi_epi8 (two, zero), hundreds));
+      two = _mm_madd_epi16 (two, ten_thousands);
+      two = _mm_add_epi64 (_mm_mul_epu32 (_mm_srli_epi64 (two, 32), rest), _mm_srli_epi64 (_mm_slli_epi64 (two, 32), 32));
+      _mm_storeu_si128 ((__m128i *) (numbers + i), two);
+    }
+#endif
+  for (; i < cnt; i++)
+    {
+      numbers[i] = numeric_disk_join_pairs (numbers[i]);
+    }
+}
+
+/* the pairs of the wanted values, the last one at the place of the scale: WORDS words for each, the lowest first.
+ * false: a value has more than 8 * WORDS pairs there. signs: whether one is negative */
+template <int WORDS>
+static bool
+rn_read_pairs (const ROWSET_SLICE *slices, uint64_t *pairs, int scale, const uint64_t *wanted, uint32_t cnt, bool *signs)
+{
+  /* a value has e + 1 pairs before the point; its shift is 64 * WORDS less 8 for each pair up to the place of the scale */
+  const int base = 64 * WORDS - 8 * (1 + (scale + 1) / 2 - NUMERIC_DISK_BIAS);
+  int too_wide = 0;
+  uint64_t turned = 0;
+
+  assert (scale >= 0 && scale <= RN_BATCH_SCALE_MAX);
+  rowset_each_row<true> (wanted, cnt, [&] (uint32_t row)
+  {
+    const unsigned char *disk = (const unsigned char *) slices[row].ptr;
+    unsigned char room[32];
+
+    if (!numeric_disk_may_read_words (disk))
+      {
+	memset (room, 0, sizeof (room));
+	memcpy (room, disk, numeric_disk_compared_size (disk) + 1);
+	disk = room;
+      }
+
+    const uint64_t turn = (uint64_t) 0 - (disk[1] < NUMERIC_DISK_ZERO);
+    const rn_shape &shape = rn_Shapes.of[turn & 1][disk[0]];
+    const int shift = base - 8 * (int) (unsigned char) (disk[1] ^ turn);
+    const uint64_t high = ((numeric_disk_get_be64 (disk + 2) ^ turn) & shape.keep[0]) - shape.bias[0];
+
+    too_wide |= shift;		/* its sign; a zero has a great shift and no pair */
+    turned |= turn;
+    if (WORDS == 1)
+      {
+	pairs[row] = high >> (shift & 63);
+      }
+    else
+      {
+	const uint64_t low = ((numeric_disk_get_be64 (disk + 10) ^ turn) & shape.keep[1]) - shape.bias[1];
+	const rn_uint128 both = ((rn_uint128) high << 64 | low) >> (shift & 127);
+
+	pairs[2 * row] = (uint64_t) both;
+	pairs[2 * row + 1] = (uint64_t) (both >> 64);
+      }
+  });
+  *signs = turned != 0;
+  return too_wide >= 0;
+}
+
+/*
+ * rn_read_batch () - the values of a column as integers of one scale, which is not less than that of any of them
+ *   return: false when a value has more pairs than are read here; rn_load_rows () reads it then
+ */
+template <typename T>
+static bool
+rn_read_batch (const ROWSET_SLICE *slices, T *values, int scale, const uint64_t *wanted, uint32_t cnt)
+{
+  constexpr int WORDS = sizeof (T) / sizeof (uint64_t);
+  bool signs;
+
+  memset (values, 0, cnt * sizeof (*values));
+  if (!rn_read_pairs<WORDS> (slices, (uint64_t *) values, scale, wanted, cnt, &signs))
+    {
+      return false;
+    }
+  rn_join_pairs ((uint64_t *) values, cnt * WORDS);
+  if (WORDS == 2)
+    {
+      for (uint32_t row = 0; row < cnt; row++)
+	{
+	  const uint64_t *const parts = (const uint64_t *) &values[row];
+
+	  values[row] = (T) ((rn_uint128) parts[1] * 10000000000000000ULL + parts[0]);
+	}
+    }
+  if (scale % 2 != 0)
+    {
+      /* the last pair has one digit behind the scale, a zero */
+      for (uint32_t row = 0; row < cnt; row++)
+	{
+	  assert (values[row] % 10 == 0);
+	  values[row] /= 10;
+	}
+    }
+  if (signs)
+    {
+      rowset_each_row<true> (wanted, cnt, [=] (uint32_t row)
+	{
+	  if (((const unsigned char *) slices[row].ptr)[1] < NUMERIC_DISK_ZERO)
+	    {
+	      values[row] = -values[row];
+	    }
+	});
+    }
+  return true;
+}
+
+/* the same, a value at a time; false: a value has more digits than T holds, or a greater scale */
+template <typename T>
+static bool
+rn_load_rows (const ROWSET_SLICE *slices, T *values, int scale, const uint64_t *wanted, uint32_t cnt)
 {
   const int max_digits = sizeof (T) == sizeof (int64_t) ? RN_MAX_DIGITS_64 : RN_MAX_DIGITS_128;
   uint32_t row;
 
-  return (RN_FIT) rowset_each_row<true> (wanted, cnt, &row, [=] (uint32_t row)
+  return rowset_each_row<true> (wanted, cnt, &row, [=] (uint32_t row) -> int
   {
-    const unsigned char *const bytes = (const unsigned char *) slices[row].ptr;
-    const int up = scale - rowset_num_stored_scale (bytes);
-    T value;
+    rn_uint128 coefficient;
+    int own_scale;
+    bool is_negative;
 
-    if (!IS_MIXED && up != 0)
+    if (!rowset_num_stored_integer ((const unsigned char *) slices[row].ptr, &coefficient, &own_scale, &is_negative)
+	|| !numeric_u128_to_scale (&coefficient, own_scale, scale)
+	|| coefficient >= numeric_pow10_u128.value[max_digits])
       {
-	return RN_OTHER_SCALE;
+	return ER_FAILED;
       }
-    if (rowset_num_stored_digits (bytes) + up > max_digits)
-      {
-	return RN_TOO_WIDE;
-      }
-    value = (T) rowset_num_stored_coefficient (bytes);
-    if (IS_MIXED)
-      {
-	value *= (T) numeric_pow10_u128.value[up];
-      }
-    values[row] = rowset_num_stored_is_negative (bytes) ? -value : value;
-    return RN_FITS;
-  });
+    values[row] = is_negative ? -(T) coefficient : (T) coefficient;
+    return NO_ERROR;
+  }) == NO_ERROR;
 }
 
-/* the values as T with one scale, that of the first or the greatest */
-template <typename T>
-static RN_FIT
-rn_try_integers (ROWSET_NUM *num, T *values, const ROWSET_SLICE *slices, const uint64_t *wanted, uint32_t cnt)
+/* the greatest scale that a wanted value shows, 0 or more */
+static int
+rn_shown_scale (const ROWSET_SLICE *slices, const uint64_t *wanted, uint32_t cnt)
 {
-  memset (values, 0, cnt * sizeof (*values));
-  if (!num->is_mixed)
+  int scale = 0;
+
+  rowset_each_row<true> (wanted, cnt, [&] (uint32_t row)
     {
-      const RN_FIT fit = rn_load_integers<T, false> (slices, values, num->scale, wanted, cnt);
-
-      if (fit != RN_OTHER_SCALE)
-	{
-	  return fit;
-	}
-      num->is_mixed = true;
-      rowset_each_row (wanted, cnt, [&] (uint32_t row)
-      {
-	const int scale = rowset_num_stored_scale ((const unsigned char *) slices[row].ptr);
-
-	rowset_num_scales (num)[row] = (int16_t) scale;
-	num->scale = (int16_t) MAX (num->scale, scale);
-      });
-    }
-  return rn_load_integers<T, true> (slices, values, num->scale, wanted, cnt);
+      scale = MAX (scale, rowset_num_stored_scale ((const unsigned char *) slices[row].ptr));
+    });
+  return scale;
 }
 /* *INDENT-ON* */
 
@@ -128,17 +265,11 @@ rowset_num_load (ROWSET_NUM * num, const ROWSET_COL * col, const uint64_t * want
 {
   const ROWSET_SLICE *const slices = (const ROWSET_SLICE *) col->data;
   int64_t *const values = rowset_num_int64 (num);
-  uint32_t w = 0;
 
   EXEC_TEST_COUNT (EXEC_TEST_COUNTER_NUMBERS_MADE);
   num->form = RNUM_INT64;
-  num->is_mixed = false;
   num->scale = 0;
-  while (w < RN_WORDS (cnt) && wanted[w] == 0)
-    {
-      w++;
-    }
-  if (col->type_id != DB_TYPE_NUMERIC || w == RN_WORDS (cnt))
+  if (col->type_id != DB_TYPE_NUMERIC)
     {
       memset (values, 0, cnt * sizeof (*values));
       /* *INDENT-OFF* */
@@ -151,21 +282,23 @@ rowset_num_load (ROWSET_NUM * num, const ROWSET_COL * col, const uint64_t * want
       return;
     }
 
-  /* the values of a column NUMERIC (p, s) have one scale */
-  num->scale =
-    (int16_t) rowset_num_stored_scale ((const unsigned char *)
-				       slices[w * 64U + (uint32_t) __builtin_ctzll (wanted[w])].ptr);
-  if (rn_try_integers (num, values, slices, wanted, cnt) == RN_FITS)
+  num->scale = (int16_t) (col->domain != NULL && TP_DOMAIN_TYPE (col->domain) == DB_TYPE_NUMERIC
+			  && rowset_num_has_one_scale (col->domain->precision)
+			  ? MAX (col->domain->scale, 0) : rn_shown_scale (slices, wanted, cnt));
+  /* *INDENT-OFF* */
+  if (num->scale <= RN_BATCH_SCALE_MAX && rn_read_batch<int64_t> (slices, values, num->scale, wanted, cnt))
     {
       return;
     }
   num->form = RNUM_INT128;
-  if (rn_try_integers (num, rowset_num_int128 (num), slices, wanted, cnt) == RN_FITS)
+  if ((num->scale <= RN_BATCH_SCALE_MAX
+       && rn_read_batch<rn_int128> (slices, rowset_num_int128 (num), num->scale, wanted, cnt))
+      || rn_load_rows<rn_int128> (slices, rowset_num_int128 (num), num->scale, wanted, cnt))
     {
       return;
     }
+  /* *INDENT-ON* */
   num->form = RNUM_RAW;
-  num->is_mixed = false;
   rn_load_raw (slices, rowset_num_raw (num), wanted, cnt);
 }
 
@@ -196,9 +329,7 @@ template <typename T>
 static bool
 rn_load_scaled (const ROWSET_COL *col, int scale, const uint64_t *wanted, uint32_t cnt, T *values)
 {
-  const int max_digits = sizeof (T) == sizeof (int64_t) ? RN_MAX_DIGITS_64 : RN_MAX_DIGITS_128;
   const ROWSET_SLICE *const slices = (const ROWSET_SLICE *) col->data;
-  uint32_t row;
 
   if (col->type_id != DB_TYPE_NUMERIC)
     {
@@ -207,20 +338,8 @@ rn_load_scaled (const ROWSET_COL *col, int scale, const uint64_t *wanted, uint32
       rn_each_integer (col, wanted, cnt, [=] (uint32_t row, int64_t value) { values[row] = value * unit; });
       return true;
     }
-  return rowset_each_row<true> (wanted, cnt, &row, [=] (uint32_t row) -> int
-  {
-    const unsigned char *const bytes = (const unsigned char *) slices[row].ptr;
-    const int up = scale - rowset_num_stored_scale (bytes);
-    T value;
-
-    if (up < 0 || rowset_num_stored_digits (bytes) + up > max_digits)
-      {
-	return RN_TOO_WIDE;
-      }
-    value = (T) rowset_num_stored_coefficient (bytes) * (T) numeric_pow10_u128.value[up];
-    values[row] = rowset_num_stored_is_negative (bytes) ? -value : value;
-    return RN_FITS;
-  }) == RN_FITS;
+  return (scale <= RN_BATCH_SCALE_MAX && rn_read_batch (slices, values, scale, wanted, cnt))
+	 || rn_load_rows (slices, values, scale, wanted, cnt);
 }
 /* *INDENT-ON* */
 
@@ -242,80 +361,6 @@ rowset_num_load_scaled (const ROWSET_COL * col, int scale, bool is_wide, const u
     : rn_load_scaled (col, scale, wanted, cnt, (int64_t *) values);
 }
 
-/* coefficient + top * 2^128, with the scale and the sign, without the zeros at its end */
-static void
-rn_put_decimal (rn_uint128 coefficient, uint64_t top, int scale, bool is_negative, ROWSET_NUM_DECIMAL * to)
-{
-  int zeros;
-
-  while (top != 0)
-    {
-      const rn_uint128 upper = ((rn_uint128) top << 64) | (uint64_t) (coefficient >> 64);
-      const rn_uint128 lower = (upper % 10U << 64) | (uint64_t) coefficient;
-
-      if (lower % 10U != 0)
-	{
-	  break;
-	}
-      top = (uint64_t) (upper / 10U >> 64);
-      coefficient = ((upper / 10U) << 64) | (uint64_t) (lower / 10U);
-      scale--;
-    }
-  if (top == 0 && coefficient == 0)
-    {
-      scale = 0;
-      is_negative = false;
-    }
-  else if (top == 0)
-    {
-      for (zeros = 32; zeros > 0; zeros /= 2)
-	{
-	  /* what 10^n divides has n zero bits at its end */
-	  if (((uint64_t) coefficient & (((uint64_t) 1 << zeros) - 1)) == 0
-	      && coefficient % numeric_pow10_u128.value[zeros] == 0)
-	    {
-	      coefficient /= numeric_pow10_u128.value[zeros];
-	      scale -= zeros;
-	    }
-	}
-    }
-  to->low = (uint64_t) coefficient;
-  to->high = (uint64_t) (coefficient >> 64);
-  to->rest = top << 32 | (uint64_t) (uint16_t) scale << 1 | (is_negative ? 1 : 0);
-}
-
-/*
- * rowset_num_load_decimal () - a column's values in the one form that equal values have, of whatever scales
- *   col(in), wanted(in), values(out): as in rowset_num_load_scaled ()
- */
-void
-rowset_num_load_decimal (const ROWSET_COL * col, const uint64_t * wanted, uint32_t cnt, ROWSET_NUM_DECIMAL * values)
-{
-  const ROWSET_SLICE *const slices = (const ROWSET_SLICE *) col->data;
-
-  /* *INDENT-OFF* */
-  if (col->type_id != DB_TYPE_NUMERIC)
-    {
-      rn_each_integer (col, wanted, cnt, [=] (uint32_t row, int64_t value)
-	{
-	  rn_put_decimal (value < 0 ? -(uint64_t) value : (uint64_t) value, 0, 0, value < 0, &values[row]);
-	});
-      return;
-    }
-  rowset_each_row (wanted, cnt, [=] (uint32_t row)
-    {
-      NUMERIC_RAW raw;
-      uint64_t high, low;
-
-      rowset_num_stored_read ((const unsigned char *) slices[row].ptr, &raw);
-      memcpy (&high, raw.digits + 1, sizeof (high));
-      memcpy (&low, raw.digits + 9, sizeof (low));
-      rn_put_decimal (((rn_uint128) NUMERIC_BSWAP64 (high) << 64) | NUMERIC_BSWAP64 (low), raw.digits[0], raw.scale,
-		      raw.is_negative, &values[row]);
-    });
-  /* *INDENT-ON* */
-}
-
 static inline void
 rn_put_coefficient (unsigned char *digits, rn_uint128 coefficient)
 {
@@ -327,25 +372,30 @@ rn_put_coefficient (unsigned char *digits, rn_uint128 coefficient)
   memcpy (digits + 9, &low, sizeof (low));
 }
 
-/* an integer with the scale the value has of its own */
-static inline rn_uint128
-rn_own_coefficient (const ROWSET_NUM * num, uint32_t row, bool * is_negative, int *scale)
+/*
+ * rowset_num_from_integers () - the stored form of a column of SHORT, INTEGER or BIGINT, for a comparison with a NUMERIC
+ *   wanted(in): the rows that are asked for and are not NULL
+ *   slices(out): of the wanted rows
+ *   bytes(out): room for ROWSET_NUM_INTEGER_MAX bytes for each row
+ */
+void
+rowset_num_from_integers (const ROWSET_COL * col, const uint64_t * wanted, uint32_t cnt, ROWSET_SLICE * slices,
+			  unsigned char *bytes)
 {
-  const rn_int128 value = num->form == RNUM_INT64 ? rowset_num_int64 (num)[row] : rowset_num_int128 (num)[row];
-  rn_uint128 coefficient = value < 0 ? -(rn_uint128) value : (rn_uint128) value;
-
-  *is_negative = value < 0;
-  *scale = num->scale;
-  if (num->is_mixed)
+  /* *INDENT-OFF* */
+  rn_each_integer (col, wanted, cnt, [=] (uint32_t row, int64_t value)
     {
-      *scale = rowset_num_scales (num)[row];
-      if (*scale != num->scale)
-	{
-	  /* what it was multiplied with; a product that is 0 has the scale 0 */
-	  coefficient = coefficient == 0 ? 0 : coefficient / numeric_pow10_u128.value[num->scale - *scale];
-	}
-    }
-  return coefficient;
+      unsigned char room[DB_NUMERIC_BUF_SIZE], *const to = bytes + (size_t) row * ROWSET_NUM_INTEGER_MAX;
+      unsigned char disk[ROWSET_NUM_STORED_MAX];
+
+      rn_put_coefficient (room, value < 0 ? -(uint64_t) value : (uint64_t) value);
+      slices[row].len = (uint32_t) numeric_disk_write (disk, room, 0, value < 0);
+      assert (slices[row].len <= ROWSET_NUM_INTEGER_MAX);
+      memcpy (to, disk, ROWSET_NUM_INTEGER_MAX);
+      slices[row].ptr = (const char *) to;
+      slices[row].flags = 0;
+    });
+  /* *INDENT-ON* */
 }
 
 static inline int
@@ -379,8 +429,11 @@ rn_view (const ROWSET_NUM * num, uint32_t row, unsigned char *room)
     }
   else
     {
-      const rn_uint128 coefficient = rn_own_coefficient (num, row, &view.is_negative, &view.scale);
+      const rn_int128 value = num->form == RNUM_INT64 ? rowset_num_int64 (num)[row] : rowset_num_int128 (num)[row];
+      const rn_uint128 coefficient = value < 0 ? -(rn_uint128) value : (rn_uint128) value;
 
+      view.scale = num->scale;
+      view.is_negative = value < 0;
       rn_put_coefficient (room, coefficient);
       view.digits = room;
       view.precision = rn_count_digits (coefficient);
@@ -393,13 +446,12 @@ rn_view (const ROWSET_NUM * num, uint32_t row, unsigned char *room)
 template <typename CORE>
 static int
 rn_compute_raw (const ROWSET_NUM * a, uint32_t a_mask, const ROWSET_NUM * b, uint32_t b_mask, ROWSET_NUM * dst,
-		const uint64_t * wanted, uint32_t cnt, uint64_t * nulls, uint32_t * error_row, int refused, CORE core)
+		const uint64_t * wanted, uint32_t cnt, uint32_t * error_row, int refused, CORE core)
 {
   NUMERIC_RAW *const values = rowset_num_raw (dst);
   unsigned char room[2][DB_NUMERIC_BUF_SIZE];
 
   dst->form = RNUM_RAW;
-  dst->is_mixed = false;
   return rowset_each_row (wanted, cnt, error_row, [&] (uint32_t row) -> int
     {
       const NUMERIC_VIEW x = rn_view (a, row & a_mask, room[0]), y = rn_view (b, row & b_mask, room[1]);
@@ -409,10 +461,6 @@ rn_compute_raw (const ROWSET_NUM * a, uint32_t a_mask, const ROWSET_NUM * b, uin
 	{
 	  er_clear ();		/* a warning */
 	  return error == ER_QPROC_ZERO_DIVIDE ? error : refused;
-	}
-      if (values[row].scale < DB_MIN_NUMERIC_SCALE)
-	{
-	  nulls[row / 64U] |= (uint64_t) 1 << (row % 64U);	/* as float_numeric_db_value_mul () */
 	}
       return NO_ERROR;
     });
@@ -490,78 +538,24 @@ rn_compute_integers (ROWSET_NUM_OP op, const ROWSET_NUM *a, uint32_t a_mask, con
 }
 /* *INDENT-ON* */
 
-/* *INDENT-OFF* */
-/* the scale each value of a sum or a product has of its own. false: an integer cannot say it. A product that is 0 has the scale 0,
- * which can be above that of all, and one with a scale below DB_MIN_NUMERIC_SCALE is NULL */
-template <typename T>
-static bool
-rn_settle_scales (const T *values, ROWSET_NUM_OP op, const ROWSET_NUM *a, uint32_t a_mask, const ROWSET_NUM *b,
-		  uint32_t b_mask, ROWSET_NUM *dst, const uint64_t *wanted, uint32_t cnt)
-{
-  bool has_zero = false;
-
-  if (op == RNUM_MUL)
-    {
-      rowset_each_row<true> (wanted, cnt, [&] (uint32_t row) { has_zero |= values[row] == 0; });
-    }
-  dst->is_mixed = a->is_mixed || b->is_mixed || has_zero;
-  if (!dst->is_mixed)
-    {
-      return true;
-    }
-
-  /* a side with one scale is read as one with a scale for each row */
-  const int16_t *const a_scales = a->is_mixed ? rowset_num_scales (a) : &a->scale;
-  const int16_t *const b_scales = b->is_mixed ? rowset_num_scales (b) : &b->scale;
-  int16_t *const scales = rowset_num_scales (dst);
-  int least = dst->scale;
-
-  a_mask = a->is_mixed ? a_mask : 0;
-  b_mask = b->is_mixed ? b_mask : 0;
-  if (op == RNUM_MUL)
-    {
-      rowset_each_row (wanted, cnt, [&] (uint32_t row)
-	{
-	  const int scale = values[row] == 0 ? 0 : a_scales[row & a_mask] + b_scales[row & b_mask];
-
-	  scales[row] = (int16_t) scale;
-	  least = MIN (least, scale);
-	});
-    }
-  else
-    {
-      rowset_each_row (wanted, cnt, [&] (uint32_t row)
-	{
-	  const int scale = MAX (a_scales[row & a_mask], b_scales[row & b_mask]);
-
-	  scales[row] = (int16_t) scale;
-	  least = MIN (least, scale);
-	});
-    }
-  return !(has_zero && dst->scale < 0) && least >= DB_MIN_NUMERIC_SCALE;
-}
-/* *INDENT-ON* */
-
 /*
  * rowset_num_compute () - a op b for the rows of a batch
  *   return: NO_ERROR, or the error of the first row that raises one, which is not set
  *   a_is_const(in), b_is_const(in): it has one value
  *   dst(out): dst->cap is set; it is neither a nor b
  *   wanted(in): the rows that are asked for and have both operands
- *   nulls(in/out): gets the bit of a product whose scale is below DB_MIN_NUMERIC_SCALE, which is NULL
  *   error_row(out): the row of the error; the rows before it have their values
  */
 int
 rowset_num_compute (ROWSET_NUM_OP op, const ROWSET_NUM * a, bool a_is_const, const ROWSET_NUM * b, bool b_is_const,
-		    ROWSET_NUM * dst, const uint64_t * wanted, uint32_t cnt, uint64_t * nulls, uint32_t * error_row)
+		    ROWSET_NUM * dst, const uint64_t * wanted, uint32_t cnt, uint32_t * error_row)
 {
   const uint32_t a_mask = a_is_const ? 0 : UINT32_MAX, b_mask = b_is_const ? 0 : UINT32_MAX;
   const int scale = op == RNUM_MUL ? a->scale + b->scale : MAX (a->scale, b->scale);
   const int a_up = op == RNUM_MUL ? 0 : scale - a->scale, b_up = op == RNUM_MUL ? 0 : scale - b->scale;
 
   assert (dst != a && dst != b);
-  if (op != RNUM_DIV && a->form != RNUM_RAW && b->form != RNUM_RAW && scale <= DB_MAX_NUMERIC_SCALE
-      && scale >= DB_MIN_NUMERIC_SCALE)
+  if (op != RNUM_DIV && a->form != RNUM_RAW && b->form != RNUM_RAW && numeric_scale_is_near (scale))
     {
       dst->scale = (int16_t) scale;
       dst->form = RNUM_INT64;
@@ -574,10 +568,7 @@ rowset_num_compute (ROWSET_NUM_OP op, const ROWSET_NUM * a, bool a_is_const, con
 	      dst->form = RNUM_RAW;
 	    }
 	}
-      if ((dst->form == RNUM_INT64
-	   && rn_settle_scales (rowset_num_int64 (dst), op, a, a_mask, b, b_mask, dst, wanted, cnt))
-	  || (dst->form == RNUM_INT128
-	      && rn_settle_scales (rowset_num_int128 (dst), op, a, a_mask, b, b_mask, dst, wanted, cnt)))
+      if (dst->form != RNUM_RAW)
 	{
 	  return NO_ERROR;
 	}
@@ -586,19 +577,19 @@ rowset_num_compute (ROWSET_NUM_OP op, const ROWSET_NUM * a, bool a_is_const, con
   switch (op)
     {
     case RNUM_ADD:
-      return rn_compute_raw (a, a_mask, b, b_mask, dst, wanted, cnt, nulls, error_row, ER_QPROC_OVERFLOW_ADDITION,
+      return rn_compute_raw (a, a_mask, b, b_mask, dst, wanted, cnt, error_row, ER_QPROC_OVERFLOW_ADDITION,
 			     [] (const NUMERIC_VIEW &x, const NUMERIC_VIEW &y, NUMERIC_RAW *z)
 			     { return numeric_raw_add (&x, &y, false, z); });
     case RNUM_SUB:
-      return rn_compute_raw (a, a_mask, b, b_mask, dst, wanted, cnt, nulls, error_row, ER_QPROC_OVERFLOW_SUBTRACTION,
+      return rn_compute_raw (a, a_mask, b, b_mask, dst, wanted, cnt, error_row, ER_QPROC_OVERFLOW_SUBTRACTION,
 			     [] (const NUMERIC_VIEW &x, const NUMERIC_VIEW &y, NUMERIC_RAW *z)
 			     { return numeric_raw_add (&x, &y, true, z); });
     case RNUM_MUL:
-      return rn_compute_raw (a, a_mask, b, b_mask, dst, wanted, cnt, nulls, error_row, ER_QPROC_OVERFLOW_MULTIPLICATION,
+      return rn_compute_raw (a, a_mask, b, b_mask, dst, wanted, cnt, error_row, ER_QPROC_OVERFLOW_MULTIPLICATION,
 			     [] (const NUMERIC_VIEW &x, const NUMERIC_VIEW &y, NUMERIC_RAW *z)
 			     { return numeric_raw_mul (&x, &y, z); });
     default:
-      return rn_compute_raw (a, a_mask, b, b_mask, dst, wanted, cnt, nulls, error_row, ER_QPROC_OVERFLOW_DIVISION,
+      return rn_compute_raw (a, a_mask, b, b_mask, dst, wanted, cnt, error_row, ER_QPROC_OVERFLOW_DIVISION,
 			     [] (const NUMERIC_VIEW &x, const NUMERIC_VIEW &y, NUMERIC_RAW *z)
 			     {
 			       return y.precision == 1 && y.digits[DB_NUMERIC_BUF_SIZE - 1] == 0 ? ER_QPROC_ZERO_DIVIDE

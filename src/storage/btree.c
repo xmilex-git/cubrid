@@ -47,6 +47,7 @@
 #include "partition_sr.h"
 #include "porting_inline.hpp"
 #include "query_opfunc.h"
+#include "numeric_opfunc.h"
 #include "object_primitive.h"
 #include "object_representation.h"
 #include "perf_monitor.h"
@@ -376,21 +377,6 @@ struct btree_search_key_helper
 #define BTREE_SEARCH_KEY_HELPER_INITIALIZER \
   { BTREE_KEY_NOTFOUND, NULL_SLOTID, btree_search_key_helper::NO_FENCE_KEY, DB_EQ, NULL }
 // *INDENT-ON*
-
-/* BTREE_INTEGRAL_SEARCH_KEY - CBRD-27862: a search key a node search compares with the key images of the records it
- * reads, without reading each key into a DB_VALUE. An index of one column of an integral type (SHORT, INTEGER,
- * BIGINT) keeps its keys as the type's native image (mr_index_writeval_short, _int, _bigint); a search key of that
- * type that compares as it is - a key of the index's own domain, or a bound whose comparison is the type's cmpval
- * without a conversion - orders as its value does, which the search compares with the image's.
- */
-typedef struct btree_integral_search_key BTREE_INTEGRAL_SEARCH_KEY;
-struct btree_integral_search_key
-{
-  DB_BIGINT value;		/* the search key's value */
-  int size;			/* the size of a key image: OR_SHORT_SIZE, OR_INT_SIZE or OR_BIGINT_SIZE; 0 when the
-				 * search reads the keys as DB_VALUEs */
-  bool is_desc;			/* a descending index: its order is the values' reversed */
-};
 
 /* BTREE_REC_SATISFIES_SNAPSHOT_HELPER -
  * Structure used as helper for btree_record_satisfies_snapshot function.
@@ -1271,6 +1257,9 @@ static int btree_find_next_index_record (THREAD_ENTRY * thread_p, BTREE_SCAN * b
 static int btree_find_next_index_record_holding_current (THREAD_ENTRY * thread_p, BTREE_SCAN * bts, RECDES * peek_rec);
 static int btree_find_next_index_record_holding_current_helper (THREAD_ENTRY * thread_p, BTREE_SCAN * bts,
 								PAGE_PTR first_page);
+/* *INDENT-OFF* */
+template <bool BY_BYTES>
+/* *INDENT-ON* */
 static int btree_apply_key_range_and_filter (THREAD_ENTRY * thread_p, BTREE_SCAN * bts, bool is_iss,
 					     bool * key_range_satisfied, bool * key_filter_satisfied);
 static int btree_gby_skip_mark_key_start (THREAD_ENTRY * thread_p, BTREE_SCAN * bts);
@@ -1361,12 +1350,11 @@ STATIC_INLINE DB_VALUE_COMPARE_RESULT btree_compare_bound_key (const BTID_INT * 
 							       const DOMAIN_KEY_BOUND * bound,
 							       const DOMAIN_COMPARE * compares, DB_VALUE * key,
 							       int *start_colp) __attribute__ ((ALWAYS_INLINE));
-STATIC_INLINE int btree_integral_search_key_init (const BTID_INT * btid, const TP_DOMAIN * node_key_type,
-						  const DB_VALUE * key, const DOMAIN_COMPARE * compares,
-						  BTREE_INTEGRAL_SEARCH_KEY * search_key)
-  __attribute__ ((ALWAYS_INLINE));
-STATIC_INLINE DB_VALUE_COMPARE_RESULT btree_integral_search_key_compare (const BTREE_INTEGRAL_SEARCH_KEY * search_key,
-									 const char *image)
+STATIC_INLINE int btree_image_search_key_init (const BTID_INT * btid, const TP_DOMAIN * node_key_type,
+					       const DB_VALUE * key, const DOMAIN_COMPARE * compares,
+					       BTREE_IMAGE_SEARCH_KEY * search_key) __attribute__ ((ALWAYS_INLINE));
+STATIC_INLINE DB_VALUE_COMPARE_RESULT btree_image_search_key_compare (const BTREE_IMAGE_SEARCH_KEY * search_key,
+								      const char *image)
   __attribute__ ((ALWAYS_INLINE));
 STATIC_INLINE int btree_leaf_record_key_offset (const BTID_INT * btid, RECDES * rec) __attribute__ ((ALWAYS_INLINE));
 STATIC_INLINE const char *btree_leaf_record_key_image (const BTID_INT * btid, RECDES * rec, int size)
@@ -1374,9 +1362,9 @@ STATIC_INLINE const char *btree_leaf_record_key_image (const BTID_INT * btid, RE
 STATIC_INLINE const char *btree_non_leaf_record_key_image (RECDES * rec, NON_LEAF_REC * non_leaf_rec, int size)
   __attribute__ ((ALWAYS_INLINE));
 #if !defined(NDEBUG)
-static void btree_integral_search_key_check (THREAD_ENTRY * thread_p, BTID_INT * btid, RECDES * rec,
-					     BTREE_NODE_TYPE node_type, DB_VALUE * key, const DOMAIN_KEY_BOUND * bound,
-					     const DOMAIN_COMPARE * compares, DB_VALUE_COMPARE_RESULT c);
+static void btree_image_search_key_check (THREAD_ENTRY * thread_p, BTID_INT * btid, RECDES * rec,
+					  BTREE_NODE_TYPE node_type, DB_VALUE * key, const DOMAIN_KEY_BOUND * bound,
+					  const DOMAIN_COMPARE * compares, DB_VALUE_COMPARE_RESULT c);
 #endif
 static int btree_compare_individual_key_value (DB_VALUE * key1, DB_VALUE * key2, TP_DOMAIN * key_domain);
 static int btree_get_next_page_vpid (THREAD_ENTRY * thread_p, PAGE_PTR leaf_page, VPID * next_vpid);
@@ -1541,15 +1529,27 @@ static int btree_record_satisfies_snapshot (THREAD_ENTRY * thread_p, BTID_INT * 
 					    char *object_ptr, OID * oid, OID * class_oid, BTREE_MVCC_INFO * mvcc_info,
 					    bool * stop, void *args);
 
+/* *INDENT-OFF* */
+template <bool BY_BYTES>
+/* *INDENT-ON* */
 static int btree_range_scan_read_record (THREAD_ENTRY * thread_p, BTREE_SCAN * bts);
 STATIC_INLINE int btree_range_scan_compare_upper_key (BTREE_SCAN * bts, DB_VALUE * key, bool is_compressed);
 static int btree_range_scan_compare_upper_key_at_slot (THREAD_ENTRY * thread_p, BTREE_SCAN * bts, int slot, int *c);
 /* called once per leaf: kept out of the per-key loop it is called from */
 static int btree_range_scan_find_upper_key_end (THREAD_ENTRY * thread_p, BTREE_SCAN * bts) __attribute__ ((noinline));
+/* *INDENT-OFF* */
+template <bool BY_BYTES>
+/* *INDENT-ON* */
 static int btree_range_scan_advance_over_filtered_keys (THREAD_ENTRY * thread_p, BTREE_SCAN * bts);
 static int btree_range_scan_descending_fix_prev_leaf (THREAD_ENTRY * thread_p, BTREE_SCAN * bts, int *key_count,
 						      BTREE_NODE_HEADER ** node_header_ptr, VPID * next_vpid);
+/* *INDENT-OFF* */
+template <bool BY_BYTES>
+/* *INDENT-ON* */
 static int btree_range_scan_start (THREAD_ENTRY * thread_p, BTREE_SCAN * bts);
+/* *INDENT-OFF* */
+template <bool BY_BYTES>
+/* *INDENT-ON* */
 static int btree_range_scan_resume (THREAD_ENTRY * thread_p, BTREE_SCAN * bts);
 static int btree_range_scan_count_oids_leaf_and_one_ovf (THREAD_ENTRY * thread_p, BTREE_SCAN * bts);
 static int btree_scan_update_range (THREAD_ENTRY * thread_p, BTREE_SCAN * bts, key_val_range * kv_range);
@@ -4574,6 +4574,24 @@ btree_read_record_in_leafpage (THREAD_ENTRY * thread_p, PAGE_PTR pgptr, int copy
   return NO_ERROR;
 }
 
+/*
+ * btree_scan_read_cur_key () - Make the value of the current key of a scan, if that is still to do. The leaf is fixed.
+ */
+static int
+btree_scan_read_cur_key (THREAD_ENTRY * thread_p, BTREE_SCAN * bts)
+{
+  if (!bts->is_cur_key_unread)
+    {
+      return NO_ERROR;
+    }
+
+  assert (bts->C_page != NULL && TP_DOMAIN_TYPE (bts->btid_int.key_type) == DB_TYPE_NUMERIC);
+  bts->is_cur_key_unread = false;
+  return btree_read_record_without_decompression (thread_p, &bts->btid_int, &bts->key_record, &bts->cur_key,
+						  &bts->leaf_rec_info, BTREE_LEAF_NODE, &bts->clear_cur_key,
+						  &bts->offset, COPY_KEY_VALUE);
+}
+
 static void
 peek_key_to_copy_key (BTREE_SCAN * bts)
 {
@@ -4631,6 +4649,12 @@ btree_make_complete_key_including_prefix (BTREE_SCAN * bts, DB_VALUE * common_pr
 static void
 btree_check_decompress_key (BTREE_SCAN * bts)
 {
+  if (btree_scan_read_cur_key (NULL, bts) != NO_ERROR)
+    {
+      assert_release (false);
+      return;
+    }
+
   if (bts->is_cur_key_compressed)
     {
       if (bts->common_prefix_size > 0)
@@ -5295,8 +5319,8 @@ btree_initialize_new_page (THREAD_ENTRY * thread_p, PAGE_PTR page, void *args)
 }
 
 /*
- * btree_integral_search_key_init () - CBRD-27862: whether a node search compares its records' key images with the
- *				       search key (BTREE_INTEGRAL_SEARCH_KEY)
+ * btree_image_search_key_init () - CBRD-27862: whether a node search compares its records' key images with the
+ *				       search key (BTREE_IMAGE_SEARCH_KEY)
  *   return: the size of a key image, 0 when the search reads the keys as DB_VALUEs
  *   btid(in): B-tree info
  *   node_key_type(in): the domain of the node's keys (a non-leaf key's, btree_generate_prefix_domain)
@@ -5305,14 +5329,15 @@ btree_initialize_new_page (THREAD_ENTRY * thread_p, PAGE_PTR page, void *args)
  *   search_key(out): the search key's value and the index's order
  */
 STATIC_INLINE int
-btree_integral_search_key_init (const BTID_INT * btid, const TP_DOMAIN * node_key_type, const DB_VALUE * key,
-				const DOMAIN_COMPARE * compares, BTREE_INTEGRAL_SEARCH_KEY * search_key)
+btree_image_search_key_init (const BTID_INT * btid, const TP_DOMAIN * node_key_type, const DB_VALUE * key,
+			     const DOMAIN_COMPARE * compares, BTREE_IMAGE_SEARCH_KEY * search_key)
 {
   const DB_TYPE type = TP_DOMAIN_TYPE (node_key_type);
 
   search_key->value = 0;
   search_key->size = 0;
   search_key->is_desc = false;
+  search_key->is_numeric = false;
   if (DB_IS_NULL (key) || DB_VALUE_DOMAIN_TYPE (key) != type)
     {
       return 0;
@@ -5339,6 +5364,20 @@ btree_integral_search_key_init (const BTID_INT * btid, const TP_DOMAIN * node_ke
       search_key->value = db_get_bigint (key);
       search_key->size = OR_BIGINT_SIZE;
       break;
+    case DB_TYPE_NUMERIC:
+      {
+	OR_BUF buf;
+
+	or_init (&buf, (char *) search_key->numeric, sizeof (search_key->numeric));
+	if (pr_type_from_id (type)->index_writeval (&buf, key) != NO_ERROR)
+	  {
+	    assert (false);
+	    return 0;
+	  }
+	search_key->is_numeric = true;
+	search_key->size = 2;	/* a zero */
+      }
+      break;
     default:
       return 0;
     }
@@ -5348,17 +5387,29 @@ btree_integral_search_key_init (const BTID_INT * btid, const TP_DOMAIN * node_ke
 }
 
 /*
- * btree_integral_search_key_compare () - CBRD-27862: the search key compared with a record's key image, as the index
+ * btree_image_search_key_compare () - CBRD-27862: the search key compared with a record's key image, as the index
  *					  orders them (btree_compare_key's answer for the two values)
  *   return: DB_LT, DB_EQ or DB_GT
- *   search_key(in): search key (btree_integral_search_key_init)
+ *   search_key(in): search key (btree_image_search_key_init)
  *   image(in): the key image in a record (btree_leaf_record_key_image, btree_non_leaf_record_key_image)
  */
 STATIC_INLINE DB_VALUE_COMPARE_RESULT
-btree_integral_search_key_compare (const BTREE_INTEGRAL_SEARCH_KEY * search_key, const char *image)
+btree_image_search_key_compare (const BTREE_IMAGE_SEARCH_KEY * search_key, const char *image)
 {
   DB_BIGINT value;
   DB_VALUE_COMPARE_RESULT c;
+
+  if (search_key->is_numeric)
+    {
+      const int cmp = numeric_disk_compare (search_key->numeric, (const unsigned char *) image);
+
+      c = (cmp < 0) ? DB_LT : (cmp > 0) ? DB_GT : DB_EQ;
+      if (search_key->is_desc)
+	{
+	  c = ((c == DB_GT) ? DB_LT : (c == DB_LT) ? DB_GT : c);
+	}
+      return c;
+    }
 
   switch (search_key->size)
     {
@@ -5470,7 +5521,7 @@ btree_non_leaf_record_key_image (RECDES * rec, NON_LEAF_REC * non_leaf_rec, int 
 
 #if !defined(NDEBUG)
 /*
- * btree_integral_search_key_check () - CBRD-27862: assert that comparing a record's key image answers as comparing
+ * btree_image_search_key_check () - CBRD-27862: assert that comparing a record's key image answers as comparing
  *					the key read into a DB_VALUE does (btree_compare_bound_key)
  *   return: void
  *   thread_p(in): thread entry
@@ -5480,12 +5531,12 @@ btree_non_leaf_record_key_image (RECDES * rec, NON_LEAF_REC * non_leaf_rec, int 
  *   key(in): search key
  *   bound(in): how the key compares; NULL for a key of the index's own domain
  *   compares(in): the bound's comparison with the node's keys
- *   c(in): btree_integral_search_key_compare's answer
+ *   c(in): btree_image_search_key_compare's answer
  */
 static void
-btree_integral_search_key_check (THREAD_ENTRY * thread_p, BTID_INT * btid, RECDES * rec, BTREE_NODE_TYPE node_type,
-				 DB_VALUE * key, const DOMAIN_KEY_BOUND * bound, const DOMAIN_COMPARE * compares,
-				 DB_VALUE_COMPARE_RESULT c)
+btree_image_search_key_check (THREAD_ENTRY * thread_p, BTID_INT * btid, RECDES * rec, BTREE_NODE_TYPE node_type,
+			      DB_VALUE * key, const DOMAIN_KEY_BOUND * bound, const DOMAIN_COMPARE * compares,
+			      DB_VALUE_COMPARE_RESULT c)
 {
   DB_VALUE rec_key;
   bool clear_key;
@@ -5540,7 +5591,7 @@ btree_search_nonleaf_page (THREAD_ENTRY * thread_p, BTID_INT * btid, PAGE_PTR pa
   DB_VALUE temp_key;
   RECDES rec;
   NON_LEAF_REC non_leaf_rec;
-  BTREE_INTEGRAL_SEARCH_KEY integral_key;
+  BTREE_IMAGE_SEARCH_KEY image_key;
   const char *key_image;
 
   /* initialize child page identifier */
@@ -5590,12 +5641,13 @@ btree_search_nonleaf_page (THREAD_ENTRY * thread_p, BTID_INT * btid, PAGE_PTR pa
   /* for non-compressed midxkey; separator is not compressed */
   left_start_col = right_start_col = 0;
 
-  /* CBRD-27862: a key of an integral type compares with the records' key images; the page boundaries read DB_VALUEs */
-  (void) btree_integral_search_key_init (btid, btid->nonleaf_key_type, key,
-					 bound != NULL ? bound->nonleaf_compares : NULL, &integral_key);
+  /* CBRD-27862: a key of an integral type or a NUMERIC compares with the records' key images; the page boundaries read
+   * DB_VALUEs */
+  (void) btree_image_search_key_init (btid, btid->nonleaf_key_type, key,
+				      bound != NULL ? bound->nonleaf_compares : NULL, &image_key);
   if (page_bounds != NULL)
     {
-      integral_key.size = 0;
+      image_key.size = 0;
     }
 
   left = 2;			/* Ignore dummy key (neg-inf or 1st key) */
@@ -5612,14 +5664,13 @@ btree_search_nonleaf_page (THREAD_ENTRY * thread_p, BTID_INT * btid, PAGE_PTR pa
 	  return ER_FAILED;
 	}
 
-      key_image = (integral_key.size > 0) ? btree_non_leaf_record_key_image (&rec, &non_leaf_rec, integral_key.size)
-	: NULL;
+      key_image = (image_key.size > 0) ? btree_non_leaf_record_key_image (&rec, &non_leaf_rec, image_key.size) : NULL;
       if (key_image != NULL)
 	{
-	  c = btree_integral_search_key_compare (&integral_key, key_image);
+	  c = btree_image_search_key_compare (&image_key, key_image);
 #if !defined(NDEBUG)
-	  btree_integral_search_key_check (thread_p, btid, &rec, BTREE_NON_LEAF_NODE, key, bound,
-					   bound != NULL ? bound->nonleaf_compares : NULL, (DB_VALUE_COMPARE_RESULT) c);
+	  btree_image_search_key_check (thread_p, btid, &rec, BTREE_NON_LEAF_NODE, key, bound,
+					bound != NULL ? bound->nonleaf_compares : NULL, (DB_VALUE_COMPARE_RESULT) c);
 #endif
 	}
       else
@@ -5932,7 +5983,7 @@ btree_search_leaf_page (THREAD_ENTRY * thread_p, BTID_INT * btid, PAGE_PTR page_
   /* a bound that merges keys: the slot of the last key found that compares equal, and whether the upper fence did */
   INT16 equal_slot = NULL_SLOTID;
   bool upper_fence_equal = false;
-  BTREE_INTEGRAL_SEARCH_KEY integral_key;
+  BTREE_IMAGE_SEARCH_KEY image_key;
   const char *key_image;
 
   /* Assert expected arguments. */
@@ -5943,9 +5994,9 @@ btree_search_leaf_page (THREAD_ENTRY * thread_p, BTID_INT * btid, PAGE_PTR page_
 
   btree_init_temp_key_value (&clear_key, &temp_key);
 
-  /* CBRD-27862: a key of an integral type compares with the records' key images */
-  (void) btree_integral_search_key_init (btid, btid->key_type, key,
-					 search_key->bound != NULL ? search_key->bound->compares : NULL, &integral_key);
+  /* CBRD-27862: a key of an integral type or a NUMERIC compares with the records' key images */
+  (void) btree_image_search_key_init (btid, btid->key_type, key,
+				      search_key->bound != NULL ? search_key->bound->compares : NULL, &image_key);
 
   /* Initialize search results. */
   search_key->result = BTREE_KEY_NOTFOUND;
@@ -6021,16 +6072,16 @@ btree_search_leaf_page (THREAD_ENTRY * thread_p, BTID_INT * btid, PAGE_PTR page_
 	  return ER_FAILED;
 	}
 
-      key_image = (integral_key.size > 0) ? btree_leaf_record_key_image (btid, &rec, integral_key.size) : NULL;
+      key_image = (image_key.size > 0) ? btree_leaf_record_key_image (btid, &rec, image_key.size) : NULL;
       if (key_image != NULL)
 	{
 	  /* Compare searched key with current middle key's image. */
-	  c = btree_integral_search_key_compare (&integral_key, key_image);
+	  c = btree_image_search_key_compare (&image_key, key_image);
 	  is_record_read = true;
 #if !defined(NDEBUG)
-	  btree_integral_search_key_check (thread_p, btid, &rec, BTREE_LEAF_NODE, key, search_key->bound,
-					   search_key->bound != NULL ? search_key->bound->compares : NULL,
-					   (DB_VALUE_COMPARE_RESULT) c);
+	  btree_image_search_key_check (thread_p, btid, &rec, BTREE_LEAF_NODE, key, search_key->bound,
+					search_key->bound != NULL ? search_key->bound->compares : NULL,
+					(DB_VALUE_COMPARE_RESULT) c);
 #endif
 	}
       else
@@ -6739,6 +6790,7 @@ void
 btree_scan_clear_key (BTREE_SCAN * btree_scan)
 {
   btree_clear_key_value (&btree_scan->clear_cur_key, &btree_scan->cur_key);
+  btree_scan->is_cur_key_unread = false;
   btree_scan->is_cur_key_compressed = false;
   btree_reset_common_prefix_page_info (btree_scan);
 }
@@ -21585,6 +21637,9 @@ btree_range_scan_find_upper_key_end (THREAD_ENTRY * thread_p, BTREE_SCAN * bts)
  * in B+-tree scan structure. The results of the evaluation of the given conditions are returned through
  * key_range_satisfied and key_filter_satisfied.
  */
+/* *INDENT-OFF* */
+template <bool BY_BYTES>
+/* *INDENT-ON* */
 static int
 btree_apply_key_range_and_filter (THREAD_ENTRY * thread_p, BTREE_SCAN * bts, bool is_iss, bool * is_key_range_satisfied,
 				  bool * is_key_filter_satisfied)
@@ -21627,7 +21682,19 @@ btree_apply_key_range_and_filter (THREAD_ENTRY * thread_p, BTREE_SCAN * bts, boo
 	}
       else
 	{
-	  c = btree_range_scan_compare_upper_key (bts, &bts->cur_key, bts->is_cur_key_compressed);
+	  if (BY_BYTES && bts->upper_image.size != 0)
+	    {
+	      c = btree_image_search_key_compare (&bts->upper_image, bts->key_record.data
+						  + btree_leaf_record_key_offset (&bts->btid_int, &bts->key_record));
+	    }
+	  else
+	    {
+	      if (BY_BYTES && (ret = btree_scan_read_cur_key (thread_p, bts)) != NO_ERROR)
+		{
+		  goto exit_on_error;
+		}
+	      c = btree_range_scan_compare_upper_key (bts, &bts->cur_key, bts->is_cur_key_compressed);
+	    }
 	  if (c == DB_UNK)
 	    {
 	      /* error should have been set */
@@ -21742,6 +21809,15 @@ btree_apply_key_range_and_filter (THREAD_ENTRY * thread_p, BTREE_SCAN * bts, boo
        * the key filter can be applied to the current key value.
        */
       *is_key_filter_satisfied = true;
+      if (BY_BYTES && bts->args != NULL && (bts->args->key_filter != NULL || bts->args->take_object != NULL))
+	{
+	  /* the value of the key is used */
+	  ret = btree_scan_read_cur_key (thread_p, bts);
+	  if (ret != NO_ERROR)
+	    {
+	      goto exit_on_error;
+	    }
+	}
       if (bts->args != NULL && bts->args->key_filter != NULL)
 	{
 #if !defined (NDEBUG)
@@ -22003,7 +22079,7 @@ btree_get_next_key_info (THREAD_ENTRY * thread_p, BTID * btid, BTREE_SCAN * bts,
 	  ASSERT_ERROR ();
 	  goto error;
 	}
-      error_code = btree_range_scan_start (thread_p, bts);
+      error_code = btree_range_scan_start < false > (thread_p, bts);
       if (error_code != NO_ERROR)
 	{
 	  ASSERT_ERROR ();
@@ -22016,7 +22092,7 @@ btree_get_next_key_info (THREAD_ENTRY * thread_p, BTID * btid, BTREE_SCAN * bts,
       /* resume search */
       perfmon_inc_stat (thread_p, PSTAT_BT_NUM_RESUMES);
 
-      error_code = btree_range_scan_resume (thread_p, bts);
+      error_code = btree_range_scan_resume < false > (thread_p, bts);
       if (error_code != NO_ERROR)
 	{
 	  ASSERT_ERROR ();
@@ -22041,11 +22117,11 @@ btree_get_next_key_info (THREAD_ENTRY * thread_p, BTID * btid, BTREE_SCAN * bts,
 	}
       if (!bts->is_scan_started)
 	{
-	  error_code = btree_range_scan_start (thread_p, bts);
+	  error_code = btree_range_scan_start < false > (thread_p, bts);
 	}
       else
 	{
-	  error_code = btree_range_scan_resume (thread_p, bts);
+	  error_code = btree_range_scan_resume < false > (thread_p, bts);
 	}
       if (error_code != NO_ERROR)
 	{
@@ -30310,6 +30386,9 @@ btree_range_scan_count_oids_leaf_and_one_ovf (THREAD_ENTRY * thread_p, BTREE_SCA
  *	 - Key is not a fence key.
  *	 - Key passes filter.
  */
+/* *INDENT-OFF* */
+template <bool BY_BYTES>
+/* *INDENT-ON* */
 static int
 btree_range_scan_start (THREAD_ENTRY * thread_p, BTREE_SCAN * bts)
 {
@@ -30332,6 +30411,16 @@ btree_range_scan_start (THREAD_ENTRY * thread_p, BTREE_SCAN * bts)
 
   /* the upper key may have changed since a leaf was decided against it */
   BTREE_UPPER_KEY_PAGE_RESET (bts);
+  if (BY_BYTES)
+    {
+      bts->upper_image.size = 0;
+      if (bts->key_range.upper_key != NULL)
+	{
+	  (void) btree_image_search_key_init (&bts->btid_int, bts->btid_int.key_type, bts->key_range.upper_key,
+					      bts->key_range.upper_bound != NULL
+					      ? bts->key_range.upper_bound->compares : NULL, &bts->upper_image);
+	}
+    }
 
   /* A start reads its first key from the leaf record on, so a key left partially processed by an earlier iteration
    * of this scan has nothing to resume here. The rewinds of an inner scan (BTREE_RESET_SCAN) and of an index MIN/MAX
@@ -30390,7 +30479,7 @@ btree_range_scan_start (THREAD_ENTRY * thread_p, BTREE_SCAN * bts)
 	}
     }
   /* Found starting key. */
-  error_code = btree_range_scan_advance_over_filtered_keys (thread_p, bts);
+  error_code = btree_range_scan_advance_over_filtered_keys < BY_BYTES > (thread_p, bts);
   if (error_code != NO_ERROR)
     {
       ASSERT_ERROR ();
@@ -30428,6 +30517,9 @@ btree_range_scan_start (THREAD_ENTRY * thread_p, BTREE_SCAN * bts)
  * thread_p (in) : Thread entry.
  * bts (in)	 : B-tree scan helper.
  */
+/* *INDENT-OFF* */
+template <bool BY_BYTES>
+/* *INDENT-ON* */
 static int
 btree_range_scan_resume (THREAD_ENTRY * thread_p, BTREE_SCAN * bts)
 {
@@ -30463,7 +30555,7 @@ btree_range_scan_resume (THREAD_ENTRY * thread_p, BTREE_SCAN * bts)
   if (leaf_unchanged || found)
     {
       /* Range search can be resumed using current position or found key. */
-      return btree_range_scan_advance_over_filtered_keys (thread_p, bts);
+      return btree_range_scan_advance_over_filtered_keys < BY_BYTES > (thread_p, bts);
     }
   if (btree_node_number_of_keys (thread_p, bts->C_page) < 1)
     {
@@ -30478,7 +30570,7 @@ btree_range_scan_resume (THREAD_ENTRY * thread_p, BTREE_SCAN * bts)
       bts->slot_id = bts->slot_id - 1;
     }
   bts->key_status = BTS_KEY_IS_NOT_VERIFIED;
-  return btree_range_scan_advance_over_filtered_keys (thread_p, bts);
+  return btree_range_scan_advance_over_filtered_keys < BY_BYTES > (thread_p, bts);
 }
 
 /*
@@ -30488,6 +30580,9 @@ btree_range_scan_resume (THREAD_ENTRY * thread_p, BTREE_SCAN * bts)
  * thread_p (in) : Thread entry.
  * bts (in/out)	 : B-tree scan.
  */
+/* *INDENT-OFF* */
+template <bool BY_BYTES>
+/* *INDENT-ON* */
 static int
 btree_range_scan_read_record (THREAD_ENTRY * thread_p, BTREE_SCAN * bts)
 {
@@ -30498,6 +30593,20 @@ btree_range_scan_read_record (THREAD_ENTRY * thread_p, BTREE_SCAN * bts)
   btree_clear_key_value (&bts->clear_cur_key, &bts->cur_key);
 
   bts->is_cur_key_compressed = false;
+
+  if (BY_BYTES)
+    {
+      /* most keys of a range are never looked at, and the value costs more than the rest of the key */
+      int ret;
+
+      db_make_null (&bts->cur_key);
+      bts->is_cur_key_copied = true;
+      ret = btree_read_record_without_decompression (thread_p, &bts->btid_int, &bts->key_record, NULL,
+						     &bts->leaf_rec_info, BTREE_LEAF_NODE, &bts->clear_cur_key,
+						     &bts->offset, PEEK_KEY_VALUE);
+      bts->is_cur_key_unread = (ret == NO_ERROR);
+      return ret;
+    }
 
   switch (TP_DOMAIN_TYPE (bts->btid_int.key_type))
     {
@@ -30533,6 +30642,9 @@ btree_range_scan_read_record (THREAD_ENTRY * thread_p, BTREE_SCAN * bts)
  * thread_p (in)  : Thread entry.
  * bts (in/out)	  : B-tree scan helper.
  */
+/* *INDENT-OFF* */
+template <bool BY_BYTES>
+/* *INDENT-ON* */
 static int
 btree_range_scan_advance_over_filtered_keys (THREAD_ENTRY * thread_p, BTREE_SCAN * bts)
 {
@@ -30573,7 +30685,7 @@ btree_range_scan_advance_over_filtered_keys (THREAD_ENTRY * thread_p, BTREE_SCAN
 	  return ER_FAILED;
 	}
       /* TODO: Don't clear/copy key again. */
-      error_code = btree_range_scan_read_record (thread_p, bts);
+      error_code = btree_range_scan_read_record < BY_BYTES > (thread_p, bts);
       if (error_code != NO_ERROR)
 	{
 	  ASSERT_ERROR ();
@@ -30688,7 +30800,7 @@ btree_range_scan_advance_over_filtered_keys (THREAD_ENTRY * thread_p, BTREE_SCAN
 	{
 	  /* Not a fence key. */
 	  /* Handle. */
-	  error_code = btree_range_scan_read_record (thread_p, bts);
+	  error_code = btree_range_scan_read_record < BY_BYTES > (thread_p, bts);
 	  if (error_code != NO_ERROR)
 	    {
 	      ASSERT_ERROR ();
@@ -30698,8 +30810,8 @@ btree_range_scan_advance_over_filtered_keys (THREAD_ENTRY * thread_p, BTREE_SCAN
 	  bts->read_keys++;
 
 	  error_code =
-	    btree_apply_key_range_and_filter (thread_p, bts, BTS_IS_INDEX_ISS (bts), &is_range_satisfied,
-					      &is_filter_satisfied);
+	    btree_apply_key_range_and_filter < BY_BYTES > (thread_p, bts, BTS_IS_INDEX_ISS (bts), &is_range_satisfied,
+							   &is_filter_satisfied);
 	  if (error_code != NO_ERROR)
 	    {
 	      ASSERT_ERROR ();
@@ -31031,17 +31143,14 @@ btree_range_scan_descending_fix_prev_leaf (THREAD_ENTRY * thread_p, BTREE_SCAN *
 }
 
 /*
- * btree_range_scan () - Generic function to do a range scan on b-tree. It can scan key by key starting with first
- * 			 (or last key for descending scans). For each key, it calls an internal function to process
- * 			 the key.
- *
- * return	      : Error code.
- * thread_p (in)      : Thread entry.
- * bts (in)	      : B-tree scan structure.
- * key_func (in)      : Internal function to call when an eligible key is found.
+ * btree_range_scan_keys () - btree_range_scan (); BY_BYTES: an ascending scan of a NUMERIC index, which compares the stored
+ *			       keys with the upper key and makes the value of a key only when it is used
  */
-int
-btree_range_scan (THREAD_ENTRY * thread_p, BTREE_SCAN * bts, BTREE_RANGE_SCAN_PROCESS_KEY_FUNC * key_func)
+/* *INDENT-OFF* */
+template <bool BY_BYTES>
+/* *INDENT-ON* */
+static int
+btree_range_scan_keys (THREAD_ENTRY * thread_p, BTREE_SCAN * bts, BTREE_RANGE_SCAN_PROCESS_KEY_FUNC * key_func)
 {
   int error_code = NO_ERROR;	/* Error code. */
 
@@ -31078,12 +31187,12 @@ btree_range_scan (THREAD_ENTRY * thread_p, BTREE_SCAN * bts, BTREE_RANGE_SCAN_PR
       if (!bts->is_scan_started)
 	{
 	  /* Must find a starting key. */
-	  error_code = btree_range_scan_start (thread_p, bts);
+	  error_code = btree_range_scan_start < BY_BYTES > (thread_p, bts);
 	}
       else
 	{
 	  /* Resume from current key. */
-	  error_code = btree_range_scan_resume (thread_p, bts);
+	  error_code = btree_range_scan_resume < BY_BYTES > (thread_p, bts);
 	}
 
       PERF_UTIME_TRACKER_TIME (thread_p, &bts->time_track, PSTAT_BT_TRAVERSE);
@@ -31146,7 +31255,7 @@ btree_range_scan (THREAD_ENTRY * thread_p, BTREE_SCAN * bts, BTREE_RANGE_SCAN_PR
 	    }
 	  /* Current key must be consumed. Find a new valid key. */
 	  assert (bts->key_status == BTS_KEY_IS_CONSUMED);
-	  error_code = btree_range_scan_advance_over_filtered_keys (thread_p, bts);
+	  error_code = btree_range_scan_advance_over_filtered_keys < BY_BYTES > (thread_p, bts);
 	  if (error_code != NO_ERROR)
 	    {
 	      ASSERT_ERROR ();
@@ -31244,6 +31353,24 @@ end:
 exit_on_error:
   error_code = error_code != NO_ERROR ? error_code : ER_FAILED;
   goto end;
+}
+
+/*
+ * btree_range_scan () - Generic function to do a range scan on b-tree. It can scan key by key starting with first
+ * 			 (or last key for descending scans). For each key, it calls an internal function to process
+ * 			 the key.
+ *
+ * return	      : Error code.
+ * thread_p (in)      : Thread entry.
+ * bts (in)	      : B-tree scan structure.
+ * key_func (in)      : Internal function to call when an eligible key is found.
+ */
+int
+btree_range_scan (THREAD_ENTRY * thread_p, BTREE_SCAN * bts, BTREE_RANGE_SCAN_PROCESS_KEY_FUNC * key_func)
+{
+  /* a descending scan looks up its last key after it left the leaf */
+  return TP_DOMAIN_TYPE (bts->btid_int.key_type) == DB_TYPE_NUMERIC && !bts->use_desc_index
+    ? btree_range_scan_keys < true > (thread_p, bts, key_func) : btree_range_scan_keys < false > (thread_p, bts, key_func);
 }
 
 /*

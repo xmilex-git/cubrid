@@ -68,7 +68,7 @@ rowset_col_fmt_of_type (int type_id, uint16_t * elem_size)
     }
   if (type_id == ROWSET_TYPE_NUMBERS)
     {
-      *elem_size = ROWSET_NUM_VALUE + sizeof (int16_t);
+      *elem_size = ROWSET_NUM_VALUE;
       return RCOL_FMT_NUMBERS;
     }
   if (type_id == DB_TYPE_NUMERIC || type_id == DB_TYPE_JSON || rowset_type_is_bits (type_id)

@@ -38,6 +38,7 @@
 #include <climits>
 #include <cstdlib>
 #include <cstring>
+#include <map>
 #include <set>
 #include <string>
 #include <vector>
@@ -229,11 +230,10 @@ namespace
 		EXPECT_EQ (state (), want_state);
 	      }
 	  }
-	of_statement (list_and_where, rows, want, want_state, most);
+	of_statement (path, list_and_where, rows, most);
       }
 
-      void of_statement (const std::string &list_and_where, const std::vector<value_row> &rows, const row_outcome &want,
-			 const std::vector<std::vector<std::string>> &want_state, size_t most)
+      void of_statement (row_path &path, const std::string &list_and_where, const std::vector<value_row> &rows, size_t most)
       {
 	if (list_and_where.find ("RAND (") != std::string::npos || list_and_where.find ("RANDOM (") != std::string::npos)
 	  {
@@ -245,6 +245,13 @@ namespace
 	      }
 	  }
 	fill (rows);
+	// a scan does not give the rows in the order of the insert, and a serial counts them as they come
+	const std::vector<value_row> scanned = in_scan_order (rows);
+	ASSERT_EQ (scanned.size (), rows.size ());
+	reset ();
+	seed_thread ();
+	const row_outcome want = path.run (scanned, most);
+	const auto want_state = state ();
 	reset ();
 	const sql_result result = run_sql ((statement (list_and_where, "ef_filled")
 					    + (most == 0 ? "" : " LIMIT " + std::to_string (most))).c_str ());
@@ -263,6 +270,28 @@ namespace
 	  }
 	EXPECT_EQ (state (), want_state);
 	sql ("TRUNCATE TABLE ef_filled");
+      }
+
+      // b is another one in every row
+      static std::vector<value_row> in_scan_order (const std::vector<value_row> &rows)
+      {
+	std::map<std::string, const value_row *> by_b;
+	for (const value_row &one : rows)
+	  {
+	    by_b[DB_IS_NULL (&one[1]) ? "NULL" : std::to_string (db_get_int (&one[1]))] = &one;
+	  }
+	EXPECT_EQ (by_b.size (), rows.size ());
+	std::vector<value_row> scanned;
+	for (const auto &texts : run_sql ("SELECT b FROM ef_filled").rows)
+	  {
+	    // the type, then the value
+	    const auto found = by_b.find (texts[0].substr (texts[0].rfind (' ') + 1));
+	    if (found != by_b.end ())
+	      {
+		scanned.push_back (*found->second);
+	      }
+	  }
+	return scanned;
       }
 
       static void fill (const std::vector<value_row> &rows)

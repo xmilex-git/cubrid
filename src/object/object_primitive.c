@@ -130,8 +130,6 @@ extern unsigned int db_on_server;
 #define PR_INHIBIT_OID_PROMOTION_DEFAULT (0)
 #endif
 
-#define FLOAT_NUMERIC_SIZE (NUMERIC_HEADER_SIZE + DB_NUMERIC_BUF_SIZE)
-
 #define STR_SIZE(prec, codeset)                                             \
      (((codeset) == INTL_CODESET_RAW_BITS) ? ((prec+7)/8) :		    \
       INTL_CODESET_MULT (codeset) * (prec))
@@ -818,6 +816,12 @@ static DB_VALUE_COMPARE_RESULT mr_data_cmpdisk_vobj (void *mem1, void *mem2, TP_
 						     int total_order, int *start_colp);
 static DB_VALUE_COMPARE_RESULT mr_cmpval_vobj (DB_VALUE * value1, DB_VALUE * value2, int do_coercion, int total_order,
 					       int *start_colp, int collation);
+/* room for a stored NUMERIC with the zero bytes behind it */
+#define PR_NUMERIC_ROOM ((int) DB_ALIGN (NUMERIC_DISK_MAX_SIZE, INT_ALIGNMENT))
+
+static int pr_numeric_to_disk (unsigned char *disk, const DB_VALUE * value, int align);
+static int pr_numeric_from_disk (DB_VALUE * value, const unsigned char *disk, const TP_DOMAIN * domain);
+static int mr_readval_numeric_internal (OR_BUF * buf, DB_VALUE * value, TP_DOMAIN * domain, int size, int align);
 static void mr_initmem_numeric (void *memptr, TP_DOMAIN * domain);
 static int mr_setmem_numeric (void *memptr, TP_DOMAIN * domain, DB_VALUE * value);
 static int mr_getmem_numeric (void *memptr, TP_DOMAIN * domain, DB_VALUE * value, bool copy);
@@ -8516,6 +8520,8 @@ mr_initmem_numeric (void *memptr, TP_DOMAIN * domain)
 }
 
 /*
+ * mr_setmem_numeric () - the memory of an instance holds the size of the stored form, as an int, and its bytes
+ *
  * Due to the "within tolerance" domain comparison used during attribute
  * assignment validation, we may receive a numeric whose precision is less
  * then the actual precision of the attribute.  In that case we should be doing
@@ -8542,46 +8548,24 @@ mr_setmem_numeric (void *memptr, TP_DOMAIN * domain, DB_VALUE * value)
     }
   else
     {
-      DB_C_NUMERIC num, src_num;
-      DB_C_NUMERIC data_dest;
-      int precision, scale, digits, byte_size;
+      int precision, scale;
       bool is_float_numeric = false;
 
-      src_num = db_get_numeric (value);
-      db_get_numeric_precision_and_scale (value, &precision, &scale, &digits, &is_float_numeric);
+      db_get_numeric_precision_and_scale (value, &precision, &scale, NULL, &is_float_numeric);
 
       /* this should have been handled by now */
-      if (src_num == NULL || (is_float_numeric == false && (precision != domain->precision || scale != domain->scale)))
+      if (db_get_numeric (value) == NULL
+	  || (is_float_numeric == false && (precision != domain->precision || scale != domain->scale)))
 	{
 	  error = ER_OBJ_DOMAIN_CONFLICT;
 	  er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, error, 1, "");
 	}
       else
 	{
-	  unsigned char header[NUMERIC_HEADER_SIZE];
-	  bool is_value_negative = DB_VALUE_NUMERIC_IS_VALUE_NEGATIVE (value);
+	  unsigned char disk[PR_NUMERIC_ROOM];
+	  const int size = pr_numeric_to_disk (disk, value, INT_ALIGNMENT);
 
-	  assert (digits >= 0 && digits <= DB_MAX_NUMERIC_PRECISION);
-	  byte_size = numeric_repr_disk_size_by_precision (digits);
-
-	  assert ((byte_size & NUMERIC_VALUE_SIGN_BIT_MASK) == 0);
-
-	  /* the header stores the digits of the value, not its type */
-	  precision = digits;
-
-	  header[0] = byte_size | (is_value_negative ? NUMERIC_VALUE_SIGN_BIT_MASK : 0x00);
-	  if (scale < 0)
-	    {
-	      header[1] = precision | NUMERIC_HEADER_SCALE_SIGN_BIT_MASK;
-	      header[2] = -(scale);
-	    }
-	  else
-	    {
-	      header[1] = precision;
-	      header[2] = scale;
-	    }
-
-	  new_ = (char *) db_private_alloc (NULL, byte_size);
+	  new_ = (char *) db_private_alloc (NULL, OR_INT_SIZE + size);
 	  if (new_ == NULL)
 	    {
 	      assert (er_errid () != NO_ERROR);
@@ -8593,14 +8577,8 @@ mr_setmem_numeric (void *memptr, TP_DOMAIN * domain, DB_VALUE * value)
 		{
 		  db_private_free_and_init (NULL, cur);
 		}
-
-	      num = (DB_C_NUMERIC) new_;
-	      memcpy (num, header, NUMERIC_HEADER_SIZE);
-
-	      data_dest = num + NUMERIC_HEADER_SIZE;
-
-	      numeric_repr_write_disk (data_dest, src_num, byte_size);
-
+	      memcpy (new_, &size, OR_INT_SIZE);
+	      memcpy (new_ + OR_INT_SIZE, disk, size);
 	      *mem = new_;
 	    }
 	}
@@ -8611,76 +8589,37 @@ mr_setmem_numeric (void *memptr, TP_DOMAIN * domain, DB_VALUE * value)
 static int
 mr_getmem_numeric (void *memptr, TP_DOMAIN * domain, DB_VALUE * value, bool copy)
 {
-  int error = NO_ERROR;
-  char **mem, *cur;
+  char *cur;
 
   if (value == NULL)
     {
-      return error;
+      return NO_ERROR;
     }
 
-  /* get to the current value */
-  mem = (char **) memptr;
-  cur = *mem;
-
+  cur = *(char **) memptr;
   if (cur == NULL)
     {
       db_value_domain_init (value, DB_TYPE_NUMERIC, domain->precision, domain->scale);
       value->need_clear = false;
+      return NO_ERROR;
     }
-  else
-    {
-      DB_C_NUMERIC num;
-      int byte_size = 0;
-      int precision, scale;
-      bool is_float_numeric = (domain->precision == DB_DEFAULT_NUMERIC_PRECISION);
-
-      num = (DB_C_NUMERIC) cur;
-      unsigned char header[NUMERIC_HEADER_SIZE] = { num[0], num[1], num[2] };
-
-      byte_size = (header[0] & 0x7F);
-      bool is_value_negative = (header[0] & NUMERIC_VALUE_SIGN_BIT_MASK) != 0;
-      precision = (header[1] & 0x7F);
-      bool is_negative_scale = (header[1] & NUMERIC_HEADER_SCALE_SIGN_BIT_MASK) != 0;
-      scale = is_negative_scale ? -header[2] : header[2];
-
-      num = (DB_C_NUMERIC) ((char *) cur + NUMERIC_HEADER_SIZE);
-
-      if (is_float_numeric)
-	{
-	  error = db_make_numeric (value, num, precision, scale, byte_size, is_value_negative, precision, true);
-	}
-      else
-	{
-	  /* the declared type comes from the domain, the digits from the header */
-	  assert (precision <= domain->precision && scale == domain->scale);
-	  error =
-	    db_make_numeric (value, num, domain->precision, scale, byte_size, is_value_negative, precision, false);
-	}
-      value->need_clear = false;
-    }
-
-  return error;
+  return pr_numeric_from_disk (value, (const unsigned char *) cur + OR_INT_SIZE, domain);
 }
 
 static void
 mr_data_writemem_numeric (OR_BUF * buf, void *memptr, TP_DOMAIN * domain)
 {
-  char **mem, *cur;
-  int disk_size;
+  char *cur = *(char **) memptr;
 
-  mem = (char **) memptr;
-  cur = *mem;
   if (cur != NULL)
     {
-      disk_size = OR_GET_BYTE (cur) & 0x7F;
-      or_put_data (buf, cur, disk_size);
+      or_put_data (buf, cur + OR_INT_SIZE, mr_data_lengthmem_numeric (memptr, domain, 1));
     }
 }
 
 /*
- * pr_numeric_mem_to_declared_size - rewrite a NUMERIC of instance memory, which holds its disk form
- *				      (mr_setmem_numeric ()), in pr_numeric_declared_size () bytes
+ * pr_numeric_mem_to_declared_size - rewrite a NUMERIC of instance memory (mr_setmem_numeric ()) in
+ *				      pr_numeric_declared_size () bytes
  *    return: NO_ERROR or error code
  *    memptr(in/out): the attribute in instance memory
  *    domain(in): its domain
@@ -8689,36 +8628,29 @@ int
 pr_numeric_mem_to_declared_size (void *memptr, TP_DOMAIN * domain)
 {
   char **mem = (char **) memptr;
-  int disk_size = pr_numeric_declared_size (domain);
-  DB_VALUE value;
-  OR_BUF buf;
+  const int declared_size = pr_numeric_declared_size (domain);
+  int size;
   char *new_;
-  int error;
 
-  if (*mem == NULL || (OR_GET_BYTE (*mem) & 0x7F) >= disk_size)
+  if (*mem == NULL)
+    {
+      return NO_ERROR;
+    }
+  size = mr_data_lengthmem_numeric (memptr, domain, 1);
+  if (size >= declared_size)
     {
       return NO_ERROR;
     }
 
-  error = mr_getmem_numeric (memptr, domain, &value, false);
-  if (error != NO_ERROR)
-    {
-      return error;
-    }
-
-  new_ = (char *) db_private_alloc (NULL, disk_size);
+  new_ = (char *) db_private_alloc (NULL, OR_INT_SIZE + declared_size);
   if (new_ == NULL)
     {
       assert (er_errid () != NO_ERROR);
       return er_errid ();
     }
-  or_init (&buf, new_, disk_size);
-  error = pr_numeric_writeval_sized (&buf, &value, disk_size);
-  if (error != NO_ERROR)
-    {
-      db_private_free_and_init (NULL, new_);
-      return error;
-    }
+  memcpy (new_, &declared_size, OR_INT_SIZE);
+  memcpy (new_ + OR_INT_SIZE, *mem + OR_INT_SIZE, size);
+  memset (new_ + OR_INT_SIZE + size, 0, declared_size - size);
 
   db_private_free_and_init (NULL, *mem);
   *mem = new_;
@@ -8728,8 +8660,7 @@ pr_numeric_mem_to_declared_size (void *memptr, TP_DOMAIN * domain)
 static void
 mr_data_readmem_numeric (OR_BUF * buf, void *memptr, TP_DOMAIN * domain, int size)
 {
-  char **mem, *cur, *new_;
-  int calc_size = 0;
+  char **mem, *new_;
 
   /* Must have an explicit size here - can't be determined from the domain */
   if (size < 0)
@@ -8747,29 +8678,11 @@ mr_data_readmem_numeric (OR_BUF * buf, void *memptr, TP_DOMAIN * domain, int siz
   else
     {
       mem = (char **) memptr;
-      cur = *mem;
-      /* should we be checking for existing numerics ? */
-#if 0
-      if (cur != NULL)
-	db_private_free_and_init (NULL, cur);
-#endif
-
       new_ = NULL;
       if (size)
 	{
-	  /* guard: declared disk_size must fit in buffer (covers the size byte and the payload read below) */
-	  if (buf->ptr + size > buf->endptr)
-	    {
-	      *mem = NULL;
-	      er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, ER_SM_CORRUPTED, 0);
-	      assert (false);
-	      return;
-	    }
-
-	  /* caller-supplied size must match the in-band header byte */
-	  calc_size = OR_GET_BYTE (buf->ptr) & 0x7F;
-
-	  if (size != calc_size)
+	  /* the declared size must hold the value and must fit in the buffer */
+	  if (buf->ptr + size > buf->endptr || numeric_disk_size ((const unsigned char *) buf->ptr) > size)
 	    {
 	      *mem = NULL;
 	      er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, ER_SM_CORRUPTED, 0);
@@ -8778,7 +8691,7 @@ mr_data_readmem_numeric (OR_BUF * buf, void *memptr, TP_DOMAIN * domain, int siz
 	    }
 
 	  /* allocate new memory */
-	  new_ = (char *) db_private_alloc (NULL, size);
+	  new_ = (char *) db_private_alloc (NULL, OR_INT_SIZE + size);
 	  if (new_ == NULL)
 	    {
 	      *mem = NULL;
@@ -8786,7 +8699,8 @@ mr_data_readmem_numeric (OR_BUF * buf, void *memptr, TP_DOMAIN * domain, int siz
 	    }
 
 	  /* read data from buffer into allocated memory */
-	  or_get_data (buf, new_, size);
+	  memcpy (new_, &size, OR_INT_SIZE);
+	  or_get_data (buf, new_ + OR_INT_SIZE, size);
 	}
 
       /* update pointer (caller is responsible for releasing the prior numeric, matching readmem_string/varbit) */
@@ -8810,34 +8724,22 @@ mr_freemem_numeric (void *mem)
 static int
 mr_index_lengthmem_numeric (void *memptr, TP_DOMAIN * domain)
 {
-  int len;
-
   /* index uses direct pointer, not pointer to pointer */
-  len = OR_GET_BYTE (memptr) & 0x7F;
-
-  return len;
+  return numeric_disk_size ((const unsigned char *) memptr);
 }
 
 static int
 mr_data_lengthmem_numeric (void *memptr, TP_DOMAIN * domain, int disk)
 {
-  char **mem, *cur;
-  int len;
+  int len = 0;
 
-  len = 0;
   if (!disk)
     {
       len = tp_Numeric.size;
     }
-  else if (memptr != NULL)
+  else if (memptr != NULL && *(char **) memptr != NULL)
     {
-      mem = (char **) memptr;
-      cur = *mem;
-
-      if (cur != NULL)
-	{
-	  len = OR_GET_BYTE (cur) & 0x7F;
-	}
+      memcpy (&len, *(char **) memptr, OR_INT_SIZE);
     }
 
   return len;
@@ -8891,36 +8793,108 @@ mr_setval_numeric (DB_VALUE * dest, const DB_VALUE * src, bool copy)
 static int
 mr_index_lengthval_numeric (DB_VALUE * value)
 {
-  return mr_data_lengthval_numeric (value, 1);
+  unsigned char disk[PR_NUMERIC_ROOM];
+
+  return (value != NULL && db_get_numeric (value) != NULL) ? pr_numeric_to_disk (disk, value, CHAR_ALIGNMENT) : 0;
 }
 
 static int
 mr_data_lengthval_numeric (DB_VALUE * value, int disk)
 {
-  int len = 0;
+  unsigned char bytes[PR_NUMERIC_ROOM];
 
-  if (value != NULL)
-    {
-      int digits = 0;
+  /* better have a non-NULL value by the time writeval is called ! */
+  return (value != NULL && db_get_numeric (value) != NULL) ? pr_numeric_to_disk (bytes, value, INT_ALIGNMENT) : 0;
+}
 
-      /* better have a non-NULL value by the time writeval is called ! */
-      (void) db_get_numeric_precision (value, &digits, NULL);
-      assert (digits >= 0 && digits <= DB_MAX_NUMERIC_PRECISION);
-      len = numeric_repr_disk_size_by_precision (digits);
-    }
-  return len;
+/*
+ * pr_numeric_stored_key_size () - The bytes of a stored NUMERIC that are its key in an index as they lie
+ *   return: the size
+ *   stored(in): the value in a heap record
+ */
+int
+pr_numeric_stored_key_size (const char *stored)
+{
+  return numeric_disk_size ((const unsigned char *) stored);
 }
 
 static int
 mr_index_writeval_numeric (OR_BUF * buf, DB_VALUE * value)
 {
-  return mr_data_writeval_numeric (buf, value);
+  unsigned char disk[PR_NUMERIC_ROOM];
+
+  if (value == NULL || db_get_numeric (value) == NULL)
+    {
+      return NO_ERROR;
+    }
+  return or_put_data (buf, (char *) disk, pr_numeric_to_disk (disk, value, CHAR_ALIGNMENT));
 }
 
 static int
 mr_data_writeval_numeric (OR_BUF * buf, DB_VALUE * value)
 {
   return pr_numeric_writeval_sized (buf, value, 0);
+}
+
+/*
+ * pr_numeric_to_disk () - the stored form of a NUMERIC value
+ *   return: its size, a multiple of align
+ *   disk(out): room for PR_NUMERIC_ROOM bytes
+ *   value(in): NUMERIC value, not NULL
+ *   align(in): INT_ALIGNMENT in a table and in the catalog: zero bytes follow; CHAR_ALIGNMENT in an index and a list file
+ */
+static int
+pr_numeric_to_disk (unsigned char *disk, const DB_VALUE * value, int align)
+{
+  int precision, scale, size;
+
+  db_get_numeric_precision_and_scale (value, &precision, &scale, NULL, NULL);
+  size = numeric_disk_write (disk, db_get_numeric (value), scale, DB_VALUE_NUMERIC_IS_VALUE_NEGATIVE (value));
+  while (size % align != 0)
+    {
+      disk[size++] = 0;
+    }
+  assert (size <= PR_NUMERIC_ROOM);
+  return size;
+}
+
+/*
+ * pr_numeric_from_disk () - the value of a stored NUMERIC
+ *   return: NO_ERROR or error code
+ *   value(out): NUMERIC value
+ *   disk(in): the stored form
+ *   domain(in): the declared type, or one without a precision
+ */
+static int
+pr_numeric_from_disk (DB_VALUE * value, const unsigned char *disk, const TP_DOMAIN * domain)
+{
+  unsigned char coefficient[DB_NUMERIC_BUF_SIZE];
+  int scale, digits, error;
+  bool is_negative;
+
+  if (domain->precision == DB_DEFAULT_NUMERIC_PRECISION)
+    {
+      if (!numeric_disk_read (disk, coefficient, &scale, &is_negative, &digits))
+	{
+	  assert (false);
+	  return ER_FAILED;
+	}
+      error = db_make_numeric (value, coefficient, digits, scale, DB_NUMERIC_BUF_SIZE, is_negative, digits, true);
+    }
+  else
+    {
+      /* a value does not tell its scale: it has that of the declared type */
+      if (!numeric_disk_read_declared (disk, coefficient, domain->scale, &is_negative, &digits))
+	{
+	  assert (false);
+	  return ER_FAILED;
+	}
+      assert (digits <= domain->precision);
+      error = db_make_numeric (value, coefficient, domain->precision, domain->scale, DB_NUMERIC_BUF_SIZE, is_negative,
+			       digits, false);
+    }
+  value->need_clear = false;
+  return error;
 }
 
 /*
@@ -8931,8 +8905,13 @@ mr_data_writeval_numeric (OR_BUF * buf, DB_VALUE * value)
 int
 pr_numeric_declared_size (const TP_DOMAIN * domain)
 {
-  assert (TP_DOMAIN_TYPE (domain) == DB_TYPE_NUMERIC && domain->precision <= DB_MAX_NUMERIC_PRECISION);
-  return numeric_repr_disk_size_by_precision (domain->precision);
+  const int precision = domain->precision, scale = domain->scale;
+  const int pairs = (scale & 1) != 0 ? precision / 2 + 1 : (precision + 1) / 2;
+
+  assert (TP_DOMAIN_TYPE (domain) == DB_TYPE_NUMERIC && precision <= DB_MAX_NUMERIC_PRECISION);
+
+  /* the length byte, the head, the pairs, the negative end */
+  return DB_ALIGN (1 + 1 + MIN (pairs + 1, NUMERIC_DISK_MAX_PAIRS), INT_ALIGNMENT);
 }
 
 /*
@@ -8940,55 +8919,28 @@ pr_numeric_declared_size (const TP_DOMAIN * domain)
  *    return: NO_ERROR or error code
  *    buf(in/out): translation buffer
  *    value(in): NUMERIC value
- *    disk_size(in): 0 for the size its digits take, or pr_numeric_declared_size () of the value's domain
+ *    disk_size(in): 0 for the size the value takes, or pr_numeric_declared_size () of the value's domain
  *
- * Readers take the size from the header, so a value written larger reads back the same.
+ * A value tells its own size, so a value written larger reads back the same.
  */
 int
 pr_numeric_writeval_sized (OR_BUF * buf, DB_VALUE * value, int disk_size)
 {
-  int rc = NO_ERROR;
+  unsigned char disk[PR_NUMERIC_ROOM];
+  int size, rc;
 
-  if (value != NULL)
+  if (value == NULL || db_get_numeric (value) == NULL)
     {
-      DB_C_NUMERIC numeric;
-      int precision, scale, digits;
-
-      numeric = db_get_numeric (value);
-      if (numeric != NULL)
-	{
-	  db_get_numeric_precision_and_scale (value, &precision, &scale, &digits, NULL);
-	  unsigned char header[NUMERIC_HEADER_SIZE];
-
-	  if (disk_size == 0)
-	    {
-	      disk_size = numeric_repr_disk_size_by_precision (digits);
-	    }
-	  assert (disk_size % 4 == 0 && disk_size >= numeric_repr_disk_size_by_precision (digits)
-		  && disk_size - NUMERIC_HEADER_SIZE <= DB_NUMERIC_BUF_SIZE);
-	  assert ((disk_size & NUMERIC_VALUE_SIGN_BIT_MASK) == 0);
-
-	  /* the header stores the digits of the value, not its type */
-	  precision = digits;
-
-	  header[0] = disk_size | (DB_VALUE_NUMERIC_IS_VALUE_NEGATIVE (value) ? NUMERIC_VALUE_SIGN_BIT_MASK : 0x00);
-	  if (scale < 0)
-	    {
-	      header[1] = precision | NUMERIC_HEADER_SCALE_SIGN_BIT_MASK;
-	      header[2] = -(scale);
-	    }
-	  else
-	    {
-	      header[1] = precision;
-	      header[2] = scale;
-	    }
-
-	  unsigned char digits[DB_NUMERIC_BUF_SIZE];
-
-	  or_put_data (buf, (char *) header, NUMERIC_HEADER_SIZE);
-	  numeric_repr_write_disk (digits, numeric, disk_size);
-	  rc = or_put_data (buf, (char *) digits, disk_size - NUMERIC_HEADER_SIZE);
-	}
+      return NO_ERROR;
+    }
+  size = pr_numeric_to_disk (disk, value, INT_ALIGNMENT);
+  assert (disk_size == 0 || disk_size >= size);
+  rc = or_put_data (buf, (char *) disk, size);
+  if (rc == NO_ERROR && disk_size > size)
+    {
+      memset (disk, 0, sizeof (disk));
+      assert (disk_size - size <= (int) sizeof (disk));
+      rc = or_put_data (buf, (char *) disk, disk_size - size);
     }
   return rc;
 }
@@ -8997,12 +8949,18 @@ static int
 mr_index_readval_numeric (OR_BUF * buf, DB_VALUE * value, TP_DOMAIN * domain, int size, bool copy, char *copy_buf,
 			  int copy_buf_len)
 {
-  return mr_data_readval_numeric (buf, value, domain, size, copy, copy_buf, copy_buf_len);
+  return mr_readval_numeric_internal (buf, value, domain, size, CHAR_ALIGNMENT);
 }
 
 static int
 mr_data_readval_numeric (OR_BUF * buf, DB_VALUE * value, TP_DOMAIN * domain, int size, bool copy, char *copy_buf,
 			 int copy_buf_len)
+{
+  return mr_readval_numeric_internal (buf, value, domain, size, INT_ALIGNMENT);
+}
+
+static int
+mr_readval_numeric_internal (OR_BUF * buf, DB_VALUE * value, TP_DOMAIN * domain, int size, int align)
 {
   int rc = NO_ERROR;
 
@@ -9013,16 +8971,16 @@ mr_data_readval_numeric (OR_BUF * buf, DB_VALUE * value, TP_DOMAIN * domain, int
 
   /*
    * If size is -1, the caller doesn't know the size and we must determine
-   * it from the domain.
+   * it from the value.
    */
   if (size == -1 || size == 1)
     {
-      /* guard: the leading size byte must be within buffer bounds */
+      /* guard: a value begins within the buffer */
       if (buf->ptr + OR_BYTE_SIZE > buf->endptr)
 	{
 	  return ER_FAILED;
 	}
-      size = OR_GET_BYTE (buf->ptr) & 0x7F;
+      size = DB_ALIGN (numeric_disk_size ((const unsigned char *) buf->ptr), align);
     }
 
   if (value == NULL)
@@ -9052,48 +9010,14 @@ mr_data_readval_numeric (OR_BUF * buf, DB_VALUE * value, TP_DOMAIN * domain, int
     }
   else
     {
-      /*
-       * the copy and no copy cases are identical because db_make_numeric
-       * will copy the bits into its internal buffer.
-       */
-      DB_C_NUMERIC num;
-      unsigned char *header;
-      int precision, scale;
-      bool is_float_numeric = (domain->precision == DB_DEFAULT_NUMERIC_PRECISION);
-      /* guard: NUMERIC_HEADER_SIZE bytes must be readable before parsing the header */
-      if (buf->ptr + NUMERIC_HEADER_SIZE > buf->endptr)
-	{
-	  return ER_FAILED;
-	}
-
-      header = (unsigned char *) buf->ptr;
-      size = (header[0] & 0x7F);
-
-      /* guard: declared disk_size must fit in buffer; check before further parsing to fail fast */
+      /* guard: the size must fit in the buffer */
       if (buf->ptr + size > buf->endptr)
 	{
 	  return ER_FAILED;
 	}
 
-      bool is_value_negative = (header[0] & NUMERIC_VALUE_SIGN_BIT_MASK) != 0;
-      precision = (header[1] & 0x7F);
-      bool is_negative_scale = (header[1] & NUMERIC_HEADER_SCALE_SIGN_BIT_MASK) != 0;
-      scale = is_negative_scale ? -(header[2]) : header[2];
-
-      num = (DB_C_NUMERIC) (buf->ptr + NUMERIC_HEADER_SIZE);
-
-      if (is_float_numeric)
-	{
-	  rc = db_make_numeric (value, num, precision, scale, size, is_value_negative, precision, true);
-	}
-      else
-	{
-	  /* the declared type comes from the domain, the digits from the header */
-	  assert (precision <= domain->precision && scale == domain->scale);
-	  rc = db_make_numeric (value, num, domain->precision, scale, size, is_value_negative, precision, false);
-	}
-
-      value->need_clear = false;
+      /* the copy and no copy cases are identical because the value is made in the DB_VALUE */
+      rc = pr_numeric_from_disk (value, (const unsigned char *) buf->ptr, domain);
       or_advance (buf, size);
     }
 
@@ -9111,62 +9035,9 @@ mr_index_cmpdisk_numeric (void *mem1, void *mem2, TP_DOMAIN * domain, int do_coe
 static DB_VALUE_COMPARE_RESULT
 mr_data_cmpdisk_numeric (void *mem1, void *mem2, TP_DOMAIN * domain, int do_coercion, int total_order, int *start_colp)
 {
-  DB_VALUE_COMPARE_RESULT c = DB_UNK;
-  OR_BUF buf;
-  DB_VALUE value1, value2;
-  DB_VALUE answer;
-  int rc = NO_ERROR;
-
   assert (domain != NULL);
 
-  /* CBRD-28356: the disk header holds the sign, the digits and the scale of each value, and the digits are one
-   * big-endian magnitude, so compare on the stored bytes as numeric_db_value_compare () compares the values: the sign
-   * first, then the magnitudes of two values of the same scale. Only values of different scales go through DB_VALUE. */
-  {
-    const unsigned char *h1 = (const unsigned char *) mem1;
-    const unsigned char *h2 = (const unsigned char *) mem2;
-    const bool neg1 = (h1[0] & NUMERIC_VALUE_SIGN_BIT_MASK) != 0;
-    const bool neg2 = (h2[0] & NUMERIC_VALUE_SIGN_BIT_MASK) != 0;
-    unsigned char m1[DB_NUMERIC_BUF_SIZE], m2[DB_NUMERIC_BUF_SIZE];
-    int cmp;
-
-    if (neg1 != neg2)
-      {
-	return neg1 ? DB_LT : DB_GT;
-      }
-    if ((h1[1] & NUMERIC_HEADER_SCALE_SIGN_BIT_MASK) == (h2[1] & NUMERIC_HEADER_SCALE_SIGN_BIT_MASK) && h1[2] == h2[2]
-	&& numeric_repr_read_disk (m1, h1 + NUMERIC_HEADER_SIZE, h1[0] & 0x7F)
-	&& numeric_repr_read_disk (m2, h2 + NUMERIC_HEADER_SIZE, h2[0] & 0x7F))
-      {
-	cmp = memcmp (m1, m2, DB_NUMERIC_BUF_SIZE);
-	return MR_CMP_RETURN_CODE (neg1 ? -cmp : cmp);
-      }
-  }
-
-  /* different scales: compare them as float values */
-  or_init (&buf, (char *) mem1, 0);
-  rc = mr_data_readval_numeric (&buf, &value1, &tp_Numeric_domain, -1, 0, NULL, 0);
-  if (rc != NO_ERROR)
-    {
-      return DB_UNK;
-    }
-
-  or_init (&buf, (char *) mem2, 0);
-  rc = mr_data_readval_numeric (&buf, &value2, &tp_Numeric_domain, -1, 0, NULL, 0);
-  if (rc != NO_ERROR)
-    {
-      return DB_UNK;
-    }
-
-  rc = numeric_db_value_compare (&value1, &value2, &answer);
-  if (rc != NO_ERROR)
-    {
-      return DB_UNK;
-    }
-
-  c = MR_CMP_RETURN_CODE (db_get_int (&answer));
-
-  return c;
+  return MR_CMP_RETURN_CODE (numeric_disk_compare ((const unsigned char *) mem1, (const unsigned char *) mem2));
 }
 
 static DB_VALUE_COMPARE_RESULT

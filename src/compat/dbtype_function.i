@@ -1685,19 +1685,16 @@ db_make_numeric (DB_VALUE * value, const DB_C_NUMERIC num, const int precision, 
 	  value->data.num.header.scale = scale;
 	}
 
-      if (!numeric_repr_read_disk (value->data.num.d.buf, num, byte_size))
-	{
-	  /* unreachable: byte_size is DB_NUMERIC_BUF_SIZE or the size of a disk value */
-	  assert_release_error (false);
-	  error = ER_FAILED;
-	}
+      assert (byte_size == DB_NUMERIC_BUF_SIZE);
+      memcpy (value->data.num.d.buf, num, DB_NUMERIC_BUF_SIZE);
 #if !defined (NDEBUG) && defined (__cplusplus)
-      else
 	{
 	  /* the digits given for a value, fixed or float, are the digits of its coefficient, zero has one. The C
 	   * build of this file cannot call the counter, which is C++ */
 	  const int coefficient_digits = numeric_get_precision_digits ((uint8_t *) value->data.num.d.buf);
 	  assert (digits == (coefficient_digits > 0 ? coefficient_digits : 1));
+	  /* the stored form holds every value that is made; a zero has no scale there */
+	  assert (numeric_db_value_is_zero (value) || numeric_fits (coefficient_digits, scale));
 	}
 #endif
     }

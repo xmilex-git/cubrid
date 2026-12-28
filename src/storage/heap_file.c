@@ -19026,6 +19026,70 @@ heap_attrvalue_get_index (int value_index, ATTR_ID * attrid, int *n_btids, BTID 
 #endif
 
 /*
+ * heap_attr_peek_numeric_key () - A NUMERIC of a record whose stored bytes are its key in an index
+ *   return: the size of the key; 0 when the value has to be read: NULL, outside the record, of an older representation
+ *   recdes(in):
+ *   att(in): the attribute in the last representation
+ *   attr_info(in):
+ *   key(out): the bytes, in the record
+ */
+static int
+heap_attr_peek_numeric_key (RECDES * recdes, OR_ATTRIBUTE * att, HEAP_CACHE_ATTRINFO * attr_info, const char **key)
+{
+  HEAP_REC_LAYOUT layout;
+  RECDES raw = { -1, -1, REC_UNKNOWN, NULL };
+  bool is_oos = false, is_lob;
+
+  if (TP_DOMAIN_TYPE (att->domain) != DB_TYPE_NUMERIC || attr_info->read_classrepr != attr_info->last_classrepr
+      || or_rep_id (recdes) != attr_info->last_classrepr->id)
+    {
+      return 0;
+    }
+
+  heap_rec_layout_init (&layout, recdes, attr_info);
+  if (att->is_fixed != 0)
+    {
+      heap_attrvalue_point_fixed (&layout, att, &raw, tp_domain_disk_size (att->domain));
+    }
+  else if (heap_attrvalue_point_variable (recdes, &layout, attr_info, att, &raw, &is_oos, &is_lob) != NO_ERROR)
+    {
+      return 0;			/* the reader of the value meets the error again and returns it */
+    }
+  if (raw.data == NULL || is_oos)
+    {
+      return 0;
+    }
+
+  *key = raw.data;
+  return pr_numeric_stored_key_size (raw.data);
+}
+
+/*
+ * heap_midxkey_copy_numeric () - Put a NUMERIC of a record into a key of several columns, its bytes as they lie
+ *   return: false when nothing is written and the value has to be read
+ */
+static bool
+heap_midxkey_copy_numeric (RECDES * recdes, OR_ATTRIBUTE * att, HEAP_CACHE_ATTRINFO * attr_info, OR_BUF * buf)
+{
+  const char *key;
+  const int size = heap_attr_peek_numeric_key (recdes, att, attr_info, &key);
+
+  return size > 0 && or_put_data (buf, key, size) == NO_ERROR;
+}
+
+/*
+ * heap_attrinfo_peek_numeric_key () - heap_attr_peek_numeric_key () for an index of one column
+ *   attr_info(in): the attribute information of the index
+ */
+int
+heap_attrinfo_peek_numeric_key (RECDES * recdes, HEAP_CACHE_ATTRINFO * attr_info, const char **key)
+{
+  assert (attr_info->num_values == 1);
+
+  return heap_attr_peek_numeric_key (recdes, attr_info->values[0].last_attrepr, attr_info, key);
+}
+
+/*
  * heap_midxkey_key_get () -
  *   return:
  *   recdes(in):
@@ -19049,6 +19113,8 @@ heap_midxkey_key_get (RECDES * recdes, DB_MIDXKEY * midxkey, int buf_size, OR_IN
   int error = NO_ERROR;
   TP_DOMAIN *set_domain = NULL;
   TP_DOMAIN *next_domain = NULL;
+
+  db_make_null (&value);
 
   assert (index != NULL);
 
@@ -19132,8 +19198,12 @@ heap_midxkey_key_get (RECDES * recdes, DB_MIDXKEY * midxkey, int buf_size, OR_IN
 
       or_multi_put_element_offset (nullmap_ptr, num_atts, CAST_BUFLEN (buf.ptr - buf.buffer), k);
 
-      error = heap_midxkey_get_value (recdes, atts[i], &value, attrinfo, pending);
-      if (error == NO_ERROR)
+      if (heap_midxkey_copy_numeric (recdes, atts[i], attrinfo, &buf))
+	{
+	  or_multi_set_not_null (nullmap_ptr, k);
+	  error = NO_ERROR;
+	}
+      else if ((error = heap_midxkey_get_value (recdes, atts[i], &value, attrinfo, pending)) == NO_ERROR)
 	{
 	  if (!DB_IS_NULL (&value))
 	    {
@@ -19258,6 +19328,8 @@ heap_midxkey_key_generate (THREAD_ENTRY * thread_p, RECDES * recdes, DB_MIDXKEY 
   OR_BUF buf;
   int error = NO_ERROR;
 
+  db_make_null (&value);
+
   /*
    * Make sure that we have the needed cached representation.
    */
@@ -19320,6 +19392,12 @@ heap_midxkey_key_generate (THREAD_ENTRY * thread_p, RECDES * recdes, DB_MIDXKEY 
       or_multi_put_element_offset (nullmap_ptr, num_vals, CAST_BUFLEN (buf.ptr - buf.buffer), k);
 
       att = heap_locate_attribute (att_ids[i], attrinfo);
+
+      if (heap_midxkey_copy_numeric (recdes, att, attrinfo, &buf))
+	{
+	  or_multi_set_not_null (nullmap_ptr, k);
+	  continue;
+	}
 
       error = heap_midxkey_get_value (recdes, att, &value, attrinfo);
       if (error == NO_ERROR)

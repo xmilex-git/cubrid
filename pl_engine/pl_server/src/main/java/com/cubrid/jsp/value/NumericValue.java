@@ -54,6 +54,10 @@ public class NumericValue extends Value {
     public static final int DB_MAX_NUMERIC_SCALE = 252;
     public static final int DB_MIN_NUMERIC_SCALE = -214;
 
+    // the digits before the decimal point of the greatest value and of the least one above 0, 1E-130
+    private static final int MAX_WHOLE_DIGITS = 126;
+    private static final int MIN_WHOLE_DIGITS = -129;
+
     public static final int DB_DEFAULT_NUMERIC_PRECISION = DB_MAX_NUMERIC_PRECISION;
     public static final int DB_DEFAULT_NUMERIC_SCALE = 0;
 
@@ -103,36 +107,33 @@ public class NumericValue extends Value {
         return new PrecisionScale(precision, scale);
     }
 
+    // the most digits of a value with so many before the decimal point, as numeric_max_digits () of
+    // the server
+    public static int maxDigits(int wholeDigits) {
+        return DB_MAX_NUMERIC_PRECISION - (wholeDigits & 1);
+    }
+
+    // the value as the server stores it: rounded half up, 0 when it is too small, null when it is
+    // too great
     public static BigDecimal adjustPrecisionScale(BigDecimal bd) {
         if (bd == null) {
             assert (false);
             return null;
         }
-
-        int precision = bd.precision();
-        int scale = bd.scale();
-
-        while (precision > DB_MAX_NUMERIC_PRECISION || scale > DB_MAX_NUMERIC_SCALE) {
-
-            if (scale > DB_MAX_NUMERIC_SCALE) {
-                bd = bd.setScale(DB_MAX_NUMERIC_SCALE, RoundingMode.HALF_UP);
-            } else {
-                scale -= (precision - DB_MAX_NUMERIC_PRECISION);
-                if (scale < DB_MIN_NUMERIC_SCALE) {
-                    break;
-                }
-                bd = bd.setScale(scale, RoundingMode.HALF_UP);
-            }
-
-            precision = bd.precision();
-            scale = bd.scale();
+        if (bd.signum() == 0) {
+            return bd;
         }
 
-        if (scale < DB_MIN_NUMERIC_SCALE) {
+        int whole = bd.precision() - bd.scale();
+        while (bd.precision() > maxDigits(whole)) {
+            bd = bd.setScale(maxDigits(whole) - whole, RoundingMode.HALF_UP);
+            whole = bd.precision() - bd.scale();
+        }
+
+        if (whole > MAX_WHOLE_DIGITS) {
             return null; // overflow
         }
-
-        return bd;
+        return whole < MIN_WHOLE_DIGITS ? BigDecimal.ZERO : bd;
     }
 
     @Override

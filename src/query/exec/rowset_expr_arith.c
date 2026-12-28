@@ -71,7 +71,7 @@ rex_numbers_compute (ROWSET_EXPR_STATE * x, const ROWSET_EXPR_STEP * step, const
   uint32_t row = 0;
   const int error = rowset_num_compute (OP, (const ROWSET_NUM *) a->data, rex_is_const_col (a),
 					(const ROWSET_NUM *) b->data, rex_is_const_col (b), (ROWSET_NUM *) to->data,
-					wanted, cnt, to->null_bits, &row);
+					wanted, cnt, &row);
 
   return __builtin_expect (error == NO_ERROR, 1) ? NO_ERROR
     : rowset_expr_row_error (x, rex_is_const_col (to) ? rex_first_active (rows) : row, error);

@@ -195,6 +195,7 @@ extern void numeric_coerce_num_to_int (DB_C_NUMERIC arg, int *answer, const bool
 extern int numeric_coerce_num_to_bigint (const unsigned char *arg, int scale, DB_BIGINT * answer,
 					 const bool is_value_negative);
 
+extern int numeric_make_float (DB_VALUE * result, const unsigned char *coefficient, int scale, bool is_negative);
 extern void numeric_coerce_dec_str_to_num (const char *dec_str, DB_C_NUMERIC result, bool * is_value_negative);
 extern void numeric_coerce_num_to_dec_str (const DB_VALUE * num_value, char *dec_str);
 
@@ -247,7 +248,6 @@ extern int float_numeric_db_value_sub (const DB_VALUE * dbv1, const DB_VALUE * d
 extern int float_numeric_db_value_mul (const DB_VALUE * dbv1, const DB_VALUE * dbv2, DB_VALUE * answer);
 extern int float_numeric_db_value_div (const DB_VALUE * dbv1, const DB_VALUE * dbv2, DB_VALUE * answer);
 extern int float_numeric_db_value_mod (const DB_VALUE * value1, const DB_VALUE * value2, DB_VALUE * result);
-extern int float_numeric_normalize_for_sort (DB_C_NUMERIC num, int scale, uint8_t * mantissa);
 
 /* NUMERIC hash */
 #if defined (__cplusplus)
@@ -362,86 +362,213 @@ extern int numeric_sum_acc_merge (SUM_ACC * acc, const SUM_ACC * other);
 extern int numeric_sum_acc_add_expr_val (SUM_ACC * acc, const NUMERIC_AGG_EXPR_VAL * val);
 extern int numeric_sum_acc_snapshot (const SUM_ACC * acc, DB_VALUE * result);
 
-/*
- * NUMERIC_HEADER_SIZE
- * The numeric header is 3 bytes in size.  Shared by every reader of the disk bytes (mr_data_readval_numeric () in
- * object_primitive.c, numeric_repr_read_disk ()), which must agree on where the digits start.
- * - header[0]: Total byte size of the numeric data (header + data).
- *              Bit 7 (0x80): Data sign bit (1 = negative, 0 = positive).
- *              Bits 0-6: Total byte size value (4 ~ 20 bytes).
- *                        Minimum: precision 1 -> data 1 byte + header 3 = 4 bytes (aligned to 4).
- *                        Maximum: precision 40 -> data 17 bytes + header 3 = 20 bytes (aligned to 20).
- * - header[1]: Precision and scale sign bit.
- *              Bit 7 (0x80): Scale sign bit (1 = negative scale, 0 = positive scale).
- *              Bits 0-6: Precision value (1 ~ 40).
- * - header[2]: Scale value.
- *              Bits 0-7: Scale absolute value (0 ~ 214).
- *                        Positive scale: 0 ~ 252.
- *                        Negative scale: -214 to -1 (stored as absolute value, sign in header[1] bit 7).
- */
-#define NUMERIC_HEADER_SIZE (3)
-
-/* how the digits of a NUMERIC value are laid out in its DB_VALUE buffer (DB_NUMERIC::d.buf) and on disk; outside
- * numeric_opfunc.c, code that reads or writes those bytes goes through numeric_repr_*. The magnitude is one
- * big-endian binary integer of DB_NUMERIC_BUF_SIZE bytes; the disk keeps its low bytes, the header plus the digits
- * padded to a multiple of 4. Plain C: dbtype_function.c is compiled as C. */
-
-/* disk size (header included) of a NUMERIC by its digits */
-static inline int
-numeric_repr_disk_size_by_precision (int precision)
-{
-  static const int size_by_precision[DB_MAX_NUMERIC_PRECISION + 1] = {
-    0, 4, 4, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 12, 12, 12, 12, 12, 12, 12,
-    12, 12, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 20, 20, 20, 20, 20, 20, 20, 20,
-    20
-  };
-
-  return size_by_precision[precision];
-}
-
-/* the buffer from the digits of a disk value of disk_size bytes, or from a whole buffer (DB_NUMERIC_BUF_SIZE); 0 for
- * any other size. A constant length per case keeps the copies inline moves on the row read path (a variable length
- * becomes rep stos/movs), and one switch for both keeps the row path to a single jump. */
-static inline int
-numeric_repr_read_disk (unsigned char *buf, const unsigned char *digits, int disk_size)
-{
-  switch (disk_size)
-    {
-    case 4:
-      memset (buf, 0, 16);
-      memcpy (buf + 16, digits, 1);
-      return 1;
-    case 8:
-      memset (buf, 0, 12);
-      memcpy (buf + 12, digits, 5);
-      return 1;
-    case 12:
-      memset (buf, 0, 8);
-      memcpy (buf + 8, digits, 9);
-      return 1;
-    case 16:
-      memset (buf, 0, 4);
-      memcpy (buf + 4, digits, 13);
-      return 1;
-    case DB_NUMERIC_BUF_SIZE:
-    case 20:
-      memcpy (buf, digits, DB_NUMERIC_BUF_SIZE);
-      return 1;
-    default:
-      return 0;
-    }
-}
-
-/* the digits of the disk value of disk_size bytes */
-static inline void
-numeric_repr_write_disk (unsigned char *digits, const unsigned char *buf, int disk_size)
-{
-  const int digits_size = disk_size - NUMERIC_HEADER_SIZE;
-
-  memcpy (digits, buf + DB_NUMERIC_BUF_SIZE - digits_size, digits_size);
-}
-
 #if defined (__cplusplus)
+/*
+ * The stored form of a NUMERIC, one string of bytes in table, index, list file, log and catalog. The bytes behind the length
+ * byte order as the values do, and equal values have equal bytes: 1.5 and 1.50 are one value.
+ *
+ *   [length byte] [head] [pair]... ([negative end])
+ *
+ * - length byte: the count of the bytes behind it, 1 to 21.
+ * - head: 0x80 alone is zero. The value is 0.P1P2P3... x 100^(e + 1) with pairs of decimal digits P, P1 > 0, for e from -65
+ *	to 62. The head of a positive value is 0xC1 + e, that of a negative one has all bits of it turned.
+ * - pair: a positive value has P + 1, a negative one 101 - P. There are up to 20, and zero pairs at the end are left out.
+ * - negative end: 0x66, above every pair, so of two negative values of which one begins as the other the longer one is
+ *	below. No value is longer than one of 20 pairs, which has none. A positive value has none: the shorter one is below.
+ *
+ * So a value has 40 digits when the count of those before the point is even and 39 when it is odd, and it is 0 or from
+ * 1E-130 up to below 1E126 (numeric_fits ()). It does not tell the scale it was written with: that of a declared type
+ * comes from the domain.
+ *
+ * In the instance of a table and in the catalog zero bytes follow up to a multiple of 4 (or up to the declared size,
+ * pr_numeric_declared_size ()): the offset of a column of variable size has two bits for flags. An index and a list file
+ * have none.
+ */
+#define NUMERIC_DISK_MAX_PAIRS (20)
+#define NUMERIC_DISK_MAX_SIZE (1 + 1 + NUMERIC_DISK_MAX_PAIRS)
+#define NUMERIC_DISK_ZERO (0x80)
+#define NUMERIC_DISK_BIAS (0xC1)
+#define NUMERIC_DISK_NEGATIVE_END (0x66)
+
+/* the digits before the decimal point of the greatest value and of the least one above 0, 1E-130 */
+#define NUMERIC_MAX_WHOLE_DIGITS (126)
+#define NUMERIC_MIN_WHOLE_DIGITS (-129)
+
+/* the most digits of a value with so many before the point: pairs lie on the point */
+STATIC_INLINE int
+numeric_max_digits (int whole_digits)
+{
+  return DB_MAX_NUMERIC_PRECISION - (whole_digits & 1);
+}
+
+/* whether the stored form holds a coefficient of so many digits that is not 0 */
+STATIC_INLINE bool
+numeric_fits (int digits, int scale)
+{
+  const int whole = digits - scale;
+
+  return digits <= numeric_max_digits (whole) && whole >= NUMERIC_MIN_WHOLE_DIGITS && whole <= NUMERIC_MAX_WHOLE_DIGITS;
+}
+
+/* whether the stored form holds every coefficient of up to 39 digits with this scale */
+STATIC_INLINE bool
+numeric_scale_is_near (int scale)
+{
+  return scale >= 39 - NUMERIC_MAX_WHOLE_DIGITS && scale <= 1 - NUMERIC_MIN_WHOLE_DIGITS;
+}
+
+/* 8 bytes as a number, the greatest byte first */
+STATIC_INLINE uint64_t
+numeric_disk_get_be64 (const unsigned char *bytes)
+{
+  uint64_t word;
+
+  memcpy (&word, bytes, sizeof (word));
+  return __builtin_bswap64 (word);
+}
+
+/* whether a read of a few words at the address stays in its memory page, which the value begins in */
+STATIC_INLINE bool
+numeric_disk_may_read_words (const unsigned char *disk)
+{
+  return ((uintptr_t) disk & 4095) <= 4096 - 32;
+}
+
+/* the bytes behind the length byte */
+STATIC_INLINE int
+numeric_disk_compared_size (const unsigned char *disk)
+{
+  return disk[0];
+}
+
+/* the size of a stored value, without the zero bytes that can follow */
+STATIC_INLINE int
+numeric_disk_size (const unsigned char *disk)
+{
+  return 1 + disk[0];
+}
+
+/* the pairs of a stored value, 0 for zero */
+STATIC_INLINE int
+numeric_disk_pairs (const unsigned char *disk)
+{
+  return disk[0] - 1 - (disk[disk[0]] == NUMERIC_DISK_NEGATIVE_END && disk[1] < NUMERIC_DISK_ZERO);
+}
+
+/* the decimals that the pairs of a stored value show, an even number and negative above 100^20 */
+STATIC_INLINE int
+numeric_disk_scale (const unsigned char *disk, int pairs)
+{
+  const unsigned char head = disk[1] < NUMERIC_DISK_ZERO ? (unsigned char) ~disk[1] : disk[1];
+
+  return pairs == 0 ? 0 : 2 * (pairs - 1 - ((int) head - NUMERIC_DISK_BIAS));
+}
+
+/*
+ * numeric_disk_compare () - compare two stored values
+ *   return: -1, 0 or 1
+ */
+STATIC_INLINE int
+numeric_disk_compare (const unsigned char *disk1, const unsigned char *disk2)
+{
+  const int size1 = numeric_disk_compared_size (disk1), size2 = numeric_disk_compared_size (disk2);
+  const int size = size1 < size2 ? size1 : size2;
+
+  if (numeric_disk_may_read_words (disk1) && numeric_disk_may_read_words (disk2))
+    {
+      int i;
+
+      for (i = 0; i < size; i += 8)
+	{
+	  const uint64_t word1 = numeric_disk_get_be64 (disk1 + 1 + i), word2 = numeric_disk_get_be64 (disk2 + 1 + i);
+
+	  if (word1 != word2)
+	    {
+	      /* a difference behind the shorter value is none */
+	      if (i + __builtin_clzll (word1 ^ word2) / 8 < size)
+		{
+		  return word1 < word2 ? -1 : 1;
+		}
+	      break;
+	    }
+	}
+    }
+  else
+    {
+      const int cmp = memcmp (disk1 + 1, disk2 + 1, size);
+
+      if (cmp != 0)
+	{
+	  return cmp < 0 ? -1 : 1;
+	}
+    }
+  return (size1 > size2) - (size1 < size2);
+}
+
+/* 8 pairs, the greatest in the highest byte, as a number below 10^16 */
+STATIC_INLINE uint64_t
+numeric_disk_join_pairs (uint64_t pairs)
+{
+  pairs = ((pairs >> 8) & 0x00FF00FF00FF00FFULL) * 100 + (pairs & 0x00FF00FF00FF00FFULL);
+  pairs = ((pairs >> 16) & 0x0000FFFF0000FFFFULL) * 10000 + (pairs & 0x0000FFFF0000FFFFULL);
+  return (pairs >> 32) * 100000000 + (pairs & 0xFFFFFFFFULL);
+}
+
+/*
+ * numeric_disk_read_u64 () - a stored value of at most 8 pairs, for the loops over rows
+ *   return: false for any other value; numeric_disk_read_u128 () reads it then
+ *   coefficient(out): below 10^18
+ *   scale(out): 0 or more; it is the least even one that the value has
+ */
+STATIC_INLINE bool
+numeric_disk_read_u64 (const unsigned char *disk, uint64_t * coefficient, int *scale, bool * is_negative)
+{
+  const uint64_t ones = 0x0101010101010101ULL;
+  const bool negative = disk[1] < NUMERIC_DISK_ZERO;
+  const int count = numeric_disk_pairs (disk);
+  uint64_t word, number;
+  int shown, unused;
+
+  *is_negative = negative;
+  if (count == 0)
+    {
+      *coefficient = 0;
+      *scale = 0;
+      return true;
+    }
+  if (count > 8 || !numeric_disk_may_read_words (disk))
+    {
+      return false;
+    }
+
+  unused = 64 - 8 * count;
+  word = numeric_disk_get_be64 (disk + 2) >> unused;
+  number = numeric_disk_join_pairs (negative ? (ones >> unused) * 101 - word : word - (ones >> unused));
+  shown = numeric_disk_scale (disk, count);
+  if (shown < 0)
+    {
+      if (2 * count - shown > 18)
+	{
+	  return false;
+	}
+      number *= (uint64_t) numeric_pow10_u128.value[-shown];
+      shown = 0;
+    }
+  *coefficient = number;
+  *scale = shown;
+  return true;
+}
+
+extern int numeric_disk_write (unsigned char *disk, const unsigned char *coefficient, int scale, bool is_negative);
+extern bool numeric_disk_read_u128 (const unsigned char *disk, uint128_t * coefficient, int *scale, bool * is_negative,
+				    int *digits);
+extern bool numeric_disk_read (const unsigned char *disk, unsigned char *coefficient, int *scale, bool * is_negative,
+			       int *digits);
+extern bool numeric_disk_read_declared (const unsigned char *disk, unsigned char *coefficient, int scale,
+					bool * is_negative, int *digits);
+extern bool numeric_disk_is_sound (const unsigned char *disk, unsigned int size);
+extern bool numeric_u128_to_scale (uint128_t * coefficient, int scale, int to_scale);
+
 /*
  * numeric_hash_mod () - reduce a value mod NUMERIC_HASH_PRIME
  *   return: the value mod 2^61 - 1
@@ -531,7 +658,7 @@ numeric_hash_magnitude (uint64_t top, uint64_t high, uint64_t low, int scale, bo
  *
  * Behavior:
  *   NUMERIC values equal in value (1.5 as 15 at scale 1, 1.50 as 150 at scale 2) give one residue, whatever their
- *   precision and scale. Unlike float_numeric_normalize_for_sort (), the hash keeps no order.
+ *   precision and scale. The hash keeps no order.
  *
  * Method:
  *   The value is its magnitude x 10^-scale, and 10 has an inverse mod the prime, so no trailing zero is stripped or

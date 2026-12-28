@@ -862,12 +862,10 @@ static unsigned char float_numeric_sub (const uint64_t * arg1_word, const uint64
 static void numeric_mul (DB_C_NUMERIC a1, DB_C_NUMERIC a2, DB_C_NUMERIC answer, bool * is_value_negative);
 static void float_numeric_mul (const uint64_t * dbv1_word, const uint64_t * dbv2_word, uint64_t * result_word,
 			       int calc_words, int calc_nbytes);
-static int float_numeric_mul_fast (const uint64_t * dbv1_word, const uint64_t * dbv2_word, uint64_t * result_word,
-				   int calc_words, uint8_t * result_buf, int *result_scale);
-static void float_numeric_div_fast (uint64_t dividend_val, uint64_t divisor_val, int prec1, int scale1, int prec2,
+static int float_numeric_div_fast (uint64_t dividend_val, uint64_t divisor_val, int prec1, int scale1, int prec2,
 				    int scale2, int exponent_diff, uint8_t * result_buf, int *result_prec_out,
 				    int *result_scale_out, bool * result_sign);
-static void float_numeric_mod_fast (uint64_t dividend_val, uint64_t divisor_val, uint8_t * result_buf,
+static int float_numeric_mod_fast (uint64_t dividend_val, uint64_t divisor_val, uint8_t * result_buf,
 				    int *result_prec_out, int *result_scale_out, bool * result_sign);
 static int knuth_find_first_nz_idx (const knuth_digit_t * digit_buf, int total_digits);
 static unsigned int knuth_count_leading_zero_bits (knuth_digit_t value);
@@ -899,11 +897,6 @@ static int analyze_numeric_string (const char *astring, int astring_length, INTL
 				   char *int_digits, int *int_len, char *frac_digits, int *frac_len,
 				   int *frac_first_sig_digit, int *frac_last_sig_digit, bool * is_zero,
 				   bool * is_empty);
-static void determine_prec_scale (const char *int_digits, int int_len, const char *frac_digits, int frac_len,
-				  int frac_first_sig_digit, int frac_last_sig_digit, char *num_string, int *out_prec,
-				  int *out_scale);
-static void determine_round (char *out_str, int *out_prec, int *out_scale, int tmp_int_len, int tmp_frac_len,
-			     int frac_zero_cnt, char next_digit);
 static void numeric_get_integral_part (const DB_C_NUMERIC num, const int src_prec, const int src_scale,
 				       const int dst_prec, DB_C_NUMERIC dest);
 static void numeric_get_fractional_part (const DB_C_NUMERIC num, const int src_scale, const int dst_prec,
@@ -918,9 +911,9 @@ static int float_numeric_div_normalize (uint64_t * dbv_buf, int calc_words, int 
 static void float_numeric_increment (uint64_t * calc_buf, int calc_words, uint64_t val);
 static int numeric_operation_compare (const uint8_t * dbv1_buf, const uint8_t * dbv2_buf, int calc_bytes);
 static int float_numeric_operation_compare (const uint64_t * arg1_word, const uint64_t * arg2_word, int calc_words);
-static int float_numeric_check_overflow_and_adjust_scale (int *result_prec, int *result_scale, DB_VALUE * answer);
-static int float_numeric_round_and_pack (uint64_t * word_buf, int calc_words, int calc_nbytes,
-					 uint8_t * result_buf, int *result_prec, int *result_scale);
+static int float_numeric_round_and_pack (uint64_t * word_buf, int calc_words, int calc_nbytes, bool is_quotient,
+					 uint8_t * result_buf, int *result_prec, int *result_scale,
+					 bool * result_sign);
 static int compare_mantissa_same_exponent (uint64_t * dividend_word, uint64_t * divisor_word,
 					   int calc_words, int calc_nbytes, int prec1, int prec2);
 static int float_numeric_compare_rem_round_up (const uint64_t * rem, const uint64_t * div, int calc_words);
@@ -1642,47 +1635,6 @@ float_numeric_mul (const uint64_t * dbv1_word, const uint64_t * dbv2_word, uint6
 }
 
 /*
- * float_numeric_mul_fast () -
- *   return: estimated decimal digit count of result
- *   dbv1_word(in)    : operand 1 (word array)
- *   dbv2_word(in)    : operand 2 (word array)
- *   result_word(out) : result buffer (word array)
- *   calc_words(in)   : number of words (expected 3 for fast path)
- *   result_buf(out)  : result in 17-byte NUMERIC format
- *
- * Note: Optimized multiplication for 64-bit operands (LSW only).
- *       Computes a 128-bit product and stores it into the lower
- *       two words of the result. The result is then converted to
- *       byte format and its decimal digit count is returned.
- */
-static int
-float_numeric_mul_fast (const uint64_t * dbv1_word, const uint64_t * dbv2_word, uint64_t * result_word, int calc_words,
-			uint8_t * result_buf, int *result_scale)
-{
-  /* fast path: multiply least significant 64-bit words (word[2]) -> 128-bit result */
-  uint128_t prod = (uint128_t) dbv1_word[2] * dbv2_word[2];
-
-  result_word[2] = (uint64_t) prod;
-  result_word[1] = (uint64_t) (prod >> 64);
-
-  if (*result_scale > DB_MAX_NUMERIC_SCALE)
-    {
-      int scale_overflow = *result_scale - DB_MAX_NUMERIC_SCALE;
-      *result_scale = DB_MAX_NUMERIC_SCALE;
-
-      if (float_numeric_div_normalize (result_word, calc_words, NUMERIC_GET_BYTE_COUNT (calc_words), scale_overflow) >=
-	  ROUND_HALF_UP_DIGIT)
-	{
-	  (void) float_numeric_increment (result_word, calc_words, 1);
-	}
-    }
-
-  numeric_words_to_bytes (result_word, calc_words, result_buf);
-
-  return numeric_digits_u128 (((uint128_t) result_word[1] << 64) | result_word[2]);
-}
-
-/*
  * float_numeric_div_fast () -
  *   dividend_val(in)     : 64-bit dividend
  *   divisor_val(in)      : 64-bit divisor
@@ -1697,14 +1649,14 @@ float_numeric_mul_fast (const uint64_t * dbv1_word, const uint64_t * dbv2_word, 
  *       Uses 64-bit mantissa with multi-precision scaling.
  *       The process consists of normalization, MSW-first division, and rounding.
  */
-static void
+static int
 float_numeric_div_fast (uint64_t dividend_val, uint64_t divisor_val,
 			int prec1, int scale1, int prec2, int scale2,
 			int exponent_diff, uint8_t * result_buf, int *result_prec_out, int *result_scale_out,
 			bool * result_sign)
 {
   int i;
-  int result_prec, result_scale, result_digits, exponent10;
+  int result_scale, result_digits, exponent10;
   enum
   { WORD_COUNT = NUMERIC_AS_WORDS + 1 };
   int word_bytes = NUMERIC_AS_WORD_BYTES + 8;
@@ -1737,14 +1689,8 @@ float_numeric_div_fast (uint64_t dividend_val, uint64_t divisor_val,
 
   /* 2) mantissa calculations */
   result_digits = (mantissa_compare >= 0) ? (exponent_diff + 1) : exponent_diff;
-  result_scale = DB_MAX_NUMERIC_PRECISION - result_digits;
+  result_scale = numeric_max_digits (result_digits) - result_digits;
   exponent10 = result_scale + (scale2 - scale1);
-  if (result_scale > DB_MAX_NUMERIC_SCALE)
-    {
-      int scale_overflow = DB_MAX_NUMERIC_SCALE + result_digits;
-      exponent10 -= (DB_MAX_NUMERIC_PRECISION - scale_overflow);
-      result_scale = DB_MAX_NUMERIC_SCALE;
-    }
 
   /* 3) scale the dividend (normalization). exponent10 > 0 shifts up, < 0 truncates */
   if (exponent10 > 0)
@@ -1772,19 +1718,10 @@ float_numeric_div_fast (uint64_t dividend_val, uint64_t divisor_val,
     }
 
   /* 6) round and pack to DB_NUMERIC_BUF_SIZE bytes */
-  result_prec = float_numeric_get_decimal_digit (quotient_word, WORD_COUNT);
-  if (*result_sign && result_prec == 1 && quotient_word[WORD_COUNT - 1] == 0)
-    {
-      /* Prevent -0; zero is always treated as positive. */
-      *result_sign = false;
-    }
-  /*
-   * Ignoring the return value here is intentional: any scale boundary overflow
-   * from round-carry is surfaced by the caller's float_numeric_check_overflow_and_adjust_scale().
-   */
-  (void) float_numeric_round_and_pack (quotient_word, WORD_COUNT, word_bytes, result_buf, &result_prec, &result_scale);
-  *result_prec_out = result_prec;
+  *result_prec_out = float_numeric_get_decimal_digit (quotient_word, WORD_COUNT);
   *result_scale_out = result_scale;
+  return float_numeric_round_and_pack (quotient_word, WORD_COUNT, word_bytes, true, result_buf, result_prec_out,
+				       result_scale_out, result_sign);
 }
 
 /*
@@ -1799,13 +1736,12 @@ float_numeric_div_fast (uint64_t dividend_val, uint64_t divisor_val,
  *       Computes remainder using 64-bit arithmetic and stores it
  *       in NUMERIC format.
  */
-static void
+static int
 float_numeric_mod_fast (uint64_t dividend_val, uint64_t divisor_val,
 			uint8_t * result_buf, int *result_prec_out, int *result_scale_out, bool * result_sign)
 {
   assert (divisor_val != 0);
 
-  int result_scale = *result_scale_out;
   uint64_t remainder = dividend_val % divisor_val;
 
   /*
@@ -1818,20 +1754,9 @@ float_numeric_mod_fast (uint64_t dividend_val, uint64_t divisor_val,
    */
   uint64_t result_word[NUMERIC_AS_WORDS] = { 0, 0, remainder };
 
-  int result_prec = numeric_digits_u128 (remainder);
-  if (*result_sign && result_prec == 1 && result_word[NUMERIC_AS_WORDS - 1] == 0)
-    {
-      /* Prevent -0; zero is always treated as positive. */
-      *result_sign = false;
-    }
-  /*
-   * Ignoring the return value here is intentional: any scale boundary overflow
-   * from round-carry is surfaced by the caller's float_numeric_check_overflow_and_adjust_scale().
-   */
-  (void) float_numeric_round_and_pack (result_word, NUMERIC_AS_WORDS, NUMERIC_AS_WORD_BYTES,
-				       result_buf, &result_prec, &result_scale);
-  *result_prec_out = result_prec;
-  *result_scale_out = result_scale;
+  *result_prec_out = numeric_digits_u128 (remainder);
+  return float_numeric_round_and_pack (result_word, NUMERIC_AS_WORDS, NUMERIC_AS_WORD_BYTES, false, result_buf,
+				       result_prec_out, result_scale_out, result_sign);
 }
 
 /*
@@ -2811,7 +2736,6 @@ numeric_raw_to_dbv (int error, const NUMERIC_RAW * raw, DB_VALUE * answer)
       db_value_domain_init (answer, DB_TYPE_NUMERIC, DB_DEFAULT_PRECISION, DB_DEFAULT_SCALE);
       return error;
     }
-  /* numeric_raw_mul () can give a scale below DB_MIN_NUMERIC_SCALE, for which this makes a NULL */
   (void) db_make_numeric (answer, (DB_C_NUMERIC) raw->digits, raw->precision, raw->scale, DB_NUMERIC_BUF_SIZE,
 			  raw->is_negative, raw->precision, true);
   return NO_ERROR;
@@ -2886,30 +2810,16 @@ numeric_raw_add (const NUMERIC_VIEW * a, const NUMERIC_VIEW * b, bool subtract, 
       result_sign = b_is_negative;
     }
 
-  /* 6) check and recalculate precision/scale of the addition result */
+  /* 6) round and pack to DB_NUMERIC_BUF_SIZE bytes */
   result_prec = float_numeric_get_decimal_digit (result_word, calc_words);
-  if (result_sign && result_prec == 1 && result_word[calc_words - 1] == 0)
-    {
-      /* Prevent -0; zero is always treated as positive. */
-      result_sign = false;
-    }
-
-  ret = float_numeric_check_overflow_and_adjust_scale (&result_prec, &result_scale, NULL);
+  ret = float_numeric_round_and_pack (result_word, calc_words, calc_nbytes, false, out->digits, &result_prec,
+				      &result_scale, &result_sign);
   if (ret != NO_ERROR)
     {
       return ret;
     }
 
-  /* 7) round and pack to DB_NUMERIC_BUF_SIZE bytes */
-  ret = float_numeric_round_and_pack (result_word, calc_words, calc_nbytes, out->digits, &result_prec, &result_scale);
-  if (ret != NO_ERROR)
-    {
-      TP_DOMAIN *domain = tp_domain_resolve_default (DB_TYPE_NUMERIC);
-      er_set (ER_WARNING_SEVERITY, ARG_FILE_LINE, ER_IT_DATA_OVERFLOW, 1, pr_type_name (TP_DOMAIN_TYPE (domain)));
-      return ret;
-    }
-
-  /* 8) store result */
+  /* 7) store result */
   numeric_raw_set (out, result_prec, result_scale, result_sign);
 
   return ret;
@@ -2961,60 +2871,22 @@ numeric_raw_mul (const NUMERIC_VIEW * a, const NUMERIC_VIEW * b, NUMERIC_RAW * o
   numeric_bytes_to_words (a->digits, DB_NUMERIC_BUF_SIZE, dbv1_word, calc_words, calc_nbytes);
   numeric_bytes_to_words (b->digits, DB_NUMERIC_BUF_SIZE, dbv2_word, calc_words, calc_nbytes);
 
-  /* fast path; kept for the result scales the word path declines: below -214 it returns the product where the
-   * general path reports an overflow */
-  if (calc_words == NUMERIC_AS_WORDS && (dbv1_word[0] | dbv1_word[1] | dbv2_word[0] | dbv2_word[1]) == 0)
-    {
-      result_prec = float_numeric_mul_fast (dbv1_word, dbv2_word, result_word, calc_words, out->digits, &result_scale);
-      if (result_sign && result_prec == 1 && result_word[calc_words - 1] == 0)
-	{
-	  /* Prevent -0; zero is always treated as positive. */
-	  result_sign = false;
-	}
-      numeric_raw_set (out, result_prec, result_scale, result_sign);
-      return ret;
-    }
-
   /* 4) scale adjustments */
   // multiplication does not require scale adjustments
 
   /* 5) multiplication */
   float_numeric_mul (dbv1_word, dbv2_word, result_word, calc_words, calc_nbytes);
 
-  /* 6) check and recalculate precision/scale of the multiplication result */
-  if (result_scale > DB_MAX_NUMERIC_SCALE)
-    {
-      int scale_overflow = result_scale - DB_MAX_NUMERIC_SCALE;
-      result_scale = DB_MAX_NUMERIC_SCALE;
-
-      if (float_numeric_div_normalize (result_word, calc_words, calc_nbytes, scale_overflow) >= ROUND_HALF_UP_DIGIT)
-	{
-	  (void) float_numeric_increment (result_word, calc_words, 1);
-	}
-    }
+  /* 6) round and pack to DB_NUMERIC_BUF_SIZE bytes */
   result_prec = float_numeric_get_decimal_digit (result_word, calc_words);
-  if (result_sign && result_prec == 1 && result_word[calc_words - 1] == 0)
-    {
-      /* Prevent -0; zero is always treated as positive. */
-      result_sign = false;
-    }
-
-  ret = float_numeric_check_overflow_and_adjust_scale (&result_prec, &result_scale, NULL);
+  ret = float_numeric_round_and_pack (result_word, calc_words, calc_nbytes, false, out->digits, &result_prec,
+				      &result_scale, &result_sign);
   if (ret != NO_ERROR)
     {
       return ret;
     }
 
-  /* 7) round and pack to DB_NUMERIC_BUF_SIZE bytes */
-  ret = float_numeric_round_and_pack (result_word, calc_words, calc_nbytes, out->digits, &result_prec, &result_scale);
-  if (ret != NO_ERROR)
-    {
-      TP_DOMAIN *domain = tp_domain_resolve_default (DB_TYPE_NUMERIC);
-      er_set (ER_WARNING_SEVERITY, ARG_FILE_LINE, ER_IT_DATA_OVERFLOW, 1, pr_type_name (TP_DOMAIN_TYPE (domain)));
-      return ret;
-    }
-
-  /* 8) store result */
+  /* 7) store result */
   numeric_raw_set (out, result_prec, result_scale, result_sign);
 
   return ret;
@@ -3064,11 +2936,8 @@ numeric_div_views (const NUMERIC_VIEW * a, const NUMERIC_VIEW * b, NUMERIC_RAW *
   /* fast path */
   if (prec1 <= NUMERIC_DIGITS_PER_WORD && prec2 <= NUMERIC_DIGITS_PER_WORD)
     {
-      float_numeric_div_fast (dbv1_word[2], dbv2_word[2],
-			      prec1, scale1, prec2, scale2,
-			      exponent_diff, out->digits, &result_prec, &result_scale, &result_sign);
-
-      ret = float_numeric_check_overflow_and_adjust_scale (&result_prec, &result_scale, NULL);
+      ret = float_numeric_div_fast (dbv1_word[2], dbv2_word[2], prec1, scale1, prec2, scale2, exponent_diff, out->digits,
+				    &result_prec, &result_scale, &result_sign);
       if (ret == NO_ERROR)
 	{
 	  numeric_raw_set (out, result_prec, result_scale, result_sign);
@@ -3082,21 +2951,8 @@ numeric_div_views (const NUMERIC_VIEW * a, const NUMERIC_VIEW * b, NUMERIC_RAW *
   int result_digits = (mantissa_compare >= 0) ? (exponent_diff + 1) : exponent_diff;
 
   /* 5) mantissa calculations */
-  result_prec = DB_MAX_NUMERIC_PRECISION;
-  result_scale = result_prec - result_digits;
+  result_scale = numeric_max_digits (result_digits) - result_digits;
   exponent10 = (result_scale) + (scale2 - scale1);
-  if (result_scale > DB_MAX_NUMERIC_SCALE)
-    {
-      int scale_overflow = DB_MAX_NUMERIC_SCALE + result_digits;
-      exponent10 -= (DB_MAX_NUMERIC_PRECISION - scale_overflow);
-      result_scale = DB_MAX_NUMERIC_SCALE;
-    }
-
-  ret = float_numeric_check_overflow_and_adjust_scale (&result_prec, &result_scale, NULL);
-  if (ret != NO_ERROR)
-    {
-      return ret;
-    }
 
   /* 6) initialize new calculation buffers and pad absolute values */
   needed_bytes = _gv_numeric_precision_to_bytes_lookup[(exponent10 > 0) ? exponent10 : 0];
@@ -3137,34 +2993,16 @@ numeric_div_views (const NUMERIC_VIEW * a, const NUMERIC_VIEW * b, NUMERIC_RAW *
       (void) float_numeric_increment (quotient_work, calc_words, 1);
     }
 
-  /* 10) check and recalculate precision/scale of the division result */
+  /* 10) round and pack to DB_NUMERIC_BUF_SIZE bytes */
   result_prec = float_numeric_get_decimal_digit (quotient_work, calc_words);
-  /* 
-   * step 5) mantissa calculation (result_scale = 40 - result_digits) constrains
-   * precision to 40 or less. result_prec must not exceed 40 after division.
-   */
-  assert (result_prec <= DB_MAX_NUMERIC_PRECISION);
-  if (result_sign && result_prec == 1 && quotient_work[calc_words - 1] == 0)
-    {
-      /* Prevent -0; zero is always treated as positive. */
-      result_sign = false;
-    }
-  ret = float_numeric_check_overflow_and_adjust_scale (&result_prec, &result_scale, NULL);
+  ret = float_numeric_round_and_pack (quotient_work, calc_words, calc_nbytes, true, out->digits, &result_prec,
+				      &result_scale, &result_sign);
   if (ret != NO_ERROR)
     {
       return ret;
     }
 
-  /* 11) round and pack to DB_NUMERIC_BUF_SIZE bytes */
-  ret = float_numeric_round_and_pack (quotient_work, calc_words, calc_nbytes, out->digits, &result_prec, &result_scale);
-  if (ret != NO_ERROR)
-    {
-      TP_DOMAIN *domain = tp_domain_resolve_default (DB_TYPE_NUMERIC);
-      er_set (ER_WARNING_SEVERITY, ARG_FILE_LINE, ER_IT_DATA_OVERFLOW, 1, pr_type_name (TP_DOMAIN_TYPE (domain)));
-      return ret;
-    }
-
-  /* 12) store result */
+  /* 11) store result */
   numeric_raw_set (out, result_prec, result_scale, result_sign);
 
   return ret;
@@ -3680,6 +3518,359 @@ int
 numeric_raw_compare (const NUMERIC_VIEW * a, const NUMERIC_VIEW * b)
 {
   return numeric_compare_views (a, b);
+}
+
+/* the coefficient as 100^8-digit groups */
+#define NUMERIC_DISK_GROUP (10000000000000000ULL)	/* 10^16, 8 pairs */
+
+/* c / 10^16 with the remainder; a call of the compiler's 128-bit division costs more */
+STATIC_INLINE uint64_t
+numeric_disk_split_group (uint128_t * c)
+{
+  uint64_t high = (uint64_t) (*c >> 64), quotient_high = 0, quotient, rest;
+
+  if (high == 0)
+    {
+      quotient = (uint64_t) *c / NUMERIC_DISK_GROUP;
+      rest = (uint64_t) *c - quotient * NUMERIC_DISK_GROUP;
+      *c = quotient;
+      return rest;
+    }
+  if (high >= NUMERIC_DISK_GROUP)
+    {
+      quotient_high = high / NUMERIC_DISK_GROUP;
+      high %= NUMERIC_DISK_GROUP;
+    }
+#if defined (__x86_64__)
+__asm__ ("divq %4": "=a" (quotient), "=d" (rest): "0" ((uint64_t) * c), "1" (high), "r" (NUMERIC_DISK_GROUP):"cc");
+#else
+  {
+    const uint128_t part = ((uint128_t) high << 64) | (uint64_t) *c;
+
+    quotient = (uint64_t) (part / NUMERIC_DISK_GROUP);
+    rest = (uint64_t) (part % NUMERIC_DISK_GROUP);
+  }
+#endif
+  *c = ((uint128_t) quotient_high << 64) | quotient;
+  return rest;
+}
+
+/* 8 pairs of a number below 10^16, the greatest first */
+STATIC_INLINE void
+numeric_disk_put_pairs (unsigned char *pairs, uint64_t group)
+{
+  const uint32_t high = (uint32_t) (group / 100000000), low = (uint32_t) (group % 100000000);
+  const uint32_t quads[4] = { high / 10000, high % 10000, low / 10000, low % 10000 };
+  int i;
+
+  for (i = 0; i < 4; i++)
+    {
+      pairs[2 * i] = (unsigned char) (quads[i] / 100);
+      pairs[2 * i + 1] = (unsigned char) (quads[i] % 100);
+    }
+}
+
+/*
+ * numeric_disk_write () - the stored form of a value
+ *   return: its size
+ *   disk(out): room for NUMERIC_DISK_MAX_SIZE bytes
+ *   coefficient(in): DB_NUMERIC_BUF_SIZE bytes, big endian
+ *   scale(in), is_negative(in): of the value
+ */
+int
+numeric_disk_write (unsigned char *disk, const unsigned char *coefficient, int scale, bool is_negative)
+{
+  unsigned char pairs[8 * 3];
+  uint128_t c = ((uint128_t) numeric_disk_get_be64 (coefficient + 1) << 64) | numeric_disk_get_be64 (coefficient + 9);
+  const int odd = scale & 1;	/* a scale of whole pairs: one more decimal zero at the end */
+  int first = 0, last = 8 * 3 - 1, exponent, size = 1, i;
+  uint64_t group;
+
+  if (c == 0 && coefficient[0] == 0)
+    {
+      disk[0] = 1;
+      disk[1] = NUMERIC_DISK_ZERO;
+      return 2;
+    }
+
+  if (coefficient[0] != 0)
+    {
+      /* above 2^128: 10^16 out of 136 bits, by the remainder of the upper 72 bits */
+      uint128_t high = ((uint128_t) coefficient[0] << 64) | (uint64_t) (c >> 64);
+      const uint64_t rest = (uint64_t) (high % NUMERIC_DISK_GROUP);
+      const uint128_t low = ((uint128_t) rest << 64) | (uint64_t) c;
+
+      group = (uint64_t) (low % NUMERIC_DISK_GROUP);
+      c = ((high / NUMERIC_DISK_GROUP) << 64) | (uint64_t) (low / NUMERIC_DISK_GROUP);
+    }
+  else
+    {
+      group = numeric_disk_split_group (&c);
+    }
+  if (odd)
+    {
+      /* times 10, group by group */
+      const uint64_t middle = numeric_disk_split_group (&c), carry = group / (NUMERIC_DISK_GROUP / 10);
+      const uint64_t middle_carry = middle / (NUMERIC_DISK_GROUP / 10);
+
+      numeric_disk_put_pairs (pairs + 16, (group % (NUMERIC_DISK_GROUP / 10)) * 10);
+      numeric_disk_put_pairs (pairs + 8, (middle % (NUMERIC_DISK_GROUP / 10)) * 10 + carry);
+      numeric_disk_put_pairs (pairs, (uint64_t) c * 10 + middle_carry);
+    }
+  else
+    {
+      numeric_disk_put_pairs (pairs + 16, group);
+      if (c == 0)
+	{
+	  memset (pairs, 0, 16);
+	}
+      else
+	{
+	  group = numeric_disk_split_group (&c);
+	  numeric_disk_put_pairs (pairs + 8, group);
+	  numeric_disk_put_pairs (pairs, (uint64_t) c);
+	}
+    }
+
+  while (pairs[first] == 0)
+    {
+      first++;
+    }
+  while (pairs[last] == 0)
+    {
+      last--;
+    }
+
+  /* whole pairs behind the point: (scale + odd) / 2, exact for a negative scale too */
+  exponent = 8 * 3 - 1 - first - (scale + odd) / 2;
+  assert (last - first < NUMERIC_DISK_MAX_PAIRS && exponent >= NUMERIC_DISK_ZERO - NUMERIC_DISK_BIAS
+	  && exponent <= 0xFF - NUMERIC_DISK_BIAS);
+  if (is_negative)
+    {
+      disk[size++] = (unsigned char) ~(NUMERIC_DISK_BIAS + exponent);
+      for (i = first; i <= last; i++)
+	{
+	  disk[size++] = (unsigned char) (101 - pairs[i]);
+	}
+      if (last - first + 1 < NUMERIC_DISK_MAX_PAIRS)
+	{
+	  disk[size++] = NUMERIC_DISK_NEGATIVE_END;
+	}
+    }
+  else
+    {
+      disk[size++] = (unsigned char) (NUMERIC_DISK_BIAS + exponent);
+      for (i = first; i <= last; i++)
+	{
+	  disk[size++] = (unsigned char) (pairs[i] + 1);
+	}
+    }
+  disk[0] = (unsigned char) (size - 1);
+  return size;
+}
+
+/* the pair at a place of a stored value, the first one at 0 */
+STATIC_INLINE int
+numeric_disk_pair (const unsigned char *disk, int at, bool is_negative)
+{
+  return is_negative ? 101 - disk[2 + at] : disk[2 + at] - 1;
+}
+
+/* pairs [from, to) as a number */
+static uint128_t
+numeric_disk_number (const unsigned char *disk, int from, int to, bool is_negative)
+{
+  uint128_t number = 0;
+  int i;
+
+  for (i = from; i < to; i++)
+    {
+      number = number * 100 + numeric_disk_pair (disk, i, is_negative);
+    }
+  return number;
+}
+
+/*
+ * numeric_u128_to_scale () - bring a coefficient to another scale
+ *   return: false when it does not fit, or a digit would go
+ */
+bool
+numeric_u128_to_scale (uint128_t * coefficient, int scale, int to_scale)
+{
+  const int up = to_scale - scale;
+
+  if (*coefficient == 0 || up == 0)
+    {
+      return true;
+    }
+  if (up < 0)
+    {
+      const uint128_t unit = up < -NUMERIC_POW10_U128_MAX ? 0 : numeric_pow10_u128.value[-up];
+      const uint128_t less = unit == 0 ? 0 : *coefficient / unit;
+
+      if (less * unit != *coefficient)
+	{
+	  return false;
+	}
+      *coefficient = less;
+      return true;
+    }
+  return up <= NUMERIC_POW10_U128_MAX
+    && !__builtin_mul_overflow (*coefficient, numeric_pow10_u128.value[up], coefficient);
+}
+
+/*
+ * numeric_disk_read_u128 () - a stored value whose coefficient has up to 38 digits
+ *   return: false for any other value
+ *   scale(out): the least even one that the value has, or the one below it; negative only when 38 digits do not reach the point
+ *   digits(out): those of the coefficient, 1 for a zero
+ */
+bool
+numeric_disk_read_u128 (const unsigned char *disk, uint128_t * coefficient, int *scale, bool * is_negative, int *digits)
+{
+  const int count = numeric_disk_pairs (disk);
+  const bool negative = disk[1] < NUMERIC_DISK_ZERO;
+
+  *is_negative = negative;
+  if (count == 0)
+    {
+      *coefficient = 0;
+      *scale = 0;
+      *digits = 1;
+      return true;
+    }
+  *scale = numeric_disk_scale (disk, count);
+  *digits = 2 * count - (numeric_disk_pair (disk, 0, negative) < 10);
+  if (count < NUMERIC_DISK_MAX_PAIRS)
+    {
+      if (count <= 8 && numeric_disk_may_read_words (disk))
+	{
+	  const uint64_t word = numeric_disk_get_be64 (disk + 2) >> (64 - 8 * count);
+	  const uint64_t used = 0x0101010101010101ULL >> (64 - 8 * count);
+
+	  *coefficient = numeric_disk_join_pairs (negative ? used * 101 - word : word - used);
+	}
+      else
+	{
+	  *coefficient = numeric_disk_number (disk, 0, count, negative);
+	}
+    }
+  else
+    {
+      const int last = numeric_disk_pair (disk, count - 1, negative);
+
+      if (*digits != 39 || last % 10 != 0)
+	{
+	  return false;
+	}
+      *coefficient = numeric_disk_number (disk, 0, count - 1, negative) * 10 + last / 10;
+      --*digits;
+      --*scale;
+    }
+  if (*scale < 0 && *digits - *scale <= NUMERIC_POW10_U128_MAX)
+    {
+      *coefficient *= numeric_pow10_u128.value[-*scale];
+      *digits -= *scale;
+      *scale = 0;
+    }
+  return true;
+}
+
+/*
+ * numeric_disk_is_sound () - whether size bytes from outside are a value that can be read
+ */
+bool
+numeric_disk_is_sound (const unsigned char *disk, unsigned int size)
+{
+  unsigned char room[DB_ALIGN (NUMERIC_DISK_MAX_SIZE, 8) + 8] = { 0 };
+  int i, pairs;
+  bool negative;
+
+  if (size < 2 || size > NUMERIC_DISK_MAX_SIZE || (unsigned int) numeric_disk_size (disk) != size)
+    {
+      return false;
+    }
+  memcpy (room, disk, size);
+  if (room[1] == NUMERIC_DISK_ZERO && size == 2)
+    {
+      return true;
+    }
+  negative = room[1] < NUMERIC_DISK_ZERO;
+  pairs = numeric_disk_pairs (room);
+  if (pairs < 1 || pairs > NUMERIC_DISK_MAX_PAIRS
+      || (negative && (room[size - 1] == NUMERIC_DISK_NEGATIVE_END) != (pairs < NUMERIC_DISK_MAX_PAIRS)))
+    {
+      return false;
+    }
+  for (i = 0; i < pairs; i++)
+    {
+      const int pair = negative ? 101 - room[2 + i] : room[2 + i] - 1;
+
+      if (pair < 0 || pair > 99 || (pair == 0 && (i == 0 || i == pairs - 1)))
+	{
+	  return false;
+	}
+    }
+  return true;
+}
+
+/* a coefficient of a DB_VALUE: bits 128 to 135, then the lower ones */
+STATIC_INLINE void
+numeric_put_coefficient (unsigned char *coefficient, unsigned char top, uint128_t low)
+{
+  const uint64_t words[2] = { __builtin_bswap64 ((uint64_t) (low >> 64)), __builtin_bswap64 ((uint64_t) low) };
+
+  coefficient[0] = top;
+  memcpy (coefficient + 1, words, sizeof (words));
+}
+
+/*
+ * numeric_disk_read () - a stored value as the coefficient of a DB_VALUE
+ *   return: false when the bytes are no value
+ *   coefficient(out): DB_NUMERIC_BUF_SIZE bytes, big endian
+ */
+bool
+numeric_disk_read (const unsigned char *disk, unsigned char *coefficient, int *scale, bool * is_negative, int *digits)
+{
+  uint128_t c, high, low;
+
+  if (numeric_disk_pairs (disk) > NUMERIC_DISK_MAX_PAIRS)
+    {
+      return false;
+    }
+  if (numeric_disk_read_u128 (disk, &c, scale, is_negative, digits))
+    {
+      numeric_put_coefficient (coefficient, 0, c);
+      return true;
+    }
+
+  /* 39 and 40 digits: the first 4 pairs times 10^32 and the others, in 136 bits */
+  high = numeric_disk_number (disk, 0, 4, *is_negative);
+  low = high * (uint64_t) numeric_pow10_u128.value[32];
+  high = high * (uint64_t) (numeric_pow10_u128.value[32] >> 64) + (low >> 64);
+  low = (high << 64) | (uint64_t) low;
+  c = low + numeric_disk_number (disk, 4, NUMERIC_DISK_MAX_PAIRS, *is_negative);
+  numeric_put_coefficient (coefficient, (unsigned char) ((high >> 64) + (c < low)), c);
+  return true;
+}
+
+/*
+ * numeric_disk_read_declared () - a stored value of a declared type: its coefficient has the scale of the type
+ *   return: false when the bytes are no value of the type
+ */
+bool
+numeric_disk_read_declared (const unsigned char *disk, unsigned char *coefficient, int scale, bool * is_negative, int *digits)
+{
+  uint128_t c;
+  int own_scale;
+
+  if (!numeric_disk_read_u128 (disk, &c, &own_scale, is_negative, digits) || !numeric_u128_to_scale (&c, own_scale, scale))
+    {
+      return false;
+    }
+  *digits = numeric_digits_u128 (c);
+  numeric_put_coefficient (coefficient, 0, c);
+  return true;
 }
 
 /*
@@ -4265,45 +4456,6 @@ numeric_coerce_num_to_dec_str (const DB_VALUE * num_value, char *dec_str)
 }
 
 /*
- * float_numeric_normalize_for_sort() - Normalize a NUMERIC value for a sort key
- *   return: the decimal exponent e of the value as 0.M x 10^e, offset by DB_MAX_NUMERIC_SCALE
- *           so that it is 1 at the least, or 0 for a zero value
- *   num(in)       : original numeric value
- *   scale(in)     : scale of the input
- *   mantissa(out) : M, the value made DB_MAX_NUMERIC_PRECISION digits long (size: DB_NUMERIC_BUF_SIZE)
- *
- * Note:
- *   - Equivalent numeric values (e.g., 1.0 and 1.00) result in one exponent and mantissa.
- *   - The exponent then the mantissa, compared as unsigned, order the values by magnitude.
- */
-int
-float_numeric_normalize_for_sort (DB_C_NUMERIC num, int scale, uint8_t * mantissa)
-{
-  uint64_t word_buf[NUMERIC_AS_WORDS] = { 0 };
-  int digits;
-
-  numeric_bytes_to_words (num, DB_NUMERIC_BUF_SIZE, word_buf, NUMERIC_AS_WORDS, NUMERIC_AS_WORD_BYTES);
-  if ((word_buf[0] | word_buf[1] | word_buf[2]) == 0)
-    {
-      memset (mantissa, 0, DB_NUMERIC_BUF_SIZE);
-      return 0;
-    }
-
-  digits = numeric_words_get_precision_digits (word_buf);
-
-  /* multiply by 10 up to DB_MAX_NUMERIC_PRECISION(40) digits, so 10^39 <= M < 10^40 */
-  if (digits < DB_MAX_NUMERIC_PRECISION)
-    {
-      (void) float_numeric_mul_normalize (word_buf, NUMERIC_AS_WORDS, NUMERIC_AS_WORD_BYTES,
-					  DB_MAX_NUMERIC_PRECISION - digits);
-    }
-
-  numeric_words_to_bytes (word_buf, NUMERIC_AS_WORDS, mantissa);
-
-  return digits - scale + DB_MAX_NUMERIC_SCALE;
-}
-
-/*
  * numeric_sum_acc_load_dbv () - load a NUMERIC value and activate the accumulator
  *   acc(in/out) : accumulator; activated
  *   dbv(in)     : NUMERIC value to load
@@ -4650,55 +4802,25 @@ numeric_agg_expr_from_dbv_to_scale (const DB_VALUE * dbv, int scale, NUMERIC_AGG
 /*
  * numeric_agg_expr_from_disk () - unpack a NUMERIC attribute's record bytes into an agg-expr value
  *   return: true on success, false when the coefficient does not fit uint128
- *   disk(in): the attribute's first byte in the record (the 3-byte header)
+ *   disk(in): the attribute's first byte in the record
  *   avail(in): bytes readable from disk, or -1 when the caller does not know
  *   out(out): the agg-expr value
  *
- * The same reading mr_data_readval_numeric () makes -- the total size and the value's
- * sign in header[0], the precision and the scale's sign in header[1], the scale in
- * header[2], then the low (size - 3) bytes of the big-endian magnitude -- without the
- * 17-byte DB_VALUE in between: a page batch (expr_batch.c) loads a NUMERIC column
- * straight from the records into the word domain the aggregate accumulator takes.
+ * The same reading mr_data_readval_numeric () makes, without the 17-byte DB_VALUE in
+ * between: a page batch (expr_batch.c) loads a NUMERIC column straight from the
+ * records into the word domain the aggregate accumulator takes.
  */
 bool
 numeric_agg_expr_from_disk (const unsigned char *disk, int avail, NUMERIC_AGG_EXPR_VAL * out)
 {
-  int size, nbytes, i, scale;
-  bool is_negative, is_negative_scale;
-  uint128_t coefficient = 0;
+  uint128_t coefficient;
+  int scale, digits;
+  bool is_negative;
 
-  if (disk == NULL || (avail >= 0 && avail < NUMERIC_HEADER_SIZE))
+  if (disk == NULL || (avail >= 0 && (avail < 2 || numeric_disk_size (disk) > avail))
+      || !numeric_disk_read_u128 (disk, &coefficient, &scale, &is_negative, &digits))
     {
       return false;
-    }
-  size = (disk[0] & 0x7F);
-  if (size < NUMERIC_HEADER_SIZE || (avail >= 0 && size > avail))
-    {
-      return false;
-    }
-  nbytes = size - NUMERIC_HEADER_SIZE;
-  if (nbytes > DB_NUMERIC_BUF_SIZE)
-    {
-      return false;
-    }
-  is_negative = (disk[0] & NUMERIC_VALUE_SIGN_BIT_MASK) != 0;
-  is_negative_scale = (disk[1] & NUMERIC_HEADER_SCALE_SIGN_BIT_MASK) != 0;
-  scale = is_negative_scale ? -((int) disk[2]) : (int) disk[2];
-
-  /* the magnitude is big-endian; a 17-byte payload whose top byte is set exceeds uint128 */
-  disk += NUMERIC_HEADER_SIZE;
-  if (nbytes == DB_NUMERIC_BUF_SIZE)
-    {
-      if (disk[0] != 0)
-	{
-	  return false;
-	}
-      disk++;
-      nbytes--;
-    }
-  for (i = 0; i < nbytes; i++)
-    {
-      coefficient = (coefficient << 8) | (uint128_t) disk[i];
     }
   numeric_agg_expr_make (out, coefficient, scale, is_negative);
   return true;
@@ -4771,9 +4893,9 @@ numeric_word_mul (const NUMERIC_AGG_EXPR_VAL * left, const NUMERIC_AGG_EXPR_VAL 
     }
 
   out->scale = left->scale + right->scale;
-  if (out->scale > DB_MAX_NUMERIC_SCALE || out->scale < DB_MIN_NUMERIC_SCALE)
+  if (!numeric_scale_is_near (out->scale))
     {
-      /* pre-check the result scale. Out of the NUMERIC scale range, fall back. */
+      /* the product may need rounding, or be out of the range */
       return false;
     }
 
@@ -4827,6 +4949,10 @@ numeric_word_add (const NUMERIC_AGG_EXPR_VAL * left, const NUMERIC_AGG_EXPR_VAL 
     }
 
   out->scale = l.scale;
+  if (!numeric_scale_is_near (out->scale))
+    {
+      return false;
+    }
 
   if (l.is_negative == r.is_negative)
     {
@@ -4907,6 +5033,30 @@ numeric_make_from_u128 (DB_VALUE * result, uint128_t coefficient, int precision,
 
   db_make_numeric (result, result_buf, precision, scale, DB_NUMERIC_BUF_SIZE, is_negative
 		   && coefficient != 0, precision, true);
+}
+
+/*
+ * numeric_make_float () - a NUMERIC without a declared type from a coefficient of up to 41 digits
+ *   return: NO_ERROR, or ER_IT_DATA_OVERFLOW, which is set as a warning
+ *   coefficient(in): DB_NUMERIC_BUF_SIZE bytes, big endian
+ */
+int
+numeric_make_float (DB_VALUE * result, const unsigned char *coefficient, int scale, bool is_negative)
+{
+  uint64_t words[NUMERIC_AS_WORDS];
+  uint8_t digits[DB_NUMERIC_BUF_SIZE];
+  int precision, error;
+
+  numeric_bytes_to_words (coefficient, DB_NUMERIC_BUF_SIZE, words, NUMERIC_AS_WORDS, NUMERIC_AS_WORD_BYTES);
+  precision = float_numeric_get_decimal_digit (words, NUMERIC_AS_WORDS);
+  error = float_numeric_round_and_pack (words, NUMERIC_AS_WORDS, NUMERIC_AS_WORD_BYTES, false, digits, &precision, &scale,
+					&is_negative);
+  if (error != NO_ERROR)
+    {
+      db_value_domain_init (result, DB_TYPE_NUMERIC, DB_DEFAULT_PRECISION, DB_DEFAULT_SCALE);
+      return error;
+    }
+  return db_make_numeric (result, digits, precision, scale, DB_NUMERIC_BUF_SIZE, is_negative, precision, true);
 }
 
 /*
@@ -5032,25 +5182,11 @@ numeric_sum_acc_snapshot (const SUM_ACC * acc, DB_VALUE * result)
   memcpy (work_words, acc->v.words, sizeof (work_words));
 
   result_prec = float_numeric_get_decimal_digit (work_words, SUM_ACC_NUMERIC_WORDS);
-  if (is_negative && result_prec == 1 && work_words[SUM_ACC_NUMERIC_WORDS - 1] == 0)
-    {
-      /* prevent -0; zero is always treated as positive */
-      is_negative = false;
-    }
-
-  ret = float_numeric_check_overflow_and_adjust_scale (&result_prec, &result_scale, result);
-  if (ret != NO_ERROR)
-    {
-      return ret;
-    }
-
   ret = float_numeric_round_and_pack (work_words, SUM_ACC_NUMERIC_WORDS,
-				      NUMERIC_GET_BYTE_COUNT (SUM_ACC_NUMERIC_WORDS), result_buf, &result_prec,
-				      &result_scale);
+				      NUMERIC_GET_BYTE_COUNT (SUM_ACC_NUMERIC_WORDS), false, result_buf, &result_prec,
+				      &result_scale, &is_negative);
   if (ret != NO_ERROR)
     {
-      TP_DOMAIN *domain = tp_domain_resolve_default (DB_TYPE_NUMERIC);
-      er_set (ER_WARNING_SEVERITY, ARG_FILE_LINE, ER_IT_DATA_OVERFLOW, 1, pr_type_name (TP_DOMAIN_TYPE (domain)));
       db_value_domain_init (result, DB_TYPE_NUMERIC, DB_DEFAULT_PRECISION, DB_DEFAULT_SCALE);
       return ret;
     }
@@ -5212,8 +5348,8 @@ float_numeric_db_value_mod (const DB_VALUE * value1, const DB_VALUE * value2, DB
   /* fast path */
   if (calc_words == NUMERIC_AS_WORDS && (dividend_work[0] | dividend_work[1] | divisor_work[0] | divisor_work[1]) == 0)
     {
-      float_numeric_mod_fast (dividend_work[2], divisor_work[2], result_buf, &result_prec, &result_scale, &result_sign);
-      ret = float_numeric_check_overflow_and_adjust_scale (&result_prec, &result_scale, result);
+      ret = float_numeric_mod_fast (dividend_work[2], divisor_work[2], result_buf, &result_prec, &result_scale,
+				    &result_sign);
       if (ret == NO_ERROR)
 	{
 	  db_make_numeric (result, result_buf, result_prec, result_scale, DB_NUMERIC_BUF_SIZE, result_sign,
@@ -5225,30 +5361,17 @@ float_numeric_db_value_mod (const DB_VALUE * value1, const DB_VALUE * value2, DB
   float_numeric_knuth_div ((knuth_digit_t *) dividend_work, (knuth_digit_t *) divisor_work,
 			   (knuth_digit_t *) quotient_work, (knuth_digit_t *) remainder_work, calc_words);
 
-  /* 7) check and recalculate precision/scale of the remainder result */
+  /* 7) round and pack to DB_NUMERIC_BUF_SIZE bytes */
   result_prec = float_numeric_get_decimal_digit (remainder_work, calc_words);
-  if (result_sign && result_prec == 1 && remainder_work[calc_words - 1] == 0)
-    {
-      /* Prevent -0; zero is always treated as positive. */
-      result_sign = false;
-    }
-  ret = float_numeric_check_overflow_and_adjust_scale (&result_prec, &result_scale, result);
+  ret = float_numeric_round_and_pack (remainder_work, calc_words, calc_nbytes, false, result_buf, &result_prec,
+				      &result_scale, &result_sign);
   if (ret != NO_ERROR)
     {
-      return ret;
-    }
-
-  /* 8) round and pack to DB_NUMERIC_BUF_SIZE bytes */
-  ret = float_numeric_round_and_pack (remainder_work, calc_words, calc_nbytes, result_buf, &result_prec, &result_scale);
-  if (ret != NO_ERROR)
-    {
-      TP_DOMAIN *domain = tp_domain_resolve_default (DB_TYPE_NUMERIC);
-      er_set (ER_WARNING_SEVERITY, ARG_FILE_LINE, ER_IT_DATA_OVERFLOW, 1, pr_type_name (TP_DOMAIN_TYPE (domain)));
       db_value_domain_init (result, DB_TYPE_NUMERIC, DB_DEFAULT_PRECISION, DB_DEFAULT_SCALE);
       return ret;
     }
 
-  /* 9) store result */
+  /* 8) store result */
   db_make_numeric (result, result_buf, result_prec, result_scale, DB_NUMERIC_BUF_SIZE, result_sign, result_prec, true);
 
   return ret;
@@ -5556,7 +5679,7 @@ numeric_internal_decimal_to_num (uint64_t significand, int exponent, int max_dig
 				 DB_C_NUMERIC num, int *prec, int *scale)
 {
   uint64_t words[NUMERIC_AS_WORDS] = { 0, 0, significand };
-  int ndigits = 1, decpt, zeros = 0;
+  int ndigits = 1, decpt, zeros = 0, most;
 
   assert (significand != 0 && max_digits < 19);
   while (ndigits < 19 && significand >= _gv_mul_normalize_pow10_lookup[ndigits - 1])
@@ -5564,21 +5687,29 @@ numeric_internal_decimal_to_num (uint64_t significand, int exponent, int max_dig
       ndigits++;
     }
   decpt = ndigits + exponent;
+  most = numeric_max_digits (decpt);
   if (ndigits > max_digits)
     {
       words[2] = significand / _gv_mul_normalize_pow10_lookup[ndigits - max_digits - 1];
       ndigits = max_digits;
     }
 
+  if (decpt > NUMERIC_MAX_WHOLE_DIGITS)
+    {
+      return ER_IT_DATA_OVERFLOW;
+    }
+  if (decpt < NUMERIC_MIN_WHOLE_DIGITS)
+    {
+      numeric_zero (num, DB_NUMERIC_BUF_SIZE);
+      *prec = 1;
+      *scale = 0;
+      return NO_ERROR;
+    }
   if (decpt <= 0)
     {
       /* e.g. 1.234e-10 is 1234 at scale 13 */
       *prec = ndigits;
       *scale = ndigits - decpt;
-    }
-  else if (decpt > DB_MAX_NUMERIC_PRECISION - DB_MIN_NUMERIC_SCALE)
-    {
-      return ER_IT_DATA_OVERFLOW;
     }
   else if (decpt < ndigits)
     {
@@ -5587,38 +5718,21 @@ numeric_internal_decimal_to_num (uint64_t significand, int exponent, int max_dig
     }
   else
     {
-      /* zeros up to the decimal point; past DB_MAX_NUMERIC_PRECISION digits a negative scale stands for the rest */
+      /* zeros up to the decimal point; past the most digits of a value a negative scale stands for the rest */
       zeros = decpt - ndigits;
       *prec = decpt;
       *scale = 0;
-      if (*prec > DB_MAX_NUMERIC_PRECISION)
+      if (*prec > most)
 	{
-	  zeros -= *prec - DB_MAX_NUMERIC_PRECISION;
-	  *scale = DB_MAX_NUMERIC_PRECISION - *prec;
-	  *prec = DB_MAX_NUMERIC_PRECISION;
+	  zeros -= *prec - most;
+	  *scale = most - *prec;
+	  *prec = most;
 	}
     }
 
-  if (*scale > DB_MAX_NUMERIC_SCALE)
+  if (*scale < dst_scale && *prec < most)
     {
-      /* the digits below the smallest unit of a NUMERIC are rounded off, as a string's are */
-      const int drop = *scale - DB_MAX_NUMERIC_SCALE;
-      const uint64_t unit = _gv_mul_normalize_pow10_lookup[drop - 1];
-
-      assert (drop < ndigits);
-      words[2] = (words[2] + unit / 2) / unit;
-      ndigits -= drop;
-      if (words[2] >= _gv_mul_normalize_pow10_lookup[ndigits - 1])
-	{
-	  ndigits++;
-	}
-      *prec = ndigits;
-      *scale = DB_MAX_NUMERIC_SCALE;
-    }
-
-  if (*scale < dst_scale && *prec < DB_MAX_NUMERIC_PRECISION)
-    {
-      const int pad = MIN (dst_scale - *scale, DB_MAX_NUMERIC_PRECISION - *prec);
+      const int pad = MIN (dst_scale - *scale, most - *prec);
 
       zeros += pad;
       *prec += pad;
@@ -5879,7 +5993,7 @@ analyze_numeric_string (const char *astring, int astring_length, INTL_CODESET co
 		}
 	      frac_count++;
 	    }
-	  /* Digits beyond the bound are dropped and determine_prec_scale rounds the kept digits */
+	  /* Digits beyond the bound are dropped and numeric_round_digits rounds the kept digits */
 	  parse_pos++;
 	  continue;
 	}
@@ -5952,283 +6066,63 @@ analyze_numeric_string (const char *astring, int astring_length, INTL_CODESET co
 }
 
 /*
- * determine_prec_scale() () -
- *   return:
- *   int_digits(in) : Integer part digits
- *   int_len(in) : Length of integer part
- *   frac_digits(in) : Fractional part digits
- *   frac_len(in) : Length of fractional part
- *   frac_first_sig_digit(in) : First non-zero position in fractional part
- *   frac_last_sig_digit(in) : Last non-zero position in fractional part
- *   out_num_string(out) : Output numeric string
- *   out_prec(out) : Calculated precision
- *   out_scale(out) : Calculated scale
- *
- * Note: Calculate precision and scale based on numeric string analysis
+ * numeric_round_digits () - the coefficient of a value that is not 0 from its decimal digits, rounded half up to those that
+ *			     the stored form holds (numeric_fits ())
+ *   return: NO_ERROR or ER_IT_DATA_OVERFLOW
+ *   int_digits(in), int_len(in): the digits before the point, without leading zeros
+ *   frac_digits(in), frac_len(in): those behind it
+ *   frac_first_sig_digit(in): where the first one that is not 0 stands behind the point
+ *   num_string(out): room for DB_MAX_NUMERIC_PRECISION + 1 characters; "0" when the value is too small
+ *   out_prec(out), out_scale(out)
  */
-static void
-determine_prec_scale (const char *int_digits, int int_len, const char *frac_digits, int frac_len,
-		      int frac_first_sig_digit, int frac_last_sig_digit, char *out_num_string, int *out_prec,
-		      int *out_scale)
+static int
+numeric_round_digits (const char *int_digits, int int_len, const char *frac_digits, int frac_len,
+		      int frac_first_sig_digit, char *num_string, int *out_prec, int *out_scale)
 {
-  int total = int_len + frac_len;
-  const char *tmp_int_digits = NULL, *tmp_frac_digits = NULL;
-  int tmp_int_len = 0, tmp_frac_len = 0;
-  char next_digit = '0';
-  int tmp_prec = 0, tmp_scale = 0;
-  int frac_zero_cnt = 0;
-  bool need_round = false;
+  const char *const frac = int_len > 0 ? frac_digits : frac_digits + frac_first_sig_digit;
+  const int frac_cnt = int_len > 0 ? frac_len : frac_len - frac_first_sig_digit;
+  const int total = int_len + frac_cnt;
+  const int most = numeric_max_digits (total - frac_len);
+  int prec = MIN (total, most), scale = frac_len - (total - prec), whole, i;
 
-  /* Step 1: Calculate temporary precision/scale and determine copy positions for each case */
-  if (frac_len == 0)
+  for (i = 0; i < prec; i++)
     {
-      /* Case 1: Only integer part exists */
-      if (int_len <= DB_MAX_NUMERIC_PRECISION)
+      num_string[i] = i < int_len ? int_digits[i] : frac[i - int_len];
+    }
+  if (total > most && (most < int_len ? int_digits[most] : frac[most - int_len]) >= '5')
+    {
+      for (i = prec - 1; i >= 0 && num_string[i] == '9'; i--)
 	{
-	  /* Case 1-A: When length is within 40 digits, use only the integer part */
-	  tmp_prec = int_len;
-	  tmp_scale = 0;
-	  tmp_int_digits = int_digits;
-	  tmp_int_len = int_len;
+	  num_string[i] = '0';
+	}
+      if (i >= 0)
+	{
+	  num_string[i]++;
 	}
       else
 	{
-	  /* Case 1-B: Apply negative scale based on trailing zero count */
-	  tmp_prec = DB_MAX_NUMERIC_PRECISION;
-	  tmp_scale = DB_MAX_NUMERIC_PRECISION - int_len;
-	  tmp_int_digits = int_digits;
-	  tmp_int_len = DB_MAX_NUMERIC_PRECISION;
-	  /* Get the 41th digit for rounding decision (array index 40 since arrays start from 0) */
-	  next_digit = tmp_int_digits[DB_MAX_NUMERIC_PRECISION];
-	  need_round = true;
+	  /* a power of 10: two of its zeros go, so it fits with the pairs where they are */
+	  num_string[0] = '1';
+	  prec--;
+	  scale -= 2;
 	}
     }
-  else if (int_len == 0)
+  num_string[prec] = '\0';
+
+  whole = prec - scale;
+  if (whole > NUMERIC_MAX_WHOLE_DIGITS)
     {
-      /* Case 2: Only fractional part exists */
-      int nz_len = frac_last_sig_digit - frac_first_sig_digit + 1;
-      if (frac_len <= DB_MAX_NUMERIC_PRECISION)
-	{
-	  /* Case 2-A: When length is within 40 digits, use only the fractional part. 
-	     Precision is defined from the left-most nonzero digit to the right-most known digit. */
-	  tmp_prec = nz_len;
-	  tmp_scale = frac_len;
-	  tmp_frac_digits = frac_digits;
-	  tmp_frac_len = frac_len;
-	}
-      else
-	{
-	  /* Case 2-B: Skip leading zeros in the fractional part and use up to MAX_PRECISION digits */
-	  if (nz_len > DB_MAX_NUMERIC_PRECISION)
-	    {
-	      tmp_prec = DB_MAX_NUMERIC_PRECISION;
-	      tmp_scale = MIN (frac_len, DB_MAX_NUMERIC_SCALE);
-	      tmp_frac_digits = frac_digits + frac_first_sig_digit;
-	      tmp_frac_len = DB_MAX_NUMERIC_PRECISION;
-	      next_digit = frac_digits[frac_first_sig_digit + DB_MAX_NUMERIC_PRECISION];
-	      need_round = true;
-	      frac_zero_cnt = frac_len - nz_len;	/* Count pure zeros */
-	    }
-	  else
-	    {
-	      tmp_prec = nz_len;
-	      tmp_scale = frac_len;
-	      tmp_frac_digits = frac_digits + frac_first_sig_digit;
-	      tmp_frac_len = nz_len;
-	      need_round = false;
-	      if (tmp_scale > DB_MAX_NUMERIC_SCALE)
-		{
-		  next_digit = tmp_frac_digits[nz_len - 1];
-		  frac_zero_cnt = frac_len - nz_len;	/* Count pure zeros */
-		  need_round = true;
-		}
-	    }
-	}
+      return ER_IT_DATA_OVERFLOW;
     }
-  else
+  if (whole < NUMERIC_MIN_WHOLE_DIGITS)
     {
-      /* Case 3: Both integer and fractional parts exist */
-      if (total <= DB_MAX_NUMERIC_PRECISION)
-	{
-	  /* Case 3-A: When total length is within 40 digits, use both integer and fractional parts */
-	  tmp_prec = total;
-	  tmp_scale = frac_len;
-	  tmp_int_digits = int_digits;
-	  tmp_int_len = int_len;
-	  tmp_frac_digits = frac_digits;
-	  tmp_frac_len = frac_len;
-	}
-      else
-	{
-	  /* Case 3-B: When total length exceeds 40 digits, determine whether to round or apply negative scale 
-	     depending on which part (integer vs fractional) has more digits */
-	  int drop_total = total - DB_MAX_NUMERIC_PRECISION;
-	  if (drop_total <= frac_len)
-	    {
-	      /* Case 3-B-1: Fractional part is larger – round based on the fractional part */
-	      int keep_frac = frac_len - drop_total;
-	      tmp_prec = int_len + keep_frac;
-	      tmp_scale = keep_frac;
-	      tmp_int_digits = int_digits;
-	      tmp_int_len = int_len;
-	      tmp_frac_digits = frac_digits;
-	      tmp_frac_len = keep_frac;
-	      next_digit = frac_digits[keep_frac];
-	      need_round = true;
-	    }
-	  else
-	    {
-	      /* Case 3-B-2: Integer part is larger – handle by trimming the integer part */
-	      int drop_int = drop_total - frac_len;
-	      int keep_int = int_len - drop_int;
-	      tmp_prec = keep_int;
-	      tmp_scale = -drop_int;
-	      tmp_int_digits = int_digits;
-	      tmp_int_len = keep_int;
-	      next_digit = int_digits[keep_int];
-	      need_round = true;
-	    }
-	}
+      strcpy (num_string, "0");
+      prec = 1;
+      scale = 0;
     }
-
-  /* Step 2: Range validation (before memcpy) */
-  if (tmp_prec > DB_MAX_NUMERIC_PRECISION || tmp_scale < DB_MIN_NUMERIC_SCALE)
-    {
-      // Error handling done outside
-      *out_prec = tmp_prec;
-      *out_scale = tmp_scale;
-      return;
-    }
-
-  /* Step 3: Actual string copy */
-  char *tmp_num_string = out_num_string;
-  if (tmp_int_len)
-    {
-      memcpy (tmp_num_string, tmp_int_digits, tmp_int_len);
-      tmp_num_string += tmp_int_len;
-    }
-
-  if (tmp_frac_len)
-    {
-      memcpy (tmp_num_string, tmp_frac_digits, tmp_frac_len);
-      tmp_num_string += tmp_frac_len;
-    }
-  *tmp_num_string = '\0';
-
-  /* Step 4: Rounding and digit adjustment */
-  if (need_round)
-    {
-      (void) determine_round (out_num_string, &tmp_prec, &tmp_scale, tmp_int_len, tmp_frac_len, frac_zero_cnt,
-			      next_digit);
-    }
-
-  *out_prec = tmp_prec;
-  *out_scale = tmp_scale;
-}
-
-/*
- * determine_round() () -
- *   return:
- *   out_str(in/out) : Numeric string to be rounded
- *   out_prec(in/out) : Precision (total significant digits)
- *   out_scale(in/out) : Scale (fractional digits)
- *   tmp_int_len(in) : Integer part length
- *   tmp_frac_len(in) : Fractional part length
- *   frac_zero_cnt(in) : Leading zeros in fractional part
- *   rounding_digit(in) : Next digit for rounding decision
- *
- * Note: Round numeric string and adjust precision/scale
- */
-static void
-determine_round (char *out_str, int *out_prec, int *out_scale, int tmp_int_len, int tmp_frac_len, int frac_zero_cnt,
-		 char next_digit)
-{
-  int prec = *out_prec;
-  int scale = *out_scale;
-  int digit_pos = prec - 1;
-  int max_frac_zero_cnt = 212;	// DB_MAX_NUMERIC_SCALE(252) - DB_MAX_NUMERIC_PRECISION(40)
-
-  // Step 1: Scale exceeds maximum limit (252) - truncate first (pure decimal case only)
-  if (scale > DB_MAX_NUMERIC_SCALE && tmp_int_len == 0 && frac_zero_cnt > max_frac_zero_cnt)
-    {
-      prec--;
-      if (prec > 0)
-	{
-	  // Normal truncate: 0.000...000123 (scale 253) -> 0.000...00012 (scale 252)
-	  out_str[prec] = '\0';
-	  digit_pos = prec - 1;
-	}
-      else
-	{
-	  // Underflow case: 0.000...0001 (prec 1, scale 253) -> 0.000...0000 (prec 1, scale 252)
-	  out_str[0] = '0';
-	  out_str[1] = '\0';
-	  frac_zero_cnt--;
-	  prec = 1;
-	  digit_pos = 0;
-	}
-    }
-
-  // Step 2: Perform rounding based on the truncated digit
-  if (next_digit >= '5')
-    {
-      while (digit_pos >= 0 && out_str[digit_pos] == '9')
-	{
-	  out_str[digit_pos] = '0';
-	  digit_pos--;
-	}
-
-      if (digit_pos >= 0)
-	{
-	  // Normal case: 123.456...5 -> 123.456...6
-	  out_str[digit_pos] += 1;
-	}
-      else
-	{
-	  // All digits were '9', overflow occurred - create "1000..." pattern
-	  out_str[0] = '1';
-	  if (tmp_int_len == 0)
-	    {
-	      if (frac_zero_cnt == 0)
-		{
-		  // Pure decimal case: 0.9999... -> 1.000...
-		  tmp_int_len = 1;
-		  prec = DB_MAX_NUMERIC_PRECISION;
-		  scale = (prec - 1);
-		}
-	      else
-		{
-		  // Pure decimal case: 0.000...000999 -> 0.000...001
-		  frac_zero_cnt--;
-
-		  if (scale > DB_MAX_NUMERIC_SCALE)
-		    {
-		      prec++;
-		    }
-		  memset (out_str + 1, '0', prec - 1);
-		}
-	    }
-	  else
-	    {
-	      // Integer with decimal: 99999.99999... -> 100000.0
-	      memset (out_str + 1, '0', prec);
-	      scale -= 1;
-	    }
-	}
-    }
-
-  // Step 3: Add null terminator
-  out_str[prec] = '\0';
-
-  // Step 4: Recalculate scale based on rounding result
-  if (tmp_int_len == 0)
-    {
-      // Pure decimal case: 0.8888... -> 0.888...9
-      scale = frac_zero_cnt + prec;
-    }
-
   *out_prec = prec;
   *out_scale = scale;
+  return NO_ERROR;
 }
 
 /*
@@ -6297,16 +6191,13 @@ numeric_coerce_string_to_num_status (const char *astring, int astring_length, IN
     }
   else
     {
-      (void) determine_prec_scale (int_digits, int_len, frac_digits, frac_len, frac_first_sig_digit,
-				   frac_last_sig_digit, num_string, &prec, &scale);
-      assert (scale <= DB_MAX_NUMERIC_SCALE);
-      /* If there is no overflow, try to parse the decimal string */
-      if (prec > DB_MAX_NUMERIC_PRECISION || scale < DB_MIN_NUMERIC_SCALE)
+      ret = numeric_round_digits (int_digits, int_len, frac_digits, frac_len, frac_first_sig_digit, num_string, &prec,
+				  &scale);
+      if (ret != NO_ERROR)
 	{
-	  ret = ER_IT_DATA_OVERFLOW;
 	  goto exit_on_error;
 	}
-      if (negate_value && num_string[strspn (num_string, "0")] == '\0')
+      if (num_string[0] == '0')
 	{
 	  /* A value rounded to zero has no sign */
 	  negate_value = false;
@@ -6712,108 +6603,68 @@ float_numeric_operation_compare (const uint64_t * arg1_word, const uint64_t * ar
 }
 
 /*
- * float_numeric_check_overflow_and_adjust_scale() - Check precision overflow and adjust scale
- *
- * calc_buf(in)      : working buffer for calculation
- * calc_bytes(in)    : size of the working buffer
- * result_prec(in/out): result precision (calculated from calc_buf, may be adjusted)
- * result_scale(in/out): result scale (may be reduced if precision overflows)
- * answer(out)       : DB_VALUE to initialize on overflow error
- *
- * return: NO_ERROR on success, ER_IT_DATA_OVERFLOW on overflow
+ * float_numeric_round_and_pack() - make the exact result of an operation a NUMERIC value
+ *   return: NO_ERROR, or ER_IT_DATA_OVERFLOW, which is set as a warning
+ *   word_buf(in/out)  : the coefficient
+ *   is_quotient(in)   : a quotient that is too small is an overflow; any other result is 0 then
+ *   result_buf(out)   : the coefficient of the value (DB_NUMERIC_BUF_SIZE)
+ *   result_prec(in/out), result_scale(in/out): the digits of the coefficient and its scale
+ *   result_sign(in/out): true for a negative value
  *
  * Note:
- *   - Calculates the decimal digit count from calc_buf
- *   - If precision exceeds DB_MAX_NUMERIC_PRECISION, adjusts result_scale
- *   - If adjusted scale is below DB_MIN_NUMERIC_SCALE, returns overflow error
+ *   The result is rounded half up to the digits that the stored form holds: 40, or 39 when it has an odd count of digits
+ *   before the decimal point (numeric_fits ()). The range is looked at behind the rounding.
  */
 static int
-float_numeric_check_overflow_and_adjust_scale (int *result_prec, int *result_scale, DB_VALUE * answer)
+float_numeric_round_and_pack (uint64_t * word_buf, int calc_words, int calc_nbytes, bool is_quotient,
+			      uint8_t * result_buf, int *result_prec, int *result_scale, bool * result_sign)
 {
-  int error = NO_ERROR;
-  int precision = *result_prec;
-  int scale = *result_scale;
+  const int max_digits = numeric_max_digits (*result_prec - *result_scale);
+  const int drop = *result_prec - max_digits;
+  int whole;
 
-  assert (precision > 0);
-
-  if (precision > DB_MAX_NUMERIC_PRECISION)
+  if (*result_prec == 1 && word_buf[calc_words - 1] == 0)
     {
-      scale -= (precision - DB_MAX_NUMERIC_PRECISION);
-      *result_scale = scale;
-    }
-
-  if (scale < DB_MIN_NUMERIC_SCALE)
-    {
-      TP_DOMAIN *domain = tp_domain_resolve_default (DB_TYPE_NUMERIC);
-      er_set (ER_WARNING_SEVERITY, ARG_FILE_LINE, ER_IT_DATA_OVERFLOW, 1, pr_type_name (TP_DOMAIN_TYPE (domain)));
-      if (answer != NULL)
-	{
-	  db_value_domain_init (answer, DB_TYPE_NUMERIC, DB_DEFAULT_PRECISION, DB_DEFAULT_SCALE);
-	}
-      error = ER_IT_DATA_OVERFLOW;
-    }
-
-  return error;
-}
-
-/*
- * float_numeric_round_and_pack() - Round and pack intermediate NUMERIC buffer
- *
- * calc_buf(in/out): working buffer for calculation
- * calc_bytes(in)  : size of the working buffer
- * result_buf(out) : final result buffer (DB_NUMERIC_BUF_SIZE)
- * result_prec(in/out): result precision (adjusted after rounding)
- * result_scale(in/out): result scale (may be reduced if rounding overflows)
- *
- * Note:
- *   - Used to reduce extended numeric precision down to DB_MAX_NUMERIC_PRECISION,
- *     apply half-up rounding, and pack into the fixed-size NUMERIC buffer.
- */
-static int
-float_numeric_round_and_pack (uint64_t * word_buf, int calc_words, int calc_nbytes, uint8_t * result_buf,
-			      int *result_prec, int *result_scale)
-{
-  int last_digit = 0;
-  int drop = 0;
-  int round_prec = 0;
-
-  drop = *result_prec - DB_MAX_NUMERIC_PRECISION;
-  if (drop <= 0)
-    {
-      numeric_words_to_bytes (word_buf, calc_words, result_buf);
+      /* Prevent -0; zero is always treated as positive. */
+      memset (result_buf, 0, DB_NUMERIC_BUF_SIZE);
+      *result_sign = false;
       return NO_ERROR;
     }
 
-  /* if more than 41 digits, truncate to 40 digits and round at the 41st digit */
-  *result_prec = DB_MAX_NUMERIC_PRECISION;
-
-  /*
-   * divide the value up to 40 digits and store the 41th digit in last_digit for rounding check.
-   * reduces digits and returns the most significant digit of the truncated portion for rounding.
-   */
-  last_digit = float_numeric_div_normalize (word_buf, calc_words, calc_nbytes, drop);
-
-  /* half-up rounding: if last_digit >= 5, increment the buffer by 1 */
-  if (last_digit >= ROUND_HALF_UP_DIGIT)
+  if (drop > 0)
     {
-      (void) float_numeric_increment (word_buf, calc_words, 1);
-      round_prec = float_numeric_get_decimal_digit (word_buf, calc_words);
-      if (round_prec > DB_MAX_NUMERIC_PRECISION)
+      *result_prec = max_digits;
+      *result_scale -= drop;
+      if (float_numeric_div_normalize (word_buf, calc_words, calc_nbytes, drop) >= ROUND_HALF_UP_DIGIT)
 	{
-	  /* reduces digits for normalization; does not perform rounding */
-	  (void) float_numeric_div_normalize (word_buf, calc_words, calc_nbytes, 1);
-	  (*result_scale)--;
-	  if (*result_scale < DB_MIN_NUMERIC_SCALE)
+	  (void) float_numeric_increment (word_buf, calc_words, 1);
+	  if (float_numeric_get_decimal_digit (word_buf, calc_words) > max_digits)
 	    {
-	      return ER_IT_DATA_OVERFLOW;
+	      /* a power of 10: two of its zeros go, so it fits with the pairs where they are */
+	      (void) float_numeric_div_normalize (word_buf, calc_words, calc_nbytes, 2);
+	      *result_prec = max_digits - 1;
+	      *result_scale -= 2;
 	    }
-	  round_prec = DB_MAX_NUMERIC_PRECISION;
 	}
     }
 
-  /* copy the final DB_MAX_NUMERIC_PRECISION-digit value into result_buf (DB_NUMERIC_BUF_SIZE) */
-  numeric_words_to_bytes (word_buf, calc_words, result_buf);
+  whole = *result_prec - *result_scale;
+  if (whole > NUMERIC_MAX_WHOLE_DIGITS || (whole < NUMERIC_MIN_WHOLE_DIGITS && is_quotient))
+    {
+      TP_DOMAIN *domain = tp_domain_resolve_default (DB_TYPE_NUMERIC);
+      er_set (ER_WARNING_SEVERITY, ARG_FILE_LINE, ER_IT_DATA_OVERFLOW, 1, pr_type_name (TP_DOMAIN_TYPE (domain)));
+      return ER_IT_DATA_OVERFLOW;
+    }
+  if (whole < NUMERIC_MIN_WHOLE_DIGITS)
+    {
+      memset (result_buf, 0, DB_NUMERIC_BUF_SIZE);
+      *result_prec = 1;
+      *result_scale = 0;
+      *result_sign = false;
+      return NO_ERROR;
+    }
 
+  numeric_words_to_bytes (word_buf, calc_words, result_buf);
   return NO_ERROR;
 }
 
@@ -7717,9 +7568,6 @@ numeric_db_value_print (const DB_VALUE * val, char *buf)
   bool found_first_non_zero = false;
   int scale = db_get_numeric_scale (val, NULL);
 
-  /* it should not be static because the parameter could be changed without broker restart */
-  bool oracle_compat_number = prm_get_bool_value (PRM_ID_ORACLE_COMPAT_NUMBER_BEHAVIOR);
-
   assert (val);
   assert (buf);
 
@@ -7748,28 +7596,17 @@ numeric_db_value_print (const DB_VALUE * val, char *buf)
 	{
 	  int k = temp_size - 1;
 
-	  if (oracle_compat_number)
+	  /* a value does not tell with how many zeros at the end it was written */
+	  while (k > i && temp[k] == '0')
 	    {
-	      /* remove trailing zero */
-	      while (k > i && temp[k] == '0')
-		{
-		  k--;
-		}
-
-	      temp_size = k + 1;
-	      if (temp[k] == '0')
-		{
-		  continue;
-		}
-	      else if (k >= i)
-		{
-		  buf[nbuf++] = '.';
-		}
+	      k--;
 	    }
-	  else
+	  temp_size = k + 1;
+	  if (temp[k] == '0')
 	    {
-	      buf[nbuf++] = '.';
+	      continue;
 	    }
+	  buf[nbuf++] = '.';
 	}
 
       /* Check to see if the first significant digit has been found */

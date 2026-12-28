@@ -696,6 +696,7 @@ extern SCAN_CODE heap_attrinfo_prepare_key_probe_record (THREAD_ENTRY *thread_p,
     heap_pending_record *pending);
 /* *INDENT-ON* */
 
+extern int heap_attrinfo_peek_numeric_key (RECDES * recdes, HEAP_CACHE_ATTRINFO * attr_info, const char **key);
 extern DB_VALUE *heap_attrinfo_generate_key (THREAD_ENTRY * thread_p, int n_atts, int *att_ids, int *atts_prefix_length,
 					     HEAP_CACHE_ATTRINFO * attr_info, RECDES * recdes, DB_VALUE * dbvalue,
 					     char *buf, FUNCTION_INDEX_INFO * func_index_info,

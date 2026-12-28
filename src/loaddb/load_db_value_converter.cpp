@@ -1710,16 +1710,16 @@ namespace cubload
 
     if (is_floating)
       {
-	digits = precision;
+	return numeric_make_float (val, magnitude, scale, is_negative);
       }
-    else if (digits == 0)
+    if (digits == 0)
       {
 	/* zero has one digit */
 	digits = 1;
       }
 
     return db_make_numeric (val, (DB_C_NUMERIC) magnitude, precision, scale, DB_NUMERIC_BUF_SIZE, is_negative,
-			    digits, is_floating);
+			    digits, false);
   }
 
   /*

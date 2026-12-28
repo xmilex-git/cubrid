@@ -428,7 +428,8 @@ typedef struct
 } S_PARAM_ST;
 
 static int bt_load_put_buf_to_record (RECDES * recdes, SORT_ARGS * sort_args, int value_has_null, OID * rec_oid,
-				      MVCC_REC_HEADER * mvcc_header, DB_VALUE * dbvalue_ptr, int key_len,
+				      MVCC_REC_HEADER * mvcc_header, DB_VALUE * dbvalue_ptr,
+				      const char *stored_key, int key_len,
 				      int cur_class, bool is_btree_ops_log);
 static int bt_load_get_buf_from_record (RECDES * recdes, LOAD_ARGS * load_args, S_PARAM_ST * pparam);
 static int bt_load_get_first_leaf_page_and_init_args (THREAD_ENTRY * thread_p, LOAD_ARGS * load_args,
@@ -4117,6 +4118,7 @@ btree_first_oid (THREAD_ENTRY * thread_p, const BTREE_KEY * key, OID * class_oid
  *   rec_oid(in): Object identifier of current record.
  *   mvcc_header(in):
  *   dbvalue_ptr(in): Key value
+ *   stored_key(in): the bytes of the key when they are copied, else NULL
  *   key_len(in): the index_ size of dbvalue_ptr in sort_args->key_type
  *   cur_class(in):
  *   is_btree_ops_log(in)
@@ -4124,8 +4126,8 @@ btree_first_oid (THREAD_ENTRY * thread_p, const BTREE_KEY * key, OID * class_oid
  */
 static int
 bt_load_put_buf_to_record (RECDES * recdes, SORT_ARGS * sort_args, int value_has_null, OID * rec_oid,
-			   MVCC_REC_HEADER * mvcc_header, DB_VALUE * dbvalue_ptr, int key_len, int cur_class,
-			   bool is_btree_ops_log)
+			   MVCC_REC_HEADER * mvcc_header, DB_VALUE * dbvalue_ptr, const char *stored_key, int key_len,
+			   int cur_class, bool is_btree_ops_log)
 {
   int record_size;
   OR_BUF buf;
@@ -4240,7 +4242,8 @@ bt_load_put_buf_to_record (RECDES * recdes, SORT_ARGS * sort_args, int value_has
   assert (buf.ptr == PTR_ALIGN (buf.ptr, INT_ALIGNMENT));
   assert (buf.ptr == recdes->data + header->key_off);
 
-  if (sort_args->key_type->type->index_writeval (&buf, dbvalue_ptr) != NO_ERROR)
+  if ((stored_key != NULL ? or_put_data (&buf, stored_key, key_len)
+       : sort_args->key_type->type->index_writeval (&buf, dbvalue_ptr)) != NO_ERROR)
     {
       return ER_FAILED;
     }
@@ -5945,6 +5948,7 @@ btree_sort_get_next_parallel (THREAD_ENTRY * thread_p, RECDES * temp_recdes, voi
   DB_VALUE dbvalue;
   DB_VALUE *dbvalue_ptr;
   int key_len;
+  const char *stored_key;
   OID prev_oid;
   SORT_ARGS *sort_args;
   int value_has_null;
@@ -6164,6 +6168,21 @@ btree_sort_get_next_parallel (THREAD_ENTRY * thread_p, RECDES * temp_recdes, voi
 	    }
 	}
 
+      /* the bytes of a NUMERIC in the row are its key */
+      stored_key = NULL;
+      key_len = 0;
+      if (TP_DOMAIN_TYPE (sort_args->key_type) == DB_TYPE_NUMERIC && sort_args->func_index_info == NULL)
+	{
+	  key_len = heap_attrinfo_peek_numeric_key (&sort_args->in_recdes, &sort_args->attr_info, &stored_key);
+	}
+      if (key_len > 0)
+	{
+	  dbvalue_ptr = &dbvalue;
+	  value_has_null = 0;
+	  goto put_key;
+	}
+      stored_key = NULL;
+
       prefix_lengthp = (sort_args->attrs_prefix_length) ? &(sort_args->attrs_prefix_length[0]) : NULL;
       dbvalue_ptr =
 	heap_attrinfo_generate_key (thread_p, sort_args->n_attrs, &sort_args->attr_ids[attr_offset], prefix_lengthp,
@@ -6219,10 +6238,11 @@ btree_sort_get_next_parallel (THREAD_ENTRY * thread_p, RECDES * temp_recdes, voi
 	}
 
       key_len = sort_args->key_type->type->get_index_size_of_value (dbvalue_ptr);
+    put_key:
       if (key_len > 0)
 	{
 	  result = bt_load_put_buf_to_record (temp_recdes, sort_args, value_has_null, &prev_oid, &mvcc_header,
-					      dbvalue_ptr, key_len, cur_class, is_btree_ops_log);
+					      dbvalue_ptr, stored_key, key_len, cur_class, is_btree_ops_log);
 	  if (result != NO_ERROR)
 	    {
 	      goto nofit;
@@ -6302,6 +6322,7 @@ btree_sort_get_next (THREAD_ENTRY * thread_p, RECDES * temp_recdes, void *arg)
   DB_VALUE dbvalue;
   DB_VALUE *dbvalue_ptr;
   int key_len;
+  const char *stored_key;
   OID prev_oid;
   SORT_ARGS *sort_args;
   int value_has_null;
@@ -6460,6 +6481,21 @@ btree_sort_get_next (THREAD_ENTRY * thread_p, RECDES * temp_recdes, void *arg)
 	    }
 	}
 
+      /* the bytes of a NUMERIC in the row are its key */
+      stored_key = NULL;
+      key_len = 0;
+      if (TP_DOMAIN_TYPE (sort_args->key_type) == DB_TYPE_NUMERIC && sort_args->func_index_info == NULL)
+	{
+	  key_len = heap_attrinfo_peek_numeric_key (&sort_args->in_recdes, &sort_args->attr_info, &stored_key);
+	}
+      if (key_len > 0)
+	{
+	  dbvalue_ptr = &dbvalue;
+	  value_has_null = 0;
+	  goto put_key;
+	}
+      stored_key = NULL;
+
       prefix_lengthp = (sort_args->attrs_prefix_length) ? &(sort_args->attrs_prefix_length[0]) : NULL;
       dbvalue_ptr =
 	heap_attrinfo_generate_key (thread_p, sort_args->n_attrs, &sort_args->attr_ids[attr_offset], prefix_lengthp,
@@ -6515,10 +6551,11 @@ btree_sort_get_next (THREAD_ENTRY * thread_p, RECDES * temp_recdes, void *arg)
 	}
 
       key_len = sort_args->key_type->type->get_index_size_of_value (dbvalue_ptr);
+    put_key:
       if (key_len > 0)
 	{
 	  result = bt_load_put_buf_to_record (temp_recdes, sort_args, value_has_null, &prev_oid, &mvcc_header,
-					      dbvalue_ptr, key_len, cur_class, is_btree_ops_log);
+					      dbvalue_ptr, stored_key, key_len, cur_class, is_btree_ops_log);
 	  if (result != NO_ERROR)
 	    {
 	      goto nofit;

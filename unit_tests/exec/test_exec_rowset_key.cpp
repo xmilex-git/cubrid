@@ -144,7 +144,7 @@ namespace
   // which pairs of domains one of n shards takes
   struct pair_count
   {
-    long pairs = 0, compared = 0, equal = 0, hash_only = 0, made64 = 0, made128 = 0, decimal = 0;
+    long pairs = 0, compared = 0, equal = 0, hash_only = 0, made64 = 0, made128 = 0, stored = 0;
   };
 
   void check_pair (TP_DOMAIN *p, TP_DOMAIN *b, const key_value_list &probe, const key_value_list &build,
@@ -174,7 +174,7 @@ namespace
     count.pairs++;
     count.made64 += key.make[0] != nullptr && key.made_size == 8;
     count.made128 += key.made_size == 16;
-    count.decimal += key.made_size == 24;
+    count.stored += key.made_type == DB_TYPE_NUMERIC;
 
     std::vector<int> build_rows;
     for (size_t i = 0; i < values[1]->get ().size (); i++)
@@ -249,14 +249,14 @@ namespace
 	      }
 	  }
       }
-    printf ("%ld pairs (as int64 %ld, as int128 %ld, as decimal %ld), %ld compared, %ld equal, %ld unequal with one hash\n",
+    printf ("%ld pairs (as int64 %ld, as int128 %ld, as a NUMERIC %ld), %ld compared, %ld equal, %ld unequal with one hash\n",
 	    count.pairs,
-	    count.made64, count.made128, count.decimal, count.compared, count.equal, count.hash_only);
+	    count.made64, count.made128, count.stored, count.compared, count.equal, count.hash_only);
     EXPECT_GT (count.pairs, 300);
     EXPECT_GT (count.equal, 50000);
     EXPECT_GT (count.made64, 0);
     EXPECT_GT (count.made128, 0);
-    EXPECT_GT (count.decimal, 0);
+    EXPECT_GT (count.stored, 0);
   }
 }
 
@@ -316,14 +316,15 @@ TEST (KeyColumns, TheFormOfAPair)
     { real, real, 0, 0, { false, false } },
     { dbl, real, DB_TYPE_DOUBLE, 8, { false, true } },
     { numeric (10, 2), numeric (15, 2), 0, 0, { false, false } },
-    { numeric (10, 2), numeric (10, 3), DB_TYPE_BIGINT, 8, { true, true } },
+    { numeric (10, 2), numeric (10, 3), 0, 0, { false, false } },	// the bytes tell across scales
     { integer, numeric (9, 8), DB_TYPE_BIGINT, 8, { true, true } },	// 10 + 8 digits
     { integer, numeric (10, 9), ROWSET_TYPE_KEY, 16, { true, true } },	// 19
     { big, numeric (1, 0), ROWSET_TYPE_KEY, 16, { true, true } },
     { numeric (38, 10), numeric (20, 10), 0, 0, { false, false } },
-    { numeric (38, 10), numeric (20, 11), ROWSET_TYPE_KEY, 24, { true, true } },	// 28 + 11
-    { big, numeric (38, 30), ROWSET_TYPE_KEY, 24, { true, true } },
-    { numeric (40, 0), numeric (40, 0), ROWSET_TYPE_KEY, 24, { true, true } },	// without a precision
+    { numeric (38, 10), numeric (20, 11), 0, 0, { false, false } },
+    { big, numeric (38, 30), DB_TYPE_NUMERIC, 0, { true, false } },	// 19 + 30: the integer becomes a NUMERIC
+    { numeric (40, 0), integer, DB_TYPE_NUMERIC, 0, { false, true } },	// without a precision
+    { numeric (40, 0), numeric (40, 0), 0, 0, { false, false } },
   };
   for (const auto &form : forms)
     {

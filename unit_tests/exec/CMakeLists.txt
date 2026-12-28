@@ -125,6 +125,7 @@ exec_item(test_exec_structure test_exec_structure 30 "Structure.*")
 
 exec_binary(test_exec_rowset_numeric)
 exec_item(test_exec_rowset_numeric test_exec_rowset_numeric 60 "NumericBatch.*")
+exec_item(test_exec_numeric_stored test_exec_rowset_numeric 60 "NumericStored.*")
 
 # the hash and the equality of key columns against the hash join of the row path, for every pair of types (CBRD-28929)
 exec_binary(test_exec_rowset_key)

@@ -329,7 +329,7 @@ rex_check_literal (const XASL_PLAN_BLOB * plan, uint32_t type_id, uint32_t ref, 
   switch (type_id)
     {
     case DB_TYPE_NUMERIC:
-      ok = rowset_num_stored_is_sound ((const unsigned char *) (literal + 1), literal->size);
+      ok = numeric_disk_is_sound ((const unsigned char *) (literal + 1), literal->size);
       break;
     case DB_TYPE_BIT:
     case DB_TYPE_VARBIT:
