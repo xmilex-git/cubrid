@@ -392,11 +392,24 @@ static inline bool
 rk_same_bytes (const char *a, const char *b, uint32_t size)
 {
   uint64_t word_a, word_b;
-  uint32_t at;
+  uint32_t half_a[2], half_b[2], at;
 
   if (size < sizeof (word_a))
     {
-      return memcmp (a, b, size) == 0;
+      if (size < sizeof (half_a[0]))
+	{
+	  for (at = 0; at < size && a[at] == b[at]; at++)
+	    {
+	      ;
+	    }
+	  return at == size;
+	}
+      /* two halves that overlap: no call for a short key */
+      memcpy (&half_a[0], a, sizeof (half_a[0]));
+      memcpy (&half_b[0], b, sizeof (half_b[0]));
+      memcpy (&half_a[1], a + size - sizeof (half_a[1]), sizeof (half_a[1]));
+      memcpy (&half_b[1], b + size - sizeof (half_b[1]), sizeof (half_b[1]));
+      return ((half_a[0] ^ half_b[0]) | (half_a[1] ^ half_b[1])) == 0;
     }
   for (at = 0;; at = MIN (at + (uint32_t) sizeof (word_a), size - (uint32_t) sizeof (word_a)))
     {
