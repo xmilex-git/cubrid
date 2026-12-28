@@ -595,6 +595,38 @@ rex_result_widens (const ARITH_OP * op, int dst_type_id)
   return rank != 0 && rank < rowset_type_rank (dst_type_id);
 }
 
+/* the operands of a concatenation, one behind the other, are a value of its domain as they are: its conversions change nothing
+ * but the pad characters that a CHAR lacks, which the loop adds */
+static bool
+rex_concat_fits (const ARITH_OP * op, const TP_DOMAIN * const *sources)
+{
+  const TP_DOMAIN *const to = op->domain;
+  INT64 precision = 0;
+  int i;
+
+  if ((op->opcode != T_CONCAT_WS && !arith_op_concatenates (op->opcode, TP_DOMAIN_TYPE (to)))
+      || TP_DOMAIN_TYPE (to) != DB_TYPE_VARCHAR)
+    {
+      return false;
+    }
+  for (i = 0; i < 3; i++)
+    {
+      if (sources[i] == NULL)
+	{
+	  continue;
+	}
+      if (!TP_IS_CHAR_TYPE (TP_DOMAIN_TYPE (sources[i])) || TP_DOMAIN_CODESET (sources[i]) != TP_DOMAIN_CODESET (to)
+	  || TP_DOMAIN_COLLATION (sources[i]) != TP_DOMAIN_COLLATION (to))
+	{
+	  return false;
+	}
+      precision +=
+	sources[i]->precision == TP_FLOATING_PRECISION_VALUE ? DB_MAX_VARCHAR_PRECISION : sources[i]->precision;
+    }
+  return to->precision == TP_FLOATING_PRECISION_VALUE || to->precision == DB_MAX_VARCHAR_PRECISION
+    || precision <= to->precision;
+}
+
 /* what the unpack of a tree finds for its node (stx_build_arith_type ()), for the call of a step */
 static int
 rex_link_call (const XASL_PLAN_BLOB * plan, const ROWSET_EXPR_PROG * prog, TP_DOMAIN ** domains,
@@ -671,10 +703,10 @@ rex_link_call (const XASL_PLAN_BLOB * plan, const ROWSET_EXPR_PROG * prog, TP_DO
       called->op.decided.compares = called->compares;
     }
   fetch_arith_find_result_converter (&called->op);
-  if (called->op.conv[0] == NULL && called->op.conv[1] == NULL && called->op.conv[2] == NULL
-      && (called->op.result_conv == NULL
-	  || rex_result_widens (&called->op, rowset_expr_values (plan, prog)[step->dst].type_id))
-      && step->b <= ROWSET_FN_ARGS)
+  if (((called->op.conv[0] == NULL && called->op.conv[1] == NULL && called->op.conv[2] == NULL
+	&& (called->op.result_conv == NULL
+	    || rex_result_widens (&called->op, rowset_expr_values (plan, prog)[step->dst].type_id)))
+       || (called->op.domain != NULL && rex_concat_fits (&called->op, sources))) && step->b <= ROWSET_FN_ARGS)
     {
       int types[ROWSET_FN_ARGS];
 

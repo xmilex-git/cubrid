@@ -457,9 +457,20 @@ namespace
   const char *const strings[] =
   {
     "v || p", "v || c", "v || i", "v + p", "CONCAT (v, p, c)", "CONCAT (v)", "CONCAT (v, 10 / j)", "CONCAT_WS (',', v, p)", "CONCAT_WS (p, v, c, v)",
+    "CAST (c AS CHAR (12))", "CAST (c AS CHAR (4))", "CAST (c AS CHAR (30))", "CAST (c AS VARCHAR)", "CAST (c AS VARCHAR (4))", "CAST (v AS VARCHAR)", "CAST (v AS VARCHAR (5))",
+    "CAST (v AS CHAR (5))", "CAST (v AS CHAR (40))", "CAST (CONCAT (v, '   ') AS VARCHAR (5))", "CAST (CONCAT (v, '   ') AS CHAR (5))", "CAST ('' AS CHAR (3)) || v", "CAST (v || '' AS VARCHAR (100))",
+    "c || v", "c || c", "c || p", "p || c || v", "v || ''", "'' || v", "v || NULL", "c || ' '", "c + v", "CONCAT (c)", "CONCAT (c, c)", "CONCAT (v, '')", "CONCAT ('', '')",
+    "CONCAT (i, v)", "v || 10 / j", "CONCAT_WS (',', c, c)", "CONCAT_WS (c, v, p)", "CONCAT_WS (',', v)", "CONCAT_WS (',', c)", "CONCAT_WS (p, v, '')", "CONCAT_WS ('', v, p)",
+    "CONCAT_WS (NULL, v, p)", "CONCAT_WS (',', v, 10 / j)", "REPEAT (v, 600000) || REPEAT (v, 600000)", "CONCAT_WS (REPEAT (v, 300000), REPEAT (v, 300000), REPEAT (v, 300000))",
     "SUBSTR (v, j, i)", "SUBSTR (v, 2, 2147483647)", "SUBSTRING (v, 3, 2147483647)", "SUBSTR (v, -2147483647 - 1, 2)",
     "SUBSTR (v, 2)", "SUBSTR (v, 2, 3)", "SUBSTR (v, j, 2)", "SUBSTR (v, -3, 2)", "SUBSTR (v, 10 / j)", "SUBSTRING (v, 0, 2)", "SUBSTRING (v FROM 2)",
     "SUBSTRB (v, 2, 2)", "SUBSTRING_INDEX (v, p, 1)", "SUBSTRING_INDEX (v, ',', -1)", "UPPER (v)", "LOWER (v)", "UPPER (c)", "UPPER ('abc')",
+    "SUBSTRING_INDEX (v, p, j)", "SUBSTRING_INDEX (v, 'l', 2)", "SUBSTRING_INDEX (v, 'l', -2)", "SUBSTRING_INDEX (c, ' ', i)", "SUBSTRING_INDEX (v, v, -1)",
+    "SUBSTRING_INDEX (REPEAT (v, 3), v, j)", "SUBSTRING_INDEX (REPEAT (v, 3), p, -2)", "SUBSTRING_INDEX ('aaaaa', 'aa', j)", "SUBSTRING_INDEX ('aaaaa', 'aa', -2)",
+    "SUBSTRING_INDEX (v, '', 2)", "SUBSTRING_INDEX (v, p, 0)", "SUBSTRING_INDEX (v, c, 2147483647)", "SUBSTRING_INDEX (v, p, 10 / j)",
+    "LEFT (v, j)", "LEFT (c, i)", "LEFT (v, -1)", "LEFT (v, 2147483647)", "RIGHT (v, 2)", "RIGHT (c, i)", "RIGHT (v, 0)", "RIGHT (v, -1)", "RIGHT (v, 2147483647)", "RIGHT (v, 10 / j)",
+    "MID (v, j, i)", "MID (c, -3, 2)", "MID (v, -2147483647 - 1, 2)", "MID (v, 2, 2147483647)", "MID (v, 0, 3)", "MID (v, 2, -1)", "MID (v, 10 / j, 1)",
+    "STRCMP (v, c)", "STRCMP (c, c)", "STRCMP (p, v)", "STRCMP (v, 'a')", "STRCMP (CONCAT (v, ' '), v)", "STRCMP (v, 10 / j)",
     "TRIM (v)", "TRIM (LEADING p FROM v)", "TRIM (BOTH ' ' FROM c)", "LTRIM (v)", "RTRIM (v, p)", "LTRIM (v, 'aH')", "LENGTH (v)",
     "CHAR_LENGTH (v)", "OCTET_LENGTH (c)", "BIT_LENGTH (v)", "LENGTH (i)", "REPLACE (v, p, '-')", "REPLACE (c, p, v)", "REPLACE (v, '', p)", "REPLACE (REPEAT (v, 40), 'l', p)", "REPLACE (v, v, p)", "REPLACE (v, p)", "REPLACE (v, 'a', p)",
     "TRANSLATE (v, p, 'xy')", "INSTR (v, p)", "INSTR (v, p, 2)", "INSTR (v, 'l', -1)", "INSTRB (v, p, 1)", "POSITION (p IN v)", "LOCATE (p, v)",
@@ -777,6 +788,34 @@ TEST_F (Functions, StringsOfTheOracleStyle)
   EVERYWHERE (strings);
 }
 
+// A CHAR can come without the pad characters of its precision: what is put behind it, and a cast of it, have them
+TEST_F (Functions, ACharWithoutItsPads)
+{
+  for (const char *expression :
+       {
+	       "c || v", "v || c", "c || c", "CONCAT (c)", "CONCAT (c, v, c)", "CONCAT_WS (c, c, v)", "CONCAT_WS (',', c)",
+	       "CAST (c AS VARCHAR)",
+	       "CAST (c AS CHAR (9))", "CAST (c AS CHAR (6))", "CAST (c AS VARCHAR (6))", "CASE WHEN i > 0 THEN c ELSE c END",
+	       "NVL (c, c)", "COALESCE (c, c)", "NULLIF (c, 'x')", "LEAST (c, c)", "DECODE (i, 1, c, c)", "IF (i > 0, c, c)"
+       })
+    {
+      row_path path ("rf_t", std::string ("SELECT ") + expression + " FROM rf_t");
+      expr_rows program (path, "rf_t", 1024);
+      ASSERT_TRUE (program.native () && program.ok ()) << expression;
+      std::vector<value_row> rows = random_rows (65);
+      for (size_t c = 0; c < columns.size (); c++)
+	{
+	  for (size_t r = 0; r < rows.size () && std::string (columns[c].name) == "c"; r++)
+	    {
+	      const char *const text = r % 3 == 0 ? "" : r % 3 == 1 ? "ab" : "\xea\xb0\x80z";
+	      db_make_char (&rows[r][c], domains[c]->precision, text, (int) std::strlen (text), TP_DOMAIN_CODESET (domains[c]),
+			    TP_DOMAIN_COLLATION (domains[c]));
+	    }
+	}
+      compare (program.run (rows), path.run (rows), expression);
+    }
+}
+
 TEST_F (Functions, NullForAnError)
 {
   const with_parameter null (PRM_ID_RETURN_NULL_ON_FUNCTION_ERRORS, true);
@@ -847,7 +886,10 @@ TEST_F (Functions, TheLoopsMakeNoDbValue)
     "FROM_UNIXTIME (j)", "TIME_TO_SEC (tm)", "TIME_TO_SEC (sd)", "SEC_TO_TIME (j)",
     "CHAR_LENGTH (v)", "CHAR_LENGTH (c)", "OCTET_LENGTH (v)", "OCTET_LENGTH (b)", "BIT_LENGTH (v)", "BIT_LENGTH (b)", "TRIM (v)",
     "TRIM (p FROM v)", "LTRIM (v)", "LTRIM (v, p)", "RTRIM (v)", "RTRIM (v, p)", "POSITION (p IN v)", "LOCATE (p, v)", "LOCATE (p, v, j)",
-    "INSTR (v, p)", "INSTR (v, p, j)", "INSTR (v, p, -1)", "REVERSE (v)", "LPAD (v, 10)", "LPAD (v, 10, p)", "RPAD (v, 10)", "RPAD (v, 10, p)",
+    "INSTR (v, p)", "INSTR (v, p, j)", "INSTR (v, p, -1)", "LEFT (v, 2)", "LEFT (c, j)", "RIGHT (v, 2)", "RIGHT (v, j)", "MID (v, 2, 2)", "MID (v, j, i)",
+    "CAST (c AS VARCHAR)", "CAST (c AS CHAR (30))", "CAST (v AS CHAR (100))", "CAST (v AS VARCHAR (100))",
+    "v || p", "c || v", "c || c", "v || c", "v + p", "CONCAT (v, p, c)", "CONCAT (v)", "CONCAT (c)", "CONCAT_WS (',', v, p)", "CONCAT_WS (p, v, c, v)",
+    "STRCMP (v, p)", "STRCMP (c, v)", "SUBSTRING_INDEX (v, p, 1)", "SUBSTRING_INDEX (v, 'l', j)", "REVERSE (v)", "LPAD (v, 10)", "LPAD (v, 10, p)", "RPAD (v, 10)", "RPAD (v, 10, p)",
     "REPLACE (v, p, '-')", "REPLACE (v, p)", "REPLACE (v, 'a', p)", "REPEAT (v, 3)", "SPACE (3)", "SPACE (j)",
     "CAST (CAST (h AS INT) AS SMALLINT)", "CAST (CAST (h AS BIGINT) AS SMALLINT)", "CAST (CAST (h AS FLOAT) AS SMALLINT)",
     "CAST (CAST (h AS DOUBLE) AS SMALLINT)", "CAST (CAST (i AS BIGINT) AS INT)", "CAST (CAST (h AS FLOAT) AS INT)",

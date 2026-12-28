@@ -1859,6 +1859,93 @@ qstr_instr_raw (const char *src, int src_size, const char *sub, int sub_size, in
 }
 
 /*
+ * qstr_substring_index_raw () - SUBSTRING_INDEX: what lies before the count-th delimiter or, for a count below 0, behind the
+ *				 one that is the count-th from the end
+ *   coll_id(in): the collation of both, -1 when they have none in common
+ *   sub(out), sub_size(out): they lie in src, and are all of it when it has less delimiters
+ */
+int
+qstr_substring_index_raw (const char *src, int src_size, const char *delim, int delim_size, int count,
+			  INTL_CODESET codeset, int coll_id, const char **sub, int *sub_size)
+{
+  const char *const end = src + src_size, *ptr = src;
+  int left, delim_length, found, offset, error;
+
+  *sub = src;
+  *sub_size = 0;
+  if (count == 0)
+    {
+      return NO_ERROR;
+    }
+  if (coll_id == -1)
+    {
+      er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, ER_QSTR_INCOMPATIBLE_COLLATIONS, 0);
+      return ER_QSTR_INCOMPATIBLE_COLLATIONS;
+    }
+  (void) intl_char_count ((const unsigned char *) delim, delim_size, codeset, &delim_length);
+  if (delim_length == 0)
+    {
+      return NO_ERROR;		/* it is found where the search begins, each time */
+    }
+
+  /* left: the characters that are not searched yet */
+  (void) intl_char_count ((const unsigned char *) src, src_size, codeset, &left);
+  if (count > 0)
+    {
+      for (; left >= delim_length; count--)
+	{
+	  error = qstr_position (delim, delim_size, delim_length, ptr, end, end, left, coll_id, true, &found);
+	  if (error != NO_ERROR)
+	    {
+	      return error;
+	    }
+	  if (found == 0)
+	    {
+	      break;
+	    }
+	  if (count == 1)
+	    {
+	      (void) intl_char_size ((const unsigned char *) ptr, found - 1, codeset, &offset);
+	      *sub_size = CAST_BUFLEN (ptr + offset - src);
+	      return NO_ERROR;
+	    }
+	  left -= found - 1 + delim_length;
+	  if (left >= delim_length)
+	    {
+	      (void) intl_char_size ((const unsigned char *) ptr, found - 1 + delim_length, codeset, &offset);
+	      ptr += offset;
+	    }
+	}
+    }
+  else
+    {
+      for (; left >= delim_length; count++)
+	{
+	  (void) intl_char_size ((const unsigned char *) src, left - delim_length, codeset, &offset);
+	  error = qstr_position (delim, delim_size, delim_length, src + offset, end, src, left, coll_id, false, &found);
+	  if (error != NO_ERROR)
+	    {
+	      return error;
+	    }
+	  if (found == 0)
+	    {
+	      break;
+	    }
+	  left -= found - 1 + delim_length;
+	  if (count == -1)
+	    {
+	      (void) intl_char_size ((const unsigned char *) src, left + delim_length, codeset, &offset);
+	      *sub = src + offset;
+	      *sub_size = src_size - offset;
+	      return NO_ERROR;
+	    }
+	}
+    }
+  *sub_size = src_size;
+  return NO_ERROR;
+}
+
+/*
  * db_string_instr () -
  *
  * Arguments:
@@ -2743,113 +2830,26 @@ db_string_substring_index (DB_VALUE * src_string, DB_VALUE * delim_string, const
     }
   else
     {
-      DB_VALUE offset_val, interm_pos;
-      int offset = 1, initial_count = 0;
-      bool count_from_start;
-      const int src_length = db_get_string_length (src_string);
-      const int delim_length = db_get_string_length (delim_string);
+      const char *const src = db_get_string (src_string);
+      const int src_size = db_get_string_size (src_string);
+      const char *sub;
+      char *copy;
+      int coll_id, sub_size;
 
-      db_make_null (&interm_pos);
-      initial_count = count_i;
-      count_from_start = (count_i > 0) ? true : false;
-      count_i = abs (count_i);
-
-      assert (src_cs == delim_cs);
-
-      if (count_from_start)
+      LANG_RT_COMMON_COLL (src_coll, delim_coll, coll_id);
+      error_status =
+	qstr_substring_index_raw (src, src_size, db_get_string (delim_string), db_get_string_size (delim_string),
+				  count_i, src_cs, coll_id, &sub, &sub_size);
+      if (error_status != NO_ERROR)
 	{
-	  while (count_i > 0)
-	    {
-	      db_make_int (&offset_val, offset);
-	      error_status = db_string_instr (src_string, delim_string, &offset_val, &interm_pos);
-	      if (error_status < 0)
-		{
-		  goto exit;
-		}
-	      offset = db_get_int (&interm_pos);
-	      if (offset != 0)
-		{
-		  offset += delim_length;
-		  db_make_int (&offset_val, offset);
-		}
-	      else
-		{
-		  break;
-		}
-	      count_i--;
-	    }
-
+	  goto exit;
 	}
-      else
+      if (sub_size == 0 && src_size != 0)
 	{
-	  while (count_i > 0)
-	    {
-	      /* search from end */
-	      db_make_int (&offset_val, -offset);
-	      error_status = db_string_instr (src_string, delim_string, &offset_val, &interm_pos);
-	      if (error_status < 0)
-		{
-		  goto exit;
-		}
-	      offset = db_get_int (&interm_pos);
-	      if (offset != 0)
-		{
-		  /* adjust offset to indicate position relative to end */
-		  offset = src_length - offset + 2;
-		  db_make_int (&offset_val, offset);
-		}
-	      else
-		{
-		  break;
-		}
-	      count_i--;
-	    }
+	  goto empty_string;
 	}
-
-      assert (count_i >= 0);
-
-      if (count_i == 0)
+      if (sub_size == src_size)
 	{
-	  /* found count occurences , return the string */
-	  DB_VALUE start_val, len_val;
-	  int start_pos = 1, end_pos = 0;
-
-	  if (count_from_start)
-	    {
-	      start_pos = 1;
-	      end_pos = offset - delim_length - 1;
-	    }
-	  else
-	    {
-	      start_pos = src_length - offset + 2 + delim_length;
-	      end_pos = src_length;
-	    }
-
-	  if (start_pos > end_pos || start_pos < 1 || end_pos > src_length)
-	    {
-	      /* empty string */
-	      goto empty_string;
-	    }
-	  else
-	    {
-	      db_make_int (&start_val, start_pos);
-	      db_make_int (&len_val, end_pos - start_pos + 1);
-
-	      error_status = db_string_substring (SUBSTRING, src_string, &start_val, &len_val, result);
-
-	      result->need_clear = true;
-	      if (error_status < 0)
-		{
-		  goto exit;
-		}
-	    }
-	}
-      else
-	{
-	  assert (count_i > 0);
-	  /* not found at all or not enough number of occurences */
-	  /* return the entire source string */
-
 	  error_status = pr_clone_value ((DB_VALUE *) src_string, result);
 	  if (error_status == NO_ERROR && src_type == DB_TYPE_CHAR)
 	    {
@@ -2857,12 +2857,19 @@ db_string_substring_index (DB_VALUE * src_string, DB_VALUE * delim_string, const
 	      qstr_retype_char_to_varchar (result, DB_VALUE_PRECISION (result), db_get_string_size (result), src_cs,
 					   src_coll);
 	    }
-
-	  if (error_status < 0)
-	    {
-	      goto exit;
-	    }
+	  goto exit;
 	}
+      copy = (char *) db_private_alloc (NULL, (size_t) sub_size + 1);
+      if (copy == NULL)
+	{
+	  error_status = ER_OUT_OF_VIRTUAL_MEMORY;
+	  goto exit;
+	}
+      memcpy (copy, sub, sub_size);
+      copy[sub_size] = 0;
+      qstr_make_typed_string (DB_TYPE_VARCHAR, result, DB_VALUE_PRECISION (src_string), copy, sub_size, src_cs,
+			      src_coll);
+      result->need_clear = true;
     }
 
   pr_clear_value (&empty_string1);
@@ -4679,7 +4686,7 @@ int
 qstr_pad_plan_raw (int length, const unsigned char *charset, int charset_size, const unsigned char *src, int src_size,
 		   INTL_CODESET codeset, QSTR_PAD_PLAN * plan)
 {
-  int src_length, charset_length, missing;
+  int src_length, charset_length = 1, missing;
 
   plan->src = src;
   plan->times = plan->rest_size = 0;
@@ -4705,12 +4712,19 @@ qstr_pad_plan_raw (int length, const unsigned char *charset, int charset_size, c
 	}
       charset = plan->space;
     }
+  else if (charset_size > 1)
+    {
+      (void) intl_char_count (charset, charset_size, codeset, &charset_length);
+    }
   plan->charset = charset;
   plan->charset_size = charset_size;
-  (void) intl_char_count (charset, charset_size, codeset, &charset_length);
   missing = length - src_length;
-  plan->times = missing / charset_length;
-  (void) intl_char_size (charset, missing % charset_length, codeset, &plan->rest_size);
+  plan->times = missing;
+  if (charset_length > 1)
+    {
+      plan->times = missing / charset_length;
+      (void) intl_char_size (charset, missing % charset_length, codeset, &plan->rest_size);
+    }
   plan->size = (INT64) plan->times * charset_size + plan->rest_size + src_size;
 
   if (length > DB_MAX_VARCHAR_PRECISION)
@@ -4738,9 +4752,17 @@ qstr_pad_raw (MISC_OPERAND operand, const QSTR_PAD_PLAN * plan, unsigned char *r
       memcpy (result, plan->src, plan->src_size);
       result += plan->src_size;
     }
-  for (i = 0; i < plan->times; i++, result += plan->charset_size)
+  if (plan->times > 0 && plan->charset_size == 1)
     {
-      memcpy (result, plan->charset, plan->charset_size);
+      memset (result, plan->charset[0], plan->times);
+      result += plan->times;
+    }
+  else
+    {
+      for (i = 0; i < plan->times; i++, result += plan->charset_size)
+	{
+	  memcpy (result, plan->charset, plan->charset_size);
+	}
     }
   if (plan->rest_size > 0)
     {
@@ -9206,6 +9228,14 @@ qstr_append (unsigned char *s1, int s1_length, int s1_precision, DB_TYPE s1_type
   return error_status;
 }
 #endif
+/* the error of a string that is longer than string_max_size_bytes */
+int
+qstr_too_big (INT64 size, INT64 max_size)
+{
+  er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, ER_QPROC_STRING_SIZE_TOO_BIG, 2, (size_t) size, (int) max_size);
+  return ER_QPROC_STRING_SIZE_TOO_BIG;
+}
+
 /*
  * qstr_concatenate () -
  *
@@ -9239,209 +9269,34 @@ qstr_concatenate (const unsigned char *s1, int s1_length, int s1_size, int s1_pr
 		  INTL_CODESET codeset, unsigned char **result, int *result_length, int *result_size,
 		  DB_DATA_STATUS * data_status, QSTR_KEPT_BUFFER * kept)
 {
-  int copy_length, copy_size;
-  int pad1_length, pad2_length;
-  int length_left, cat_length, cat_size;
-  int s1_logical_length, s2_logical_length;
-  int missing_pad_size;
-  unsigned char *cat_ptr;
-  int error_status = NO_ERROR;
+  /* a fixed-length string can lack its pad characters */
+  const int pads1 = QSTR_IS_PADDED_LENGTH (s1_type) ? s1_precision - s1_length : 0;
+  const int pads2 = QSTR_IS_PADDED_LENGTH (s2_type) ? s2_precision - s2_length : 0;
+  INT64 size = (INT64) s1_size + s2_size;
+  int error_status;
 
   *data_status = DATA_STATUS_OK;
-
-  /*
-   *  Categorize the source string into fixed and variable
-   *  length.  Variable length strings are simple.  Fixed
-   *  length strings have to be handled special since the
-   *  strings may not have all of their pad character allocated
-   *  yet.  We have to account for this and act as if all of the
-   *  characters are present.  They all will be by the time
-   *  we are through.
-   */
-  if (QSTR_IS_PADDED_LENGTH (s1_type))
+  if (pads1 + pads2 != 0)
     {
-      s1_logical_length = s1_precision;
+      size += (INT64) (pads1 + pads2) * intl_pad_size (codeset);
     }
-  else
+  error_status = qstr_check_size (size, prm_get_bigint_value (PRM_ID_STRING_MAX_SIZE_BYTES));
+  if (error_status != NO_ERROR)
     {
-      s1_logical_length = s1_length;
+      return error_status;
     }
 
-
-  if (QSTR_IS_PADDED_LENGTH (s2_type))
+  assert (!qstr_is_kept (kept, s1) && !qstr_is_kept (kept, s2));
+  *result = qstr_alloc_result (kept, (size_t) size + 1);
+  if (*result == NULL)
     {
-      s2_logical_length = s2_precision;
+      assert (er_errid () != NO_ERROR);
+      return er_errid ();
     }
-  else
-    {
-      s2_logical_length = s2_length;
-    }
-
-  /* the result gets the pad characters a fixed-length string lacks, so reserve their bytes */
-  missing_pad_size = (s1_logical_length - s1_length + s2_logical_length - s2_length) * intl_pad_size (codeset);
-
-  /*
-   *  If both source strings are fixed-length, the concatenated
-   *  result will be fixed-length.
-   */
-  if (QSTR_IS_PADDED_LENGTH (s1_type) && QSTR_IS_PADDED_LENGTH (s2_type))
-    {
-      /*
-       *  The result will be a chararacter string of length =
-       *  string1_precision + string2_precision.  If the result
-       *  length is greater than the maximum allowed for a fixed
-       *  length string, the TRUNCATED exception is raised and
-       *  the string is  shortened appropriately.
-       */
-      *result_length = s1_logical_length + s2_logical_length;
-      if (*result_length > QSTR_MAX_PRECISION (s1_type))
-	{
-	  *result_length = QSTR_MAX_PRECISION (s1_type);
-	  *data_status = DATA_STATUS_TRUNCATED;
-	}
-
-      *result_size = s1_size + s2_size + missing_pad_size;
-
-      if (*result_size > (int) prm_get_bigint_value (PRM_ID_STRING_MAX_SIZE_BYTES))
-	{
-	  goto size_error;
-	}
-      /* Allocate storage for the result string */
-      *result = (unsigned char *) db_private_alloc (NULL, (size_t) (*result_size) + 1);
-      if (*result == NULL)
-	{
-	  goto mem_error;
-	}
-
-      /*
-       *  Determine how much of string1 needs to be copied.
-       *  Remember that this may or may not include needed padding.
-       *  Then determine how much padding must be added to each
-       *  source string.
-       */
-      copy_length = MIN (s1_length, *result_length);
-      intl_char_size ((unsigned char *) s1, copy_length, codeset, &copy_size);
-
-      pad1_length = MIN (s1_logical_length, *result_length) - copy_length;
-      length_left = *result_length - copy_length - pad1_length;
-
-      /*
-       *  Determine how much of string2 can be concatenated after
-       *  string1.  Remember that string2 is concatentated after
-       *  the full length of string1 including any necessary pad
-       *  characters.
-       */
-      cat_length = MIN (s2_length, length_left);
-      intl_char_size ((unsigned char *) s2, cat_length, codeset, &cat_size);
-
-      pad2_length = length_left - cat_length;
-
-      /*
-       *  Copy the source strings into the result string
-       */
-      memcpy ((char *) *result, (char *) s1, copy_size);
-      cat_ptr = qstr_pad_string ((unsigned char *) &((*result)[copy_size]), pad1_length, codeset);
-
-      memcpy ((char *) cat_ptr, (char *) s2, cat_size);
-      (void) qstr_pad_string ((unsigned char *) &cat_ptr[cat_size], pad2_length, codeset);
-    }
-  /*
-   *  If either source string is variable-length, the concatenated
-   *  result will be variable-length.
-   */
-  else
-    {
-      /*
-       *  The result length will be the sum of the lengths of
-       *  the two source strings.  If this is greater than the
-       *  maximum length of a variable length string, then the
-       *  result length is adjusted appropriately.  This does
-       *  not necessarily indicate a truncation condition.
-       */
-      *result_length = MIN ((s1_logical_length + s2_logical_length), QSTR_MAX_PRECISION (s1_type));
-
-      *result_size = s1_size + s2_size + missing_pad_size;
-
-      if (*result_size > (int) prm_get_bigint_value (PRM_ID_STRING_MAX_SIZE_BYTES))
-	{
-	  goto size_error;
-	}
-
-      /* Allocate the result string */
-      assert (!qstr_is_kept (kept, s1) && !qstr_is_kept (kept, s2));
-      *result = qstr_alloc_result (kept, (size_t) (*result_size) + 1);
-      if (*result == NULL)
-	{
-	  goto mem_error;
-	}
-
-
-      /*
-       *  Calculate the number of characters from string1 that can
-       *  be copied to the result.  If we cannot copy the entire
-       *  string and if the portion of the string which was not
-       *  copied contained anything but pad characters, then raise
-       *  a truncation exception.
-       */
-      copy_length = s1_length;
-      copy_size = s1_size;
-      if (copy_length > *result_length)
-	{
-	  copy_length = *result_length;
-	  copy_size = *result_size;
-
-	  if (varchar_truncated ((unsigned char *) s1, s1_type, s1_length, copy_length, codeset))
-	    {
-	      *data_status = DATA_STATUS_TRUNCATED;
-	    }
-	}
-
-      pad1_length = MIN (s1_logical_length, *result_length) - copy_length;
-      length_left = *result_length - copy_length - pad1_length;
-
-      /*
-       *  Processess string2 as we did for string1.
-       */
-      cat_length = s2_length;
-      cat_size = s2_size;
-      if (cat_length > (*result_length - copy_length))
-	{
-	  cat_length = *result_length - copy_length;
-	  cat_size = *result_size - copy_size;
-
-	  if (varchar_truncated ((unsigned char *) s2, s2_type, s2_length, cat_length, codeset))
-	    {
-	      *data_status = DATA_STATUS_TRUNCATED;
-	    }
-	}
-
-      pad2_length = length_left - cat_length;
-
-      /*
-       *  Actually perform the copy operations.
-       */
-      memcpy ((char *) *result, (char *) s1, copy_size);
-      cat_ptr = qstr_pad_string ((unsigned char *) &((*result)[copy_size]), pad1_length, codeset);
-
-      memcpy ((char *) cat_ptr, (char *) s2, cat_size);
-      (void) qstr_pad_string ((unsigned char *) &cat_ptr[cat_size], pad2_length, codeset);
-    }
-
-
-  return error_status;
-
-size_error:
-  error_status = ER_QPROC_STRING_SIZE_TOO_BIG;
-  er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, error_status, 2, (size_t) * result_size,
-	  (int) prm_get_bigint_value (PRM_ID_STRING_MAX_SIZE_BYTES));
-  return error_status;
-  /*
-   * Error handler
-   */
-mem_error:
-  assert (er_errid () != NO_ERROR);
-  error_status = er_errid ();
-  return error_status;
+  (void) qstr_copy_padded (qstr_copy_padded (*result, s1, s1_size, pads1, codeset), s2, s2_size, pads2, codeset);
+  *result_size = (int) size;
+  *result_length = s1_length + pads1 + s2_length + pads2;
+  return NO_ERROR;
 }
 
 /*

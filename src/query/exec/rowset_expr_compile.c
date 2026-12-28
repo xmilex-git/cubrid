@@ -465,6 +465,13 @@ rex_same_values (const TP_DOMAIN * from, const TP_DOMAIN * to)
     }
 }
 
+/* a conversion that changes no value. That of a CHAR can: it adds the pad characters that a value lacks */
+static bool
+rex_converts_nothing (const TP_DOMAIN * from, const TP_DOMAIN * to)
+{
+  return TP_DOMAIN_TYPE (to) != DB_TYPE_CHAR && rex_same_values (from, to);
+}
+
 /* the value of a branch in the domain of its CASE or NVL: only the rows that take the branch get here */
 static int
 rex_branch (REX_WALK * w, const REGU_VARIABLE * regu, TP_DOMAIN * domain, ROWSET_EXPR_CAST how, int level)
@@ -472,7 +479,7 @@ rex_branch (REX_WALK * w, const REGU_VARIABLE * regu, TP_DOMAIN * domain, ROWSET
   const int value = regu != NULL && regu->domain != NULL ? rex_regu (w, regu, level + 1) : REX_NOTHING;
 
   rowset_expr_emit_level (w->e, level);
-  return value == REX_NOTHING || rex_same_values (rex_domain (regu), domain) ? value
+  return value == REX_NOTHING || rex_converts_nothing (rex_domain (regu), domain) ? value
     : rowset_expr_widens (TP_DOMAIN_TYPE (regu->domain), TP_DOMAIN_TYPE (domain)) ? rex_widen (w, value, domain)
     : rowset_expr_emit_cast (w->e, REX_CALL_CAST, how, domain, value);
 }
@@ -950,7 +957,7 @@ rex_arith (REX_WALK * w, const REGU_VARIABLE * regu, TP_DOMAIN * domain, int lev
 	}
       /* COLLATE: rex_regu () gives the value its collation. Most casts are those of the parser, to one type for an operator */
       return value == REX_NOTHING || (regu->flags & REGU_VARIABLE_APPLY_COLLATION)
-	|| rex_same_values (rex_domain (arith->rightptr), arith->domain) ? value
+	|| rex_converts_nothing (rex_domain (arith->rightptr), arith->domain) ? value
 	: rowset_expr_widens (TP_DOMAIN_TYPE (arith->rightptr->domain), TP_DOMAIN_TYPE (arith->domain))
 	? rex_widen (w, value, arith->domain)
 	: rowset_expr_emit_cast (w->e, REX_CALL_CAST, arith->opcode == T_CAST_NOFAIL ? REX_CAST_NULL

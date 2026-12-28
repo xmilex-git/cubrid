@@ -141,20 +141,19 @@ index 5da15461b1..aa50920641 100644
  #else
  #define ROWSET_EXPR_TEST_STEPS(X)
 diff --git a/src/query/exec/rowset_fn_string.c b/src/query/exec/rowset_fn_string.c
-index f0e0b989d7..ccf3997040 100644
+index 1836341b..38fcd274 100644
 --- a/src/query/exec/rowset_fn_string.c
 +++ b/src/query/exec/rowset_fn_string.c
-@@ -117,11 +117,33 @@ rfn_substring (ROWSET_FN_CALL * call)
-   /* *INDENT-ON* */
- }
+@@ -723,8 +723,28 @@ const ROWSET_FN_CAST_ENTRY rowset_fn_String_casts[] =
+   { 0, 0, NULL }
+ };
  
 +/* OCTET_LENGTH: the bytes of a string */
 +static int
-+rfn_octet_length (ROWSET_FN_CALL * call)
++rfn_octet_length (ROWSET_FN_CALL *call)
 +{
 +  const ROWSET_COL *const from = call->args[1];
 +
-+  /* *INDENT-OFF* */
 +  return rowset_fn_each_row (call, [=] (uint32_t row) -> int
 +    {
 +      if (!rfn_has (from, row))
@@ -166,18 +165,14 @@ index f0e0b989d7..ccf3997040 100644
 +      rowset_fn_put_value (call->dst, row);
 +      return NO_ERROR;
 +    });
-+  /* *INDENT-ON* */
 +}
 +
- /* *INDENT-OFF* */
  const ROWSET_FN_ENTRY rowset_fn_Strings[] =
  {
++  { T_OCTET_LENGTH, DB_TYPE_INTEGER, { RFN_ABSENT, RFN_STRING, RFN_ABSENT }, rfn_octet_length },
    { T_UPPER, RFN_STRING, { RFN_ABSENT, RFN_STRING, RFN_ABSENT }, rfn_letter_case<intl_upper_string_size, intl_upper_string> },
    { T_LOWER, RFN_STRING, { RFN_ABSENT, RFN_STRING, RFN_ABSENT }, rfn_letter_case<intl_lower_string_size, intl_lower_string> },
-+  { T_OCTET_LENGTH, DB_TYPE_INTEGER, { RFN_ABSENT, RFN_STRING, RFN_ABSENT }, rfn_octet_length },
-   { T_SUBSTRING, RFN_STRING, { RFN_STRING, DB_TYPE_INTEGER, RFN_ABSENT }, rfn_substring },
-   { T_SUBSTRING, RFN_STRING, { RFN_STRING, DB_TYPE_INTEGER, DB_TYPE_INTEGER }, rfn_substring },
-   { 0, RFN_ABSENT, { RFN_ABSENT, RFN_ABSENT, RFN_ABSENT }, NULL }
+   { T_CHAR_LENGTH, DB_TYPE_INTEGER, { RFN_ABSENT, RFN_STRING, RFN_ABSENT }, rfn_length<RFN_CHARS, false> },
 diff --git a/src/query/exec/rs_first_rows.c b/src/query/exec/rs_first_rows.c
 new file mode 100644
 index 0000000000..f029f17d84

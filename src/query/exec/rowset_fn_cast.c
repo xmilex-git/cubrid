@@ -200,7 +200,7 @@ const ROWSET_FN_CAST_ENTRY rowset_fn_Casts[] =
 ROWSET_FN
 rowset_fn_find_cast (int from, int to)
 {
-  static const ROWSET_FN_CAST_ENTRY *const tables[] = { rowset_fn_Casts };
+  static const ROWSET_FN_CAST_ENTRY *const tables[] = { rowset_fn_Casts, rowset_fn_String_casts };
   const ROWSET_FN_CAST_ENTRY *entry;
   size_t i;
 

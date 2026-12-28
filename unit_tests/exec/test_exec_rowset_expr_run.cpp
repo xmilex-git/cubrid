@@ -1858,6 +1858,55 @@ TEST_F (ExprRun, AStrictOperandIsNoCast)
     }
 }
 
+// The compiler of the statement refuses it too; a program does not put them together either
+TEST_F (ExprRun, StringsOfTwoCollationsAreNotPutTogether)
+{
+  const auto domain = [] (int coll_id)
+  {
+    TP_DOMAIN *dom = tp_domain_construct (DB_TYPE_VARCHAR, nullptr, TP_FLOATING_PRECISION_VALUE, 0, nullptr);
+    dom->codeset = (unsigned char) INTL_CODESET_UTF8;
+    dom->collation_id = coll_id;
+    return tp_domain_cache (dom);
+  };
+  TP_DOMAIN *const left = domain (LANG_COLL_UTF8_EN_CI);
+  for (const bool same :
+       {
+	       true, false
+       })
+    {
+      TP_DOMAIN *const right = same ? left : domain (LANG_COLL_UTF8_KO_CS);
+      emitted p (out_of ({ DB_TYPE_VARCHAR, DB_TYPE_VARCHAR, DB_TYPE_VARCHAR }, 64), [&] (ROWSET_EXPR_EMIT *e)
+      {
+	ROWSET_EXPR_CALL call = {};
+	call.kind = REX_CALL_OPERATOR;
+	call.code = T_STRCAT;
+	const uint16_t operands[4] = { (uint16_t) rowset_expr_emit_column (e, 0, false, left),
+				       (uint16_t) rowset_expr_emit_column (e, 1, false, right), ROWSET_EXPR_NONE, ROWSET_EXPR_NONE
+				     };
+	const int value = rowset_expr_emit_call (e, &call, left, left, operands, 2, 0);
+	(void) rowset_expr_emit_to_column (e, value, 2, left);
+      });
+      ASSERT_TRUE (p.ok ()) << p.refused ();
+      ASSERT_EQ (p.open (), NO_ERROR);
+      p.batch (3, [&] (uint32_t r)
+      {
+	DB_VALUE v;
+	db_make_varchar (&v, TP_FLOATING_PRECISION_VALUE, "ab", 2, INTL_CODESET_UTF8, LANG_COLL_UTF8_EN_CI);
+	p.put (0, r, left, v);
+	db_make_varchar (&v, TP_FLOATING_PRECISION_VALUE, "cd", 2, INTL_CODESET_UTF8, right->collation_id);
+	p.put (1, r, right, v);
+      });
+      ASSERT_EQ (p.run (), NO_ERROR);
+      ASSERT_EQ (rowset_expr_has_error (p.x), !same);
+      if (!same)
+	{
+	  EXPECT_EQ (rowset_expr_raise (p.x), RS_ERROR);
+	  EXPECT_EQ (er_errid (), ER_QSTR_INCOMPATIBLE_COLLATIONS);
+	  er_clear ();
+	}
+    }
+}
+
 TEST_F (ExprRun, AnEnumerationInAConstantCollectionKeepsItsIndex)
 {
   DB_VALUE elements, element;

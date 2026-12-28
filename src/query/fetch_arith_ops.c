@@ -4009,16 +4009,7 @@ fetch_op_right (THREAD_ENTRY * thread_p, FETCH_ARITH_ARGS * a)
 	  (void) tp_domain_status_er_set (dom_status, ARG_FILE_LINE, peek_right, &tp_Integer_domain);
 	  return ER_FAILED;
 	}
-      /* If len, defined as second argument, is negative value, RIGHT function returns the entire string. It's same
-       * behavior with LEFT and SUBSTRING. */
-      if (db_get_int (&tmp_val2) < 0)
-	{
-	  db_make_int (&tmp_val, 0);
-	}
-      else
-	{
-	  db_make_int (&tmp_val, db_get_int (&tmp_val) - db_get_int (&tmp_val2) + 1);
-	}
+      db_make_int (&tmp_val, qstr_right_start (db_get_int (&tmp_val), db_get_int (&tmp_val2)));
       if (db_string_substring (SUBSTRING, peek_left, &tmp_val, &tmp_val2, arithptr->value) != NO_ERROR)
 	{
 	  return ER_FAILED;

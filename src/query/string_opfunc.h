@@ -232,6 +232,34 @@ extern int qstr_locate_raw (const char *sub, int sub_size, const char *src, int 
 			    INTL_CODESET codeset, int coll_id, int *position, bool * is_empty);
 extern int qstr_instr_raw (const char *src, int src_size, const char *sub, int sub_size, int start,
 			   INTL_CODESET codeset, int coll_id, int *position);
+extern int qstr_substring_index_raw (const char *src, int src_size, const char *delim, int delim_size, int count,
+				     INTL_CODESET codeset, int coll_id, const char **sub, int *sub_size);
+
+extern unsigned char *qstr_pad_string (unsigned char *s, int length, INTL_CODESET codeset);
+extern int qstr_too_big (INT64 size, INT64 max_size);
+
+/* a string that is put together is not longer than max_size, the value of string_max_size_bytes */
+static inline int
+qstr_check_size (INT64 size, INT64 max_size)
+{
+  return size > max_size ? qstr_too_big (size, max_size) : NO_ERROR;
+}
+
+/* the bytes of a string and the pad characters that it lacks; returns the byte behind them */
+static inline unsigned char *
+qstr_copy_padded (unsigned char *to, const unsigned char *from, int size, int pads, INTL_CODESET codeset)
+{
+  memcpy (to, from, size);
+  return pads == 0 ? to + size : qstr_pad_string (to + size, pads, codeset);
+}
+
+/* the character of a string of chars characters where SUBSTRING begins for RIGHT. A length below 0 gives the whole string, as
+ * for LEFT and SUBSTRING */
+static inline int
+qstr_right_start (int chars, int length)
+{
+  return length < 0 ? 0 : chars - length + 1;
+}
 
 /* what LPAD and RPAD put together (qstr_pad_plan_raw ()). It is not copied: charset can point to its own space */
 typedef struct qstr_pad_plan QSTR_PAD_PLAN;
@@ -371,7 +399,6 @@ extern int db_json_copy_and_convert_to_utf8 (const DB_VALUE * src_dbval, DB_VALU
 extern int db_string_convert_to (const DB_VALUE * src_string, DB_VALUE * dest_string, INTL_CODESET dest_codeset,
 				 int dest_col);
 
-extern unsigned char *qstr_pad_string (unsigned char *s, int length, INTL_CODESET codeset);
 extern int qstr_bin_to_hex (char *dest, int dest_size, const char *src, int src_size);
 extern int qstr_hex_to_bin (char *dest, int dest_size, const char *src, int src_size);
 extern int qstr_bit_to_bin (char *dest, int dest_size, const char *src, int src_size);

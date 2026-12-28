@@ -639,11 +639,9 @@ rowset_slice_dbval (int type_id, const TP_DOMAIN * dom, const ROWSET_SLICE * sli
     }
   if (type_id == DB_TYPE_CHAR || type_id == DB_TYPE_NCHAR_DEPRECATED)
     {
-      db_make_char (out, dom->precision, slice->ptr, (int) slice->len, TP_DOMAIN_CODESET (dom),
-		    TP_DOMAIN_COLLATION (dom));
-      /* as the CHAR reader leaves it: a stored CHAR (n) is padded to n characters */
-      out->data.ch.medium.length = dom->precision;
-      return NO_ERROR;
+      /* its characters are counted when they are asked for: only a stored CHAR (n) is sure to have all n */
+      return db_make_char (out, dom->precision, slice->ptr, (int) slice->len, TP_DOMAIN_CODESET (dom),
+			   TP_DOMAIN_COLLATION (dom));
     }
   return db_make_varchar (out, dom->precision, slice->ptr, (int) slice->len, TP_DOMAIN_CODESET (dom),
 			  TP_DOMAIN_COLLATION (dom));

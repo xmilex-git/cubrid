@@ -87,6 +87,7 @@ typedef struct rowset_fn_cast_entry
 } ROWSET_FN_CAST_ENTRY;
 
 extern const ROWSET_FN_CAST_ENTRY rowset_fn_Casts[];
+extern const ROWSET_FN_CAST_ENTRY rowset_fn_String_casts[];
 
 extern ROWSET_FN rowset_fn_find (int opcode, int result, const int *types);
 extern ROWSET_FN rowset_fn_find_cast (int from, int to);
