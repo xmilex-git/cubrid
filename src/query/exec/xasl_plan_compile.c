@@ -18,9 +18,8 @@
 /*
  * xasl_plan_compile.c - makes what the client sends to the server for a statement (CBRD-28929)
  *
- * No operator of the row source executor runs a statement yet, so every statement becomes one RS_LEGACY_XASL_BRIDGE
- * node over its XASL stream. The operators bring their own compilation, from the parse tree and the optimizer's plan
- * and not from an XASL tree; what is not compiled that way stays under the bridge until CBRD-28951 removes it.
+ * What has no row sources becomes one RS_LEGACY_XASL_BRIDGE node over its XASL stream, until CBRD-28951 removes the row
+ * executor. xasl_plan_lower.h judges a statement; no operator runs one yet, so the bridge takes all of them, and says why.
  */
 
 #include "xasl_plan_compile.h"
@@ -36,6 +35,7 @@
 #include "xasl.h"
 #include "xasl_blob_builder.h"
 #include "xasl_plan_dump.h"
+#include "xasl_plan_lower.h"
 #include "xasl_stream.hpp"
 #include "xasl_to_stream.h"
 
@@ -49,7 +49,8 @@ void (*exec_test_Plan_compiled) (const XASL_PLAN_BLOB * plan);
 static const REGU_VARIABLE *xasl_plan_result_column (const XASL_NODE * xasl, int pos);
 static int xasl_plan_result_domains (XASL_BLOB_BUILDER * builder, const XASL_NODE * xasl, uint32_t ** domains,
 				     int *col_cnt);
-static int xasl_plan_wrap_stream (const XASL_NODE * xasl, const XASL_STREAM * stream, XASL_PLAN_BLOB ** plan);
+static int xasl_plan_wrap_stream (const XASL_NODE * xasl, const XASL_STREAM * stream, const char *refusal,
+				  XASL_PLAN_BLOB ** plan);
 
 /* the regu writing column pos of the statement's result, NULL when the result has no such column. The branches of a set
  * operation or a recursive CTE write one domain per column, settled before the tree was finished
@@ -111,22 +112,25 @@ xasl_plan_result_domains (XASL_BLOB_BUILDER * builder, const XASL_NODE * xasl, u
  *   return: NO_ERROR or the error
  *   xasl(in): the statement's root
  *   stream(in): what xts_map_xasl_to_stream () made of it
+ *   refusal(in): why it has no row sources, for the dump
  *   plan(out): to be freed by db_private_free ()
  */
 static int
-xasl_plan_wrap_stream (const XASL_NODE * xasl, const XASL_STREAM * stream, XASL_PLAN_BLOB ** plan)
+xasl_plan_wrap_stream (const XASL_NODE * xasl, const XASL_STREAM * stream, const char *refusal, XASL_PLAN_BLOB ** plan)
 {
   XASL_BLOB_BUILDER builder;
   RS_LEGACY_BRIDGE_SPEC spec;
   XASL_PLAN_META_SRC meta;
   uint32_t *out_domains;
+  uint32_t bridge_off;
   int error;
 
   *plan = NULL;
   xasl_blob_builder_init (&builder);
   spec.stream_off = xasl_blob_builder_put (&builder, stream->buffer, stream->buffer_size);
   spec.stream_size = stream->buffer_size;
-  (void) xasl_blob_builder_node (&builder, XASL_PLAN_NULL_OFF, RS_LEGACY_XASL_BRIDGE, &spec, NULL);
+  bridge_off = xasl_blob_builder_node (&builder, XASL_PLAN_NULL_OFF, RS_LEGACY_XASL_BRIDGE, &spec, NULL);
+  xasl_blob_builder_explain (&builder, bridge_off, 0, refusal, NULL);
 
   memset (&meta, 0, sizeof (meta));
   error = xasl_plan_result_domains (&builder, xasl, &out_domains, &meta.out_col_cnt);
@@ -187,7 +191,7 @@ xasl_plan_compile (const XASL_NODE * xasl, XASL_STREAM * stream)
     }
 #endif /* CS_MODE */
 
-  error = xasl_plan_wrap_stream (xasl, stream, &plan);
+  error = xasl_plan_wrap_stream (xasl, stream, xasl_plan_refusal (xasl), &plan);
   if (error != NO_ERROR)
     {
       return error;

@@ -102,7 +102,7 @@ typedef struct row_source
   uint32_t out_desc_off;	/* the ROWSET_DESC of the rows it returns, XASL_PLAN_NULL_OFF for none */
   float est_rows;		/* the rows the optimizer expects of one open, at least 1; 0: it says nothing */
   uint32_t access_off;		/* the text of the condition the node finds its rows by, ended by a NUL, for who reads a trace
-				 * or a dump; XASL_PLAN_NULL_OFF for none */
+				 * or a dump; XASL_PLAN_NULL_OFF for none. Of a bridge: why the statement has no row sources */
   uint32_t filter_off;		/* ... of the condition it checks the rows with */
 } ROW_SOURCE;
 

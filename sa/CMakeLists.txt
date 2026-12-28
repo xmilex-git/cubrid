@@ -354,6 +354,7 @@ set(QUERY_SOURCES
   ${QUERY_DIR}/exec/xasl_plan_blob.c
   ${QUERY_DIR}/exec/xasl_plan_dump.c
   ${QUERY_DIR}/exec/xasl_plan_compile.c
+  ${QUERY_DIR}/exec/xasl_plan_lower.c
   ${QUERY_DIR}/exec/xasl_plan_link.c
   )
 set(QUERY_HEADERS

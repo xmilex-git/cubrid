@@ -71,6 +71,7 @@
 #include "virtual_object.h"
 #include "xasl_aggregate.hpp"
 #include "xasl_analytic.hpp"
+#include "xasl_plan_lower.h"
 #include "xasl_predicate.hpp"
 #include "xasl_regu_alloc.hpp"
 #include "xasl_to_stream.h"
@@ -24982,6 +24983,10 @@ pt_plan_query (PARSER_CONTEXT * parser, PT_NODE * select_node)
 
 
 exit:
+  if (xasl != NULL && prm_get_bool_value (PRM_ID_ROW_SOURCE_EXECUTOR))
+    {
+      xasl_plan_draft_block (xasl, plan);
+    }
   if (plan != NULL)
     {
       qo_plan_discard (plan);

@@ -1600,6 +1600,8 @@ struct xasl_node
   bool has_plan_cost;
   double plan_cpu_cost;		/* fixed and variable CPU cost */
   double plan_io_cost;		/* fixed and variable I/O cost */
+  const struct plan_part *plan_part;	/* what the optimizer's plan of this block is (xasl_plan_draft_block ()); NULL without
+					 * one, and when row_source_executor is off */
 #endif
 
 #if defined (SERVER_MODE) || defined (SA_MODE)

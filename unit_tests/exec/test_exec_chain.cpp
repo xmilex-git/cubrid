@@ -28,8 +28,8 @@
  * Chain: the results at every cap, in a context used again; the shared columns are the owner's, also at another
  * position, and only its reset clears them; the values decoded; the calls and the copies for one inner row; an inner
  * side of many rows, shared, beside the outer row as constant columns. ChainDebug: a debug
- * build stops a filter that asks for a deferred column with the rows it has not decided yet, and a node that keeps a page
- * fixed.
+ * build stops a filter that asks for a deferred column with the rows it has not decided yet, a node that keeps a page
+ * fixed when it returns, and one that holds a page while it opens, asks or closes its child.
  */
 
 #include "gtest/gtest.h"
@@ -64,7 +64,8 @@ namespace
   enum chain_kind : uint32_t
   {
     SCAN, INDEX, TABLE, MANY, KEEPS_PAGE,	// they fill columns of their own
-    VIEW, FILTER, FILTER_TOO_EARLY, JOIN, JOIN_MANY	// they pass their children's rows on
+    VIEW, FILTER, FILTER_TOO_EARLY, JOIN, JOIN_MANY,	// they pass their children's rows on
+    HOLDS_AT_OPEN, HOLDS_AT_NEXT, HOLDS_AT_CLOSE	// ... with a page fixed while the child is called
   };
 
   struct chain_spec
@@ -169,6 +170,14 @@ namespace
     rs->cols[col]->null_bits[row / 64] &= ~ ((uint64_t) 1 << (row % 64));
   }
 
+  PAGE_PTR fix_a_page (THREAD_ENTRY *thread_p)
+  {
+    const VPID vpid = { 0, 0 };
+    PAGE_PTR page = pgbuf_fix (thread_p, &vpid, OLD_PAGE, PGBUF_LATCH_READ, PGBUF_UNCONDITIONAL_LATCH);
+    EXPECT_NE (page, nullptr);
+    return page;
+  }
+
   int chain_open (THREAD_ENTRY *thread_p, QUERY_EXEC_CTX *ctx, ROW_SOURCE_STATE *state)
   {
     chain_state *s = reinterpret_cast<chain_state *> (state);
@@ -192,6 +201,13 @@ namespace
       case SCAN:
       case KEEPS_PAGE:
 	return NO_ERROR;
+      case HOLDS_AT_OPEN:
+      {
+	s->page = fix_a_page (thread_p);
+	const int error = qexec_rs_open (thread_p, ctx, state->first_child);
+	pgbuf_unfix (thread_p, s->page);	// it returns without a page: only the call was wrong
+	return error;
+      }
       default:
 	return qexec_rs_open (thread_p, ctx, state->first_child);
       }
@@ -412,12 +428,15 @@ namespace
 	rowset_mask_fill (out);
 	return s->at >= 0 && s->emitted < MANY_ROWS ? RS_MORE : RS_EOF;
       case KEEPS_PAGE:
-      {
-	const VPID vpid = { 0, 0 };
 	rowset_reset (out);
-	s->page = pgbuf_fix (thread_p, &vpid, OLD_PAGE, PGBUF_LATCH_READ, PGBUF_UNCONDITIONAL_LATCH);
-	EXPECT_NE (s->page, nullptr);
+	s->page = fix_a_page (thread_p);
 	return RS_EOF;
+      case HOLDS_AT_NEXT:
+      {
+	s->page = fix_a_page (thread_p);
+	const RS_STATUS status = filter_next (thread_p, ctx, state, max_rows);
+	pgbuf_unfix (thread_p, s->page);
+	return status;
       }
       case JOIN:
 	return join_next (thread_p, ctx, state, max_rows);
@@ -428,8 +447,12 @@ namespace
       }
   }
 
-  int chain_close (THREAD_ENTRY *, QUERY_EXEC_CTX *ctx, ROW_SOURCE_STATE *state)
+  int chain_close (THREAD_ENTRY *thread_p, QUERY_EXEC_CTX *ctx, ROW_SOURCE_STATE *state)
   {
+    if (kind_of (ctx, state) == HOLDS_AT_CLOSE)
+      {
+	(void) fix_a_page (thread_p);	// qexec_rs_close_type () closes the child after this
+      }
     counted.closes += is_inner (kind_of (ctx, state));
     return NO_ERROR;
   }
@@ -796,6 +819,24 @@ TEST_F (Chain, AnInnerSideOfManyRowsIsSharedToo)
   EXPECT_EQ (r, ROWS);
 }
 
+TEST_F (Chain, WhoStartsAnExecutionMayHoldAPage)
+{
+  THREAD_ENTRY *thread_p = thread_get_thread_entry_info ();
+  int rows = 0;
+
+  make (filter (64));
+  PAGE_PTR page = fix_a_page (thread_p);
+  qexec_ctx_enter (thread_p, m_ctx);
+  read_all ([&] (ROWSET *, uint32_t)
+  {
+    rows++;
+  });
+  EXPECT_EQ (qexec_rs_close_pass (thread_p, m_ctx, m_ctx->root), NO_ERROR);
+  qexec_ctx_leave (thread_p, m_ctx);
+  pgbuf_unfix (thread_p, page);
+  EXPECT_GT (rows, 0);
+}
+
 #if !defined (NDEBUG)
 TEST_F (ChainDebug, AColumnDecodedForSomeOfTheRowsIsNotRead)
 {
@@ -822,6 +863,28 @@ TEST_F (ChainDebug, ANodeThatKeepsAPageFixedIsStopped)
     read_all ([] (ROWSET *, uint32_t) {});
   };
   EXPECT_DEATH (read (), "pgbuf_get_hold_count");
+}
+
+TEST_F (ChainDebug, ANodeThatHoldsAPageWhileItCallsItsChildIsStopped)
+{
+  for (const chain_kind kind :
+       {
+	       HOLDS_AT_OPEN, HOLDS_AT_NEXT, HOLDS_AT_CLOSE
+       })
+    {
+      SCOPED_TRACE (kind);
+      make (filter (64, kind));
+      const auto run = [this]
+      {
+	const rlimit no_core = { 0, 0 };
+	(void) setrlimit (RLIMIT_CORE, &no_core);
+	read_all ([] (ROWSET *, uint32_t) {});
+	(void) qexec_rs_close_pass (thread_get_thread_entry_info (), m_ctx, m_ctx->root);
+      };
+      EXPECT_DEATH (run (), "pgbuf_get_hold_count");
+      qexec_ctx_destroy (thread_get_thread_entry_info (), m_ctx);
+      m_ctx = nullptr;
+    }
 }
 #else
 TEST_F (ChainDebug, OnlyADebugBuildChecks)

@@ -21,6 +21,7 @@
  * It reads the sources and boots nothing:
  *   Structure.NoFileIncludesALayerAbove	the layers, in one direction
  *   Structure.DbValuesStayWhereTheyAre		the files that still name DB_VALUE or a kind of it; the list only gets shorter
+ *   Structure.OnlyTheLoweringKnowsTheOptimizersPlan
  *   Structure.EachLoopIsOfAnOperatorWithABody	the two tables of the operators agree
  *   Structure.TheProofStillApplies		structure_proof.patch
  *
@@ -52,7 +53,7 @@ namespace
   const std::vector<std::pair<int, std::vector<std::string>>> layers =
   {
     { 0, { "exec_test_hooks" } },
-    { 9, { "xasl_plan_compile" } },
+    { 9, { "xasl_plan_compile", "xasl_plan_lower" } },	// from what the optimizer and the generation of XASL made
     { 7, { "xasl_plan_link", "qexec_", "exec_mem_mgr", "temp_store" } },	// the context of an execution and what serves it
     { 3, { "row_source_types", "xasl_plan_", "xasl_blob_builder", "exec_run" } },	// the plan, and what is read of a run
     { 1, { "rowset_type", "rowset_unpack" } },
@@ -177,6 +178,16 @@ TEST (Structure, DbValuesStayWhereTheyAre)
   for (const auto &file : sources ())
     {
       EXPECT_EQ (std::regex_search (file.second, names), left.count (file.first) == 1) << file.first;
+    }
+}
+
+TEST (Structure, OnlyTheLoweringKnowsTheOptimizersPlan)
+{
+  const std::regex names ("\\b(QO_[A-Z_]+|PT_NODE|PARSER_CONTEXT)\\b");
+
+  for (const auto &file : sources ())
+    {
+      EXPECT_EQ (std::regex_search (file.second, names), file.first.compare (0, 15, "xasl_plan_lower") == 0) << file.first;
     }
 }
 

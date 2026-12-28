@@ -310,6 +310,9 @@ qexec_ctx_init (THREAD_ENTRY * thread_p, HL_HEAPID heap_id, const XASL_PLAN_BLOB
   ctx->trace = NULL;
   ctx->outer = NULL;
   ctx->entered = false;
+#if !defined (NDEBUG)
+  ctx->held_pages = 0;
+#endif
   ctx->close_cnt = close_cnt;
   ctx->clear_rowset_cnt = clear_rowset_cnt;
   ctx->released = false;
@@ -499,6 +502,9 @@ qexec_ctx_enter (THREAD_ENTRY * thread_p, QUERY_EXEC_CTX * ctx)
   ctx->entered = true;
   ctx->outer = thread_p->exec_ctx;
   thread_p->exec_ctx = ctx;
+#if !defined (NDEBUG)
+  ctx->held_pages = pgbuf_get_hold_count (thread_p);
+#endif
 }
 
 /*
@@ -557,6 +563,9 @@ qexec_rs_open (THREAD_ENTRY * thread_p, QUERY_EXEC_CTX * ctx, ROW_SOURCE_STATE *
   ROW_SOURCE_STATE *const caller = ctx->running;
   int error;
 
+#if !defined (NDEBUG)
+  qexec_check_held_pages (thread_p, ctx);
+#endif
   ctx->running = state;
   if (ctx->trace != NULL)
     {
@@ -588,6 +597,13 @@ qexec_rs_close_pass (THREAD_ENTRY * thread_p, QUERY_EXEC_CTX * ctx, ROW_SOURCE_S
     {
       return NO_ERROR;
     }
+#if !defined (NDEBUG)
+  if (!ctx->released)
+    {
+      /* else the execution may have ended by an error in the middle of a page, which release lets go */
+      qexec_check_held_pages (thread_p, ctx);
+    }
+#endif
   state->state_flags &= ~RS_STATE_OPEN;
   ctx->running = state;
   error = ctx->trace == NULL ? qexec_rs_close_type (thread_p, ctx, state)
@@ -630,24 +646,31 @@ qexec_rs_next_eof (THREAD_ENTRY * thread_p, QUERY_EXEC_CTX * ctx, ROW_SOURCE_STA
 
 #if !defined (NDEBUG)
 /*
- * qexec_rs_check_call () - what a parent has to keep to when it asks for a batch
- *   return: the pages the thread has fixed, for qexec_rs_check_batch ()
+ * qexec_check_held_pages () - control goes from one node to another: neither holds a page
  */
-int
-qexec_rs_check_call (THREAD_ENTRY * thread_p, const ROW_SOURCE_STATE * state)
+void
+qexec_check_held_pages (THREAD_ENTRY * thread_p, const QUERY_EXEC_CTX * ctx)
+{
+  assert (thread_p == NULL || pgbuf_get_hold_count (thread_p) == ctx->held_pages);
+}
+
+/*
+ * qexec_rs_check_call () - what a parent has to keep to when it asks for a batch
+ */
+void
+qexec_rs_check_call (THREAD_ENTRY * thread_p, const QUERY_EXEC_CTX * ctx, const ROW_SOURCE_STATE * state)
 {
   assert (state->state_flags & RS_STATE_OPEN);
   assert (!(state->state_flags & RS_STATE_ENDED));	/* it got RS_EOF and did not open the source again */
-  return thread_p != NULL ? pgbuf_get_hold_count (thread_p) : 0;
+  qexec_check_held_pages (thread_p, ctx);
 }
 
 /*
  * qexec_rs_check_batch () - what a row source has to keep to when it returns one
- *   held_pages(in): the pages the thread had fixed before the call
  */
 void
-qexec_rs_check_batch (THREAD_ENTRY * thread_p, ROW_SOURCE_STATE * state, RS_STATUS status, uint32_t max_rows,
-		      int held_pages)
+qexec_rs_check_batch (THREAD_ENTRY * thread_p, const QUERY_EXEC_CTX * ctx, ROW_SOURCE_STATE * state, RS_STATUS status,
+		      uint32_t max_rows)
 {
   if (status == RS_ERROR)
     {
@@ -655,8 +678,7 @@ qexec_rs_check_batch (THREAD_ENTRY * thread_p, ROW_SOURCE_STATE * state, RS_STAT
     }
   assert (state->out == NULL || state->out->cnt <= max_rows);
   assert (state->out == NULL || status == RS_EOF || state->out->mask.active_cnt > 0);
-  /* a page stays fixed between two calls */
-  assert (thread_p == NULL || pgbuf_get_hold_count (thread_p) <= held_pages);
+  qexec_check_held_pages (thread_p, ctx);
   if (status == RS_EOF)
     {
       state->state_flags |= RS_STATE_ENDED;

@@ -264,6 +264,67 @@ TEST_F (PlanCompile, EveryUpdateBecomesAPlanWithoutResultColumns)
   expect_bridge_plan ("DO 1 + 2", plan);
 }
 
+TEST_F (PlanCompile, EveryPlanOfABridgeSaysWhy)
+{
+  const struct
+  {
+    const char *sql, *why;
+  } cases[] =
+  {
+    { "SELECT a, s FROM pc_t WHERE b = 1", "a sequential scan" },
+    { "SELECT 1", "a sequential scan" },	// of dual
+    { "SELECT s FROM pc_t WHERE a = 3", "an index scan" },
+    { "SELECT /*+ USE_NL */ x.b, y.c FROM pc_t x, pc_u y WHERE x.b = y.p", "a nested loop join" },
+    { "SELECT /*+ USE_HASH */ x.b, y.c FROM pc_t x, pc_u y WHERE x.b = y.p", "a hash join" },
+    { "SELECT /*+ USE_MERGE */ x.b, y.c FROM pc_t x, pc_u y WHERE x.b = y.p", "a merge join" },
+    { "SELECT /*+ USE_MERGE */ x.b, y.c FROM pc_t x, pc_u y WHERE x.b = y.p ORDER BY y.c", "a merge join" },
+    { "SELECT /*+ ORDERED USE_IDX */ y.c, x.s FROM pc_u y, pc_t x WHERE x.a = y.a", "a nested loop join over an index" },
+    { "SELECT s FROM pc_t ORDER BY s", "ORDER BY" },
+    { "SELECT a FROM pc_t WHERE a > 0 ORDER BY a", "ORDER BY" },	// in the order of the index
+    { "SELECT s FROM pc_t LIMIT 3", "LIMIT or ROWNUM" },
+    { "SELECT s FROM pc_t WHERE ROWNUM < 3", "LIMIT or ROWNUM" },
+    { "SELECT ROWNUM, s FROM pc_t", "LIMIT or ROWNUM" },
+    { "SELECT DISTINCT b FROM pc_t", "DISTINCT" },
+    { "SELECT b, SUM (a) FROM pc_t GROUP BY b", "GROUP BY" },
+    { "SELECT SUM (a) FROM pc_t", "an aggregate without GROUP BY" },
+    { "SELECT a, SUM (a) OVER (PARTITION BY b) FROM pc_t", "a window function" },
+    { "SELECT s FROM pc_t WHERE b = (SELECT MAX (c) FROM pc_u)", "a subquery" },
+    { "SELECT s FROM pc_t WHERE b > (SELECT MAX (c) FROM pc_u WHERE pc_u.a = pc_t.a)", "a subquery" },
+    { "SELECT a FROM pc_u START WITH p IS NULL CONNECT BY PRIOR a = p", "CONNECT BY" },
+    { "SELECT a FROM pc_u FOR UPDATE", "rows that are locked or changed" },
+    { "SELECT a FROM pc_t UNION ALL SELECT a FROM pc_u", "a set operation" },
+    { "SHOW TABLES", nullptr },	// whatever it is written into, it says something
+    { "INSERT INTO pc_u VALUES (100, 100, NULL)", "a statement that is no query block" },
+    { "DO 1 + 2", "a statement that is no query block" },
+  };
+
+  for (const auto &one : cases)
+    {
+      SCOPED_TRACE (one.sql);
+      for (int cached = 1; cached >= 0; cached--)
+	{
+	  captured_plan plan;
+	  std::vector<TP_DOMAIN *> list_domains;
+	  if (cached)
+	    {
+	      ASSERT_NO_FATAL_FAILURE (run_compiled (one.sql, plan, list_domains));
+	    }
+	  else
+	    {
+	      cache_off off;
+	      ASSERT_NO_FATAL_FAILURE (run_compiled (one.sql, plan, list_domains));
+	    }
+	  ASSERT_EQ (db_abort_transaction (), NO_ERROR);
+	  ASSERT_EQ (plan.root ()->type, (uint32_t) RS_LEGACY_XASL_BRIDGE);
+	  ASSERT_NE (plan.root ()->access_off, XASL_PLAN_NULL_OFF);
+	  if (one.why != nullptr)
+	    {
+	      EXPECT_STREQ (plan.at (plan.root ()->access_off), one.why);
+	    }
+	}
+    }
+}
+
 TEST_F (PlanCompile, BothExecutorsReturnTheSame)
 {
   std::vector<const char *> statements (std::begin (QUERIES), std::end (QUERIES));

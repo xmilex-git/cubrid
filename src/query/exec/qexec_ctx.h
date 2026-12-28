@@ -48,11 +48,18 @@
  *   next_fn once, and every later call goes straight to it.
  * - close_pass ends the last pass of a node and keeps what it allocated, so a node opened again does not allocate it
  *   again. qexec_rs_close_pass () then closes the children that are open: a type's close_pass ends only its own part.
- * - Between two calls a node holds no page fix or latch, and nothing that belongs to the thread that called it: memory
- *   of its private heap (but the DBVAL cells of its batch), a scan cache, a lock entry. Its parent may work for long, run
- *   a nested statement or wait, and another thread may go on with the execution. So an execution can stop between two
- *   batches without a word to its nodes. A node that cannot keep to this says so in its own issue. A debug build checks
- *   the page fixes at the end of qexec_rs_next ().
+ * - The rows of a batch are valid until the next call for the node that returned it: its next, open, close_pass or
+ *   release. A parent knows no more than this, and never where the bytes lie (a page, a copy, an arena). It must stay so:
+ *   then only the scan changes on the day when it may return rows that lie in a page.
+ * - Nobody holds a page when control goes from one node to another: not the node that returns, and not the parent that
+ *   calls. Inside its own call a node fixes what it wants. A page fix holds a read latch, so a writer of the page would
+ *   wait for the work of the other nodes, which has no limit; so a scan copies what its parent reads. A debug build
+ *   checks it at each open, next and close_pass and at the return of next: the thread has as many pages fixed as at
+ *   qexec_ctx_enter (), which are those of who started the execution. When a page can be held by a pin without a latch, a
+ *   scan may keep its page until its next call; this text and qexec_check_held_pages () change then (ADR 0107).
+ * - Between two calls a node holds nothing else that belongs to the thread that called it: memory of its private heap (but
+ *   the DBVAL cells of its batch), a scan cache, a lock entry. Another thread may go on with the execution, and it can
+ *   stop between two batches without a word to its nodes. A node that cannot keep to this says so in its own issue.
  * - release gives back everything at the end of an execution, after the close of the root and all that is open below
  *   it. Only the nodes whose type has a release are visited, children before their parents; release accepts a state
  *   that was never opened, and gives back the node's work area (exec_mem_mgr.h). Then the output rowsets that can hold
@@ -209,6 +216,9 @@ struct query_exec_ctx:public EXEC_RUN
   struct rowset_expr_state **exprs;	/* the states of the plan's programs (rowset_expr.h); a spec names one by its index */
   bool released;		/* the last execution has been released */
   bool entered;			/* a thread is between qexec_ctx_enter () and qexec_ctx_leave () */
+#if !defined (NDEBUG)
+  int held_pages;		/* the pages that thread had fixed when it entered */
+#endif
   uint32_t live_area_cnt;	/* work areas the operators have acquired and not released (exec_mem_mgr.h) */
   HL_HEAPID block_heap_id;	/* what this block is from */
   QUERY_ID query_id;		/* the execution's query, which owns the temp files of its operators (temp_store.h) */
@@ -250,9 +260,10 @@ extern int qexec_rs_close_pass (THREAD_ENTRY * thread_p, QUERY_EXEC_CTX * ctx, R
 extern RS_STATUS qexec_rs_next_eof (THREAD_ENTRY * thread_p, QUERY_EXEC_CTX * ctx, ROW_SOURCE_STATE * state,
 				    uint32_t max_rows);
 #if !defined (NDEBUG)
-extern int qexec_rs_check_call (THREAD_ENTRY * thread_p, const ROW_SOURCE_STATE * state);
-extern void qexec_rs_check_batch (THREAD_ENTRY * thread_p, ROW_SOURCE_STATE * state, RS_STATUS status,
-				  uint32_t max_rows, int held_pages);
+extern void qexec_check_held_pages (THREAD_ENTRY * thread_p, const QUERY_EXEC_CTX * ctx);
+extern void qexec_rs_check_call (THREAD_ENTRY * thread_p, const QUERY_EXEC_CTX * ctx, const ROW_SOURCE_STATE * state);
+extern void qexec_rs_check_batch (THREAD_ENTRY * thread_p, const QUERY_EXEC_CTX * ctx, ROW_SOURCE_STATE * state,
+				  RS_STATUS status, uint32_t max_rows);
 #endif
 
 extern int qexec_rs_close_type (THREAD_ENTRY * thread_p, QUERY_EXEC_CTX * ctx, ROW_SOURCE_STATE * state);
@@ -264,12 +275,12 @@ extern RS_STATUS qexec_rs_next_traced (THREAD_ENTRY * thread_p, QUERY_EXEC_CTX *
 static inline RS_STATUS
 qexec_rs_next (THREAD_ENTRY * thread_p, QUERY_EXEC_CTX * ctx, ROW_SOURCE_STATE * state, uint32_t max_rows)
 {
-#if !defined (NDEBUG)
-  const int held_pages = qexec_rs_check_call (thread_p, state);
-#endif
   ROW_SOURCE_STATE *const caller = ctx->running;
   RS_STATUS status;
 
+#if !defined (NDEBUG)
+  qexec_rs_check_call (thread_p, ctx, state);
+#endif
   if (qexec_check_stop (thread_p, ctx) != NO_ERROR)
     {
       return RS_ERROR;
@@ -279,7 +290,7 @@ qexec_rs_next (THREAD_ENTRY * thread_p, QUERY_EXEC_CTX * ctx, ROW_SOURCE_STATE *
     : qexec_rs_next_traced (thread_p, ctx, state, max_rows);
   ctx->running = caller;
 #if !defined (NDEBUG)
-  qexec_rs_check_batch (thread_p, state, status, max_rows, held_pages);
+  qexec_rs_check_batch (thread_p, ctx, state, status, max_rows);
 #endif
   return status;
 }

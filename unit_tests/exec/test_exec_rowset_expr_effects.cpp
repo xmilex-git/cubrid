@@ -48,6 +48,7 @@
 #include "heap_file.h"
 #include "internal_lob_file.hpp"
 #include "page_buffer.h"
+#include "qexec_ctx.h"
 #include "query_manager.h"
 #include "rowset_expr_emit.h"
 #include "string_opfunc.h"
@@ -894,7 +895,9 @@ TEST_F (ExprFlags, AStepThatWaitsDoesNotRunUnderAPage)
     expr_rows program (path, "ef_t", 4);
     EXPECT_TRUE (program.ok () && program.native ());
     PAGE_PTR page = hold ? pgbuf_fix (thread_p, &vpid, OLD_PAGE, PGBUF_LATCH_READ, PGBUF_UNCONDITIONAL_LATCH) : nullptr;
+    qexec_ctx_enter (thread_p, program.ctx ());	// the page is of who starts the execution, not of a node
     const row_outcome out = program.run (rows);
+    qexec_ctx_leave (thread_p, program.ctx ());
     if (page != nullptr)
       {
 	pgbuf_unfix (thread_p, page);
