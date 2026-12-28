@@ -8893,8 +8893,8 @@ locator_update_force (THREAD_ENTRY * thread_p, HFID * hfid, OID * class_oid, OID
 
 	      if (moved_area != NULL)
 		{
-		  /* The chains this statement built in class_oid's LOB file (the partitioned root for a server-side
-		   * UPDATE) now have copies in the destination; drop them, as no row can lead vacuum to them. */
+		  /* The chains this statement built in the LOB file of class_oid, the partition the row leaves, now
+		   * have copies in the destination; drop them, as no row can lead vacuum to them. */
 		  error_code = locator_delete_moved_internal_lob_intermediates (thread_p, class_oid, hfid, oid, recdes,
 										local_scan_cache, pending != NULL);
 		  if (error_code != NO_ERROR)
@@ -11094,8 +11094,11 @@ xlocator_force (THREAD_ENTRY * thread_p, LC_COPYAREA * force_area, int num_ignor
 	    else if (resolved_area != NULL && thread_p->internal_lob_adopts_locators
 		     && heap_recdes_contains_oos (&resolved_recdes))
 	      {
-		/* standalone loaddb drops a row whose insert it ignores; the chains it adopted go with it */
+		/* standalone loaddb drops a row whose insert it ignores; the chains it adopted go with it. A failure to
+		 * collect them must not replace the insert error. */
+		er_stack_push ();
 		(void) heap_recdes_get_oos_references (thread_p, &resolved_recdes, orphan_refs);
+		er_stack_pop ();
 		COPY_OID (&orphan_class_oid, &lob_class_oid);
 	      }
 	  }
@@ -11547,7 +11550,7 @@ locator_attribute_info_force (THREAD_ENTRY * thread_p, const HFID * hfid, OID * 
       /* *INDENT-ON* */
 
       /* LC_FLUSH_UPDATE falls through into this case, and an update's attr_info holds only the assigned columns,
-       * so the partition key need not be there.  An update already runs with the row's own partition as its class. */
+       * so the partition key need not be there. */
       if (LC_IS_FLUSH_INSERT (operation) && pruning_type != DB_NOT_PARTITIONED_CLASS)
 	{
 	  /* The preparation below stores Internal LOB values in the files of attr_info's class (OOS values wait for the
@@ -11572,6 +11575,22 @@ locator_attribute_info_force (THREAD_ENTRY * thread_p, const HFID * hfid, OID * 
 	    }
 
 	  pending->set_internal_lob_class (part_class_oid);
+	}
+      else if (attr_info->last_classrepr->has_internal_lob && pruning_type != DB_NOT_PARTITIONED_CLASS
+	       && pcontext != NULL && OID_EQ (&class_oid, &pcontext->root_oid))
+	{
+	  /* An UPDATE runs with the row's own partition as its class, but ODKU on the partitioned table comes with the
+	   * root. Store the Internal LOB values where an UPDATE does: in the partition that holds the row. If the row
+	   * moves to another partition, locator_update_force () copies them there and drops these. */
+	  OID row_class_oid;
+
+	  if (heap_get_class_oid (thread_p, oid, &row_class_oid) != S_SUCCESS)
+	    {
+	      ASSERT_ERROR_AND_SET (error_code);
+	      break;
+	    }
+
+	  pending->set_internal_lob_class (row_class_oid);
 	}
 
       /* *INDENT-OFF* */

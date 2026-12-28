@@ -171,7 +171,6 @@ extern bool rtmem_is_limit_enabled (void);
 extern void rtmem_set_pressure_mode (bool under_pressure);
 extern bool rtmem_is_under_pressure (void);
 extern void rtmem_check_pressure_hook (void);
-extern void rtmem_check_pressure_hook_account (rtmem_query_account_t * caller_acc);
 extern void rtmem_check_growth (rtmem_query_account_t * caller_acc, size_t grown_bytes, size_t new_bytes);
 extern bool rtmem_is_growth_slowed (void);
 extern bool rtmem_must_refuse (rtmem_query_account_t * acc);
@@ -194,7 +193,6 @@ extern void rtmem_get_held_bytes (RTMEM_HELD_BYTES * held);
 /* Global accounting queries and updates (used by work_memory and session states) */
 extern int64_t rtmem_get_untunable_bytes (void);
 extern void rtmem_account_tunable_delta (int64_t delta_bytes);
-extern void rtmem_account_external_untunable_delta (int64_t delta_bytes);
 extern void rtmem_account_add_external_untunable (rtmem_query_account_t * acc, int64_t delta_bytes);
 
 /* Query and session account lifecycle (owned here to keep dependency work_memory -> runtime_memory one-way) */
@@ -212,7 +210,6 @@ extern void rtmem_account_ref (rtmem_query_account_t * acc);
 extern void rtmem_account_unref (rtmem_query_account_t * acc);
 extern void rtmem_account_add_tunable (rtmem_query_account_t * acc, int64_t delta_bytes);
 extern bool rtmem_account_is_aborted (const rtmem_query_account_t * acc);
-extern bool rtmem_account_was_aborted (const rtmem_query_account_t * acc);
 extern bool rtmem_account_ends_statement (const rtmem_query_account_t * acc);
 extern bool rtmem_account_must_fail (const rtmem_query_account_t * acc);
 extern bool rtmem_heap_must_fail (UINTPTR heap_id);

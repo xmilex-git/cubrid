@@ -40,6 +40,45 @@
 #include "memory_wrapper.hpp"
 
 /*
+ * qexec_get_local_datetime () - the local date and time of a second, for SYSDATE and the like
+ *   return: NO_ERROR, or ER_code
+ *   sec(in): seconds since the epoch
+ *   datetime(out): its local date and time, with no milliseconds
+ *
+ * Note: Each query starts with this, whether it uses the time or not. localtime_r () parses the rule of the time zone
+ *	 and takes a lock of the process each time, so a thread keeps the last second it converted.
+ */
+static int
+qexec_get_local_datetime (time_t sec, DB_DATETIME * datetime)
+{
+  static thread_local time_t last_sec = -1;
+  static thread_local DB_DATETIME last_datetime;
+
+  if (sec != last_sec)
+    {
+      struct tm tm_val;
+      int error;
+
+      if (localtime_r (&sec, &tm_val) == NULL)
+	{
+	  er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, ER_DATE_CONVERSION, 0);
+	  return ER_DATE_CONVERSION;
+	}
+      error = db_datetime_encode (&last_datetime, tm_val.tm_mon + 1, tm_val.tm_mday, tm_val.tm_year + 1900,
+				  tm_val.tm_hour, tm_val.tm_min, tm_val.tm_sec, 0);
+      if (error != NO_ERROR)
+	{
+	  last_sec = -1;
+	  return error;
+	}
+      last_sec = sec;
+    }
+
+  *datetime = last_datetime;
+  return NO_ERROR;
+}
+
+/*
  * qexec_stmt_const_take () - take the constants of an execution at its start
  *   return: NO_ERROR, or ER_DATE_CONVERSION or the error of encoding the time
  *   thread_p(in):
@@ -53,27 +92,19 @@
 int
 qexec_stmt_const_take (THREAD_ENTRY * thread_p, uint32_t const_flags, STMT_CONST_SNAPSHOT * stmt_const)
 {
-  struct tm tm_val, *c_time_struct;
   struct drand48_data *rand_buf_p;
   time_t sec;
   int millisec;
   int error;
 
   util_get_second_and_ms_since_epoch (&sec, &millisec);
-  c_time_struct = localtime_r (&sec, &tm_val);
-  if (c_time_struct == NULL)
-    {
-      er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, ER_DATE_CONVERSION, 0);
-      return ER_DATE_CONVERSION;
-    }
   stmt_const->sys_epochtime = (DB_TIMESTAMP) sec;
-  error = db_datetime_encode (&stmt_const->sys_datetime, c_time_struct->tm_mon + 1, c_time_struct->tm_mday,
-			      c_time_struct->tm_year + 1900, c_time_struct->tm_hour, c_time_struct->tm_min,
-			      c_time_struct->tm_sec, millisec);
+  error = qexec_get_local_datetime (sec, &stmt_const->sys_datetime);
   if (error != NO_ERROR)
     {
       return error;
     }
+  stmt_const->sys_datetime.time += millisec;
 
   rand_buf_p = qmgr_get_rand_buf (thread_p);
   lrand48_r (rand_buf_p, &stmt_const->lrand);
@@ -116,8 +147,8 @@ qexec_may_have_to_stop (THREAD_ENTRY * thread_p, const EXEC_RUN * run)
  *   run(in): the execution, whose account the limit marks
  *
  * With the interrupt check of the thread off, only the memory still ends the statement, as in
- * qmgr_is_query_interrupted (). It only reads what other threads share. For a statement that goes on that is a few
- * loads and no write.
+ * qmgr_is_query_interrupted (). For a statement that goes on it is a few loads of what other threads share, and no write;
+ * one that was chosen for the limit and has given memory back since takes the request back here, one time.
  */
 int
 qexec_check_stop (THREAD_ENTRY * thread_p, const EXEC_RUN * run)

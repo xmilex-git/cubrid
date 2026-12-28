@@ -539,18 +539,25 @@ TEST (WorkMemory, AGrantWithoutRoomCostsNoWrite)
 
 TEST (WorkMemory, AManualGrantStays)
 {
-  // 48 MB to give: a quarter of the limit is for what cannot spill
   memory_params params (64 * MB, 64 * MB, WORKMEM_POLICY_MANUAL);
   run_together (1, [] (THREAD_ENTRY *thread_p, int)
   {
+    // each gets its size, also when they have more than the limit together
     test_area hog, area;
-    EXPECT_EQ (hog.acquire (32 * MB, true), 32 * MB);
-    const size_t got = area.acquire (32 * MB);
-    EXPECT_LT (got, 32 * MB);
+    EXPECT_EQ (hog.acquire (48 * MB, true), 48 * MB);
+    EXPECT_EQ (area.acquire (48 * MB), 48 * MB);
+    EXPECT_EQ (area.ask (48 * MB), 48 * MB);
+    EXPECT_EQ (area.ask (96 * MB), 48 * MB);
+    {
+      // they are counted: when the policy becomes auto, each has a share of the target
+      memory_params automatic (64 * MB, 0, WORKMEM_POLICY_AUTO);
+      EXPECT_LE (area.ask (48 * MB), 32 * MB);
+      EXPECT_LE (hog.ask (48 * MB), 32 * MB);
+    }
     hog.release ();
-    EXPECT_EQ (area.ask (32 * MB), got);
     area.release ();
 
+    memory_params again (64 * MB, 64 * MB, WORKMEM_POLICY_MANUAL);
     // and a worker gets the configured size, whatever the number of workers
     rtmem_query_ctx_t *qctx = rtmem_qctx_create_with_account (thread_p->tran_index);
     ASSERT_NE (qctx, nullptr);

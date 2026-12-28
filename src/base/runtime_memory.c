@@ -431,12 +431,6 @@ typedef struct alignas (64) rtmem_padded_u64
 
 #define RTMEM_STAT_STRIPES 32U
 
-/* Safety-net reclaim counters (updated only on leak reclaim / abnormal exit) */
-static rtmem_padded_u64_t g_stat_qctx_safety_bytes = { 0 };
-static rtmem_padded_u64_t g_stat_qctx_safety_chunks = { 0 };
-static rtmem_padded_u64_t g_stat_req_safety_bytes = { 0 };
-static rtmem_padded_u64_t g_stat_req_safety_chunks = { 0 };
-
 /* 2-level address side table (64 KiB granularity) */
 static rtmem_extent_meta_t **g_side_l1[RTMEM_L1_SIZE];
 /* *INDENT-OFF* */
@@ -768,7 +762,7 @@ rtmem_check_pressure_fast_account (rtmem_query_account_t * caller_acc)
     {
       return;
     }
-  rtmem_check_pressure_hook_account (caller_acc);
+  rtmem_check_growth (caller_acc, 0, 0);
 }
 
 static inline void
@@ -1175,7 +1169,7 @@ rtmem_account_is_aborted (const rtmem_query_account_t * acc)
     && (__atomic_load_n (&acc->flags, __ATOMIC_ACQUIRE) & RTMEM_ACC_FLAG_NO_ABORT) == 0U;
 }
 
-bool
+static bool
 rtmem_account_was_aborted (const rtmem_query_account_t * acc)
 {
   if (acc == NULL)
@@ -1277,7 +1271,7 @@ rtmem_account_get_abort_bytes (const rtmem_query_account_t * acc)
 static inline int64_t rtmem_sum_untunable (void);
 static inline void rtmem_sum_stats (int64_t * out_untunable, int64_t * out_freeable);
 static RTMEM_NOINLINE_COLD void rtmem_recheck_cancel_aborts_if_below_limit (bool is_scan);
-static bool rtmem_account_must_end (const rtmem_query_account_t * acc);
+static bool rtmem_account_must_end (rtmem_query_account_t * acc);
 
 static RTMEM_NOINLINE_COLD void
 rtmem_notify_untunable_drift (void)
@@ -1569,12 +1563,6 @@ rtmem_account_add_external_untunable (rtmem_query_account_t * acc, int64_t delta
 	  rtmem_check_pressure_fast ();
 	}
     }
-}
-
-void
-rtmem_account_external_untunable_delta (int64_t delta_bytes)
-{
-  rtmem_account_add_external_untunable (NULL, delta_bytes);
 }
 
 int64_t
@@ -2329,7 +2317,7 @@ rtmem_note_growth (rtmem_query_account_t * acc, size_t grown_bytes, int64_t tota
 	}
       usecs *= times;
     }
-  else
+  else if (max_bytes > 0)
     {
       usecs *= (double) (max_bytes - now) / max_bytes;
     }
@@ -2394,9 +2382,10 @@ rtmem_account_session_bytes (const rtmem_query_account_t * acc)
 }
 
 /* Whether a chosen statement must end now: the server is still over its limit, and the session holds no less than when it was
- * chosen. A session that has given back is measured anew by the next scan. */
+ * chosen. A session that has given back is no longer asked to end, or each of its interrupt checks would look at all accounts:
+ * the next scan measures it anew, and so does its own growth before that. */
 static bool
-rtmem_account_must_end (const rtmem_query_account_t * acc)
+rtmem_account_must_end (rtmem_query_account_t * acc)
 {
   int64_t limit = (int64_t) __atomic_load_n (&g_rtmem_limit_bytes.v, __ATOMIC_ACQUIRE);
   int64_t t = __atomic_load_n (&g_rtmem_tunable.v, __ATOMIC_RELAXED);
@@ -2404,7 +2393,15 @@ rtmem_account_must_end (const rtmem_query_account_t * acc)
     {
       return false;
     }
-  return (rtmem_account_session_bytes (acc) + 1023) / 1024 >= rtmem_account_get_kib (acc);
+  if ((rtmem_account_session_bytes (acc) + 1023) / 1024 >= rtmem_account_get_kib (acc))
+    {
+      return true;
+    }
+  /* Without the lock of the bucket. A request is published by the exchange of abort_req (ACQ_REL), after its size (RELEASE in
+   * flags); who saw it (ACQUIRE) compared with that size or a newer one. A newer request that comes after the comparison is
+   * taken back too: abort_since_sec stays, so the next scan asks again. */
+  rtmem_account_clear_abort_req (acc);
+  return false;
 }
 
 /* The statement of this account ends at its next check, or at once if it asks for a large block. */
@@ -2475,12 +2472,6 @@ rtmem_must_refuse (rtmem_query_account_t * acc)
 #else
   return false;
 #endif
-}
-
-void
-rtmem_check_pressure_hook_account (rtmem_query_account_t * caller_acc)
-{
-  rtmem_check_growth (caller_acc, 0, 0);
 }
 
 /*
@@ -2584,7 +2575,7 @@ rtmem_session_account_is_chosen (rtmem_query_account_t * acc, int64_t growth_byt
 void
 rtmem_check_pressure_hook (void)
 {
-  rtmem_check_pressure_hook_account (NULL);
+  rtmem_check_growth (NULL, 0, 0);
 }
 
 /*
@@ -4002,8 +3993,6 @@ rtmem_heap_clear_internal (rtmem_heap_t * heap, size_t retain_cap, bool force_os
 {
   if (heap->live_chunks > 0)
     {
-      __atomic_fetch_add (&g_stat_req_safety_chunks.v, (uint64_t) heap->live_chunks, __ATOMIC_RELAXED);
-      __atomic_fetch_add (&g_stat_req_safety_bytes.v, (uint64_t) heap->live_bytes, __ATOMIC_RELAXED);
 #if !defined (NDEBUG)
       if (heap->live_bytes >= RTMEM_REQ_LEAK_WARN_BYTES)
 	{
@@ -4833,8 +4822,6 @@ rtmem_qctx_destroy_internal (rtmem_query_ctx_t * qctx, rtmem_heap_t * cur_heap)
 
   if (leaked_chunks > 0)
     {
-      __atomic_fetch_add (&g_stat_qctx_safety_chunks.v, leaked_chunks, __ATOMIC_RELAXED);
-      __atomic_fetch_add (&g_stat_qctx_safety_bytes.v, leaked_bytes, __ATOMIC_RELAXED);
       er_log_debug (ARG_FILE_LINE,
 		    "rtmem query_ctx safety-net reclaim: %llu chunks (%llu bytes), abnormal=%u",
 		    (unsigned long long) leaked_chunks, (unsigned long long) leaked_bytes,
@@ -5451,7 +5438,7 @@ rtmem_pool_find_seg (uint32_t n)
  *   n_min(in): the first run must have this many units that follow each other
  *   want(in): units in all; less is given when the pool has no more and n_min is served
  */
-static bool
+static void
 rtmem_pool_take (rtmem_arena_t * arena, uint32_t n_min, uint32_t want)
 {
   struct
@@ -5536,11 +5523,11 @@ rtmem_pool_take (rtmem_arena_t * arena, uint32_t n_min, uint32_t want)
       if (mapped.base != NULL)
 	{
 	  rtmem_arena_unmap (mapped.base, RTMEM_POOL_SEG_BYTES, mapped.raw_base, mapped.raw_size);
-	  return n_got > 0;	/* no slot for a segment */
+	  return;		/* no slot for a segment */
 	}
       if (want == 0 || (n_got > 0 && n_got < RTMEM_POOL_RUNS_AT_ONCE && arena->n_units > 0))
 	{
-	  return true;
+	  return;
 	}
       if (n_got == RTMEM_POOL_RUNS_AT_ONCE)
 	{
@@ -5549,7 +5536,7 @@ rtmem_pool_take (rtmem_arena_t * arena, uint32_t n_min, uint32_t want)
       mapped.base = rtmem_arena_map (RTMEM_POOL_SEG_BYTES, &mapped.raw_base, &mapped.raw_size);
       if (mapped.base == NULL)
 	{
-	  return need == 1 && n_got > 0;
+	  return;
 	}
     }
 }
@@ -5717,7 +5704,7 @@ rtmem_arena_get (rtmem_arena_t * arena, size_t size, size_t align)
       uint32_t n = rtmem_arena_units (size);
       rtmem_run_t *before = arena->spare;
       arena->spare = NULL;
-      bool ok = rtmem_pool_take (arena, n, MAX (n, arena->n_units / 4 + 1));
+      rtmem_pool_take (arena, n, MAX (n, arena->n_units / 4 + 1));
       link = &arena->spare;
       while (*link != NULL && (*link)->n_units < n)
 	{
@@ -5729,7 +5716,7 @@ rtmem_arena_get (rtmem_arena_t * arena, size_t size, size_t align)
 	  last = &(*last)->next;
 	}
       *last = before;
-      if (!ok || *link == NULL || (*link)->n_units < n)
+      if (*link == NULL || (*link)->n_units < n)
 	{
 	  er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, ER_OUT_OF_VIRTUAL_MEMORY, 1, size);
 	  return NULL;
@@ -5850,7 +5837,7 @@ rtmem_arena_create (size_t expected_bytes)
   if (!prm_get_bool_value (PRM_ID_USE_SYSTEM_MALLOC))
 #endif
     {
-      (void) rtmem_pool_take (&building, 1, (uint32_t) ((MAX (expected_bytes, 1) + RTMEM_POOL_UNIT_BYTES - 1)
+      rtmem_pool_take (&building, 1, (uint32_t) ((MAX (expected_bytes, 1) + RTMEM_POOL_UNIT_BYTES - 1)
 							/ RTMEM_POOL_UNIT_BYTES));
     }
   rtmem_arena_t *arena = (rtmem_arena_t *) rtmem_arena_get (&building, sizeof (rtmem_arena_t), RTMEM_ALIGN);
