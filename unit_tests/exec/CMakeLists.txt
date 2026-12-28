@@ -279,6 +279,8 @@ exec_item(test_exec_rowset_functions_date_borders_null test_exec_rowset_function
 exec_item(test_exec_rowset_functions_intervals test_exec_rowset_functions 60 "Functions.IntervalsAtTheBorders")
 exec_item(test_exec_rowset_functions_intervals_null test_exec_rowset_functions 60
   "Functions.IntervalsAtTheBordersWithNullForAnError")
+exec_item(test_exec_rowset_functions_date_rare test_exec_rowset_functions 60 "Functions.RareDates*:Functions.TimesOfTheExecution")
+exec_item(test_exec_rowset_functions_date_rule test_exec_rowset_functions 60 "Functions.TheRuleOfAZone*")
 exec_item(test_exec_rowset_functions_date_casts test_exec_rowset_functions 60 "Functions.CastsOfDates*")
 exec_item(test_exec_rowset_functions_formats test_exec_rowset_functions 60 "Functions.Formats*")
 exec_item(test_exec_rowset_functions_date_zone test_exec_rowset_functions 60 "Functions.DatesInAZone*")

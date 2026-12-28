@@ -146,6 +146,7 @@ namespace
 	"12:34:56.7", "-10:20", ":5", "123456", "59:60", "9998-11", "3652424 0", "  "
       }
     },
+    { "bo", "VARCHAR (40)", { "Asia/Seoul", "America/New_York", "UTC", "+09:00", "-12:34", "Nowhere/At_All", "", " Asia/Seoul", "Europe/London" } },
     // units of TRUNC and ROUND, and times at which ROUND changes the day, the week, the month, the quarter or the year
     {
       "bb", "VARCHAR (100)", { "", "default", "Default", "yyyy", "YY", "month", "mon", "MM",
@@ -644,6 +645,23 @@ namespace
     { "TIMEDIFF (bv, sd)", "bv", "sd" }, { "TIMEDIFF (sd, bv)", "sd", "bv" },
   };
 
+  // the functions that few statements have
+  const border rare[] =
+  {
+    { "MAKEDATE (bi, i)", "bi", "i" }, { "MAKEDATE (j, bi)", "j", "bi" }, { "MAKEDATE (bh, 366)", "bh", nullptr }, { "MAKEDATE (9999, bi)", "bi", nullptr },
+    { "MAKEDATE (bv, 3)", "bv", nullptr }, { "MAKETIME (bi, i, 3)", "bi", "i" }, { "MAKETIME (23, bi, 59)", "bi", nullptr }, { "MAKETIME (1, i, bi)", "i", "bi" },
+    { "MAKETIME (bv, 1, 2)", "bv", nullptr }, { "ADDTIME (bt, bt)", "bt", nullptr }, { "ADDTIME (bt, tm)", "bt", "tm" }, { "ADDTIME (bt, bv)", "bt", "bv" },
+    { "ADDTIME (bd, bt)", "bd", "bt" }, { "ADDTIME (zd, bt)", "zd", "bt" }, { "ADDTIME (bm, bt)", "bm", "bt" }, { "ADDTIME (zm, bt)", "zm", "bt" },
+    { "ADDTIME (bs, bt)", "bs", "bt" }, { "ADDTIME (zs, bt)", "zs", "bt" }, { "ADDTIME (bz, bt)", "bz", "bt" }, { "ADDTIME (bx, bt)", "bx", "bt" },
+    { "ADDTIME (bw, bt)", "bw", "bt" }, { "ADDTIME (tl, bt)", "tl", "bt" }, { "ADDTIME (bv, bt)", "bv", "bt" }, { "ADDTIME (bv, bp)", "bv", "bp" },
+    { "ADDTIME (bq, bt)", "bq", "bt" }, { "ADDTIME (bj, '01:02:03')", "bj", nullptr }, { "UNIX_TIMESTAMP (bv)", "bv", nullptr },
+    { "UNIX_TIMESTAMP (bq)", "bq", nullptr }, { "UNIX_TIMESTAMP (bj)", "bj", nullptr }, { "UNIX_TIMESTAMP (bu)", "bu", nullptr }, { "SEC_TO_TIME (bv)", "bv", nullptr },
+    { "NEW_TIME (bm, 'Asia/Seoul', 'America/New_York')", "bm", nullptr }, { "NEW_TIME (zm, 'UTC', bo)", "zm", "bo" }, { "NEW_TIME (bu, 'America/New_York', bo)", "bu", "bo" },
+    { "NEW_TIME (dm, bo, 'UTC')", "dm", "bo" }, { "NEW_TIME (bt, 'UTC', bo)", "bt", "bo" }, { "NEW_TIME (bt, bo, '+09:00')", "bt", "bo" },
+    { "FROM_TZ (bm, bo)", "bm", "bo" }, { "FROM_TZ (zm, bo)", "zm", "bo" }, { "FROM_TZ (bu, 'America/New_York')", "bu", nullptr },
+    { "TZ_OFFSET (bo)", "bo", nullptr }, { "CONV_TZ (bz)", "bz", nullptr }, { "CONV_TZ (bw)", "bw", nullptr }, { "CONV_TZ (bx)", "bx", nullptr },
+  };
+
   // DATE_ADD and DATE_SUB of each type with each unit
   std::vector<std::string> interval_texts ()
   {
@@ -988,6 +1006,127 @@ TEST_F (Functions, IntervalsAtTheBordersWithNullForAnError)
     }
 }
 
+TEST_F (Functions, RareDatesAtTheBorders)
+{
+  for (const bool is_null :
+       {
+	       false, true
+       })
+    {
+      const with_parameter null (PRM_ID_RETURN_NULL_ON_FUNCTION_ERRORS, is_null);
+      for (const border &one : rare)
+	{
+	  all_pairs (one);
+	}
+    }
+  EXPECT_EQ (run_sql ("SET TIME ZONE 'America/New_York'").error, NO_ERROR) << er_msg ();
+  for (const border &one : rare)
+    {
+      all_pairs (one);
+    }
+  EXPECT_EQ (run_sql ("SET TIME ZONE 'Asia/Seoul'").error, NO_ERROR) << er_msg ();
+}
+
+// the rule of a zone is kept from row to row: every rule of a zone that has a summer time, in the order of time and in none
+TEST_F (Functions, TheRuleOfAZoneOverABatch)
+{
+  const size_t ts = column_at ("ts"), dm = column_at ("dm"), dt = column_at ("dt");
+  for (const char *zone :
+       { "America/New_York", "Asia/Seoul", "Africa/Casablanca", "Australia/Lord_Howe", "Pacific/Apia", "Europe/London",
+	 "+05:30", "UTC"
+       })
+    {
+      ASSERT_EQ (run_sql ((std::string ("SET TIME ZONE '") + zone + "'").c_str ()).error, NO_ERROR) << er_msg ();
+      for (const char *expression :
+	   {
+		   "CAST (ts AS DATETIME)", "CAST (ts AS DATE), CAST (ts AS TIME)", "CAST (ts AS TIMESTAMPTZ)", "CAST (ts AS DATETIMETZ)",
+		   "CAST (ts AS VARCHAR (40))",
+		   "CAST (CAST (ts AS TIMESTAMPLTZ) AS VARCHAR (60))", "CAST (CAST (ts AS DATETIMELTZ) AS DATETIME)",
+		   "HOUR (ts), DAY (ts)", "ADDTIME (ts, tm)",
+		   "CAST (dm AS TIMESTAMP)", "CAST (dm AS TIMESTAMPTZ)", "CAST (dm AS TIMESTAMPLTZ)", "CAST (dm AS DATETIMETZ)",
+		   "CAST (dm AS DATETIMELTZ)",
+		   "UNIX_TIMESTAMP (dm)", "UNIX_TIMESTAMP (dt)", "CAST (dt AS TIMESTAMP)", "CAST (dt AS DATETIMETZ)"
+	   })
+	{
+	  SCOPED_TRACE (std::string (zone) + " " + expression);
+	  row_path path ("rf_t", std::string ("SELECT ") + expression + " FROM rf_t");
+	  ASSERT_TRUE (path.ok ());
+	  expr_rows program (path, "rf_t", 1024);
+	  ASSERT_TRUE (program.native () && program.ok ());
+	  // 40 days, 3 years, all: in steps, and random
+	  for (const int64_t range :
+	       {
+		       (int64_t) 40 * 86400, (int64_t) 3 * 366 * 86400, (int64_t) DB_INT32_MAX - 1
+	       })
+	    {
+	      for (const bool is_random :
+		   {
+			   false, true
+		   })
+		{
+		  const int64_t first = 1 + (int64_t) pick (1000) * (DB_INT32_MAX - 1 - range) / 1000;
+		  std::vector<value_row> rows = random_rows (2048);
+		  for (size_t r = 0; r < rows.size (); r++)
+		    {
+		      const DB_UTIME at = (DB_UTIME) (first + (is_random ? (int64_t) pick (1 << 30) * range >> 30 :
+						      (int64_t) r * range / 2048));
+		      DB_DATETIME local = { DB_DATE_MIN + 719165 + at / 86400, at % 86400 * 1000 + (unsigned) pick (1000) };
+		      const DB_DATE day = local.date;
+		      if (!DB_IS_NULL (&rows[r][ts]))
+			{
+			  db_make_timestamp (&rows[r][ts], at);
+			}
+		      db_make_datetime (&rows[r][dm], &local);
+		      db_value_put_encoded_date (&rows[r][dt], &day);
+		    }
+		  // the row path stops at the first error; a program does too, so each row that a gap has is asked for alone
+		  const row_outcome want = path.run (rows);
+		  compare (program.run (rows), want, std::string (is_random ? "random " : "steps ") + std::to_string (range));
+		  if (want.error != NO_ERROR)
+		    {
+		      rows.erase (rows.begin (), rows.begin () + want.error_row + 1);
+		      compare (program.run (rows), path.run (rows), "behind the error");
+		    }
+		}
+	    }
+	}
+    }
+  EXPECT_EQ (run_sql ("SET TIME ZONE 'Asia/Seoul'").error, NO_ERROR) << er_msg ();
+}
+
+// what has one value in an execution is computed one time in it
+TEST_F (Functions, TimesOfTheExecution)
+{
+  for (const char *expression :
+       {
+	       "SYS_DATE", "SYS_TIME", "SYS_DATETIME", "SYS_TIMESTAMP", "CURRENT_DATE", "CURRENT_TIME", "CURRENT_DATETIME",
+	       "CURRENT_TIMESTAMP", "UTC_DATE ()",
+	       "UTC_TIME ()", "DBTIMEZONE ()", "SESSIONTIMEZONE ()", "UNIX_TIMESTAMP ()", "TZ_OFFSET ('Asia/Seoul')"
+       })
+    {
+      SCOPED_TRACE (expression);
+      row_path path ("rf_t", std::string ("SELECT ") + expression + ", i FROM rf_t");
+      ASSERT_TRUE (path.ok ());
+      expr_rows program (path, "rf_t", 1024);
+      ASSERT_TRUE (program.native () && program.ok ());
+      uint64_t made[2];
+      for (int batches = 1; batches <= 2; batches++)
+	{
+	  const std::vector<value_row> rows = random_rows (1024 * batches);
+	  exec_test_reset_counts ();
+	  const row_outcome got = program.run (rows);
+	  made[batches - 1] = exec_test_get_count (EXEC_TEST_COUNTER_STEP_DBVAL);
+	  ASSERT_EQ (got.values.size (), rows.size ());
+	  for (const auto &row : got.values)
+	    {
+	      ASSERT_EQ (row[0], got.values[0][0]);
+	    }
+	}
+      EXPECT_EQ (made[0], made[1]);
+      EXPECT_LE (made[0], 2u);
+    }
+}
+
 TEST_F (Functions, FormatsAtTheBorders)
 {
   const std::vector<std::string> texts = format_texts ();
@@ -1223,7 +1362,9 @@ TEST_F (Functions, TheLoopsMakeNoDbValue)
     "TRUNC (dt, 'month')", "TRUNC (dm, 'yyyy')", "ROUND (dt, 'mm')", "ROUND (dm)", "TRUNC (ts, 'q')", "ROUND (tz, 'day')", "ROUND (tl, 'dd')", "TRUNC (sz, 'dy')", "TRUNC (bw)",
     "TO_DATE (sd)", "TO_DATE (sd, 'MM/DD/YYYY')", "STR_TO_DATE (sd, '%m/%d/%Y')", "STR_TO_DATE (sd, '%H:%i')", "STR_TO_DATE (sd, '%m/%d/%Y %T')", "STR_TO_DATE (sd, '%m/%d/%Y %TZR')", "TO_TIME (sd, 'HH24:MI:SS')", "TO_TIMESTAMP (sd, 'YYYY-MM-DD HH24:MI:SS')", "TO_DATETIME (sd)",
     "TO_DATETIME_TZ (sd, 'MM/DD/YYYY')", "TO_TIMESTAMP_TZ (sd)",
-    "CAST (dt AS VARCHAR (10))", "UPPER (dt)", "CAST (CAST (dm AS VARCHAR (40)) AS TIMESTAMPTZ)", "HOUR (dm)", "DATE (dm)", "DATEDIFF (dt, dm)", "LAST_DAY (dm)", "WEEK (dm, 1)", "DATE_FORMAT (sd, '%Y-%m-%d')", "TIME_FORMAT (sd, '%H:%i')",
+    "CAST (dt AS VARCHAR (10))", "UPPER (dt)", "CAST (CAST (dm AS VARCHAR (40)) AS TIMESTAMPTZ)", "MAKEDATE (2024, i)", "MAKETIME (i, i, 3)", "ADDTIME (tm, tm)", "ADDTIME (dt, tm)", "ADDTIME (dm, tm)", "ADDTIME (ts, tm)", "ADDTIME (tl, tm)",
+    "ADDTIME (tz, tm)", "ADDTIME (sz, tm)", "ADDTIME (bw, tm)", "ADDTIME (sd, tm)", "ADDTIME (sd, '10:20:30')", "ADDTIME (tm, sd)", "NEW_TIME (dm, 'UTC', bo)",
+    "NEW_TIME (tm, 'UTC', 'Asia/Seoul')", "FROM_TZ (dm, 'Asia/Seoul')", "UNIX_TIMESTAMP (sd)", "HOUR (dm)", "DATE (dm)", "DATEDIFF (dt, dm)", "LAST_DAY (dm)", "WEEK (dm, 1)", "DATE_FORMAT (sd, '%Y-%m-%d')", "TIME_FORMAT (sd, '%H:%i')",
     "CAST (dt AS DATETIME)", "CAST (CAST (ts AS DATE) AS TIMESTAMP)", "CAST (dt AS DATETIMETZ)", "CAST (dt AS DATETIMELTZ)",
     "CAST (CAST (ts AS DATE) AS TIMESTAMPTZ)", "CAST (CAST (ts AS DATE) AS TIMESTAMPLTZ)", "CAST (dt AS VARCHAR (60))",
     "CAST (CAST (dt AS VARCHAR (60)) AS DATE)", "CAST (tm AS VARCHAR (60))", "CAST (CAST (tm AS VARCHAR (60)) AS TIME)", "CAST (dm AS DATE)",

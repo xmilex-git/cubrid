@@ -148,7 +148,6 @@ static int tz_load_library (const char *lib_file, void **handle);
 static int tz_load_data_from_lib (TZ_DATA * tzd, void *lib_handle);
 static bool tz_get_leapsec_support (void);
 static const TZ_REGION *tz_get_invalid_tz_region (void);
-static DB_DATE tz_get_current_date (void);
 static int tz_zone_info_to_str (const TZ_DECODE_INFO * tz_info, char *tz_str, const int tz_str_size);
 static void tz_encode_tz_id (const TZ_DECODE_INFO * tz_info, TZ_ID * tz_id);
 static void tz_encode_tz_region (const TZ_DECODE_INFO * tz_info, TZ_REGION * tz_region);
@@ -879,7 +878,7 @@ tz_get_invalid_tz_region (void)
  * tz_get_current_date() -
  *
  */
-static DB_DATE
+DB_DATE
 tz_get_current_date (void)
 {
   DB_DATETIME datetime;

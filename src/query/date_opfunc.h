@@ -1265,6 +1265,17 @@ db_date_of_text (const char *text, int size, TO *to, date_conversion_error *date
     }
 }
 
+/* a TIMESTAMP as a string, for a cast: HH:MI:SS AM MM/DD/YYYY, without a NUL. Returns its length */
+static inline int
+db_local_timestamp_text (const DB_DATETIME & local, char *text)
+{
+  DB_TIME time = local.time / 1000;
+  int length = db_time_to_string (text, DB_DEFAULT_TEXT, &time);
+
+  text[length++] = ' ';
+  return length + db_local_date_text (local, text + length);
+}
+
 /* a date or a time as a string, for a cast. text has DB_DEFAULT_TEXT bytes. Returns its length; 0: it has none, with the error */
 template <DB_TYPE SRC, typename FROM>
 static inline int
@@ -1291,14 +1302,9 @@ db_date_as_text (const FROM &from, const TZ_REGION *session, char *text, date_co
   else if constexpr (SRC == DB_TYPE_TIMESTAMP)
     {
       DB_DATETIME local;
-      DB_TIME time;
-      int length;
 
       (void) db_date_as_local<SRC> (from, session, &local, date_error);
-      time = local.time / 1000;
-      length = db_time_to_string (text, DB_DEFAULT_TEXT, &time);
-      text[length++] = ' ';
-      return length + db_local_date_text (local, text + length);
+      return db_local_timestamp_text (local, text);
     }
   else
     {
@@ -1354,5 +1360,119 @@ db_date_as_text (const FROM &from, const TZ_REGION *session, char *text, date_co
     }
 }
 /* *INDENT-ON* */
+
+/* MAKEDATE: a day of a year. A year below 100 is one of 1970 to 2069 */
+static inline int
+db_date_of_year_day (int year, int days, DB_DATE * date)
+{
+  if (days <= 0 || year < 0 || year > 9999)
+    {
+      return ER_DATE_CONVERSION;
+    }
+  year += year < 70 ? 2000 : year < 100 ? 1900 : 0;
+
+  const DB_BIGINT to = (DB_BIGINT) julian_encode (1, 1, year) + days - 1;
+
+  if (to > DB_DATE_MAX)
+    {
+      return ER_DATE_CONVERSION;
+    }
+  *date = (DB_DATE) to;
+  return NO_ERROR;
+}
+
+/* MAKETIME */
+static inline int
+db_time_of_parts (int hour, int minute, int second, DB_TIME * time)
+{
+  if (minute >= 60 || minute < 0 || second >= 60 || second < 0 || hour >= 24 || hour < 0)
+    {
+      return ER_TIME_CONVERSION;
+    }
+  *time = (hour * 60 + minute) * 60 + second;
+  return NO_ERROR;
+}
+
+/* *INDENT-OFF* */
+/* ADDTIME. The result is a TIME for a TIME, a DATETIMETZ for a type that has its zone, in UTC for one of the zone of the session,
+ * else a DATETIME. The caller sets the error */
+template <DB_TYPE SRC, typename FROM, typename TO>
+static inline int
+db_date_add_time (const FROM &from, int seconds, TO *to)
+{
+  if constexpr (SRC == DB_TYPE_TIME)
+    {
+      const int sum = (int) (from % SECONDS_OF_ONE_DAY) + seconds;
+
+      *to = (DB_TIME) sum;
+      return sum < (int) SECONDS_OF_ONE_DAY ? NO_ERROR : ER_TIME_CONVERSION;
+    }
+  else
+    {
+      constexpr bool has_zone = SRC == DB_TYPE_DATETIMETZ || SRC == DB_TYPE_TIMESTAMPTZ;
+      const DB_INTERVAL by = { 0, (DB_BIGINT) seconds * 1000 };
+      DB_DATETIME at;
+      int error;
+
+      if constexpr (SRC == DB_TYPE_DATE)
+	{
+	  at.date = from;
+	  at.time = 0;
+	}
+      else if constexpr (SRC == DB_TYPE_DATETIMETZ)
+	{
+	  at = from.datetime;
+	}
+      else if constexpr (SRC == DB_TYPE_TIMESTAMPTZ)
+	{
+	  db_timestamp_as_utc (from.timestamp, &at);
+	}
+      else if constexpr (SRC == DB_TYPE_TIMESTAMP || SRC == DB_TYPE_TIMESTAMPLTZ)
+	{
+	  db_timestamp_as_utc (from, &at);
+	}
+      else
+	{
+	  at = from;
+	}
+      if (db_local_is_zero (at))
+	{
+	  return ER_ATTEMPT_TO_USE_ZERODATE;
+	}
+      error = db_local_shift (&at, by);
+      if (error == ER_OBJ_INVALID_ARGUMENTS || (error != NO_ERROR && has_zone))
+	{
+	  return ER_DATE_CONVERSION;
+	}
+      if constexpr (has_zone)
+	{
+	  const DB_DATETIMETZ zoned = { at, from.tz_id };
+
+	  return tz_datetimetz_fix_zone (&zoned, to);
+	}
+      else
+	{
+	  *to = at;
+	  return NO_ERROR;
+	}
+    }
+}
+/* *INDENT-ON* */
+
+extern int db_addtime_read (const char *text, int size, DB_DATETIMETZ * at, DB_TYPE * kind);
+extern int db_addtime_put (DB_TYPE kind, const DB_DATETIMETZ * at, int seconds, char *text, int *length);
+extern int db_unix_timestamp_of_text (const char *text, int size, int *seconds);
+
+/* NEW_TIME of a date and time between two zones. The error is set */
+static inline int
+db_datetime_new_zone (const DB_DATETIME & from, const TZ_REGION * source, const TZ_REGION * target, DB_DATETIME * to)
+{
+  DB_DATETIME at = from;
+  int month, day, year;
+
+  db_date_split (from.date, &month, &day, &year);
+  at.date = julian_encode (month, day, year);
+  return tz_conv_tz_datetime_w_region (&at, source, target, to, NULL, NULL);
+}
 
 #endif /* _DATE_OPFUNC_H_ */

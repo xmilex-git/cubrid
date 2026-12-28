@@ -7795,6 +7795,94 @@ error_return:
 }
 
 /*
+ * db_addtime_read () - a string as the left operand of ADDTIME
+ *   return: NO_ERROR or ER_TIME_CONVERSION, which is not set
+ *   text(in):
+ *   size(in):
+ *   at(out): the time of a TIME is in datetime
+ *   kind(out): DB_TYPE_DATETIMETZ with a time zone, DB_TYPE_DATETIME with a date, else DB_TYPE_TIME
+ */
+int
+db_addtime_read (const char *text, int size, DB_DATETIMETZ * at, DB_TYPE * kind)
+{
+  date_conversion_error date_error;
+  bool has_zone = false, has_time = false;
+  DB_DATETIME local = { 0, 0 };
+  DB_TIME time;
+  int ms = 0;
+
+  if (db_string_to_datetimetz_ex_core (text, size, at, &has_zone, &date_error) == NO_ERROR && has_zone)
+    {
+      *kind = DB_TYPE_DATETIMETZ;
+      return NO_ERROR;
+    }
+
+  const bool is_time = db_date_parse_time_core (text, size, &time, &ms, &date_error) == NO_ERROR;
+  const bool is_date =
+    db_date_parse_datetime_parts_core (text, size, &local, &has_time, NULL, NULL, NULL, &date_error) == NO_ERROR;
+
+  at->tz_id = 0;
+  if (!is_time)
+    {
+      at->datetime = local;
+      *kind = has_zone ? DB_TYPE_DATETIMETZ : DB_TYPE_DATETIME;
+      return is_date ? NO_ERROR : ER_TIME_CONVERSION;
+    }
+  /* a string that is a time and a date is a date when both have the same time */
+  time = time % SECONDS_OF_ONE_DAY * 1000 + ms;
+  if (is_date && has_time && local.time == time)
+    {
+      at->datetime = local;
+      *kind = DB_TYPE_DATETIME;
+      return NO_ERROR;
+    }
+  at->datetime.date = 0;
+  at->datetime.time = time;
+  *kind = DB_TYPE_TIME;
+  return NO_ERROR;
+}
+
+/*
+ * db_addtime_put () - the string that ADDTIME makes of a string
+ *   return: NO_ERROR or ER_code, which the caller sets
+ *   kind(in): as db_addtime_read () gives it
+ *   at(in):
+ *   seconds(in):
+ *   text(out): DB_DEFAULT_TEXT bytes
+ *   length(out):
+ */
+int
+db_addtime_put (DB_TYPE kind, const DB_DATETIMETZ * at, int seconds, char *text, int *length)
+{
+  date_conversion_error date_error;
+  int error;
+
+  if (kind == DB_TYPE_TIME)
+    {
+      const DB_TIME from = at->datetime.time / 1000;
+      DB_TIME time;
+
+      error = db_date_add_time < DB_TYPE_TIME > (from, seconds, &time);
+      *length = error == NO_ERROR ? db_time_to_string (text, DB_DEFAULT_TEXT, &time) : 0;
+    }
+  else if (kind == DB_TYPE_DATETIME)
+    {
+      DB_DATETIME datetime;
+
+      error = db_date_add_time < DB_TYPE_DATETIME > (at->datetime, seconds, &datetime);
+      *length = error == NO_ERROR ? db_datetime_to_string (text, DB_DEFAULT_TEXT, &datetime) : 0;
+    }
+  else
+    {
+      DB_DATETIMETZ zoned;
+
+      error = db_date_add_time < DB_TYPE_DATETIMETZ > (*at, seconds, &zoned);
+      *length = error == NO_ERROR ? db_date_as_text < DB_TYPE_DATETIMETZ > (zoned, NULL, text, &date_error) : 0;
+    }
+  return error == NO_ERROR && *length == 0 ? ER_DATE_CONVERSION : error;
+}
+
+/*
  * db_add_time () - add the time represented by right to the value left
  * return : error code or NO_ERROR
  * left (in)	: left operand
@@ -7805,365 +7893,138 @@ error_return:
 int
 db_add_time (const DB_VALUE * left, const DB_VALUE * right, DB_VALUE * result, const TP_DOMAIN * domain)
 {
-  int error = NO_ERROR;
-  DB_DATETIME ldatetime = { 0, 0 };
-  DB_DATETIME result_datetime = { 0, 0 };
-  bool left_is_datetime = false;
-  int lsecond = 0, lminute = 0, lhour = 0, lms = 0;
-  bool is_time_decoded = false;
-  int rsecond = 0, rminute = 0, rhour = 0, rms = 0;
-  DB_TIME ltime = 0, rtime = 0;
-  char *res_s = NULL;
-  DB_TYPE result_type = DB_TYPE_NULL;
-  INTL_CODESET codeset;
-  int collation_id;
-  TZ_ID tz_id = 0;
-  DB_DATETIMETZ ldatetimetz;
-  bool zone_to_string = false;
+  const DB_TYPE type = DB_VALUE_TYPE (left);
+  DB_TYPE kind = DB_TYPE_NULL;
+  DB_DATETIMETZ zoned;
+  DB_DATETIME datetime;
+  DB_TIME time;
+  int hour, minute, second, ms, error = NO_ERROR;
 
   if (DB_IS_NULL (left) || DB_IS_NULL (right))
     {
       db_make_null (result);
       return NO_ERROR;
     }
+  if (TP_IS_CHAR_TYPE (type))
+    {
+      error = db_addtime_read (db_get_string (left), db_get_string_size (left), &zoned, &kind);
+      if (error != NO_ERROR)
+	{
+	  return db_date_no_value (result, error);
+	}
+    }
+  if ((!TP_IS_CHAR_TYPE (type) && !TP_IS_DATE_OR_TIME_TYPE (type))
+      || db_get_time_from_dbvalue (right, &hour, &minute, &second, &ms) != NO_ERROR)
+    {
+      return db_date_no_value (result, ER_QSTR_INVALID_DATA_TYPE);
+    }
 
-  switch (DB_VALUE_TYPE (left))
+  const int seconds = (hour * 60 + minute) * 60 + second;
+
+  switch (type)
     {
     case DB_TYPE_CHAR:
     case DB_TYPE_VARCHAR:
-      {
-	bool has_zone = false;
-	bool is_explicit_time = false;
-
-	error = db_string_to_datetimetz_ex (db_get_string (left), db_get_string_size (left), &ldatetimetz, &has_zone);
-	if (error == NO_ERROR && has_zone == true)
-	  {
-	    tz_id = ldatetimetz.tz_id;
-	    ldatetime = ldatetimetz.datetime;
-	    result_type = DB_TYPE_DATETIMETZ;
-	    left_is_datetime = true;
-	    break;
-	  }
-
-	error = db_date_parse_time (db_get_string (left), db_get_string_size (left), &ltime, &lms);
-	if (error != NO_ERROR)
-	  {
-	    /* left may be a date string, try it here */
-	    error =
-	      db_date_parse_datetime_parts (db_get_string (left), db_get_string_size (left), &ldatetime,
-					    &is_explicit_time, NULL, NULL, NULL);
-	    if (error != NO_ERROR)
-	      {
-		er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, ER_TIME_CONVERSION, 0);
-		error = ER_TIME_CONVERSION;
-		goto error_return;
-	      }
-
-	    left_is_datetime = true;
-	    if (has_zone == true)
-	      {
-		result_type = DB_TYPE_DATETIMETZ;
-	      }
-	    else
-	      {
-		result_type = DB_TYPE_VARCHAR;
-	      }
-	    break;
-	  }
-
-	db_time_decode (&ltime, &lhour, &lminute, &lsecond);
-	is_time_decoded = true;
-
-	error =
-	  db_date_parse_datetime_parts (db_get_string (left), db_get_string_size (left), &ldatetime, &is_explicit_time,
-					NULL, NULL, NULL);
-	if (error != NO_ERROR || !is_explicit_time)
-	  {
-	    left_is_datetime = false;
-	  }
-	else
-	  {
-	    int month, day, year, lsecond2 = 0, lminute2 = 0, lhour2 = 0, lms2 = 0;
-	    left_is_datetime = true;
-	    db_datetime_decode (&ldatetime, &month, &day, &year, &lhour2, &lminute2, &lsecond2, &lms2);
-	    if (lhour2 != lhour || lminute2 != lminute || lsecond2 != lsecond || lms2 != lms)
-	      {
-		left_is_datetime = false;
-	      }
-	  }
-	result_type = DB_TYPE_VARCHAR;
-	break;
-      }
-
-    case DB_TYPE_DATETIME:
-    case DB_TYPE_DATETIMELTZ:
-      ldatetime = *(db_get_datetime (left));
-      left_is_datetime = true;
-
-      if (DB_VALUE_TYPE (left) == DB_TYPE_DATETIME)
+      /* the compiler types a string column or expression VARCHAR (the manual's "date/time string" row), and
+       * the zone such a string carries goes into the result string. A string literal, bind or session variable keeps the
+       * type its value gives (a zone makes it DATETIMETZ): the client folds a literal without a domain, and XASL generation
+       * types a bind or a session variable's read by its value. */
+      if (kind == DB_TYPE_DATETIMETZ && (domain == NULL || TP_DOMAIN_TYPE (domain) != DB_TYPE_VARCHAR))
 	{
-	  result_type = DB_TYPE_DATETIME;
+	  assert (domain == NULL || TP_DOMAIN_TYPE (domain) == DB_TYPE_DATETIMETZ);
+	  const DB_DATETIMETZ from = zoned;
+
+	  error = db_date_add_time < DB_TYPE_DATETIMETZ > (from, seconds, &zoned);
+	  if (error == NO_ERROR)
+	    {
+	      db_make_datetimetz (result, &zoned);
+	    }
 	}
       else
 	{
-	  result_type = DB_TYPE_DATETIMELTZ;
-	}
-      break;
+	  char *text = (char *) db_private_alloc (NULL, DB_DEFAULT_TEXT);
+	  int length;
 
-    case DB_TYPE_DATETIMETZ:
-      {
-	DB_DATETIMETZ *dt_tz_p;
-
-	dt_tz_p = db_get_datetimetz (left);
-	ldatetime = dt_tz_p->datetime;
-	tz_id = dt_tz_p->tz_id;
-	left_is_datetime = true;
-	result_type = DB_TYPE_DATETIMETZ;
-	break;
-      }
-    case DB_TYPE_TIMESTAMP:
-    case DB_TYPE_TIMESTAMPLTZ:
-      db_timestamp_decode_utc (db_get_timestamp (left), &ldatetime.date, &ltime);
-      ldatetime.time = ltime * 1000;
-      left_is_datetime = true;
-      if (DB_VALUE_TYPE (left) == DB_TYPE_TIMESTAMP)
-	{
-	  result_type = DB_TYPE_DATETIME;
-	}
-      else
-	{
-	  result_type = DB_TYPE_DATETIMELTZ;
-	}
-      break;
-
-    case DB_TYPE_TIMESTAMPTZ:
-      {
-	DB_TIMESTAMPTZ *ts_tz_p;
-
-	ts_tz_p = db_get_timestamptz (left);
-	db_timestamp_decode_utc (&ts_tz_p->timestamp, &ldatetime.date, &ltime);
-
-	ldatetime.time = ltime * 1000;
-	left_is_datetime = true;
-	tz_id = ts_tz_p->tz_id;
-	result_type = DB_TYPE_DATETIMETZ;
-	break;
-      }
-
-    case DB_TYPE_DATE:
-      ldatetime.date = *(db_get_date (left));
-      left_is_datetime = true;
-      result_type = DB_TYPE_DATETIME;
-      break;
-
-    case DB_TYPE_TIME:
-      ltime = *(db_get_time (left));
-      left_is_datetime = false;
-      result_type = DB_TYPE_TIME;
-      break;
-
-    default:
-      er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, ER_QSTR_INVALID_DATA_TYPE, 0);
-      error = ER_QSTR_INVALID_DATA_TYPE;
-      goto error_return;
-      break;
-    }
-
-  if (db_get_time_from_dbvalue (right, &rhour, &rminute, &rsecond, &rms) != NO_ERROR)
-    {
-      er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, ER_QSTR_INVALID_DATA_TYPE, 0);
-      error = ER_QSTR_INVALID_DATA_TYPE;
-      goto error_return;
-    }
-
-  if (left_is_datetime)
-    {
-      const DB_INTERVAL by = { 0, (DB_BIGINT) (rhour * 3600 + rminute * 60 + rsecond) * 1000 };
-
-      /* add a datetime to a time */
-      if (db_local_is_zero (ldatetime))
-	{
-	  er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, ER_ATTEMPT_TO_USE_ZERODATE, 0);
-	  error = ER_ATTEMPT_TO_USE_ZERODATE;
-	  goto error_return;
-	}
-
-      error = db_local_shift (&ldatetime, by);
-      if (error == ER_OBJ_INVALID_ARGUMENTS || (error != NO_ERROR && result_type == DB_TYPE_DATETIMETZ))
-	{
-	  er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, ER_DATE_CONVERSION, 0);
-	  error = ER_DATE_CONVERSION;
-	  goto error_return;
-	}
-      result_datetime = ldatetime;
-    }
-  else
-    {
-      /* add two time values */
-      int seconds = 0;
-      if (!is_time_decoded)
-	{
-	  db_time_decode (&ltime, &lhour, &lminute, &lsecond);
-	}
-      seconds = (lhour + rhour) * 3600 + (lminute + rminute) * 60 + lsecond + rsecond;
-      rhour = seconds / 3600;
-      if (rhour > 23)
-	{
-	  er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, ER_TIME_CONVERSION, 0);
-	  error = ER_TIME_CONVERSION;
-	  goto error_return;
-	}
-      rminute = (seconds - rhour * 3600) / 60;
-      rsecond = seconds % 60;
-    }
-
-  /* depending on the first argument, the result is either result_date or result_time */
-
-  /* the compiler types a string column or expression VARCHAR (the manual's "date/time string" row), and
-   * the zone such a string carries goes into the result string. A string literal, bind or session variable keeps the
-   * type its value gives (a zone makes it DATETIMETZ): the client folds a literal without a domain, and XASL generation
-   * types a bind or a session variable's read by its value. */
-  zone_to_string = domain != NULL && TP_DOMAIN_TYPE (domain) == DB_TYPE_VARCHAR && result_type == DB_TYPE_DATETIMETZ;
-  if (domain != NULL && !zone_to_string)
-    {
-      assert (TP_DOMAIN_TYPE (domain) == result_type);
-    }
-
-  switch (result_type)
-    {
-    case DB_TYPE_DATETIME:
-      if (!left_is_datetime)
-	{
-	  /* the result type can be DATETIME only if the first argument is a DATE or a DATETIME */
-	  assert (false);
-	  db_make_null (result);
-	}
-
-      if (DB_VALUE_TYPE (left) == DB_TYPE_TIMESTAMP)
-	{
-	  DB_DATETIME dt_local;
-
-	  error = tz_datetimeltz_to_local (&result_datetime, &dt_local);
+	  if (text == NULL)
+	    {
+	      return db_date_no_value (result, ER_DATE_CONVERSION);
+	    }
+	  error = db_addtime_put (kind, &zoned, seconds, text, &length);
 	  if (error != NO_ERROR)
 	    {
-	      goto error_return;
+	      db_private_free (NULL, text);
+	      break;
 	    }
-	  result_datetime = dt_local;
+	  db_make_varchar (result, length, text, length, TP_DOMAIN_CODESET (domain), TP_DOMAIN_COLLATION (domain));
+	  result->need_clear = true;
 	}
-
-      db_make_datetime (result, &result_datetime);
       break;
-
-    case DB_TYPE_DATETIMELTZ:
-      {
-	if (!left_is_datetime)
-	  {
-	    /* the result type can be DATETIME only if the first argument is a DATE or a DATETIME */
-	    assert (false);
-	    db_make_null (result);
-	  }
-
-	db_make_datetimeltz (result, &result_datetime);
-	break;
-      }
-
-    case DB_TYPE_DATETIMETZ:
-      {
-	DB_DATETIMETZ dt_tz;
-
-	if (!left_is_datetime)
-	  {
-	    /* the result type can be DATETIME only if the first argument is a DATE or a DATETIME */
-	    assert (false);
-	    db_make_null (result);
-	  }
-
-	ldatetimetz.datetime = result_datetime;
-	ldatetimetz.tz_id = tz_id;
-	error = tz_datetimetz_fix_zone (&ldatetimetz, &dt_tz);
-	if (error != NO_ERROR)
-	  {
-	    goto error_return;
-	  }
-	if (zone_to_string)
-	  {
-	    res_s = (char *) db_private_alloc (NULL, DATETIMETZ_BUF_SIZE);
-	    if (res_s == NULL)
-	      {
-		error = ER_DATE_CONVERSION;
-		goto error_return;
-	      }
-	    db_datetimetz_to_string (res_s, DATETIMETZ_BUF_SIZE, &dt_tz.datetime, &dt_tz.tz_id);
-	    db_make_varchar (result, strlen (res_s), res_s, strlen (res_s), TP_DOMAIN_CODESET (domain),
-			     TP_DOMAIN_COLLATION (domain));
-	    result->need_clear = true;
-	    break;
-	  }
-	db_make_datetimetz (result, &dt_tz);
-	break;
-      }
 
     case DB_TYPE_TIME:
-      if (left_is_datetime)
+      error = db_date_add_time < DB_TYPE_TIME > (*db_get_time (left), seconds, &time);
+      if (error == NO_ERROR)
 	{
-	  /* the result type can be DATETIME only if the first argument is a TIME */
-	  assert (false);
-	  db_make_null (result);
+	  db_value_put_encoded_time (result, &time);
 	}
-      db_make_time (result, rhour, rminute, rsecond);
       break;
 
-    case DB_TYPE_VARCHAR:
-      codeset = TP_DOMAIN_CODESET (domain);
-      collation_id = TP_DOMAIN_COLLATION (domain);
-
-      if (left_is_datetime)
+    case DB_TYPE_DATE:
+      error = db_date_add_time < DB_TYPE_DATE > (*db_get_date (left), seconds, &datetime);
+      if (error == NO_ERROR)
 	{
-	  res_s = (char *) db_private_alloc (NULL, QSTR_DATETIME_LENGTH + 1);
-	  if (res_s == NULL)
-	    {
-	      error = ER_DATE_CONVERSION;
-	      goto error_return;
-	    }
-
-	  db_datetime_to_string (res_s, QSTR_DATETIME_LENGTH + 1, &result_datetime);
-	  db_make_varchar (result, strlen (res_s), res_s, strlen (res_s), codeset, collation_id);
+	  db_make_datetime (result, &datetime);
 	}
-      else
-	{
-	  res_s = (char *) db_private_alloc (NULL, QSTR_TIME_LENGTH + 1);
-	  if (res_s == NULL)
-	    {
-	      error = ER_TIME_CONVERSION;
-	      goto error_return;
-	    }
-	  db_time_encode (&rtime, rhour, rminute, rsecond);
-	  db_time_to_string (res_s, QSTR_TIME_LENGTH + 1, &rtime);
-	  db_make_varchar (result, strlen (res_s), res_s, strlen (res_s), codeset, collation_id);
-	}
-      result->need_clear = true;
       break;
+
+    case DB_TYPE_DATETIME:
+    case DB_TYPE_DATETIMELTZ:
+      error = db_date_add_time < DB_TYPE_DATETIME > (*db_get_datetime (left), seconds, &datetime);
+      if (error == NO_ERROR)
+	{
+	  type == DB_TYPE_DATETIME ? db_make_datetime (result, &datetime) : db_make_datetimeltz (result, &datetime);
+	}
+      break;
+
+    case DB_TYPE_TIMESTAMP:
+      error = db_date_add_time < DB_TYPE_TIMESTAMP > (*db_get_timestamp (left), seconds, &datetime);
+      if (error == NO_ERROR)
+	{
+	  const DB_DATETIME utc = datetime;
+
+	  error = tz_datetimeltz_to_local (&utc, &datetime);
+	}
+      if (error == NO_ERROR)
+	{
+	  db_make_datetime (result, &datetime);
+	}
+      break;
+
+    case DB_TYPE_TIMESTAMPLTZ:
+      error = db_date_add_time < DB_TYPE_TIMESTAMPLTZ > (*db_get_timestamp (left), seconds, &datetime);
+      if (error == NO_ERROR)
+	{
+	  db_make_datetimeltz (result, &datetime);
+	}
+      break;
+
+    case DB_TYPE_DATETIMETZ:
+      error = db_date_add_time < DB_TYPE_DATETIMETZ > (*db_get_datetimetz (left), seconds, &zoned);
+      if (error == NO_ERROR)
+	{
+	  db_make_datetimetz (result, &zoned);
+	}
+      break;
+
     default:
-      assert (false);
-      db_make_null (result);
+      assert (type == DB_TYPE_TIMESTAMPTZ);
+      error = db_date_add_time < DB_TYPE_TIMESTAMPTZ > (*db_get_timestamptz (left), seconds, &zoned);
+      if (error == NO_ERROR)
+	{
+	  db_make_datetimetz (result, &zoned);
+	}
       break;
     }
-
-  return NO_ERROR;
-
-error_return:
-  if (res_s != NULL)
-    {
-      db_private_free (NULL, res_s);
-    }
-  db_make_null (result);
-  if (prm_get_bool_value (PRM_ID_RETURN_NULL_ON_FUNCTION_ERRORS))
-    {
-      /* clear error and return NULL */
-      er_clear ();
-      return NO_ERROR;
-    }
-  return error;
+  return error == NO_ERROR ? NO_ERROR : db_date_no_value (result, error);
 }
 
 int
@@ -11107,6 +10968,42 @@ parse_for_next_int (char **ch, char *output)
 }
 #endif
 /*
+ * db_unix_timestamp_of_text () - UNIX_TIMESTAMP of a string
+ *   return: NO_ERROR or ER_code, which is set
+ *   text(in): in the zone that it has, or in that of the session
+ *   size(in):
+ *   seconds(out):
+ */
+int
+db_unix_timestamp_of_text (const char *text, int size, int *seconds)
+{
+  date_conversion_error date_error;
+  DB_DATETIMETZ zoned;
+  DB_DATETIME local;
+  DB_TIMESTAMP timestamp;
+  DB_TIME time;
+  int error;
+
+  if (db_date_of_text < DB_TYPE_DATETIMETZ > (text, size, &zoned, &date_error) == NO_ERROR)
+    {
+      time = zoned.datetime.time / 1000;
+      error = db_timestamp_encode_utc (&zoned.datetime.date, &time, &timestamp);
+    }
+  else if (db_date_of_text < DB_TYPE_DATETIME > (text, size, &local, &date_error) == NO_ERROR)
+    {
+      time = local.time / 1000;
+      error = db_timestamp_encode (&timestamp, &local.date, &time);
+    }
+  else
+    {
+      er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, ER_OBJ_INVALID_ARGUMENTS, 0);
+      return ER_FAILED;
+    }
+  *seconds = (int) timestamp;
+  return error;
+}
+
+/*
  * db_unix_timestamp () -
  *
  * Arguments:
@@ -11137,95 +11034,32 @@ db_unix_timestamp (const DB_VALUE * src_date, DB_VALUE * result_timestamp)
     {
     case DB_TYPE_VARCHAR:
     case DB_TYPE_CHAR:
+      {
+	int seconds;
+
+	error_status = db_unix_timestamp_of_text (db_get_string (src_date), db_get_string_size (src_date), &seconds);
+	if (error_status != NO_ERROR)
+	  {
+	    db_make_null (result_timestamp);
+	    return error_status;
+	  }
+	db_make_int (result_timestamp, seconds);
+	return NO_ERROR;
+      }
+
     case DB_TYPE_DATETIME:
     case DB_TYPE_DATE:
       {
-	DB_VALUE *dt_tz_p;
-	DB_VALUE dt;
-	TP_DOMAIN *tp_datetime;
-	TP_DOMAIN *tp_datetimetz;
-	DB_DATETIME datetime;
-	DB_TIMESTAMP timestamp;
-	DB_DATE date;
-
-	dt_tz_p = &dt;
-	/* CBRD-27583 exception, the data carries the type (2-7): a string's content, which the function parses
-	 * (as STR_TO_DATE does); its result type is fixed */
-	if (type != DB_TYPE_DATETIME && type != DB_TYPE_DATE)
-	  {
-	    tp_datetimetz = db_type_to_db_domain (DB_TYPE_DATETIMETZ);
-
-	    if (tp_value_cast (src_date, dt_tz_p, tp_datetimetz, false) == DOMAIN_COMPATIBLE)
-	      {
-		type = DB_TYPE_DATETIMETZ;
-	      }
-	    else
-	      {
-		tp_datetime = db_type_to_db_domain (DB_TYPE_DATETIME);
-
-		if (tp_value_cast (src_date, dt_tz_p, tp_datetime, false) == DOMAIN_COMPATIBLE)
-		  {
-		    type = DB_TYPE_DATETIME;
-		    /* Clear error from cast to DB_TYPE_DATETIMETZ. */
-		    er_clear ();
-		  }
-		else
-		  {
-		    error_status = ER_OBJ_INVALID_ARGUMENTS;
-		    er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, error_status, 0);
-		    db_make_null (result_timestamp);
-		    return ER_FAILED;
-		  }
-	      }
-
-	    assert (DB_VALUE_TYPE (dt_tz_p) == type);
-	  }
-	else
-	  {
-	    dt_tz_p = (DB_VALUE *) src_date;
-	  }
-
 	/* The supported datetime range is '1970-01-01 00:00:01' UTC to '2038-01-19 03:14:07' UTC */
+	DB_DATE date = type == DB_TYPE_DATE ? *db_get_date (src_date) : db_get_datetime (src_date)->date;
+	DB_TIME time = type == DB_TYPE_DATE ? 0 : db_get_datetime (src_date)->time / 1000;
+	DB_TIMESTAMP timestamp;
 
-	if (type == DB_TYPE_DATETIMETZ)
+	error_status = db_timestamp_encode (&timestamp, &date, &time);
+	if (error_status != NO_ERROR)
 	  {
-	    DB_DATETIMETZ *datetimetz;
-
-	    datetimetz = db_get_datetimetz (dt_tz_p);
-	    datetime = datetimetz->datetime;
-	    datetime.time /= 1000;
+	    return error_status;
 	  }
-	else if (type == DB_TYPE_DATETIME)
-	  {
-	    datetime = *db_get_datetime (dt_tz_p);
-	    datetime.time /= 1000;
-	  }
-	else
-	  {
-	    assert (type == DB_TYPE_DATE);
-	    date = *db_get_date (dt_tz_p);
-	    datetime.date = date;
-	    datetime.time = 0;
-	  }
-
-	if (type == DB_TYPE_DATE || type == DB_TYPE_DATETIME)
-	  {
-	    error_status = db_timestamp_encode (&timestamp, &datetime.date, &datetime.time);
-	    if (error_status != NO_ERROR)
-	      {
-		return error_status;
-	      }
-	  }
-	else
-	  {
-	    assert (type == DB_TYPE_DATETIMETZ);
-	    error_status = db_timestamp_encode_utc (&datetime.date, &datetime.time, &timestamp);
-	    if (error_status != NO_ERROR)
-	      {
-		return error_status;
-	      }
-	  }
-
 	db_make_int (result_timestamp, timestamp);
 	return NO_ERROR;
       }
@@ -11569,10 +11403,8 @@ db_get_date_from_days (const DB_VALUE * src, DB_VALUE * result)
 int
 db_add_days_to_year (const DB_VALUE * src_year, const DB_VALUE * src_days, DB_VALUE * result)
 {
-  int year_value = 0;
-  int days_value = 0;
-  int julian_day = 0;
-  int year = 0, month = 0, day = 0, week = 0;
+  int year = 0, days = 0;
+  DB_DATE date;
 
   if (DB_IS_NULL (src_year) || DB_IS_NULL (src_days))
     {
@@ -11580,56 +11412,13 @@ db_add_days_to_year (const DB_VALUE * src_year, const DB_VALUE * src_days, DB_VA
       return NO_ERROR;
     }
 
-  if (db_round_dbvalue_to_int (src_year, &year_value) != NO_ERROR)
+  if (db_round_dbvalue_to_int (src_year, &year) != NO_ERROR || db_round_dbvalue_to_int (src_days, &days) != NO_ERROR
+      || db_date_of_year_day (year, days, &date) != NO_ERROR)
     {
-      goto error;
+      return db_date_no_value (result, ER_DATE_CONVERSION);
     }
-
-  if (db_round_dbvalue_to_int (src_days, &days_value) != NO_ERROR)
-    {
-      goto error;
-    }
-
-  /* days<=0 or year_value <0 are invalid values */
-  if (days_value <= 0 || year_value < 0)
-    {
-      goto error;
-    }
-
-  /* correct the year value by applying the following rules: - if 0 <= year <= 69 then consider year as 20yy (e.g.: 33
-   * is 2033) - if 70 <= year <= 99 then consider year as 19yy (e.g.: 71 is 1971) */
-  if (year_value < 70)
-    {
-      year_value += 2000;
-    }
-  else if (year_value >= 70 && year_value < 100)
-    {
-      year_value += 1900;
-    }
-
-  julian_day = julian_encode (1, 1, year_value);
-  julian_day += days_value - 1;
-  julian_decode (julian_day, &month, &day, &year, &week);
-
-  if (year > 9999)
-    {
-      goto error;
-    }
-
-  db_make_date (result, month, day, year);
+  db_value_put_encoded_date (result, &date);
   return NO_ERROR;
-
-error:
-  db_make_null (result);
-
-  if (prm_get_bool_value (PRM_ID_RETURN_NULL_ON_FUNCTION_ERRORS))
-    {
-      er_clear ();
-      return NO_ERROR;
-    }
-
-  er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, ER_DATE_CONVERSION, 0);
-  return ER_DATE_CONVERSION;
 }
 
 /*
@@ -11648,6 +11437,7 @@ db_convert_to_time (const DB_VALUE * src_hour, const DB_VALUE * src_minute, cons
 		    DB_VALUE * result)
 {
   int hour = 0, minute = 0, second = 0;
+  DB_TIME time;
 
   if (DB_IS_NULL (src_hour) || DB_IS_NULL (src_minute) || DB_IS_NULL (src_second))
     {
@@ -11656,30 +11446,13 @@ db_convert_to_time (const DB_VALUE * src_hour, const DB_VALUE * src_minute, cons
     }
 
   if (db_round_dbvalue_to_int (src_hour, &hour) != NO_ERROR || db_round_dbvalue_to_int (src_minute, &minute) != NO_ERROR
-      || db_round_dbvalue_to_int (src_second, &second) != NO_ERROR)
+      || db_round_dbvalue_to_int (src_second, &second) != NO_ERROR
+      || db_time_of_parts (hour, minute, second, &time) != NO_ERROR)
     {
-      goto error;
+      return db_date_no_value (result, ER_TIME_CONVERSION);
     }
-
-  if (minute >= 60 || minute < 0 || second >= 60 || second < 0 || hour >= 24 || hour < 0)
-    {
-      goto error;
-    }
-
-  db_make_time (result, hour, minute, second);
+  db_value_put_encoded_time (result, &time);
   return NO_ERROR;
-
-error:
-  db_make_null (result);
-
-  if (prm_get_bool_value (PRM_ID_RETURN_NULL_ON_FUNCTION_ERRORS))
-    {
-      er_clear ();
-      return NO_ERROR;
-    }
-
-  er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, ER_TIME_CONVERSION, 0);
-  return ER_TIME_CONVERSION;
 }
 
 /*
@@ -25346,7 +25119,6 @@ int
 db_new_time (DB_VALUE * time_val, DB_VALUE * tz_source, DB_VALUE * tz_dest, DB_VALUE * result_time)
 {
   int error = NO_ERROR, len_source, len_dest;
-  DB_DATETIME *datetime = NULL;
   DB_TIME *time = NULL;
   const char *t_source, *t_dest;
 
@@ -25383,16 +25155,18 @@ db_new_time (DB_VALUE * time_val, DB_VALUE * tz_source, DB_VALUE * tz_dest, DB_V
     {
     case DB_TYPE_DATETIME:
       {
+	TZ_REGION source, target;
 	DB_DATETIME result;
-	int month, day, year, julian_date;
 
-	datetime = db_get_datetime (time_val);
-	db_date_decode (&(datetime->date), &month, &day, &year);
-	julian_date = julian_encode (month, day, year);
-	datetime->date = julian_date;
-
-	error = tz_conv_tz_datetime_w_zone_name (datetime, t_source, len_source, t_dest, len_dest, &result);
-
+	error = tz_str_to_region (t_source, len_source, &source);
+	if (error == NO_ERROR)
+	  {
+	    error = tz_str_to_region (t_dest, len_dest, &target);
+	  }
+	if (error == NO_ERROR)
+	  {
+	    error = db_datetime_new_zone (*db_get_datetime (time_val), &source, &target, &result);
+	  }
 	if (error != NO_ERROR)
 	  {
 	    return error;

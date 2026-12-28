@@ -40,12 +40,93 @@ rfn_cast_each (ROWSET_FN_CALL *call, F put)
     });
 }
 
+/* a value with the zone of the session, by a rule that is known; false: by db_date_assign () */
+template <int SRC, int DST, bool FROM_UTC, typename FROM, typename TO>
+static inline bool
+rfn_cast_by_rule (const rfn_zone<FROM_UTC> &zone, const FROM &from, TO *to, bool *has_value)
+{
+  constexpr bool has_zone = DST == DB_TYPE_TIMESTAMPTZ || DST == DB_TYPE_DATETIMETZ;
+  constexpr bool to_seconds = DST == DB_TYPE_TIMESTAMP || DST == DB_TYPE_TIMESTAMPLTZ || DST == DB_TYPE_TIMESTAMPTZ;
+  DB_DATETIME at, other;
+
+  if constexpr (SRC == DB_TYPE_TIMESTAMP || SRC == DB_TYPE_TIMESTAMPLTZ)
+    {
+      db_timestamp_as_utc (from, &at);
+    }
+  else if constexpr (SRC == DB_TYPE_DATE)
+    {
+      at.date = from;
+      at.time = 0;
+    }
+  else
+    {
+      at = from;
+    }
+  const typename rfn_zone<FROM_UTC>::span *const by = zone.find (at);
+
+  if (__builtin_expect (by == NULL, 0))
+    {
+      return false;
+    }
+  if constexpr (FROM_UTC && has_zone)
+    {
+      other = at;		/* it stays in UTC */
+    }
+  else
+    {
+      zone.add (at, by, &other);
+    }
+
+  *has_value = true;
+  if constexpr (to_seconds)
+    {
+      const DB_TIME time = other.time / 1000;
+      date_conversion_error error;
+      DB_UTIME utime;
+
+      *has_value = db_timestamp_encode_utc_core (&other.date, &time, &utime, &error) == NO_ERROR;
+      if constexpr (has_zone)
+	{
+	  to->timestamp = utime;
+	  to->tz_id = by->tz_id;
+	}
+      else
+	{
+	  *to = utime;
+	}
+    }
+  else if constexpr (DST == DB_TYPE_DATETIMETZ)
+    {
+      to->datetime = other;
+      to->tz_id = by->tz_id;
+    }
+  else if constexpr (DST == DB_TYPE_DATE)
+    {
+      *to = other.date;
+    }
+  else if constexpr (DST == DB_TYPE_TIME)
+    {
+      *to = other.time / 1000;
+    }
+  else
+    {
+      *to = other;
+    }
+  return true;
+}
+
 template <int SRC, int DST>
 static int
 rfn_cast_date (ROWSET_FN_CALL *call)
 {
   typedef typename rowset_type<DST>::cell TO;
+  constexpr bool is_local = SRC == DB_TYPE_DATE || SRC == DB_TYPE_DATETIME;
+  constexpr bool to_local = DST == DB_TYPE_DATE || DST == DB_TYPE_TIME || DST == DB_TYPE_DATETIME;
+  constexpr bool has_zone = DST == DB_TYPE_TIMESTAMPTZ || DST == DB_TYPE_DATETIMETZ;
+  constexpr bool is_of_session = is_local ? !to_local
+    : (SRC != DB_TYPE_TIMESTAMPTZ && SRC != DB_TYPE_DATETIMETZ && (to_local || has_zone));
   const rfn_cells<SRC> from (call->args[0]);
+  const rfn_zone<!is_local> zone (is_of_session ? call : NULL);
   TZ_REGION session;
 
   tz_get_session_tz_region (&session);
@@ -53,6 +134,15 @@ rfn_cast_date (ROWSET_FN_CALL *call)
     {
       date_conversion_error error;
 
+      if constexpr (is_of_session)
+	{
+	  bool has_value;
+
+	  if (rfn_cast_by_rule<SRC, DST> (zone, from[row], to, &has_value))
+	    {
+	      return has_value;
+	    }
+	}
       return db_date_assign<(DB_TYPE) SRC, (DB_TYPE) DST> (from[row], &session, to, &error) == NO_ERROR;
     });
 }
@@ -79,6 +169,7 @@ static int
 rfn_cast_date_to_text (ROWSET_FN_CALL *call)
 {
   const rfn_cells<SRC> from (call->args[0]);
+  const rfn_zone<true> zone (SRC == DB_TYPE_TIMESTAMP || SRC == DB_TYPE_TIMESTAMPLTZ || SRC == DB_TYPE_DATETIMELTZ ? call : NULL);
   const int precision = call->dst->domain->precision;
   TZ_REGION session;
 
@@ -87,7 +178,33 @@ rfn_cast_date_to_text (ROWSET_FN_CALL *call)
     {
       char text[DB_DEFAULT_TEXT];
       date_conversion_error error;
-      const int length = db_date_as_text<(DB_TYPE) SRC> (from[row], &session, text, &error);
+      int length = -1;
+
+      if constexpr (SRC == DB_TYPE_TIMESTAMP)
+	{
+	  DB_DATETIME local;
+	  bool has_value;
+
+	  if (rfn_cast_by_rule<SRC, DB_TYPE_DATETIME> (zone, from[row], &local, &has_value))
+	    {
+	      length = db_local_timestamp_text (local, text);
+	    }
+	}
+      else if constexpr (SRC == DB_TYPE_TIMESTAMPLTZ || SRC == DB_TYPE_DATETIMELTZ)
+	{
+	  constexpr DB_TYPE ZONED = SRC == DB_TYPE_TIMESTAMPLTZ ? DB_TYPE_TIMESTAMPTZ : DB_TYPE_DATETIMETZ;
+	  typename rowset_type<ZONED>::cell zoned;
+	  bool has_value;
+
+	  if (rfn_cast_by_rule<SRC, ZONED> (zone, from[row], &zoned, &has_value) && has_value)
+	    {
+	      length = db_date_as_text<ZONED> (zoned, &session, text, &error);
+	    }
+	}
+      if (length < 0)
+	{
+	  length = db_date_as_text<(DB_TYPE) SRC> (from[row], &session, text, &error);
+	}
 
       if (length == 0 || (precision != TP_FLOATING_PRECISION_VALUE && length > precision))
 	{

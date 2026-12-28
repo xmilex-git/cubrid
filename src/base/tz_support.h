@@ -152,6 +152,7 @@ extern "C"
   extern void tz_get_system_tz_region (TZ_REGION * tz_region);
   extern void tz_get_session_tz_region (TZ_REGION * tz_region);
   extern void tz_id_to_region (const TZ_ID * tz_id, TZ_REGION * tz_region);
+  extern DB_DATE tz_get_current_date (void);
   extern const TZ_ID *tz_get_utc_tz_id (void);
   extern const TZ_REGION *tz_get_utc_tz_region (void);
   extern int tz_create_session_tzid_for_datetime (const DB_DATETIME * src_dt, bool src_is_utc, TZ_ID * tz_id);

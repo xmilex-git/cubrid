@@ -54,6 +54,7 @@
 /* used in conversion from julian */
 #define IGREG2     	2299161	/* 10/15/1582 */
 /* used in special zero date */
+#define DATE_OF_EPOCH	2440588	/* 01/01/1970 */
 #define IGREG_SPECIAL 	0	/* 01/01/-4713 DATE || 01/01/1970 00:00:00 TIMESTAMP */
 
 #define FLOOR(d1) (int) (d1 + 4000000.0) - 4000000
@@ -692,6 +693,14 @@ db_timestamp_encode_utc_core (const DB_DATE * date, const DB_TIME * timeval, DB_
       return NO_ERROR;
     }
 
+  t = ((DB_BIGINT) * date - DATE_OF_EPOCH) * SECONDS_OF_ONE_DAY + *timeval;
+  if (*date >= DATE_OF_EPOCH && *timeval < SECONDS_OF_ONE_DAY && t <= DB_INT32_MAX
+      && !prm_get_bool_value (PRM_ID_TZ_LEAP_SECOND_SUPPORT))
+    {
+      *utime = (DB_TIMESTAMP) t;
+      return NO_ERROR;
+    }
+
   julian_decode (*date, &mon, &day, &year, NULL);
 
   year -= year_century;
@@ -875,6 +884,18 @@ db_timestamp_decode_utc (const DB_TIMESTAMP * utime, DB_DATE * date, DB_TIME * t
     }
 
   timestamp = *utime;
+  if (timestamp > 0 && !prm_get_bool_value (PRM_ID_TZ_LEAP_SECOND_SUPPORT))
+    {
+      if (date != NULL)
+	{
+	  *date = DATE_OF_EPOCH + timestamp / SECONDS_OF_ONE_DAY;
+	}
+      if (timeval != NULL)
+	{
+	  *timeval = timestamp % SECONDS_OF_ONE_DAY;
+	}
+      return;
+    }
 
   tz_timestamp_decode_sec (timestamp, &year, &months, &day, &hours, &minutes, &seconds);
 
