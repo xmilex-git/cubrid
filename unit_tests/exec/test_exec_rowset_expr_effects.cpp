@@ -230,10 +230,10 @@ namespace
 		EXPECT_EQ (state (), want_state);
 	      }
 	  }
-	of_statement (path, list_and_where, rows, most);
+	of_statement (list_and_where, rows, most);
       }
 
-      void of_statement (row_path &path, const std::string &list_and_where, const std::vector<value_row> &rows, size_t most)
+      void of_statement (const std::string &list_and_where, const std::vector<value_row> &rows, size_t most)
       {
 	if (list_and_where.find ("RAND (") != std::string::npos || list_and_where.find ("RANDOM (") != std::string::npos)
 	  {
@@ -249,6 +249,10 @@ namespace
 	const std::vector<value_row> scanned = in_scan_order (rows);
 	ASSERT_EQ (scanned.size (), rows.size ());
 	reset ();
+	// one of its own: a generator with a seed goes on where the last run ended
+	row_path path ("ef_t", statement (list_and_where, "ef_t"));
+	ASSERT_TRUE (path.ok ());
+	path.set_constants (1234567, 0.25);
 	seed_thread ();
 	const row_outcome want = path.run (scanned, most);
 	const auto want_state = state ();

@@ -33,7 +33,7 @@
 #include "object_representation_constants.h"	/* OR_OID_PAGEID, OR_OID_SLOTID, OR_OID_VOLID */
 #include "string_opfunc.h"	/* bit_compare, varbit_compare: the oracles the bit string keys are checked against */
 #include "language_support.h"	/* lang_init, LANG_COLL_*: a string key is checked against its collation's compare */
-#include "object_primitive.h"	/* pr_type: the index comparator of a string domain is the oracle, NUMERIC_HEADER_SIZE */
+#include "object_primitive.h"	/* pr_type: the index comparator of a string domain is the oracle */
 #include "system_parameter.h"	/* ignore_trailing_space, which says whether a shorter VARCHAR orders first */
 #include "dbtype.h"		/* db_make_numeric: a NUMERIC key is written by the type's own writer */
 #include "numeric_opfunc.h"	/* numeric_coerce_dec_str_to_num */

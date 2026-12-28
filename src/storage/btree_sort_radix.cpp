@@ -567,6 +567,11 @@ radix_sort_resolve_key (RADIX_KEY_ENCODING *encoding, const TP_DOMAIN *key_domai
       break;
 
     case DB_TYPE_NUMERIC:
+      if (key_domain->precision < 1 || (key_domain->precision > DB_MAX_FIXED_NUMERIC_PRECISION
+					&& key_domain->precision != DB_DEFAULT_NUMERIC_PRECISION))
+	{
+	  return false;
+	}
       /* the bytes behind the length byte order the values: the head, a pair more than half the digits, and the end of a
        * negative value. A value can be the beginning of a greater one, whose next byte is not 0 */
       key_length = DB_ALIGN (1 + key_domain->precision / 2 + 1 + 1, OR_BIGINT_SIZE);

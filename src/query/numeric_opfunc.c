@@ -1692,16 +1692,9 @@ float_numeric_div_fast (uint64_t dividend_val, uint64_t divisor_val,
   result_scale = numeric_max_digits (result_digits) - result_digits;
   exponent10 = result_scale + (scale2 - scale1);
 
-  /* 3) scale the dividend (normalization). exponent10 > 0 shifts up, < 0 truncates */
-  if (exponent10 > 0)
-    {
-      (void) float_numeric_mul_normalize (dividend_word, WORD_COUNT, word_bytes, exponent10);
-    }
-  else if (exponent10 < 0)
-    {
-      /* reduces digits for normalization; does not perform rounding */
-      (void) float_numeric_div_normalize (dividend_word, WORD_COUNT, word_bytes, -exponent10);
-    }
+  /* 3) scale the dividend (normalization): 39 digits or more are wanted of two sides of up to 19 */
+  assert (exponent10 > 0);
+  (void) float_numeric_mul_normalize (dividend_word, WORD_COUNT, word_bytes, exponent10);
 
   /* 4) division */
   for (i = 0; i < WORD_COUNT; i++)
@@ -2972,15 +2965,15 @@ numeric_div_views (const NUMERIC_VIEW * a, const NUMERIC_VIEW * b, NUMERIC_RAW *
   numeric_bytes_to_words (a->digits, DB_NUMERIC_BUF_SIZE, dividend_work, calc_words, calc_nbytes);
   numeric_bytes_to_words (b->digits, DB_NUMERIC_BUF_SIZE, divisor_work, calc_words, calc_nbytes);
 
-  /* 7) only dividend_work is scaled (div_pow10 if negative) */
+  /* 7) scale the side that makes the quotient have result_scale; no digit goes, so the rounding is exact */
   if (exponent10 > 0)
     {
       (void) float_numeric_mul_normalize (dividend_work, calc_words, calc_nbytes, exponent10);
     }
   else if (exponent10 < 0)
     {
-      /* reduces digits for normalization; does not perform rounding */
-      (void) float_numeric_div_normalize (dividend_work, calc_words, calc_nbytes, -exponent10);
+      /* a dividend of 40 digits and a divisor of one or two: a factor of 10 or 100 */
+      (void) float_numeric_mul_normalize (divisor_work, calc_words, calc_nbytes, -exponent10);
     }
 
   /* 8) division */

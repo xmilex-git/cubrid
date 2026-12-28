@@ -365,6 +365,42 @@ TEST (NumericBatch, ResultsOutOfTheRange)
     }
 }
 
+// a zero behind the last decimal of an operand changes nothing, and the last digit is rounded by all that is left
+TEST (NumericBatch, AQuotientIsRoundedExactly)
+{
+  const struct
+  {
+    const char *a, *b;
+    int scale_b;
+    const char *text;
+  } cases[] =
+  {
+    { "6275774351946742914581489787217980961099", "3", 1, "20919247839822476381938299290726603203700" },
+    { "9671627893521660259098356119286801538978", "9", 1, "10746253215024066954553729021429779487800" },
+    { "7236547011710757364397725159307539902647", "3", 1, "24121823372369191214659083864358466342200" },
+    { "7456925616475487332208603804108786885566", "3", 1, "24856418721584957774028679347029289618600" },
+    { "2", "3", 0, "0.6666666666666666666666666666666666666667" },
+    { "10", "3", 0, "3.33333333333333333333333333333333333333" },
+    { "1", "700", 0, "0.001428571428571428571428571428571428571429" },
+  };
+  for (const auto &one : cases)
+    {
+      for (int zeros = 0; zeros < 3; zeros++)
+	{
+	  unsigned char a[DB_NUMERIC_BUF_SIZE], b[DB_NUMERIC_BUF_SIZE];
+	  bool is_negative;
+	  char text[NUMERIC_MAX_STRING_SIZE];
+	  DB_VALUE x, y, quotient;
+	  numeric_coerce_dec_str_to_num (one.a, a, &is_negative);
+	  numeric_coerce_dec_str_to_num ((one.b + std::string (zeros, '0')).c_str (), b, &is_negative);
+	  ASSERT_EQ (numeric_make_float (&x, a, 0, false), NO_ERROR);
+	  ASSERT_EQ (numeric_make_float (&y, b, one.scale_b + zeros, false), NO_ERROR);
+	  ASSERT_EQ (float_numeric_db_value_div (&x, &y, &quotient), NO_ERROR);
+	  EXPECT_STREQ (numeric_db_value_print (&quotient, text), one.text) << one.a << " / " << one.b << " " << zeros;
+	}
+    }
+}
+
 TEST (NumericBatch, ComparesAsTheRowPath)
 {
   for (const shape &x : shapes)
@@ -379,7 +415,8 @@ TEST (NumericBatch, ComparesAsTheRowPath)
 	      std::vector<uint64_t> less (wanted.size ()), equal (wanted.size ());
 	      for (uint32_t r = 0; constant == 0 && r < cnt; r += 5)
 		{
-		  // the same value on both sides, else two random ones are never equal
+		  // the same value on both sides, else two random ones are never equal; it need not be one of b's type
+		  b.buffer->rs ()->cols[0]->domain = tp_domain_resolve_default (DB_TYPE_NUMERIC);
 		  b.values[r] = a.values[r];
 		  ((ROWSET_SLICE *) b.buffer->rs ()->cols[0]->data)[r] = ((ROWSET_SLICE *) a.buffer->rs ()->cols[0]->data)[r];
 		}
@@ -414,7 +451,7 @@ TEST (NumericBatch, TheFormIsTheNarrowestThatHoldsTheBatch)
     return (int) n.num ()->form;
   };
   EXPECT_EQ (form_of (shapes[0]), RNUM_INT64);
-  EXPECT_EQ (form_of (shapes[1]), RNUM_INT64);
+  EXPECT_EQ (form_of (shapes[1]), RNUM_INT128);	// 9 pairs; a word holds 8
   EXPECT_EQ (form_of (shapes[2]), RNUM_INT128);
   EXPECT_EQ (form_of (shapes[3]), RNUM_INT128);
   EXPECT_EQ (form_of (shapes[4]), RNUM_RAW);

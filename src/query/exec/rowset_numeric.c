@@ -135,6 +135,9 @@ rn_read_pairs (const ROWSET_SLICE *slices, uint64_t *pairs, int scale, const uin
     const uint64_t turn = (uint64_t) 0 - (disk[1] < NUMERIC_DISK_ZERO);
     const rn_shape &shape = rn_Shapes.of[turn & 1][disk[0]];
     const int shift = base - 8 * (int) (unsigned char) (disk[1] ^ turn);
+
+    /* a value of the column's type has no more decimals than the type */
+    assert (rowset_num_stored_scale ((const unsigned char *) slices[row].ptr) <= scale + scale % 2);
     const uint64_t high = ((numeric_disk_get_be64 (disk + 2) ^ turn) & shape.keep[0]) - shape.bias[0];
 
     too_wide |= shift;		/* its sign; a zero has a great shift and no pair */
