@@ -18387,16 +18387,14 @@ db_date_sub_interval_expr (DB_VALUE * result, const DB_VALUE * date, const DB_VA
 }
 
 static bool
-db_check_datetime_format (const DB_VALUE * value_ptr)
+db_check_datetime_format (const char *ps, int len)
 {
-  int len = db_get_string_size (value_ptr);
-  char *ps = (char *) db_get_string (value_ptr);
 #define LEAST_DATE_FORMAT_CHECK_LENGTH (26)	// "09:10:15.359 am 2011-04-20"
-  char *pe;
+  const char *pe;
   int df = 0;
   int tf = 0;
 
-  if (*ps == '\0' || len <= 8 /* "12:34:56", "1:1:1 1-1-1" */ )
+  if (len <= 8 /* "12:34:56", "1:1:1 1-1-1" */  || *ps == '\0')
     {
       return false;
     }
@@ -18860,22 +18858,25 @@ db_date_format_put (const DB_DATE_FORMAT * format, const DB_DATETIME & local, co
 /*
  * db_text_as_local () - the date and time of a string for DATE_FORMAT and TIME_FORMAT
  *   return: NO_ERROR or ER_code, which is set
- *   value(in):
+ *   text(in):
+ *   size(in):
  *   is_date(in): DATE_FORMAT; TIME_FORMAT also takes a time alone
  *   needs_zone(in):
  *   local(out):
  *   zone(out): when needs_zone
  */
-static int
-db_text_as_local (const DB_VALUE * value, bool is_date, bool needs_zone, DB_DATETIME * local, DB_ZONE_TEXT * zone)
+int
+db_text_as_local (const char *text, int size, bool is_date, bool needs_zone, DB_DATETIME * local, DB_ZONE_TEXT * zone)
 {
-  const bool has_date = is_date || db_check_datetime_format (value);
-  DB_VALUE cast;
+  const bool has_date = is_date || db_check_datetime_format (text, size);
+  date_conversion_error date_error;
+  DB_TIME time;
   int error;
 
-  if (has_date && tp_value_cast (value, &cast, db_type_to_db_domain (DB_TYPE_DATETIME), false) == DOMAIN_COMPATIBLE)
+  if (has_date && db_date_of_text < DB_TYPE_DATETIME > (text, size, local, &date_error) == NO_ERROR)
     {
-      *local = *db_get_datetime (&cast);
+      DB_DATETIMETZ zoned;
+
       if (!is_date)
 	{
 	  local->time -= local->time % 1000;
@@ -18884,21 +18885,20 @@ db_text_as_local (const DB_VALUE * value, bool is_date, bool needs_zone, DB_DATE
 	{
 	  return NO_ERROR;
 	}
-      if (tp_value_cast (value, &cast, db_type_to_db_domain (DB_TYPE_DATETIMETZ), false) == DOMAIN_COMPATIBLE)
+      if (db_date_of_text < DB_TYPE_DATETIMETZ > (text, size, &zoned, &date_error) == NO_ERROR)
 	{
-	  return db_zone_as_text (&db_get_datetimetz (&cast)->tz_id, zone);
+	  return db_zone_as_text (&zoned.tz_id, zone);
 	}
-      error = er_errid () == ER_TZ_LOAD_ERROR ? ER_TZ_LOAD_ERROR : ER_QSTR_INVALID_DATA_TYPE;
-      er_clear ();
+      error = date_error.code == ER_TZ_LOAD_ERROR ? ER_TZ_LOAD_ERROR : ER_QSTR_INVALID_DATA_TYPE;
       er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, error, 0);
       return error;
     }
-  if (is_date || tp_value_cast (value, &cast, db_type_to_db_domain (DB_TYPE_TIME), false) != DOMAIN_COMPATIBLE)
+  if (is_date || db_date_of_text < DB_TYPE_TIME > (text, size, &time, &date_error) != NO_ERROR)
     {
       er_set (ER_ERROR_SEVERITY, ARG_FILE_LINE, ER_QSTR_INVALID_DATA_TYPE, 0);
       return ER_QSTR_INVALID_DATA_TYPE;
     }
-  return db_to_char_value (DB_TYPE_TIME, db_get_time (&cast), needs_zone, local, zone);
+  return db_to_char_value (DB_TYPE_TIME, &time, needs_zone, local, zone);
 }
 
 /*
@@ -18946,7 +18946,8 @@ db_format_date_or_time (const DB_VALUE * value, const DB_VALUE * format, const D
 
   if (TP_IS_CHAR_TYPE (type))
     {
-      error = db_text_as_local (value, is_date, work.needs_zone, &local, &zone);
+      error =
+	db_text_as_local (db_get_string (value), db_get_string_size (value), is_date, work.needs_zone, &local, &zone);
     }
   else if (!TP_IS_DATE_OR_TIME_TYPE (type) || type == (is_date ? DB_TYPE_TIME : DB_TYPE_DATE)
 	   || (type == DB_TYPE_DATE && work.needs_zone))

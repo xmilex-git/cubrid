@@ -27,6 +27,8 @@
 
 #include "rowset_fn.h"
 
+#include <string.h>
+
 #include "date_opfunc.h"
 #include "db_date_status.h"
 #include "rowset_type.h"
@@ -52,6 +54,21 @@ rfn_each_value (ROWSET_FN_CALL *call, const ROWSET_COL *a, const ROWSET_COL *b, 
       left[w] = call->rows[w] & ~nulls;
     }
   return rowset_each_row (left, call->cnt, &call->error_row, f);
+}
+
+/* the text of a row: in the buffer first, for its size is known only at its end */
+static inline int
+rfn_put_text (ROWSET_FN_CALL *call, uint32_t row, const char *text, int length)
+{
+  char *const copy = (char *) rowset_arena_alloc (call->arena, length);
+
+  if (copy == NULL)
+    {
+      return ER_OUT_OF_VIRTUAL_MEMORY;
+    }
+  memcpy (copy, text, length);
+  rowset_fn_put_bytes (call->dst, row, copy, (uint32_t) length, false);
+  return NO_ERROR;
 }
 
 /* the cells of a column of a fixed size, one for every row of a constant */
@@ -118,11 +135,7 @@ struct rfn_local<DB_TYPE_TIMESTAMP> : rfn_cells<DB_TYPE_TIMESTAMP>
   explicit rfn_local (const ROWSET_COL *col) : rfn_cells (col) { tz_get_session_tz_region (&region); }
   inline bool read (uint32_t row, DB_DATETIME *local, date_conversion_error *error) const
   {
-    DB_TIME time = 0;
-
-    local->date = 0;
-    (void) db_timestamp_decode_w_reg_core (&(*this)[row], &region, &local->date, &time, error);
-    local->time = time * 1000;
+    (void) db_date_as_local<DB_TYPE_TIMESTAMP> ((*this)[row], &region, local, error);
     return true;
   }
 };
@@ -139,15 +152,7 @@ struct rfn_local<DB_TYPE_TIMESTAMPTZ> : rfn_cells<DB_TYPE_TIMESTAMPTZ>
   using rfn_cells::rfn_cells;
   inline bool read (uint32_t row, DB_DATETIME *local, date_conversion_error *error) const
   {
-    const DB_TIMESTAMPTZ &from = (*this)[row];
-    DB_TIME time = 0;
-
-    if (db_timestamp_decode_w_tz_id_core (&from.timestamp, &from.tz_id, &local->date, &time, error) != NO_ERROR)
-      {
-	return false;
-      }
-    local->time = time * 1000;
-    return true;
+    return db_date_as_local<DB_TYPE_TIMESTAMPTZ> ((*this)[row], NULL, local, error) == NO_ERROR;
   }
 };
 
@@ -157,7 +162,7 @@ struct rfn_local<DB_TYPE_DATETIMELTZ> : rfn_cells<DB_TYPE_DATETIMELTZ>
   using rfn_cells::rfn_cells;
   inline bool read (uint32_t row, DB_DATETIME *local, date_conversion_error *error) const
   {
-    return tz_datetimeltz_to_local_core (&(*this)[row], local, error) == NO_ERROR;
+    return db_date_as_local<DB_TYPE_DATETIMELTZ> ((*this)[row], NULL, local, error) == NO_ERROR;
   }
 };
 
@@ -167,9 +172,7 @@ struct rfn_local<DB_TYPE_DATETIMETZ> : rfn_cells<DB_TYPE_DATETIMETZ>
   using rfn_cells::rfn_cells;
   inline bool read (uint32_t row, DB_DATETIME *local, date_conversion_error *error) const
   {
-    const DB_DATETIMETZ &from = (*this)[row];
-
-    return tz_utc_datetimetz_to_local_core (&from.datetime, &from.tz_id, local, error) == NO_ERROR;
+    return db_date_as_local<DB_TYPE_DATETIMETZ> ((*this)[row], NULL, local, error) == NO_ERROR;
   }
 };
 

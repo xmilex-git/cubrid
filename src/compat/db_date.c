@@ -771,7 +771,7 @@ db_timestamp_encode_w_reg_core (const DB_DATE * date, const DB_TIME * timeval, c
   DB_DATE utc_date;
   DB_TIME utc_time;
 
-  if (*date == IGREG_SPECIAL && *timeval == 0)
+  if (*date == IGREG_SPECIAL && *timeval == 0 && dest_tz_id == NULL)
     {
       *utime = IGREG_SPECIAL;
       return NO_ERROR;

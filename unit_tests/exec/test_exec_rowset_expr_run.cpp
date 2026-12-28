@@ -1858,6 +1858,50 @@ TEST_F (ExprRun, AStrictOperandIsNoCast)
     }
 }
 
+// strings of which one is stored in another way take the general cast, each row of the batch, and the strings alone their loop
+TEST_F (ExprRun, ADateOfAStringStoredInAnotherWay)
+{
+  TP_DOMAIN *const domain = tp_domain_resolve (DB_TYPE_VARCHAR, nullptr, 1000, 0, nullptr, LANG_SYS_COLLATION);
+  emitted p (out_of ({ DB_TYPE_VARCHAR, DB_TYPE_DATE }, 64), [domain] (ROWSET_EXPR_EMIT *e)
+  {
+    const int a = rowset_expr_emit_column (e, 0, false, domain);
+    const int b = rowset_expr_emit_cast (e, REX_CALL_CAST, REX_CAST_PLAIN, &tp_Date_domain, a);
+    (void) rowset_expr_emit_to_column (e, b, 1, &tp_Date_domain);
+  });
+  ASSERT_TRUE (p.ok ()) << p.refused ();
+  ASSERT_EQ (p.open (), NO_ERROR);
+  // the length and the characters, as a column has them
+  alignas (4) static const char bytes[16] = "\x0a" "02/29/2024";
+  for (const uint32_t stored :
+       {
+	       0, RCOL_SLICE_ENCODED, RCOL_SLICE_MAX
+       })
+    {
+      p.batch (4, [&] (uint32_t r)
+      {
+	p.put (0, r, domain, string_value ("02/28/2024"));
+	if (r == 2 && stored != 0)
+	  {
+	    ((ROWSET_SLICE *) p.x->rs->cols[0]->data)[r] = stored == RCOL_SLICE_ENCODED ? ROWSET_SLICE { bytes, 11, stored } :
+		ROWSET_SLICE { "", 0, stored };
+	  }
+      });
+      exec_test_reset_counts ();
+      ASSERT_EQ (p.run (), NO_ERROR);
+      EXPECT_EQ (exec_test_get_count (EXEC_TEST_COUNTER_STEP_DBVAL) == 0, stored == 0);
+      EXPECT_EQ (p.text (1, 1), "date date '02/28/2024'");
+      ASSERT_EQ (rowset_expr_has_error (p.x), stored == RCOL_SLICE_MAX);
+      if (stored == RCOL_SLICE_MAX)
+	{
+	  EXPECT_EQ (rowset_expr_raise (p.x), RS_ERROR);
+	  er_clear ();
+	  continue;
+	}
+      EXPECT_EQ (p.text (1, 2), stored == 0 ? "date date '02/28/2024'" : "date date '02/29/2024'");
+      EXPECT_EQ (p.text (1, 3), "date date '02/28/2024'");
+    }
+}
+
 TEST_F (ExprRun, AnEnumerationInAConstantCollectionKeepsItsIndex)
 {
   DB_VALUE elements, element;

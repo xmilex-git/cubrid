@@ -40,6 +40,7 @@
 #include "object_representation.h"
 #include "numeric_opfunc.h"
 #include "tz_support.h"
+#include "date_opfunc.h"
 #include "db_date.h"
 #include "mprec.h"
 #include "porting_inline.hpp"
@@ -668,15 +669,6 @@ tp_dtoa_varchar (const DB_VALUE *src, DB_VALUE *result)
 }
 
 static int
-tp_make_date_conversion (DB_VALUE *value, int month, int day, int year, date_conversion_error *error)
-{
-  value->domain.general_info.type = DB_TYPE_DATE;
-  value->domain.general_info.is_null = 0;
-  value->need_clear = false;
-  return db_date_encode_core (&value->data.date, month, day, year, error);
-}
-
-static int
 tp_make_time_conversion (DB_VALUE *value, int hour, int minute, int second, date_conversion_error *error)
 {
   value->domain.general_info.type = DB_TYPE_TIME;
@@ -874,1113 +866,182 @@ tp_value_convert_number_to_timestamp (const DB_VALUE *src, DB_VALUE *target, con
   return DOMAIN_COMPATIBLE;
 }
 
-static TP_DOMAIN_STATUS
-tp_value_convert_char_to_timestamp (const DB_VALUE *src, DB_VALUE *target, const TP_DOMAIN *desired_domain,
-				    date_conversion_error *error)
+/* the raw value of a date or a time in a DB_VALUE */
+template <DB_TYPE TYPE> struct tp_date_value;
+template <> struct tp_date_value<DB_TYPE_DATE>
 {
-  TP_DOMAIN_STATUS status = DOMAIN_COMPATIBLE;
-  DB_UTIME v_utime;
-
-  if (tp_atoutime_core (src, &v_utime, error) != NO_ERROR)
-    {
-      status = DOMAIN_ERROR;
-    }
-  else
-    {
-      db_make_timestamp (target, v_utime);
-    }
-
-  return status;
-}
-
-static TP_DOMAIN_STATUS
-tp_value_convert_date_to_timestamp (const DB_VALUE *src, DB_VALUE *target, const TP_DOMAIN *desired_domain,
-				    date_conversion_error *error)
-{
-  TP_DOMAIN_STATUS status = DOMAIN_COMPATIBLE;
-  DB_UTIME v_utime;
-  DB_TIME v_time;
-  DB_DATE v_date;
-
+  static const DB_DATE &get (const DB_VALUE *value)
   {
-    {
-      v_date = *db_get_date (src);
-      db_time_encode_core (&v_time, 0, 0, 0, error);
-    }
-
-    if (db_timestamp_encode_ses_core (&v_date, &v_time, &v_utime, NULL, error) == NO_ERROR)
-      {
-	db_make_timestamp (target, v_utime);
-      }
-    else
-      {
-	status = DOMAIN_OVERFLOW;
-      }
-    return status;
+    return *db_get_date (value);
   }
-
-  return status;
-}
-
-static TP_DOMAIN_STATUS
-tp_value_convert_timestampltz_to_timestamp (const DB_VALUE *src, DB_VALUE *target,
-    const TP_DOMAIN *desired_domain, date_conversion_error *error)
+  static void make (DB_VALUE *value, const DB_DATE &from)
+  {
+    (void) db_value_put_encoded_date (value, &from);
+  }
+};
+template <> struct tp_date_value<DB_TYPE_TIME>
 {
-  /* copy timestamp (UTC) */
-  db_make_timestamp (target, *db_get_timestamp (src));
+  static const DB_TIME &get (const DB_VALUE *value)
+  {
+    return *db_get_time (value);
+  }
+  static void make (DB_VALUE *value, const DB_TIME &from)
+  {
+    (void) db_value_put_encoded_time (value, &from);
+  }
+};
+template <> struct tp_date_value<DB_TYPE_TIMESTAMP>
+{
+  static const DB_UTIME &get (const DB_VALUE *value)
+  {
+    return *db_get_timestamp (value);
+  }
+  static void make (DB_VALUE *value, const DB_UTIME &from)
+  {
+    db_make_timestamp (value, from);
+  }
+};
+template <> struct tp_date_value<DB_TYPE_TIMESTAMPLTZ> : tp_date_value<DB_TYPE_TIMESTAMP>
+{
+  static void make (DB_VALUE *value, const DB_UTIME &from)
+  {
+    db_make_timestampltz (value, from);
+  }
+};
+template <> struct tp_date_value<DB_TYPE_TIMESTAMPTZ>
+{
+  static const DB_TIMESTAMPTZ &get (const DB_VALUE *value)
+  {
+    return *db_get_timestamptz (value);
+  }
+  static void make (DB_VALUE *value, const DB_TIMESTAMPTZ &from)
+  {
+    db_make_timestamptz (value, &from);
+  }
+};
+template <> struct tp_date_value<DB_TYPE_DATETIME>
+{
+  static const DB_DATETIME &get (const DB_VALUE *value)
+  {
+    return *db_get_datetime (value);
+  }
+  static void make (DB_VALUE *value, const DB_DATETIME &from)
+  {
+    db_make_datetime (value, &from);
+  }
+};
+template <> struct tp_date_value<DB_TYPE_DATETIMELTZ> : tp_date_value<DB_TYPE_DATETIME>
+{
+  static void make (DB_VALUE *value, const DB_DATETIME &from)
+  {
+    db_make_datetimeltz (value, &from);
+  }
+};
+template <> struct tp_date_value<DB_TYPE_DATETIMETZ>
+{
+  static const DB_DATETIMETZ &get (const DB_VALUE *value)
+  {
+    return *db_get_datetimetz (value);
+  }
+  static void make (DB_VALUE *value, const DB_DATETIMETZ &from)
+  {
+    db_make_datetimetz (value, &from);
+  }
+};
 
+/* A date or a time (SRC) as another type of them (DST) */
+template <DB_TYPE SRC, DB_TYPE DST>
+static TP_DOMAIN_STATUS
+tp_value_convert_date (const DB_VALUE *src, DB_VALUE *target, const TP_DOMAIN *, date_conversion_error *error)
+{
+  constexpr bool is_overflow = DST == DB_TYPE_TIMESTAMP || DST == DB_TYPE_TIMESTAMPLTZ
+			       || (DST == DB_TYPE_TIMESTAMPTZ && SRC == DB_TYPE_DATETIMETZ);
+  constexpr bool to_utc = DST == DB_TYPE_TIMESTAMP || DST == DB_TYPE_TIMESTAMPLTZ || DST == DB_TYPE_TIMESTAMPTZ;
+  constexpr bool to_local = DST == DB_TYPE_DATE || DST == DB_TYPE_TIME || DST == DB_TYPE_DATETIME;
+  constexpr bool needs_session = ((SRC == DB_TYPE_DATE || SRC == DB_TYPE_DATETIME) && to_utc)
+				 || ((SRC == DB_TYPE_TIMESTAMP || SRC == DB_TYPE_TIMESTAMPLTZ) && to_local);
+  typename std::decay<decltype (tp_date_value<DST>::get (target))>::type to;
+  TZ_REGION session;
+
+  if (needs_session)
+    {
+      tz_get_session_tz_region (&session);
+    }
+  if (db_date_assign<SRC, DST> (tp_date_value<SRC>::get (src), &session, &to, error) != NO_ERROR)
+    {
+      return is_overflow ? DOMAIN_OVERFLOW : DOMAIN_ERROR;
+    }
+  tp_date_value<DST>::make (target, to);
   return DOMAIN_COMPATIBLE;
 }
 
+/* A CHAR or a VARCHAR as a date or a time (DST) */
+template <DB_TYPE DST>
 static TP_DOMAIN_STATUS
-tp_value_convert_timestamptz_to_timestamp (const DB_VALUE *src, DB_VALUE *target,
-    const TP_DOMAIN *desired_domain, date_conversion_error *error)
+tp_value_convert_text_to_date (const DB_VALUE *src, DB_VALUE *target, const TP_DOMAIN *, date_conversion_error *error)
 {
-  DB_TIMESTAMPTZ v_timestamptz;
+  typename std::decay<decltype (tp_date_value<DST>::get (target))>::type to;
 
-  v_timestamptz = *db_get_timestamptz (src);
-  /* copy timestamp (UTC) */
-  db_make_timestamp (target, v_timestamptz.timestamp);
-
-  return DOMAIN_COMPATIBLE;
-}
-
-static TP_DOMAIN_STATUS
-tp_value_convert_datetime_to_timestamp (const DB_VALUE *src, DB_VALUE *target, const TP_DOMAIN *desired_domain,
-					date_conversion_error *error)
-{
-  TP_DOMAIN_STATUS status = DOMAIN_COMPATIBLE;
-  DB_UTIME v_utime;
-  DB_DATETIME v_datetime;
-  DB_TIME v_time;
-  DB_DATE v_date;
-
-  {
-    {
-      v_datetime = *db_get_datetime (src);
-      v_date = v_datetime.date;
-      v_time = v_datetime.time / 1000;
-    }
-
-    if (db_timestamp_encode_ses_core (&v_date, &v_time, &v_utime, NULL, error) == NO_ERROR)
-      {
-	db_make_timestamp (target, v_utime);
-      }
-    else
-      {
-	status = DOMAIN_OVERFLOW;
-      }
-    return status;
-  }
-
-  return status;
-}
-
-static TP_DOMAIN_STATUS
-tp_value_convert_datetimeltz_to_timestamp (const DB_VALUE *src, DB_VALUE *target,
-    const TP_DOMAIN *desired_domain, date_conversion_error *error)
-{
-  TP_DOMAIN_STATUS status = DOMAIN_COMPATIBLE;
-  DB_UTIME v_utime;
-  DB_DATETIME v_datetime;
-  DB_TIME v_time;
-  DB_DATE v_date;
-
-  v_datetime = *db_get_datetime (src);
-  v_date = v_datetime.date;
-  v_time = v_datetime.time / 1000;
-
-  if (db_timestamp_encode_utc_core (&v_date, &v_time, &v_utime, error) == NO_ERROR)
-    {
-      db_make_timestamp (target, v_utime);
-    }
-  else
-    {
-      status = DOMAIN_OVERFLOW;
-    }
-
-  return status;
-}
-
-static TP_DOMAIN_STATUS
-tp_value_convert_datetimetz_to_timestamp (const DB_VALUE *src, DB_VALUE *target,
-    const TP_DOMAIN *desired_domain, date_conversion_error *error)
-{
-  TP_DOMAIN_STATUS status = DOMAIN_COMPATIBLE;
-  DB_UTIME v_utime;
-  DB_DATETIMETZ v_datetimetz;
-  DB_TIME v_time;
-  DB_DATE v_date;
-
-  v_datetimetz = *db_get_datetimetz (src);
-  v_date = v_datetimetz.datetime.date;
-  v_time = v_datetimetz.datetime.time / 1000;
-
-  if (db_timestamp_encode_utc_core (&v_date, &v_time, &v_utime, error) == NO_ERROR)
-    {
-      db_make_timestamp (target, v_utime);
-    }
-  else
-    {
-      status = DOMAIN_OVERFLOW;
-    }
-
-  return status;
-}
-
-static TP_DOMAIN_STATUS
-tp_value_convert_enumeration_to_timestamp (const DB_VALUE *src, DB_VALUE *target,
-    const TP_DOMAIN *desired_domain, date_conversion_error *error)
-{
-  TP_DOMAIN_STATUS status = DOMAIN_COMPATIBLE;
-
-  {
-    DB_VALUE varchar_val;
-    if (tp_enumeration_to_varchar (src, &varchar_val) != NO_ERROR)
-      {
-	return DOMAIN_ERROR;
-      }
-    status = tp_value_convert_char_to_timestamp (&varchar_val, target, desired_domain, error);
-    return status;
-  }
-
-  return status;
-}
-
-static TP_DOMAIN_STATUS
-tp_value_convert_char_to_timestamptz (const DB_VALUE *src, DB_VALUE *target, const TP_DOMAIN *desired_domain,
-				      date_conversion_error *error)
-{
-  TP_DOMAIN_STATUS status = DOMAIN_COMPATIBLE;
-  DB_TIMESTAMPTZ v_timestamptz;
-
-  if (tp_atotimestamptz_core (src, &v_timestamptz, error) != NO_ERROR)
-    {
-      status = DOMAIN_ERROR;
-    }
-  else
-    {
-      db_make_timestamptz (target, &v_timestamptz);
-    }
-
-  return status;
-}
-
-static TP_DOMAIN_STATUS
-tp_value_convert_date_to_timestamptz (const DB_VALUE *src, DB_VALUE *target, const TP_DOMAIN *desired_domain,
-				      date_conversion_error *error)
-{
-  TP_DOMAIN_STATUS status = DOMAIN_COMPATIBLE;
-  DB_TIMESTAMPTZ v_timestamptz;
-  DB_TIME v_time;
-  DB_DATE v_date;
-
-  /* convert from session to UTC */
-  {
-    assert (DB_TYPE_DATE == DB_TYPE_DATE);
-    v_date = *db_get_date (src);
-    v_time = 0;
-  }
-
-  if (db_timestamp_encode_ses_core (&v_date, &v_time, &v_timestamptz.timestamp, &v_timestamptz.tz_id, error) !=
-      NO_ERROR)
-    {
-      status = DOMAIN_ERROR;
-    }
-  else
-    {
-      db_make_timestamptz (target, &v_timestamptz);
-    }
-
-  return status;
-}
-
-static TP_DOMAIN_STATUS
-tp_value_convert_timestamp_to_timestamptz (const DB_VALUE *src, DB_VALUE *target,
-    const TP_DOMAIN *desired_domain, date_conversion_error *error)
-{
-  DB_TIMESTAMPTZ v_timestamptz;
-
-  /* copy TS value and create TZ_ID for system TZ */
-  v_timestamptz.timestamp = *db_get_timestamp (src);
-
-  if (tz_create_session_tzid_for_timestamp_core (&v_timestamptz.timestamp, & (v_timestamptz.tz_id), error) !=
-      NO_ERROR)
+  if (db_date_of_text<DST> (db_get_string (src), db_get_string_size (src), &to, error) != NO_ERROR)
     {
       return DOMAIN_ERROR;
     }
-
-  db_make_timestamptz (target, &v_timestamptz);
-
+  tp_date_value<DST>::make (target, to);
   return DOMAIN_COMPATIBLE;
 }
 
-static TP_DOMAIN_STATUS
-tp_value_convert_datetime_to_timestamptz (const DB_VALUE *src, DB_VALUE *target,
-    const TP_DOMAIN *desired_domain, date_conversion_error *error)
-{
-  TP_DOMAIN_STATUS status = DOMAIN_COMPATIBLE;
-  DB_TIMESTAMPTZ v_timestamptz;
-  DB_DATETIME v_datetime;
-  DB_TIME v_time;
-  DB_DATE v_date;
-
-  /* convert from session to UTC */
-  {
-    v_datetime = *db_get_datetime (src);
-    v_date = v_datetime.date;
-    v_time = v_datetime.time / 1000;
-  }
-
-  if (db_timestamp_encode_ses_core (&v_date, &v_time, &v_timestamptz.timestamp, &v_timestamptz.tz_id, error) !=
-      NO_ERROR)
-    {
-      status = DOMAIN_ERROR;
-    }
-  else
-    {
-      db_make_timestamptz (target, &v_timestamptz);
-    }
-
-  return status;
-}
-
-static TP_DOMAIN_STATUS
-tp_value_convert_datetimeltz_to_timestamptz (const DB_VALUE *src, DB_VALUE *target,
-    const TP_DOMAIN *desired_domain, date_conversion_error *error)
-{
-  TP_DOMAIN_STATUS status = DOMAIN_COMPATIBLE;
-  DB_TIMESTAMPTZ v_timestamptz;
-  DB_DATETIME v_datetime;
-  DB_TIME v_time;
-  DB_DATE v_date;
-
-  v_datetime = *db_get_datetime (src);
-  v_date = v_datetime.date;
-  v_time = v_datetime.time / 1000;
-
-  /* encode DT as UTC and the TZ of session */
-  if (db_timestamp_encode_utc_core (&v_date, &v_time, &v_timestamptz.timestamp, error) != NO_ERROR)
-    {
-      return DOMAIN_ERROR;
-    }
-  if (tz_create_session_tzid_for_datetime_core (&v_datetime, true, & (v_timestamptz.tz_id), error) != NO_ERROR)
-    {
-      status = DOMAIN_ERROR;
-    }
-  else
-    {
-      db_make_timestamptz (target, &v_timestamptz);
-    }
-
-  return status;
-}
-
-static TP_DOMAIN_STATUS
-tp_value_convert_datetimetz_to_timestamptz (const DB_VALUE *src, DB_VALUE *target,
-    const TP_DOMAIN *desired_domain, date_conversion_error *error)
-{
-  TP_DOMAIN_STATUS status = DOMAIN_COMPATIBLE;
-  DB_TIMESTAMPTZ v_timestamptz;
-  DB_DATETIMETZ v_datetimetz;
-  DB_TIME v_time;
-  DB_DATE v_date;
-
-  v_datetimetz = *db_get_datetimetz (src);
-  v_date = v_datetimetz.datetime.date;
-  v_time = v_datetimetz.datetime.time / 1000;
-
-  /* encode TS to DT (UTC) and copy TZ from DT_TZ */
-  if (db_timestamp_encode_utc_core (&v_date, &v_time, &v_timestamptz.timestamp, error) == NO_ERROR)
-    {
-      v_timestamptz.tz_id = v_datetimetz.tz_id;
-      db_make_timestamptz (target, &v_timestamptz);
-    }
-  else
-    {
-      status = DOMAIN_OVERFLOW;
-    }
-
-  return status;
-}
-
-static TP_DOMAIN_STATUS
-tp_value_convert_enumeration_to_timestamptz (const DB_VALUE *src, DB_VALUE *target,
-    const TP_DOMAIN *desired_domain, date_conversion_error *error)
-{
-  TP_DOMAIN_STATUS status = DOMAIN_COMPATIBLE;
-
-  {
-    DB_VALUE varchar_val;
-    if (tp_enumeration_to_varchar (src, &varchar_val) != NO_ERROR)
-      {
-	return DOMAIN_ERROR;
-      }
-    status = tp_value_convert_char_to_timestamptz (&varchar_val, target, desired_domain, error);
-    return status;
-  }
-
-  return status;
-}
-
-static TP_DOMAIN_STATUS
-tp_value_convert_char_to_timestampltz (const DB_VALUE *src, DB_VALUE *target, const TP_DOMAIN *desired_domain,
-				       date_conversion_error *error)
-{
-  DB_TIMESTAMPTZ v_timestamptz;
-
-  /* read as DATETIMETZ */
-  if (tp_atotimestamptz_core (src, &v_timestamptz, error) != NO_ERROR)
-    {
-      return DOMAIN_ERROR;
-    }
-  else
-    {
-      db_make_timestampltz (target, v_timestamptz.timestamp);
-    }
-
-  return DOMAIN_COMPATIBLE;
-}
-
-static TP_DOMAIN_STATUS
-tp_value_convert_date_to_timestampltz (const DB_VALUE *src, DB_VALUE *target, const TP_DOMAIN *desired_domain,
-				       date_conversion_error *error)
-{
-  TP_DOMAIN_STATUS status = DOMAIN_COMPATIBLE;
-  DB_UTIME v_utime;
-  DB_TIME v_time;
-  DB_DATE v_date;
-
-  {
-    {
-      assert (DB_TYPE_DATE == DB_TYPE_DATE);
-      v_date = *db_get_date (src);
-      v_time = 0;
-    }
-
-    if (db_timestamp_encode_ses_core (&v_date, &v_time, &v_utime, NULL, error) != NO_ERROR)
-      {
-	status = DOMAIN_OVERFLOW;
-	return status;
-      }
-
-    db_make_timestampltz (target, v_utime);
-  }
-
-  return status;
-}
-
-static TP_DOMAIN_STATUS
-tp_value_convert_timestamp_to_timestampltz (const DB_VALUE *src, DB_VALUE *target,
-    const TP_DOMAIN *desired_domain, date_conversion_error *error)
-{
-  /* original value stored in UTC, copy it */
-  db_make_timestampltz (target, *db_get_timestamp (src));
-
-  return DOMAIN_COMPATIBLE;
-}
-
-static TP_DOMAIN_STATUS
-tp_value_convert_timestamptz_to_timestampltz (const DB_VALUE *src, DB_VALUE *target,
-    const TP_DOMAIN *desired_domain, date_conversion_error *error)
-{
-  DB_TIMESTAMPTZ v_timestamptz;
-
-  v_timestamptz = *db_get_timestamptz (src);
-  /* original value stored in UTC, copy it */
-  db_make_timestampltz (target, v_timestamptz.timestamp);
-
-  return DOMAIN_COMPATIBLE;
-}
-
-static TP_DOMAIN_STATUS
-tp_value_convert_datetime_to_timestampltz (const DB_VALUE *src, DB_VALUE *target,
-    const TP_DOMAIN *desired_domain, date_conversion_error *error)
-{
-  TP_DOMAIN_STATUS status = DOMAIN_COMPATIBLE;
-  DB_UTIME v_utime;
-  DB_DATETIME v_datetime;
-  DB_TIME v_time;
-  DB_DATE v_date;
-
-  {
-    {
-      v_datetime = *db_get_datetime (src);
-      v_date = v_datetime.date;
-      v_time = v_datetime.time / 1000;
-    }
-
-    if (db_timestamp_encode_ses_core (&v_date, &v_time, &v_utime, NULL, error) != NO_ERROR)
-      {
-	status = DOMAIN_OVERFLOW;
-	return status;
-      }
-
-    db_make_timestampltz (target, v_utime);
-  }
-
-  return status;
-}
-
-static TP_DOMAIN_STATUS
-tp_value_convert_datetimeltz_to_timestampltz (const DB_VALUE *src, DB_VALUE *target,
-    const TP_DOMAIN *desired_domain, date_conversion_error *error)
-{
-  TP_DOMAIN_STATUS status = DOMAIN_COMPATIBLE;
-  DB_UTIME v_utime;
-  DB_DATETIME v_datetime;
-  DB_TIME v_time;
-  DB_DATE v_date;
-
-  {
-    v_datetime = *db_get_datetime (src);
-    v_date = v_datetime.date;
-    v_time = v_datetime.time / 1000;
-  }
-
-  /* both values are in UTC */
-  if (db_timestamp_encode_utc_core (&v_date, &v_time, &v_utime, error) == NO_ERROR)
-    {
-      db_make_timestampltz (target, v_utime);
-    }
-  else
-    {
-      status = DOMAIN_OVERFLOW;
-    }
-
-  return status;
-}
-
-static TP_DOMAIN_STATUS
-tp_value_convert_datetimetz_to_timestampltz (const DB_VALUE *src, DB_VALUE *target,
-    const TP_DOMAIN *desired_domain, date_conversion_error *error)
-{
-  TP_DOMAIN_STATUS status = DOMAIN_COMPATIBLE;
-  DB_UTIME v_utime;
-  DB_DATETIMETZ v_datetimetz;
-  DB_TIME v_time;
-  DB_DATE v_date;
-
-  {
-    assert (DB_TYPE_DATETIMETZ == DB_TYPE_DATETIMETZ);
-    v_datetimetz = *db_get_datetimetz (src);
-    v_date = v_datetimetz.datetime.date;
-    v_time = v_datetimetz.datetime.time / 1000;
-  }
-
-  /* both values are in UTC */
-  if (db_timestamp_encode_utc_core (&v_date, &v_time, &v_utime, error) == NO_ERROR)
-    {
-      db_make_timestampltz (target, v_utime);
-    }
-  else
-    {
-      status = DOMAIN_OVERFLOW;
-    }
-
-  return status;
-}
-
-static TP_DOMAIN_STATUS
-tp_value_convert_enumeration_to_timestampltz (const DB_VALUE *src, DB_VALUE *target,
-    const TP_DOMAIN *desired_domain, date_conversion_error *error)
-{
-  TP_DOMAIN_STATUS status = DOMAIN_COMPATIBLE;
-
-  {
-    DB_VALUE varchar_val;
-    if (tp_enumeration_to_varchar (src, &varchar_val) != NO_ERROR)
-      {
-	return DOMAIN_ERROR;
-      }
-    status = tp_value_convert_char_to_timestampltz (&varchar_val, target, desired_domain, error);
-    return status;
-  }
-
-  return status;
-}
-
-static TP_DOMAIN_STATUS
-tp_value_convert_char_to_datetime (const DB_VALUE *src, DB_VALUE *target, const TP_DOMAIN *desired_domain,
-				   date_conversion_error *error)
-{
-  TP_DOMAIN_STATUS status = DOMAIN_COMPATIBLE;
-  DB_DATETIME v_datetime;
-
-  if (tp_atoudatetime_core (src, &v_datetime, error) != NO_ERROR)
-    {
-      status = DOMAIN_ERROR;
-    }
-  else
-    {
-      db_make_datetime (target, &v_datetime);
-    }
-
-  return status;
-}
-
-static TP_DOMAIN_STATUS
-tp_value_convert_date_to_datetime (const DB_VALUE *src, DB_VALUE *target, const TP_DOMAIN *desired_domain,
-				   date_conversion_error *error)
-{
-  DB_DATETIME v_datetime;
-
-  v_datetime.date = *db_get_date (src);
-  v_datetime.time = 0;
-  db_make_datetime (target, &v_datetime);
-
-  return DOMAIN_COMPATIBLE;
-}
-
-static TP_DOMAIN_STATUS
-tp_value_convert_timestamp_to_datetime (const DB_VALUE *src, DB_VALUE *target, const TP_DOMAIN *desired_domain,
-					date_conversion_error *error)
-{
-  DB_UTIME v_utime;
-  DB_DATETIME v_datetime;
-  DB_TIME v_time;
-  DB_DATE v_date;
-
-  v_utime = *db_get_timestamp (src);
-  if (db_timestamp_decode_ses_core (&v_utime, &v_date, &v_time, error) != NO_ERROR)
-    {
-      return DOMAIN_ERROR;
-    }
-  v_datetime.date = v_date;
-  v_datetime.time = v_time * 1000;
-  db_make_datetime (target, &v_datetime);
-
-  return DOMAIN_COMPATIBLE;
-}
-
-static TP_DOMAIN_STATUS
-tp_value_convert_timestamptz_to_datetime (const DB_VALUE *src, DB_VALUE *target,
-    const TP_DOMAIN *desired_domain, date_conversion_error *error)
-{
-  DB_TIMESTAMPTZ v_timestamptz;
-  DB_DATETIME v_datetime;
-  DB_TIME v_time;
-  DB_DATE v_date;
-
-  v_timestamptz = *db_get_timestamptz (src);
-  if (db_timestamp_decode_w_tz_id_core (&v_timestamptz.timestamp, &v_timestamptz.tz_id, &v_date, &v_time, error)
-      != NO_ERROR)
-    {
-      return DOMAIN_ERROR;
-    }
-  v_datetime.date = v_date;
-  v_datetime.time = v_time * 1000;
-  db_make_datetime (target, &v_datetime);
-
-  return DOMAIN_COMPATIBLE;
-}
-
-static TP_DOMAIN_STATUS
-tp_value_convert_datetimeltz_to_datetime (const DB_VALUE *src, DB_VALUE *target,
-    const TP_DOMAIN *desired_domain, date_conversion_error *error)
-{
-  DB_DATETIME v_datetime;
-
-  {
-    DB_DATETIME utc_dt;
-
-    /* DATETIMELTZ store in UTC, DATETIME in session TZ */
-    utc_dt = *db_get_datetime (src);
-    if (tz_datetimeltz_to_local_core (&utc_dt, &v_datetime, error) != NO_ERROR)
-      {
-	return DOMAIN_ERROR;
-      }
-
-    db_make_datetime (target, &v_datetime);
-  }
-
-  return DOMAIN_COMPATIBLE;
-}
-
-static TP_DOMAIN_STATUS
-tp_value_convert_datetimetz_to_datetime (const DB_VALUE *src, DB_VALUE *target, const TP_DOMAIN *desired_domain,
-    date_conversion_error *error)
-{
-  TP_DOMAIN_STATUS status = DOMAIN_COMPATIBLE;
-  DB_DATETIME v_datetime;
-  DB_DATETIMETZ v_datetimetz;
-
-  /* DATETIMETZ store in UTC, DATETIME in session TZ */
-  v_datetimetz = *db_get_datetimetz (src);
-  if (tz_utc_datetimetz_to_local_core (&v_datetimetz.datetime, &v_datetimetz.tz_id, &v_datetime, error) ==
-      NO_ERROR)
-    {
-      db_make_datetime (target, &v_datetime);
-    }
-  else
-    {
-      status = DOMAIN_ERROR;
-    }
-
-  return status;
-}
-
-static TP_DOMAIN_STATUS
-tp_value_convert_enumeration_to_datetime (const DB_VALUE *src, DB_VALUE *target,
-    const TP_DOMAIN *desired_domain, date_conversion_error *error)
-{
-  TP_DOMAIN_STATUS status = DOMAIN_COMPATIBLE;
-
-  {
-    DB_VALUE varchar_val;
-    if (tp_enumeration_to_varchar (src, &varchar_val) != NO_ERROR)
-      {
-	return DOMAIN_ERROR;
-      }
-    status = tp_value_convert_char_to_datetime (&varchar_val, target, desired_domain, error);
-    return status;
-  }
-
-  return status;
-}
-
-static TP_DOMAIN_STATUS
-tp_value_convert_char_to_datetimeltz (const DB_VALUE *src, DB_VALUE *target, const TP_DOMAIN *desired_domain,
-				      date_conversion_error *error)
-{
-  TP_DOMAIN_STATUS status = DOMAIN_COMPATIBLE;
-  DB_DATETIMETZ v_datetimetz;
-
-  if (tp_atodatetimetz_core (src, &v_datetimetz, error) != NO_ERROR)
-    {
-      status = DOMAIN_ERROR;
-    }
-  else
-    {
-      db_make_datetimeltz (target, &v_datetimetz.datetime);
-    }
-
-  return status;
-}
-
-static TP_DOMAIN_STATUS
-tp_value_convert_date_to_datetimeltz (const DB_VALUE *src, DB_VALUE *target, const TP_DOMAIN *desired_domain,
-				      date_conversion_error *error)
-{
-  DB_DATETIME v_datetime;
-  DB_DATETIMETZ v_datetimetz;
-
-  {
-    v_datetime.date = *db_get_date (src);
-    v_datetime.time = 0;
-  }
-
-  if (tz_create_datetimetz_from_ses_core (&v_datetime, &v_datetimetz, error) != NO_ERROR)
-    {
-      return DOMAIN_ERROR;
-    }
-  db_make_datetimeltz (target, &v_datetimetz.datetime);
-
-  return DOMAIN_COMPATIBLE;
-}
-
-static TP_DOMAIN_STATUS
-tp_value_convert_timestamp_to_datetimeltz (const DB_VALUE *src, DB_VALUE *target,
-    const TP_DOMAIN *desired_domain, date_conversion_error *error)
-{
-  DB_UTIME v_utime;
-  DB_DATETIME v_datetime;
-  DB_TIME v_time;
-  DB_DATE v_date;
-
-  v_utime = *db_get_timestamp (src);
-
-  (void) db_timestamp_decode_utc (&v_utime, &v_date, &v_time);
-  v_datetime.time = v_time * 1000;
-  v_datetime.date = v_date;
-  db_make_datetimeltz (target, &v_datetime);
-
-  return DOMAIN_COMPATIBLE;
-}
-
-static TP_DOMAIN_STATUS
-tp_value_convert_timestamptz_to_datetimeltz (const DB_VALUE *src, DB_VALUE *target,
-    const TP_DOMAIN *desired_domain, date_conversion_error *error)
-{
-  DB_TIMESTAMPTZ v_timestamptz;
-  DB_DATETIME v_datetime;
-  DB_TIME v_time;
-  DB_DATE v_date;
-
-  v_timestamptz = *db_get_timestamptz (src);
-  (void) db_timestamp_decode_utc (&v_timestamptz.timestamp, &v_date, &v_time);
-  v_datetime.time = v_time * 1000;
-  v_datetime.date = v_date;
-  db_make_datetimeltz (target, &v_datetime);
-
-  return DOMAIN_COMPATIBLE;
-}
-
-static TP_DOMAIN_STATUS
-tp_value_convert_datetime_to_datetimeltz (const DB_VALUE *src, DB_VALUE *target,
-    const TP_DOMAIN *desired_domain, date_conversion_error *error)
-{
-  DB_DATETIME v_datetime;
-  DB_DATETIMETZ v_datetimetz;
-
-  {
-    v_datetime = *db_get_datetime (src);
-  }
-
-  if (tz_create_datetimetz_from_ses_core (&v_datetime, &v_datetimetz, error) != NO_ERROR)
-    {
-      return DOMAIN_ERROR;
-    }
-  db_make_datetimeltz (target, &v_datetimetz.datetime);
-
-  return DOMAIN_COMPATIBLE;
-}
-
-static TP_DOMAIN_STATUS
-tp_value_convert_datetimetz_to_datetimeltz (const DB_VALUE *src, DB_VALUE *target,
-    const TP_DOMAIN *desired_domain, date_conversion_error *error)
-{
-  DB_DATETIMETZ v_datetimetz;
-
-  /* copy (UTC) */
-  v_datetimetz = *db_get_datetimetz (src);
-  db_make_datetimeltz (target, &v_datetimetz.datetime);
-
-  return DOMAIN_COMPATIBLE;
-}
-
-static TP_DOMAIN_STATUS
-tp_value_convert_enumeration_to_datetimeltz (const DB_VALUE *src, DB_VALUE *target,
-    const TP_DOMAIN *desired_domain, date_conversion_error *error)
-{
-  TP_DOMAIN_STATUS status = DOMAIN_COMPATIBLE;
-
-  {
-    DB_VALUE varchar_val;
-    if (tp_enumeration_to_varchar (src, &varchar_val) != NO_ERROR)
-      {
-	return DOMAIN_ERROR;
-      }
-    status = tp_value_convert_char_to_datetimeltz (&varchar_val, target, desired_domain, error);
-    return status;
-  }
-
-  return status;
-}
-
-static TP_DOMAIN_STATUS
-tp_value_convert_char_to_datetimetz (const DB_VALUE *src, DB_VALUE *target, const TP_DOMAIN *desired_domain,
-				     date_conversion_error *error)
-{
-  DB_DATETIMETZ v_datetimetz;
-
-  {
-    if (tp_atodatetimetz_core (src, &v_datetimetz, error) != NO_ERROR)
-      {
-	return DOMAIN_ERROR;
-      }
-
-    db_make_datetimetz (target, &v_datetimetz);
-  }
-
-  return DOMAIN_COMPATIBLE;
-}
-
-static TP_DOMAIN_STATUS
-tp_value_convert_date_to_datetimetz (const DB_VALUE *src, DB_VALUE *target, const TP_DOMAIN *desired_domain,
-				     date_conversion_error *error)
-{
-  DB_DATETIME v_datetime;
-  DB_DATETIMETZ v_datetimetz;
-
-  v_datetime.date = *db_get_date (src);
-  v_datetime.time = 0;
-
-  if (tz_create_datetimetz_from_ses_core (&v_datetime, &v_datetimetz, error) != NO_ERROR)
-    {
-      return DOMAIN_ERROR;
-    }
-  db_make_datetimetz (target, &v_datetimetz);
-
-  return DOMAIN_COMPATIBLE;
-}
-
-static TP_DOMAIN_STATUS
-tp_value_convert_timestamp_to_datetimetz (const DB_VALUE *src, DB_VALUE *target,
-    const TP_DOMAIN *desired_domain, date_conversion_error *error)
-{
-  DB_UTIME v_utime;
-  DB_DATETIMETZ v_datetimetz;
-  DB_TIME v_time;
-  DB_DATE v_date;
-
-  {
-    v_utime = *db_get_timestamp (src);
-    db_timestamp_decode_utc (&v_utime, &v_date, &v_time);
-    v_datetimetz.datetime.time = v_time * 1000;
-    v_datetimetz.datetime.date = v_date;
-
-    if (tz_create_session_tzid_for_datetime_core (&v_datetimetz.datetime, true, &v_datetimetz.tz_id, error) !=
-	NO_ERROR)
-      {
-	return DOMAIN_ERROR;
-      }
-
-    db_make_datetimetz (target, &v_datetimetz);
-  }
-
-  return DOMAIN_COMPATIBLE;
-}
-
-static TP_DOMAIN_STATUS
-tp_value_convert_timestamptz_to_datetimetz (const DB_VALUE *src, DB_VALUE *target,
-    const TP_DOMAIN *desired_domain, date_conversion_error *error)
-{
-  DB_TIMESTAMPTZ v_timestamptz;
-  DB_DATETIMETZ v_datetimetz;
-  DB_TIME v_time;
-  DB_DATE v_date;
-
-  v_timestamptz = *db_get_timestamptz (src);
-  (void) db_timestamp_decode_utc (&v_timestamptz.timestamp, &v_date, &v_time);
-  v_datetimetz.datetime.time = v_time * 1000;
-  v_datetimetz.datetime.date = v_date;
-  v_datetimetz.tz_id = v_timestamptz.tz_id;
-  db_make_datetimetz (target, &v_datetimetz);
-
-  return DOMAIN_COMPATIBLE;
-}
-
-static TP_DOMAIN_STATUS
-tp_value_convert_datetime_to_datetimetz (const DB_VALUE *src, DB_VALUE *target, const TP_DOMAIN *desired_domain,
-    date_conversion_error *error)
-{
-  DB_DATETIMETZ v_datetimetz;
-
-  if (tz_create_datetimetz_from_ses_core (db_get_datetime (src), &v_datetimetz, error) != NO_ERROR)
-    {
-      return DOMAIN_ERROR;
-    }
-  db_make_datetimetz (target, &v_datetimetz);
-
-  return DOMAIN_COMPATIBLE;
-}
-
-static TP_DOMAIN_STATUS
-tp_value_convert_datetimeltz_to_datetimetz (const DB_VALUE *src, DB_VALUE *target,
-    const TP_DOMAIN *desired_domain, date_conversion_error *error)
-{
-  DB_DATETIMETZ v_datetimetz;
-
-  v_datetimetz.datetime = *db_get_datetime (src);
-  if (tz_create_session_tzid_for_datetime_core (&v_datetimetz.datetime, true, &v_datetimetz.tz_id, error) !=
-      NO_ERROR)
-    {
-      return DOMAIN_ERROR;
-    }
-  db_make_datetimetz (target, &v_datetimetz);
-
-  return DOMAIN_COMPATIBLE;
-}
-
-static TP_DOMAIN_STATUS
-tp_value_convert_enumeration_to_datetimetz (const DB_VALUE *src, DB_VALUE *target,
-    const TP_DOMAIN *desired_domain, date_conversion_error *error)
-{
-  TP_DOMAIN_STATUS status = DOMAIN_COMPATIBLE;
-
-  {
-    DB_VALUE varchar_val;
-    if (tp_enumeration_to_varchar (src, &varchar_val) != NO_ERROR)
-      {
-	return DOMAIN_ERROR;
-      }
-    status = tp_value_convert_char_to_datetimetz (&varchar_val, target, desired_domain, error);
-    return status;
-  }
-
-  return status;
-}
-
-static TP_DOMAIN_STATUS
-tp_value_convert_char_to_date (const DB_VALUE *src, DB_VALUE *target, const TP_DOMAIN *desired_domain,
-			       date_conversion_error *error)
-{
-  TP_DOMAIN_STATUS status = DOMAIN_COMPATIBLE;
-  DB_DATE v_date;
-  int year;
-  int month;
-  int day;
-
-  if (tp_atodate_core (src, &v_date, error) == NO_ERROR)
-    {
-      db_date_decode (&v_date, &month, &day, &year);
-    }
-  else
-    {
-      return DOMAIN_ERROR;
-    }
-
-  if (tp_make_date_conversion (target, month, day, year, error) != NO_ERROR)
-    {
-      status = DOMAIN_ERROR;
-    }
-
-  return status;
-}
-
-static TP_DOMAIN_STATUS
-tp_value_convert_timestamp_to_date (const DB_VALUE *src, DB_VALUE *target, const TP_DOMAIN *desired_domain,
-				    date_conversion_error *error)
-{
-  DB_DATE v_date;
-  int year;
-  int month;
-  int day;
-
-  (void) db_timestamp_decode_ses_core (db_get_timestamp (src), &v_date, NULL, error);
-  db_date_decode (&v_date, &month, &day, &year);
-  tp_make_date_conversion (target, month, day, year, error);
-
-  return DOMAIN_COMPATIBLE;
-}
-
-static TP_DOMAIN_STATUS
-tp_value_convert_timestamptz_to_date (const DB_VALUE *src, DB_VALUE *target, const TP_DOMAIN *desired_domain,
-				      date_conversion_error *error)
-{
-  DB_TIMESTAMPTZ v_timestamptz;
-  DB_DATE v_date;
-  int year;
-  int month;
-  int day;
-
-  v_timestamptz = *db_get_timestamptz (src);
-  if (db_timestamp_decode_w_tz_id_core (&v_timestamptz.timestamp, &v_timestamptz.tz_id, &v_date, NULL, error) !=
-      NO_ERROR)
-    {
-      return DOMAIN_ERROR;
-    }
-  db_date_decode (&v_date, &month, &day, &year);
-  tp_make_date_conversion (target, month, day, year, error);
-
-  return DOMAIN_COMPATIBLE;
-}
-
-static TP_DOMAIN_STATUS
-tp_value_convert_datetime_to_date (const DB_VALUE *src, DB_VALUE *target, const TP_DOMAIN *desired_domain,
-				   date_conversion_error *error)
-{
-  int hour;
-  int minute;
-  int second;
-  int millisecond;
-  int year;
-  int month;
-  int day;
-
-  db_datetime_decode ((DB_DATETIME *) db_get_datetime (src), &month, &day, &year, &hour, &minute, &second,
-		      &millisecond);
-  tp_make_date_conversion (target, month, day, year, error);
-
-  return DOMAIN_COMPATIBLE;
-}
-
-static TP_DOMAIN_STATUS
-tp_value_convert_datetimeltz_to_date (const DB_VALUE *src, DB_VALUE *target, const TP_DOMAIN *desired_domain,
-				      date_conversion_error *error)
-{
-  DB_DATETIME v_datetime;
-  int hour;
-  int minute;
-  int second;
-  int millisecond;
-  int year;
-  int month;
-  int day;
-
-  {
-    DB_DATETIME *utc_dt_p;
-    TZ_ID tz_id;
-
-    /* DATETIMELTZ and DATETIMETZ store in UTC, convert to session */
-    {
-      utc_dt_p = db_get_datetime (src);
-      if (tz_create_session_tzid_for_datetime_core (utc_dt_p, true, &tz_id, error) != NO_ERROR)
-	{
-	  return DOMAIN_ERROR;
-	}
-    }
-
-    if (tz_utc_datetimetz_to_local_core (utc_dt_p, &tz_id, &v_datetime, error) != NO_ERROR)
-      {
-	return DOMAIN_ERROR;
-      }
-
-    db_datetime_decode (&v_datetime, &month, &day, &year, &hour, &minute, &second, &millisecond);
-
-    tp_make_date_conversion (target, month, day, year, error);
-    return DOMAIN_COMPATIBLE;
-  }
-
-  return DOMAIN_COMPATIBLE;
-}
-
-static TP_DOMAIN_STATUS
-tp_value_convert_datetimetz_to_date (const DB_VALUE *src, DB_VALUE *target, const TP_DOMAIN *desired_domain,
-				     date_conversion_error *error)
-{
-  DB_DATETIME v_datetime;
-  int hour;
-  int minute;
-  int second;
-  int millisecond;
-  int year;
-  int month;
-  int day;
-
-  {
-    DB_DATETIME *utc_dt_p;
-    DB_DATETIMETZ *dt_tz_p;
-    TZ_ID tz_id;
-
-    /* DATETIMELTZ and DATETIMETZ store in UTC, convert to session */
-    {
-      dt_tz_p = db_get_datetimetz (src);
-      utc_dt_p = &dt_tz_p->datetime;
-      tz_id = dt_tz_p->tz_id;
-    }
-
-    if (tz_utc_datetimetz_to_local_core (utc_dt_p, &tz_id, &v_datetime, error) != NO_ERROR)
-      {
-	return DOMAIN_ERROR;
-      }
-
-    db_datetime_decode (&v_datetime, &month, &day, &year, &hour, &minute, &second, &millisecond);
-
-    tp_make_date_conversion (target, month, day, year, error);
-    return DOMAIN_COMPATIBLE;
-  }
-
-  return DOMAIN_COMPATIBLE;
-}
-
+/* An ENUM as a date or a time (DST): that of its string */
+template <DB_TYPE DST>
 static TP_DOMAIN_STATUS
 tp_value_convert_enumeration_to_date (const DB_VALUE *src, DB_VALUE *target, const TP_DOMAIN *desired_domain,
 				      date_conversion_error *error)
 {
+  DB_VALUE varchar_val;
+
+  if (tp_enumeration_to_varchar (src, &varchar_val) != NO_ERROR)
+    {
+      return DOMAIN_ERROR;
+    }
+  return tp_value_convert_text_to_date<DST> (&varchar_val, target, desired_domain, error);
+}
+
+/* A date or a time (SRC) as a CHAR or a VARCHAR (DST) */
+template <DB_TYPE SRC, DB_TYPE DST>
+static TP_DOMAIN_STATUS
+tp_value_convert_date_to_text (const DB_VALUE *src, DB_VALUE *target, const TP_DOMAIN *desired_domain,
+			       date_conversion_error *error)
+{
   TP_DOMAIN_STATUS status = DOMAIN_COMPATIBLE;
+  DB_DATA_STATUS data_stat = DATA_STATUS_OK;
+  char *new_string;
+  TZ_REGION session;
+  int length;
 
-  {
-    DB_VALUE varchar_val;
-    if (tp_enumeration_to_varchar (src, &varchar_val) != NO_ERROR)
-      {
-	return DOMAIN_ERROR;
-      }
-    status = tp_value_convert_char_to_date (&varchar_val, target, desired_domain, error);
-    return status;
-  }
-
+  if (SRC == DB_TYPE_TIMESTAMP)
+    {
+      tz_get_session_tz_region (&session);
+    }
+  new_string = (char *) db_private_alloc (NULL, DB_DEFAULT_TEXT);
+  if (new_string == NULL)
+    {
+      return DOMAIN_ERROR;
+    }
+  length = db_date_as_text<SRC> (tp_date_value<SRC>::get (src), &session, new_string, error);
+  if (length == 0
+      || (db_value_precision (target) != TP_FLOATING_PRECISION_VALUE && db_value_precision (target) < length))
+    {
+      db_private_free (NULL, new_string);
+      return length == 0 ? DOMAIN_ERROR : DOMAIN_OVERFLOW;
+    }
+  new_string[length] = '\0';
+  if constexpr (DST == DB_TYPE_CHAR)
+    {
+      tp_make_char_conversion (desired_domain, new_string, target, &status, &data_stat);
+    }
+  else
+    {
+      tp_make_varchar_conversion (desired_domain, new_string, target, &status, &data_stat);
+    }
   return status;
 }
 
@@ -2110,166 +1171,6 @@ tp_value_convert_monetary_to_time (const DB_VALUE *src, DB_VALUE *target, const 
       db_time_decode (&v_time, &hour, &minute, &second);
       tp_make_time_conversion (target, hour, minute, second, error);
     }
-
-  return status;
-}
-
-static TP_DOMAIN_STATUS
-tp_value_convert_char_to_time (const DB_VALUE *src, DB_VALUE *target, const TP_DOMAIN *desired_domain,
-			       date_conversion_error *error)
-{
-  TP_DOMAIN_STATUS status = DOMAIN_COMPATIBLE;
-  DB_TIME v_time;
-  int hour;
-  int minute;
-  int second;
-
-  if (tp_atotime_core (src, &v_time, error) == NO_ERROR)
-    {
-      db_time_decode (&v_time, &hour, &minute, &second);
-    }
-  else
-    {
-      return DOMAIN_ERROR;
-    }
-
-  if (tp_make_time_conversion (target, hour, minute, second, error) != NO_ERROR)
-    {
-      status = DOMAIN_ERROR;
-    }
-
-  return status;
-}
-
-static TP_DOMAIN_STATUS
-tp_value_convert_timestamp_to_time (const DB_VALUE *src, DB_VALUE *target, const TP_DOMAIN *desired_domain,
-				    date_conversion_error *error)
-{
-  DB_TIME v_time;
-
-  if (db_timestamp_decode_ses_core (db_get_timestamp (src), NULL, &v_time, error) != NO_ERROR)
-    {
-      return DOMAIN_ERROR;
-    }
-  db_value_put_encoded_time (target, &v_time);
-
-  return DOMAIN_COMPATIBLE;
-}
-
-static TP_DOMAIN_STATUS
-tp_value_convert_timestamptz_to_time (const DB_VALUE *src, DB_VALUE *target, const TP_DOMAIN *desired_domain,
-				      date_conversion_error *error)
-{
-  DB_TIMESTAMPTZ v_timestamptz;
-  DB_TIME v_time;
-
-  /* convert TS from UTC to value TZ */
-  v_timestamptz = *db_get_timestamptz (src);
-  if (db_timestamp_decode_w_tz_id_core (&v_timestamptz.timestamp, &v_timestamptz.tz_id, NULL, &v_time, error) !=
-      NO_ERROR)
-    {
-      return DOMAIN_ERROR;
-    }
-  db_value_put_encoded_time (target, &v_time);
-
-  return DOMAIN_COMPATIBLE;
-}
-
-static TP_DOMAIN_STATUS
-tp_value_convert_datetime_to_time (const DB_VALUE *src, DB_VALUE *target, const TP_DOMAIN *desired_domain,
-				   date_conversion_error *error)
-{
-  int hour;
-  int minute;
-  int second;
-  int millisecond;
-  int year;
-  int month;
-  int day;
-
-  db_datetime_decode ((DB_DATETIME *) db_get_datetime (src), &month, &day, &year, &hour, &minute, &second,
-		      &millisecond);
-  tp_make_time_conversion (target, hour, minute, second, error);
-
-  return DOMAIN_COMPATIBLE;
-}
-
-static TP_DOMAIN_STATUS
-tp_value_convert_datetimeltz_to_time (const DB_VALUE *src, DB_VALUE *target, const TP_DOMAIN *desired_domain,
-				      date_conversion_error *error)
-{
-  DB_DATETIME v_datetime;
-  int hour;
-  int minute;
-  int second;
-  int millisecond;
-  int year;
-  int month;
-  int day;
-
-  {
-    DB_DATETIME dt_local;
-
-    v_datetime = *db_get_datetime (src);
-
-    if (tz_datetimeltz_to_local_core (&v_datetime, &dt_local, error) != NO_ERROR)
-      {
-	return DOMAIN_ERROR;
-      }
-
-    db_datetime_decode (&dt_local, &month, &day, &year, &hour, &minute, &second, &millisecond);
-    tp_make_time_conversion (target, hour, minute, second, error);
-    return DOMAIN_COMPATIBLE;
-  }
-
-  return DOMAIN_COMPATIBLE;
-}
-
-static TP_DOMAIN_STATUS
-tp_value_convert_datetimetz_to_time (const DB_VALUE *src, DB_VALUE *target, const TP_DOMAIN *desired_domain,
-				     date_conversion_error *error)
-{
-  DB_DATETIMETZ v_datetimetz;
-  int hour;
-  int minute;
-  int second;
-  int millisecond;
-  int year;
-  int month;
-  int day;
-
-  {
-    DB_DATETIME dt_local;
-
-    v_datetimetz = *db_get_datetimetz (src);
-    if (tz_utc_datetimetz_to_local_core (&v_datetimetz.datetime, &v_datetimetz.tz_id, &dt_local, error) !=
-	NO_ERROR)
-      {
-	return DOMAIN_ERROR;
-      }
-    db_datetime_decode (&dt_local, &month, &day, &year, &hour, &minute, &second, &millisecond);
-    tp_make_time_conversion (target, hour, minute, second, error);
-    return DOMAIN_COMPATIBLE;
-  }
-
-  return DOMAIN_COMPATIBLE;
-}
-
-static TP_DOMAIN_STATUS
-tp_value_convert_enumeration_to_time (const DB_VALUE *src, DB_VALUE *target, const TP_DOMAIN *desired_domain,
-				      date_conversion_error *error)
-{
-  TP_DOMAIN_STATUS status = DOMAIN_COMPATIBLE;
-
-  {
-    DB_VALUE varchar_val;
-    if (tp_enumeration_to_varchar (src, &varchar_val) != NO_ERROR)
-      {
-	return DOMAIN_ERROR;
-      }
-    status = tp_value_convert_char_to_time (&varchar_val, target, desired_domain, error);
-    return status;
-  }
 
   return status;
 }
@@ -3150,361 +2051,6 @@ domain_char_prefix_converter (void)
 }
 
 static TP_DOMAIN_STATUS
-tp_value_convert_date_to_varchar (const DB_VALUE *src, DB_VALUE *target, const TP_DOMAIN *desired_domain,
-				  date_conversion_error *error)
-{
-  int err = NO_ERROR;
-  TP_DOMAIN_STATUS status = DOMAIN_COMPATIBLE;
-  DB_DATA_STATUS data_stat = DATA_STATUS_OK;
-
-  {
-    int max_size = DATETIMETZ_BUF_SIZE;
-    char *new_string;
-
-    new_string = (char *) db_private_alloc (NULL, max_size);
-    if (!new_string)
-      {
-	return DOMAIN_ERROR;
-      }
-
-    err = NO_ERROR;
-
-    db_date_to_string (new_string, max_size, (DB_DATE *) db_get_date (src));
-
-    if (err != NO_ERROR)
-      {
-	return DOMAIN_ERROR;
-      }
-
-    if (db_value_precision (target) != TP_FLOATING_PRECISION_VALUE
-	&& db_value_precision (target) < (int) strlen (new_string))
-      {
-	status = DOMAIN_OVERFLOW;
-	db_private_free_and_init (NULL, new_string);
-      }
-    else
-      {
-	tp_make_varchar_conversion (desired_domain, new_string, target, &status, &data_stat);
-      }
-  }
-
-  return err < 0 ? DOMAIN_ERROR : status;
-}
-
-static TP_DOMAIN_STATUS
-tp_value_convert_time_to_varchar (const DB_VALUE *src, DB_VALUE *target, const TP_DOMAIN *desired_domain,
-				  date_conversion_error *error)
-{
-  int err = NO_ERROR;
-  TP_DOMAIN_STATUS status = DOMAIN_COMPATIBLE;
-  DB_DATA_STATUS data_stat = DATA_STATUS_OK;
-
-  {
-    int max_size = DATETIMETZ_BUF_SIZE;
-    char *new_string;
-
-    new_string = (char *) db_private_alloc (NULL, max_size);
-    if (!new_string)
-      {
-	return DOMAIN_ERROR;
-      }
-
-    err = NO_ERROR;
-
-    db_time_to_string (new_string, max_size, (DB_TIME *) db_get_time (src));
-
-    if (err != NO_ERROR)
-      {
-	return DOMAIN_ERROR;
-      }
-
-    if (db_value_precision (target) != TP_FLOATING_PRECISION_VALUE
-	&& db_value_precision (target) < (int) strlen (new_string))
-      {
-	status = DOMAIN_OVERFLOW;
-	db_private_free_and_init (NULL, new_string);
-      }
-    else
-      {
-	tp_make_varchar_conversion (desired_domain, new_string, target, &status, &data_stat);
-      }
-  }
-
-  return err < 0 ? DOMAIN_ERROR : status;
-}
-
-static TP_DOMAIN_STATUS
-tp_value_convert_timestamp_to_varchar (const DB_VALUE *src, DB_VALUE *target, const TP_DOMAIN *desired_domain,
-				       date_conversion_error *error)
-{
-  int err = NO_ERROR;
-  TP_DOMAIN_STATUS status = DOMAIN_COMPATIBLE;
-  DB_DATA_STATUS data_stat = DATA_STATUS_OK;
-
-  {
-    int max_size = DATETIMETZ_BUF_SIZE;
-    char *new_string;
-
-    new_string = (char *) db_private_alloc (NULL, max_size);
-    if (!new_string)
-      {
-	return DOMAIN_ERROR;
-      }
-
-    err = NO_ERROR;
-
-    db_timestamp_to_string_core (new_string, max_size, (DB_TIMESTAMP *) db_get_timestamp (src), error);
-
-    if (err != NO_ERROR)
-      {
-	return DOMAIN_ERROR;
-      }
-
-    if (db_value_precision (target) != TP_FLOATING_PRECISION_VALUE
-	&& db_value_precision (target) < (int) strlen (new_string))
-      {
-	status = DOMAIN_OVERFLOW;
-	db_private_free_and_init (NULL, new_string);
-      }
-    else
-      {
-	tp_make_varchar_conversion (desired_domain, new_string, target, &status, &data_stat);
-      }
-  }
-
-  return err < 0 ? DOMAIN_ERROR : status;
-}
-
-static TP_DOMAIN_STATUS
-tp_value_convert_timestampltz_to_varchar (const DB_VALUE *src, DB_VALUE *target,
-    const TP_DOMAIN *desired_domain, date_conversion_error *error)
-{
-  int err = NO_ERROR;
-  TP_DOMAIN_STATUS status = DOMAIN_COMPATIBLE;
-  DB_UTIME v_utime;
-  DB_DATA_STATUS data_stat = DATA_STATUS_OK;
-  TZ_ID ses_tz_id;
-
-  {
-    int max_size = DATETIMETZ_BUF_SIZE;
-    char *new_string;
-
-    new_string = (char *) db_private_alloc (NULL, max_size);
-    if (!new_string)
-      {
-	return DOMAIN_ERROR;
-      }
-
-    err = NO_ERROR;
-
-    v_utime = *db_get_timestamp (src);
-    err = tz_create_session_tzid_for_timestamp_core (&v_utime, &ses_tz_id, error);
-    if (err == NO_ERROR)
-      {
-	db_timestamptz_to_string_core (new_string, max_size, &v_utime, &ses_tz_id, error);
-      }
-
-    if (err != NO_ERROR)
-      {
-	return DOMAIN_ERROR;
-      }
-
-    if (db_value_precision (target) != TP_FLOATING_PRECISION_VALUE
-	&& db_value_precision (target) < (int) strlen (new_string))
-      {
-	status = DOMAIN_OVERFLOW;
-	db_private_free_and_init (NULL, new_string);
-      }
-    else
-      {
-	tp_make_varchar_conversion (desired_domain, new_string, target, &status, &data_stat);
-      }
-  }
-
-  return err < 0 ? DOMAIN_ERROR : status;
-}
-
-static TP_DOMAIN_STATUS
-tp_value_convert_timestamptz_to_varchar (const DB_VALUE *src, DB_VALUE *target, const TP_DOMAIN *desired_domain,
-    date_conversion_error *error)
-{
-  int err = NO_ERROR;
-  TP_DOMAIN_STATUS status = DOMAIN_COMPATIBLE;
-  DB_TIMESTAMPTZ v_timestamptz;
-  DB_DATA_STATUS data_stat = DATA_STATUS_OK;
-
-  {
-    int max_size = DATETIMETZ_BUF_SIZE;
-    char *new_string;
-
-    new_string = (char *) db_private_alloc (NULL, max_size);
-    if (!new_string)
-      {
-	return DOMAIN_ERROR;
-      }
-
-    err = NO_ERROR;
-
-    v_timestamptz = *db_get_timestamptz (src);
-    db_timestamptz_to_string_core (new_string, max_size, &v_timestamptz.timestamp, &v_timestamptz.tz_id,
-				   error);
-
-    if (err != NO_ERROR)
-      {
-	return DOMAIN_ERROR;
-      }
-
-    if (db_value_precision (target) != TP_FLOATING_PRECISION_VALUE
-	&& db_value_precision (target) < (int) strlen (new_string))
-      {
-	status = DOMAIN_OVERFLOW;
-	db_private_free_and_init (NULL, new_string);
-      }
-    else
-      {
-	tp_make_varchar_conversion (desired_domain, new_string, target, &status, &data_stat);
-      }
-  }
-
-  return err < 0 ? DOMAIN_ERROR : status;
-}
-
-static TP_DOMAIN_STATUS
-tp_value_convert_datetime_to_varchar (const DB_VALUE *src, DB_VALUE *target, const TP_DOMAIN *desired_domain,
-				      date_conversion_error *error)
-{
-  int err = NO_ERROR;
-  TP_DOMAIN_STATUS status = DOMAIN_COMPATIBLE;
-  DB_DATA_STATUS data_stat = DATA_STATUS_OK;
-
-  {
-    int max_size = DATETIMETZ_BUF_SIZE;
-    char *new_string;
-
-    new_string = (char *) db_private_alloc (NULL, max_size);
-    if (!new_string)
-      {
-	return DOMAIN_ERROR;
-      }
-
-    err = NO_ERROR;
-
-    db_datetime_to_string (new_string, max_size, (DB_DATETIME *) db_get_datetime (src));
-
-    if (err != NO_ERROR)
-      {
-	return DOMAIN_ERROR;
-      }
-
-    if (db_value_precision (target) != TP_FLOATING_PRECISION_VALUE
-	&& db_value_precision (target) < (int) strlen (new_string))
-      {
-	status = DOMAIN_OVERFLOW;
-	db_private_free_and_init (NULL, new_string);
-      }
-    else
-      {
-	tp_make_varchar_conversion (desired_domain, new_string, target, &status, &data_stat);
-      }
-  }
-
-  return err < 0 ? DOMAIN_ERROR : status;
-}
-
-static TP_DOMAIN_STATUS
-tp_value_convert_datetimeltz_to_varchar (const DB_VALUE *src, DB_VALUE *target, const TP_DOMAIN *desired_domain,
-    date_conversion_error *error)
-{
-  int err = NO_ERROR;
-  TP_DOMAIN_STATUS status = DOMAIN_COMPATIBLE;
-  DB_DATETIME v_datetime;
-  DB_DATA_STATUS data_stat = DATA_STATUS_OK;
-  TZ_ID ses_tz_id;
-
-  {
-    int max_size = DATETIMETZ_BUF_SIZE;
-    char *new_string;
-
-    new_string = (char *) db_private_alloc (NULL, max_size);
-    if (!new_string)
-      {
-	return DOMAIN_ERROR;
-      }
-
-    err = NO_ERROR;
-
-    v_datetime = *db_get_datetime (src);
-    err = tz_create_session_tzid_for_datetime_core (&v_datetime, true, &ses_tz_id, error);
-    if (err == NO_ERROR)
-      {
-	db_datetimetz_to_string_core (new_string, max_size, &v_datetime, &ses_tz_id, error);
-      }
-
-    if (err != NO_ERROR)
-      {
-	return DOMAIN_ERROR;
-      }
-
-    if (db_value_precision (target) != TP_FLOATING_PRECISION_VALUE
-	&& db_value_precision (target) < (int) strlen (new_string))
-      {
-	status = DOMAIN_OVERFLOW;
-	db_private_free_and_init (NULL, new_string);
-      }
-    else
-      {
-	tp_make_varchar_conversion (desired_domain, new_string, target, &status, &data_stat);
-      }
-  }
-
-  return err < 0 ? DOMAIN_ERROR : status;
-}
-
-static TP_DOMAIN_STATUS
-tp_value_convert_datetimetz_to_varchar (const DB_VALUE *src, DB_VALUE *target, const TP_DOMAIN *desired_domain,
-					date_conversion_error *error)
-{
-  int err = NO_ERROR;
-  TP_DOMAIN_STATUS status = DOMAIN_COMPATIBLE;
-  DB_DATETIMETZ v_datetimetz;
-  DB_DATA_STATUS data_stat = DATA_STATUS_OK;
-
-  {
-    int max_size = DATETIMETZ_BUF_SIZE;
-    char *new_string;
-
-    new_string = (char *) db_private_alloc (NULL, max_size);
-    if (!new_string)
-      {
-	return DOMAIN_ERROR;
-      }
-
-    err = NO_ERROR;
-
-    v_datetimetz = *db_get_datetimetz (src);
-    db_datetimetz_to_string_core (new_string, max_size, &v_datetimetz.datetime, &v_datetimetz.tz_id, error);
-
-    if (err != NO_ERROR)
-      {
-	return DOMAIN_ERROR;
-      }
-
-    if (db_value_precision (target) != TP_FLOATING_PRECISION_VALUE
-	&& db_value_precision (target) < (int) strlen (new_string))
-      {
-	status = DOMAIN_OVERFLOW;
-	db_private_free_and_init (NULL, new_string);
-      }
-    else
-      {
-	tp_make_varchar_conversion (desired_domain, new_string, target, &status, &data_stat);
-      }
-  }
-
-  return err < 0 ? DOMAIN_ERROR : status;
-}
-
-static TP_DOMAIN_STATUS
 tp_value_convert_enumeration_to_varchar (const DB_VALUE *src, DB_VALUE *target, const TP_DOMAIN *desired_domain,
     date_conversion_error *error)
 {
@@ -3939,361 +2485,6 @@ tp_value_convert_numeric_to_char (const DB_VALUE *src, DB_VALUE *target, const T
   }
 
   return status;
-}
-
-static TP_DOMAIN_STATUS
-tp_value_convert_date_to_char (const DB_VALUE *src, DB_VALUE *target, const TP_DOMAIN *desired_domain,
-			       date_conversion_error *error)
-{
-  int err = NO_ERROR;
-  TP_DOMAIN_STATUS status = DOMAIN_COMPATIBLE;
-  DB_DATA_STATUS data_stat = DATA_STATUS_OK;
-
-  {
-    int max_size = DATETIMETZ_BUF_SIZE;
-    char *new_string;
-
-    new_string = (char *) db_private_alloc (NULL, max_size);
-    if (!new_string)
-      {
-	return DOMAIN_ERROR;
-      }
-
-    err = NO_ERROR;
-
-    db_date_to_string (new_string, max_size, (DB_DATE *) db_get_date (src));
-
-    if (err != NO_ERROR)
-      {
-	return DOMAIN_ERROR;
-      }
-
-    if (db_value_precision (target) != TP_FLOATING_PRECISION_VALUE
-	&& db_value_precision (target) < (int) strlen (new_string))
-      {
-	status = DOMAIN_OVERFLOW;
-	db_private_free_and_init (NULL, new_string);
-      }
-    else
-      {
-	tp_make_char_conversion (desired_domain, new_string, target, &status, &data_stat);
-      }
-  }
-
-  return err < 0 ? DOMAIN_ERROR : status;
-}
-
-static TP_DOMAIN_STATUS
-tp_value_convert_time_to_char (const DB_VALUE *src, DB_VALUE *target, const TP_DOMAIN *desired_domain,
-			       date_conversion_error *error)
-{
-  int err = NO_ERROR;
-  TP_DOMAIN_STATUS status = DOMAIN_COMPATIBLE;
-  DB_DATA_STATUS data_stat = DATA_STATUS_OK;
-
-  {
-    int max_size = DATETIMETZ_BUF_SIZE;
-    char *new_string;
-
-    new_string = (char *) db_private_alloc (NULL, max_size);
-    if (!new_string)
-      {
-	return DOMAIN_ERROR;
-      }
-
-    err = NO_ERROR;
-
-    db_time_to_string (new_string, max_size, (DB_TIME *) db_get_time (src));
-
-    if (err != NO_ERROR)
-      {
-	return DOMAIN_ERROR;
-      }
-
-    if (db_value_precision (target) != TP_FLOATING_PRECISION_VALUE
-	&& db_value_precision (target) < (int) strlen (new_string))
-      {
-	status = DOMAIN_OVERFLOW;
-	db_private_free_and_init (NULL, new_string);
-      }
-    else
-      {
-	tp_make_char_conversion (desired_domain, new_string, target, &status, &data_stat);
-      }
-  }
-
-  return err < 0 ? DOMAIN_ERROR : status;
-}
-
-static TP_DOMAIN_STATUS
-tp_value_convert_timestamp_to_char (const DB_VALUE *src, DB_VALUE *target, const TP_DOMAIN *desired_domain,
-				    date_conversion_error *error)
-{
-  int err = NO_ERROR;
-  TP_DOMAIN_STATUS status = DOMAIN_COMPATIBLE;
-  DB_DATA_STATUS data_stat = DATA_STATUS_OK;
-
-  {
-    int max_size = DATETIMETZ_BUF_SIZE;
-    char *new_string;
-
-    new_string = (char *) db_private_alloc (NULL, max_size);
-    if (!new_string)
-      {
-	return DOMAIN_ERROR;
-      }
-
-    err = NO_ERROR;
-
-    db_timestamp_to_string_core (new_string, max_size, (DB_TIMESTAMP *) db_get_timestamp (src), error);
-
-    if (err != NO_ERROR)
-      {
-	return DOMAIN_ERROR;
-      }
-
-    if (db_value_precision (target) != TP_FLOATING_PRECISION_VALUE
-	&& db_value_precision (target) < (int) strlen (new_string))
-      {
-	status = DOMAIN_OVERFLOW;
-	db_private_free_and_init (NULL, new_string);
-      }
-    else
-      {
-	tp_make_char_conversion (desired_domain, new_string, target, &status, &data_stat);
-      }
-  }
-
-  return err < 0 ? DOMAIN_ERROR : status;
-}
-
-static TP_DOMAIN_STATUS
-tp_value_convert_timestampltz_to_char (const DB_VALUE *src, DB_VALUE *target, const TP_DOMAIN *desired_domain,
-				       date_conversion_error *error)
-{
-  int err = NO_ERROR;
-  TP_DOMAIN_STATUS status = DOMAIN_COMPATIBLE;
-  DB_UTIME v_utime;
-  DB_DATA_STATUS data_stat = DATA_STATUS_OK;
-  TZ_ID ses_tz_id;
-
-  {
-    int max_size = DATETIMETZ_BUF_SIZE;
-    char *new_string;
-
-    new_string = (char *) db_private_alloc (NULL, max_size);
-    if (!new_string)
-      {
-	return DOMAIN_ERROR;
-      }
-
-    err = NO_ERROR;
-
-    v_utime = *db_get_timestamp (src);
-    err = tz_create_session_tzid_for_timestamp_core (&v_utime, &ses_tz_id, error);
-    if (err == NO_ERROR)
-      {
-	db_timestamptz_to_string_core (new_string, max_size, &v_utime, &ses_tz_id, error);
-      }
-
-    if (err != NO_ERROR)
-      {
-	return DOMAIN_ERROR;
-      }
-
-    if (db_value_precision (target) != TP_FLOATING_PRECISION_VALUE
-	&& db_value_precision (target) < (int) strlen (new_string))
-      {
-	status = DOMAIN_OVERFLOW;
-	db_private_free_and_init (NULL, new_string);
-      }
-    else
-      {
-	tp_make_char_conversion (desired_domain, new_string, target, &status, &data_stat);
-      }
-  }
-
-  return err < 0 ? DOMAIN_ERROR : status;
-}
-
-static TP_DOMAIN_STATUS
-tp_value_convert_timestamptz_to_char (const DB_VALUE *src, DB_VALUE *target, const TP_DOMAIN *desired_domain,
-				      date_conversion_error *error)
-{
-  int err = NO_ERROR;
-  TP_DOMAIN_STATUS status = DOMAIN_COMPATIBLE;
-  DB_TIMESTAMPTZ v_timestamptz;
-  DB_DATA_STATUS data_stat = DATA_STATUS_OK;
-
-  {
-    int max_size = DATETIMETZ_BUF_SIZE;
-    char *new_string;
-
-    new_string = (char *) db_private_alloc (NULL, max_size);
-    if (!new_string)
-      {
-	return DOMAIN_ERROR;
-      }
-
-    err = NO_ERROR;
-
-    v_timestamptz = *db_get_timestamptz (src);
-    db_timestamptz_to_string_core (new_string, max_size, &v_timestamptz.timestamp, &v_timestamptz.tz_id,
-				   error);
-
-    if (err != NO_ERROR)
-      {
-	return DOMAIN_ERROR;
-      }
-
-    if (db_value_precision (target) != TP_FLOATING_PRECISION_VALUE
-	&& db_value_precision (target) < (int) strlen (new_string))
-      {
-	status = DOMAIN_OVERFLOW;
-	db_private_free_and_init (NULL, new_string);
-      }
-    else
-      {
-	tp_make_char_conversion (desired_domain, new_string, target, &status, &data_stat);
-      }
-  }
-
-  return err < 0 ? DOMAIN_ERROR : status;
-}
-
-static TP_DOMAIN_STATUS
-tp_value_convert_datetime_to_char (const DB_VALUE *src, DB_VALUE *target, const TP_DOMAIN *desired_domain,
-				   date_conversion_error *error)
-{
-  int err = NO_ERROR;
-  TP_DOMAIN_STATUS status = DOMAIN_COMPATIBLE;
-  DB_DATA_STATUS data_stat = DATA_STATUS_OK;
-
-  {
-    int max_size = DATETIMETZ_BUF_SIZE;
-    char *new_string;
-
-    new_string = (char *) db_private_alloc (NULL, max_size);
-    if (!new_string)
-      {
-	return DOMAIN_ERROR;
-      }
-
-    err = NO_ERROR;
-
-    db_datetime_to_string (new_string, max_size, (DB_DATETIME *) db_get_datetime (src));
-
-    if (err != NO_ERROR)
-      {
-	return DOMAIN_ERROR;
-      }
-
-    if (db_value_precision (target) != TP_FLOATING_PRECISION_VALUE
-	&& db_value_precision (target) < (int) strlen (new_string))
-      {
-	status = DOMAIN_OVERFLOW;
-	db_private_free_and_init (NULL, new_string);
-      }
-    else
-      {
-	tp_make_char_conversion (desired_domain, new_string, target, &status, &data_stat);
-      }
-  }
-
-  return err < 0 ? DOMAIN_ERROR : status;
-}
-
-static TP_DOMAIN_STATUS
-tp_value_convert_datetimeltz_to_char (const DB_VALUE *src, DB_VALUE *target, const TP_DOMAIN *desired_domain,
-				      date_conversion_error *error)
-{
-  int err = NO_ERROR;
-  TP_DOMAIN_STATUS status = DOMAIN_COMPATIBLE;
-  DB_DATETIME v_datetime;
-  DB_DATA_STATUS data_stat = DATA_STATUS_OK;
-  TZ_ID ses_tz_id;
-
-  {
-    int max_size = DATETIMETZ_BUF_SIZE;
-    char *new_string;
-
-    new_string = (char *) db_private_alloc (NULL, max_size);
-    if (!new_string)
-      {
-	return DOMAIN_ERROR;
-      }
-
-    err = NO_ERROR;
-
-    v_datetime = *db_get_datetime (src);
-    err = tz_create_session_tzid_for_datetime_core (&v_datetime, true, &ses_tz_id, error);
-    if (err == NO_ERROR)
-      {
-	db_datetimetz_to_string_core (new_string, max_size, &v_datetime, &ses_tz_id, error);
-      }
-
-    if (err != NO_ERROR)
-      {
-	return DOMAIN_ERROR;
-      }
-
-    if (db_value_precision (target) != TP_FLOATING_PRECISION_VALUE
-	&& db_value_precision (target) < (int) strlen (new_string))
-      {
-	status = DOMAIN_OVERFLOW;
-	db_private_free_and_init (NULL, new_string);
-      }
-    else
-      {
-	tp_make_char_conversion (desired_domain, new_string, target, &status, &data_stat);
-      }
-  }
-
-  return err < 0 ? DOMAIN_ERROR : status;
-}
-
-static TP_DOMAIN_STATUS
-tp_value_convert_datetimetz_to_char (const DB_VALUE *src, DB_VALUE *target, const TP_DOMAIN *desired_domain,
-				     date_conversion_error *error)
-{
-  int err = NO_ERROR;
-  TP_DOMAIN_STATUS status = DOMAIN_COMPATIBLE;
-  DB_DATETIMETZ v_datetimetz;
-  DB_DATA_STATUS data_stat = DATA_STATUS_OK;
-
-  {
-    int max_size = DATETIMETZ_BUF_SIZE;
-    char *new_string;
-
-    new_string = (char *) db_private_alloc (NULL, max_size);
-    if (!new_string)
-      {
-	return DOMAIN_ERROR;
-      }
-
-    err = NO_ERROR;
-
-    v_datetimetz = *db_get_datetimetz (src);
-    db_datetimetz_to_string_core (new_string, max_size, &v_datetimetz.datetime, &v_datetimetz.tz_id, error);
-
-    if (err != NO_ERROR)
-      {
-	return DOMAIN_ERROR;
-      }
-
-    if (db_value_precision (target) != TP_FLOATING_PRECISION_VALUE
-	&& db_value_precision (target) < (int) strlen (new_string))
-      {
-	status = DOMAIN_OVERFLOW;
-	db_private_free_and_init (NULL, new_string);
-      }
-    else
-      {
-	tp_make_char_conversion (desired_domain, new_string, target, &status, &data_stat);
-      }
-  }
-
-  return err < 0 ? DOMAIN_ERROR : status;
 }
 
 static TP_DOMAIN_STATUS
@@ -4960,7 +3151,8 @@ tp_value_convert_date_to_enumeration (const DB_VALUE *src, DB_VALUE *target, con
       db_string_put_cs_and_collation (&conv_val, TP_DOMAIN_CODESET (string_domain),
 				      TP_DOMAIN_COLLATION (string_domain));
       status =
-	      tp_value_convert_date_to_varchar (src, &conv_val, tp_domain_resolve_default (DB_TYPE_STRING),
+	      tp_value_convert_date_to_text<DB_TYPE_DATE, DB_TYPE_VARCHAR> (src, &conv_val,
+		  tp_domain_resolve_default (DB_TYPE_STRING),
 		  error);
       if (status == DOMAIN_COMPATIBLE)
 	{
@@ -5002,7 +3194,8 @@ tp_value_convert_time_to_enumeration (const DB_VALUE *src, DB_VALUE *target, con
       db_string_put_cs_and_collation (&conv_val, TP_DOMAIN_CODESET (string_domain),
 				      TP_DOMAIN_COLLATION (string_domain));
       status =
-	      tp_value_convert_time_to_varchar (src, &conv_val, tp_domain_resolve_default (DB_TYPE_STRING),
+	      tp_value_convert_date_to_text<DB_TYPE_TIME, DB_TYPE_VARCHAR> (src, &conv_val,
+		  tp_domain_resolve_default (DB_TYPE_STRING),
 		  error);
       if (status == DOMAIN_COMPATIBLE)
 	{
@@ -5044,7 +3237,8 @@ tp_value_convert_timestamp_to_enumeration (const DB_VALUE *src, DB_VALUE *target
       db_string_put_cs_and_collation (&conv_val, TP_DOMAIN_CODESET (string_domain),
 				      TP_DOMAIN_COLLATION (string_domain));
       status =
-	      tp_value_convert_timestamp_to_varchar (src, &conv_val, tp_domain_resolve_default (DB_TYPE_STRING),
+	      tp_value_convert_date_to_text<DB_TYPE_TIMESTAMP, DB_TYPE_VARCHAR> (src, &conv_val,
+		  tp_domain_resolve_default (DB_TYPE_STRING),
 		  error);
       if (status == DOMAIN_COMPATIBLE)
 	{
@@ -5086,7 +3280,7 @@ tp_value_convert_timestampltz_to_enumeration (const DB_VALUE *src, DB_VALUE *tar
       db_string_put_cs_and_collation (&conv_val, TP_DOMAIN_CODESET (string_domain),
 				      TP_DOMAIN_COLLATION (string_domain));
       status =
-	      tp_value_convert_timestampltz_to_varchar (src, &conv_val,
+	      tp_value_convert_date_to_text<DB_TYPE_TIMESTAMPLTZ, DB_TYPE_VARCHAR> (src, &conv_val,
 		  tp_domain_resolve_default (DB_TYPE_STRING), error);
       if (status == DOMAIN_COMPATIBLE)
 	{
@@ -5128,7 +3322,7 @@ tp_value_convert_timestamptz_to_enumeration (const DB_VALUE *src, DB_VALUE *targ
       db_string_put_cs_and_collation (&conv_val, TP_DOMAIN_CODESET (string_domain),
 				      TP_DOMAIN_COLLATION (string_domain));
       status =
-	      tp_value_convert_timestamptz_to_varchar (src, &conv_val,
+	      tp_value_convert_date_to_text<DB_TYPE_TIMESTAMPTZ, DB_TYPE_VARCHAR> (src, &conv_val,
 		  tp_domain_resolve_default (DB_TYPE_STRING), error);
       if (status == DOMAIN_COMPATIBLE)
 	{
@@ -5170,7 +3364,8 @@ tp_value_convert_datetime_to_enumeration (const DB_VALUE *src, DB_VALUE *target,
       db_string_put_cs_and_collation (&conv_val, TP_DOMAIN_CODESET (string_domain),
 				      TP_DOMAIN_COLLATION (string_domain));
       status =
-	      tp_value_convert_datetime_to_varchar (src, &conv_val, tp_domain_resolve_default (DB_TYPE_STRING),
+	      tp_value_convert_date_to_text<DB_TYPE_DATETIME, DB_TYPE_VARCHAR> (src, &conv_val,
+		  tp_domain_resolve_default (DB_TYPE_STRING),
 		  error);
       if (status == DOMAIN_COMPATIBLE)
 	{
@@ -5212,7 +3407,7 @@ tp_value_convert_datetimeltz_to_enumeration (const DB_VALUE *src, DB_VALUE *targ
       db_string_put_cs_and_collation (&conv_val, TP_DOMAIN_CODESET (string_domain),
 				      TP_DOMAIN_COLLATION (string_domain));
       status =
-	      tp_value_convert_datetimeltz_to_varchar (src, &conv_val,
+	      tp_value_convert_date_to_text<DB_TYPE_DATETIMELTZ, DB_TYPE_VARCHAR> (src, &conv_val,
 		  tp_domain_resolve_default (DB_TYPE_STRING), error);
       if (status == DOMAIN_COMPATIBLE)
 	{
@@ -5254,7 +3449,8 @@ tp_value_convert_datetimetz_to_enumeration (const DB_VALUE *src, DB_VALUE *targe
       db_string_put_cs_and_collation (&conv_val, TP_DOMAIN_CODESET (string_domain),
 				      TP_DOMAIN_COLLATION (string_domain));
       status =
-	      tp_value_convert_datetimetz_to_varchar (src, &conv_val, tp_domain_resolve_default (DB_TYPE_STRING),
+	      tp_value_convert_date_to_text<DB_TYPE_DATETIMETZ, DB_TYPE_VARCHAR> (src, &conv_val,
+		  tp_domain_resolve_default (DB_TYPE_STRING),
 		  error);
       if (status == DOMAIN_COMPATIBLE)
 	{
@@ -6941,7 +5137,7 @@ tp_value_convert_json_scalar_to_date (const DB_VALUE *src, DB_VALUE *target, con
     case DB_JSON_BOOL:
       break;
     case DB_JSON_STRING:
-      status = tp_value_convert_char_to_date (&scalar, target, desired_domain, error);
+      status = tp_value_convert_text_to_date<DB_TYPE_DATE> (&scalar, target, desired_domain, error);
       break;
     default:
       break;
@@ -6976,7 +5172,7 @@ tp_value_convert_json_scalar_to_time (const DB_VALUE *src, DB_VALUE *target, con
       status = tp_value_convert_integer_to_time (&scalar, target, desired_domain, error);
       break;
     case DB_JSON_STRING:
-      status = tp_value_convert_char_to_time (&scalar, target, desired_domain, error);
+      status = tp_value_convert_text_to_date<DB_TYPE_TIME> (&scalar, target, desired_domain, error);
       break;
     default:
       break;
@@ -7015,7 +5211,7 @@ tp_value_convert_json_scalar_to_timestamp (const DB_VALUE *src, DB_VALUE *target
 	       error);
       break;
     case DB_JSON_STRING:
-      status = tp_value_convert_char_to_timestamp (&scalar, target, desired_domain, error);
+      status = tp_value_convert_text_to_date<DB_TYPE_TIMESTAMP> (&scalar, target, desired_domain, error);
       break;
     default:
       break;
@@ -7054,7 +5250,7 @@ tp_value_convert_json_scalar_to_timestampltz (const DB_VALUE *src, DB_VALUE *tar
 	       error);
       break;
     case DB_JSON_STRING:
-      status = tp_value_convert_char_to_timestampltz (&scalar, target, desired_domain, error);
+      status = tp_value_convert_text_to_date<DB_TYPE_TIMESTAMPLTZ> (&scalar, target, desired_domain, error);
       break;
     default:
       break;
@@ -7093,7 +5289,7 @@ tp_value_convert_json_scalar_to_timestamptz (const DB_VALUE *src, DB_VALUE *targ
 	       error);
       break;
     case DB_JSON_STRING:
-      status = tp_value_convert_char_to_timestamptz (&scalar, target, desired_domain, error);
+      status = tp_value_convert_text_to_date<DB_TYPE_TIMESTAMPTZ> (&scalar, target, desired_domain, error);
       break;
     default:
       break;
@@ -7124,7 +5320,7 @@ tp_value_convert_json_scalar_to_datetime (const DB_VALUE *src, DB_VALUE *target,
     case DB_JSON_BOOL:
       break;
     case DB_JSON_STRING:
-      status = tp_value_convert_char_to_datetime (&scalar, target, desired_domain, error);
+      status = tp_value_convert_text_to_date<DB_TYPE_DATETIME> (&scalar, target, desired_domain, error);
       break;
     default:
       break;
@@ -7155,7 +5351,7 @@ tp_value_convert_json_scalar_to_datetimeltz (const DB_VALUE *src, DB_VALUE *targ
     case DB_JSON_BOOL:
       break;
     case DB_JSON_STRING:
-      status = tp_value_convert_char_to_datetimeltz (&scalar, target, desired_domain, error);
+      status = tp_value_convert_text_to_date<DB_TYPE_DATETIMELTZ> (&scalar, target, desired_domain, error);
       break;
     default:
       break;
@@ -7186,7 +5382,7 @@ tp_value_convert_json_scalar_to_datetimetz (const DB_VALUE *src, DB_VALUE *targe
     case DB_JSON_BOOL:
       break;
     case DB_JSON_STRING:
-      status = tp_value_convert_char_to_datetimetz (&scalar, target, desired_domain, error);
+      status = tp_value_convert_text_to_date<DB_TYPE_DATETIMETZ> (&scalar, target, desired_domain, error);
       break;
     default:
       break;
@@ -7800,21 +5996,21 @@ tp_value_find_converter (DB_TYPE src, DB_TYPE dst)
 	case DB_TYPE_VARBIT:
 	  return tp_value_convert_bit_to_char;
 	case DB_TYPE_TIME:
-	  return tp_value_convert_time_to_char;
+	  return tp_value_convert_date_to_text<DB_TYPE_TIME, DB_TYPE_CHAR>;
 	case DB_TYPE_DATE:
-	  return tp_value_convert_date_to_char;
+	  return tp_value_convert_date_to_text<DB_TYPE_DATE, DB_TYPE_CHAR>;
 	case DB_TYPE_TIMESTAMP:
-	  return tp_value_convert_timestamp_to_char;
+	  return tp_value_convert_date_to_text<DB_TYPE_TIMESTAMP, DB_TYPE_CHAR>;
 	case DB_TYPE_TIMESTAMPLTZ:
-	  return tp_value_convert_timestampltz_to_char;
+	  return tp_value_convert_date_to_text<DB_TYPE_TIMESTAMPLTZ, DB_TYPE_CHAR>;
 	case DB_TYPE_TIMESTAMPTZ:
-	  return tp_value_convert_timestamptz_to_char;
+	  return tp_value_convert_date_to_text<DB_TYPE_TIMESTAMPTZ, DB_TYPE_CHAR>;
 	case DB_TYPE_DATETIME:
-	  return tp_value_convert_datetime_to_char;
+	  return tp_value_convert_date_to_text<DB_TYPE_DATETIME, DB_TYPE_CHAR>;
 	case DB_TYPE_DATETIMELTZ:
-	  return tp_value_convert_datetimeltz_to_char;
+	  return tp_value_convert_date_to_text<DB_TYPE_DATETIMELTZ, DB_TYPE_CHAR>;
 	case DB_TYPE_DATETIMETZ:
-	  return tp_value_convert_datetimetz_to_char;
+	  return tp_value_convert_date_to_text<DB_TYPE_DATETIMETZ, DB_TYPE_CHAR>;
 	case DB_TYPE_CLOB:
 	case DB_TYPE_CFILE:
 	  return strict ? tp_value_convert_incompatible : tp_value_convert_clob_to_char;
@@ -7851,21 +6047,21 @@ tp_value_find_converter (DB_TYPE src, DB_TYPE dst)
 	case DB_TYPE_VARBIT:
 	  return tp_value_convert_bit_to_varchar;
 	case DB_TYPE_TIME:
-	  return tp_value_convert_time_to_varchar;
+	  return tp_value_convert_date_to_text<DB_TYPE_TIME, DB_TYPE_VARCHAR>;
 	case DB_TYPE_DATE:
-	  return tp_value_convert_date_to_varchar;
+	  return tp_value_convert_date_to_text<DB_TYPE_DATE, DB_TYPE_VARCHAR>;
 	case DB_TYPE_TIMESTAMP:
-	  return tp_value_convert_timestamp_to_varchar;
+	  return tp_value_convert_date_to_text<DB_TYPE_TIMESTAMP, DB_TYPE_VARCHAR>;
 	case DB_TYPE_TIMESTAMPLTZ:
-	  return tp_value_convert_timestampltz_to_varchar;
+	  return tp_value_convert_date_to_text<DB_TYPE_TIMESTAMPLTZ, DB_TYPE_VARCHAR>;
 	case DB_TYPE_TIMESTAMPTZ:
-	  return tp_value_convert_timestamptz_to_varchar;
+	  return tp_value_convert_date_to_text<DB_TYPE_TIMESTAMPTZ, DB_TYPE_VARCHAR>;
 	case DB_TYPE_DATETIME:
-	  return tp_value_convert_datetime_to_varchar;
+	  return tp_value_convert_date_to_text<DB_TYPE_DATETIME, DB_TYPE_VARCHAR>;
 	case DB_TYPE_DATETIMELTZ:
-	  return tp_value_convert_datetimeltz_to_varchar;
+	  return tp_value_convert_date_to_text<DB_TYPE_DATETIMELTZ, DB_TYPE_VARCHAR>;
 	case DB_TYPE_DATETIMETZ:
-	  return tp_value_convert_datetimetz_to_varchar;
+	  return tp_value_convert_date_to_text<DB_TYPE_DATETIMETZ, DB_TYPE_VARCHAR>;
 	case DB_TYPE_CLOB:
 	case DB_TYPE_CFILE:
 	  return strict ? tp_value_convert_incompatible : tp_value_convert_clob_to_varchar;
@@ -7954,20 +6150,20 @@ tp_value_find_converter (DB_TYPE src, DB_TYPE dst)
 	  return strict ? tp_value_convert_incompatible : tp_value_convert_monetary_to_time;
 	case DB_TYPE_CHAR:
 	case DB_TYPE_VARCHAR:
-	  return strict ? tp_value_convert_char_to_time_strict : tp_value_convert_char_to_time;
+	  return strict ? tp_value_convert_char_to_time_strict : tp_value_convert_text_to_date<DB_TYPE_TIME>;
 	case DB_TYPE_TIMESTAMP:
 	case DB_TYPE_TIMESTAMPLTZ:
-	  return strict ? tp_value_convert_incompatible : tp_value_convert_timestamp_to_time;
+	  return strict ? tp_value_convert_incompatible : tp_value_convert_date<DB_TYPE_TIMESTAMP, DB_TYPE_TIME>;
 	case DB_TYPE_TIMESTAMPTZ:
-	  return strict ? tp_value_convert_incompatible : tp_value_convert_timestamptz_to_time;
+	  return strict ? tp_value_convert_incompatible : tp_value_convert_date<DB_TYPE_TIMESTAMPTZ, DB_TYPE_TIME>;
 	case DB_TYPE_DATETIME:
-	  return strict ? tp_value_convert_incompatible : tp_value_convert_datetime_to_time;
+	  return strict ? tp_value_convert_incompatible : tp_value_convert_date<DB_TYPE_DATETIME, DB_TYPE_TIME>;
 	case DB_TYPE_DATETIMELTZ:
-	  return strict ? tp_value_convert_incompatible : tp_value_convert_datetimeltz_to_time;
+	  return strict ? tp_value_convert_incompatible : tp_value_convert_date<DB_TYPE_DATETIMELTZ, DB_TYPE_TIME>;
 	case DB_TYPE_DATETIMETZ:
-	  return strict ? tp_value_convert_incompatible : tp_value_convert_datetimetz_to_time;
+	  return strict ? tp_value_convert_incompatible : tp_value_convert_date<DB_TYPE_DATETIMETZ, DB_TYPE_TIME>;
 	case DB_TYPE_ENUMERATION:
-	  return strict ? tp_value_convert_incompatible : tp_value_convert_enumeration_to_time;
+	  return strict ? tp_value_convert_incompatible : tp_value_convert_enumeration_to_date<DB_TYPE_TIME>;
 	case DB_TYPE_JSON:
 	  return tp_value_convert_json_scalar_to_time;
 	default:
@@ -7979,20 +6175,20 @@ tp_value_find_converter (DB_TYPE src, DB_TYPE dst)
 	{
 	case DB_TYPE_CHAR:
 	case DB_TYPE_VARCHAR:
-	  return strict ? tp_value_convert_char_to_date_strict : tp_value_convert_char_to_date;
+	  return strict ? tp_value_convert_char_to_date_strict : tp_value_convert_text_to_date<DB_TYPE_DATE>;
 	case DB_TYPE_TIMESTAMP:
 	case DB_TYPE_TIMESTAMPLTZ:
-	  return strict ? tp_value_convert_timestamp_to_date_strict : tp_value_convert_timestamp_to_date;
+	  return strict ? tp_value_convert_timestamp_to_date_strict : tp_value_convert_date<DB_TYPE_TIMESTAMP, DB_TYPE_DATE>;
 	case DB_TYPE_TIMESTAMPTZ:
-	  return strict ? tp_value_convert_timestamptz_to_date_strict : tp_value_convert_timestamptz_to_date;
+	  return strict ? tp_value_convert_timestamptz_to_date_strict : tp_value_convert_date<DB_TYPE_TIMESTAMPTZ, DB_TYPE_DATE>;
 	case DB_TYPE_DATETIME:
-	  return strict ? tp_value_convert_datetime_to_date_strict : tp_value_convert_datetime_to_date;
+	  return strict ? tp_value_convert_datetime_to_date_strict : tp_value_convert_date<DB_TYPE_DATETIME, DB_TYPE_DATE>;
 	case DB_TYPE_DATETIMELTZ:
-	  return strict ? tp_value_convert_datetimeltz_to_date_strict : tp_value_convert_datetimeltz_to_date;
+	  return strict ? tp_value_convert_datetimeltz_to_date_strict : tp_value_convert_date<DB_TYPE_DATETIMELTZ, DB_TYPE_DATE>;
 	case DB_TYPE_DATETIMETZ:
-	  return strict ? tp_value_convert_datetimetz_to_date_strict : tp_value_convert_datetimetz_to_date;
+	  return strict ? tp_value_convert_datetimetz_to_date_strict : tp_value_convert_date<DB_TYPE_DATETIMETZ, DB_TYPE_DATE>;
 	case DB_TYPE_ENUMERATION:
-	  return strict ? tp_value_convert_incompatible : tp_value_convert_enumeration_to_date;
+	  return strict ? tp_value_convert_incompatible : tp_value_convert_enumeration_to_date<DB_TYPE_DATE>;
 	case DB_TYPE_JSON:
 	  return tp_value_convert_json_scalar_to_date;
 	default:
@@ -8021,21 +6217,26 @@ tp_value_find_converter (DB_TYPE src, DB_TYPE dst)
 		 tp_value_convert_number_to_timestamp<DB_TYPE_NUMERIC, DB_TYPE_TIMESTAMP>;
 	case DB_TYPE_CHAR:
 	case DB_TYPE_VARCHAR:
-	  return strict ? tp_value_convert_char_to_timestamp_strict : tp_value_convert_char_to_timestamp;
+	  return strict ? tp_value_convert_char_to_timestamp_strict : tp_value_convert_text_to_date<DB_TYPE_TIMESTAMP>;
 	case DB_TYPE_DATE:
-	  return strict ? tp_value_convert_date_to_timestamp_strict : tp_value_convert_date_to_timestamp;
+	  return strict ? tp_value_convert_date_to_timestamp_strict : tp_value_convert_date<DB_TYPE_DATE, DB_TYPE_TIMESTAMP>;
 	case DB_TYPE_TIMESTAMPLTZ:
-	  return strict ? tp_value_convert_timestampltz_to_timestamp_strict : tp_value_convert_timestampltz_to_timestamp;
+	  return strict ? tp_value_convert_timestampltz_to_timestamp_strict :
+		 tp_value_convert_date<DB_TYPE_TIMESTAMPLTZ, DB_TYPE_TIMESTAMP>;
 	case DB_TYPE_TIMESTAMPTZ:
-	  return strict ? tp_value_convert_timestamptz_to_timestamp_strict : tp_value_convert_timestamptz_to_timestamp;
+	  return strict ? tp_value_convert_timestamptz_to_timestamp_strict :
+		 tp_value_convert_date<DB_TYPE_TIMESTAMPTZ, DB_TYPE_TIMESTAMP>;
 	case DB_TYPE_DATETIME:
-	  return strict ? tp_value_convert_datetime_to_timestamp_strict : tp_value_convert_datetime_to_timestamp;
+	  return strict ? tp_value_convert_datetime_to_timestamp_strict :
+		 tp_value_convert_date<DB_TYPE_DATETIME, DB_TYPE_TIMESTAMP>;
 	case DB_TYPE_DATETIMELTZ:
-	  return strict ? tp_value_convert_datetimeltz_to_timestamp_strict : tp_value_convert_datetimeltz_to_timestamp;
+	  return strict ? tp_value_convert_datetimeltz_to_timestamp_strict :
+		 tp_value_convert_date<DB_TYPE_DATETIMELTZ, DB_TYPE_TIMESTAMP>;
 	case DB_TYPE_DATETIMETZ:
-	  return strict ? tp_value_convert_datetimetz_to_timestamp_strict : tp_value_convert_datetimetz_to_timestamp;
+	  return strict ? tp_value_convert_datetimetz_to_timestamp_strict :
+		 tp_value_convert_date<DB_TYPE_DATETIMETZ, DB_TYPE_TIMESTAMP>;
 	case DB_TYPE_ENUMERATION:
-	  return strict ? tp_value_convert_incompatible : tp_value_convert_enumeration_to_timestamp;
+	  return strict ? tp_value_convert_incompatible : tp_value_convert_enumeration_to_date<DB_TYPE_TIMESTAMP>;
 	case DB_TYPE_JSON:
 	  return tp_value_convert_json_scalar_to_timestamp;
 	default:
@@ -8068,21 +6269,27 @@ tp_value_find_converter (DB_TYPE src, DB_TYPE dst)
 		 tp_value_convert_number_to_timestamp<DB_TYPE_NUMERIC, DB_TYPE_TIMESTAMPLTZ>;
 	case DB_TYPE_CHAR:
 	case DB_TYPE_VARCHAR:
-	  return strict ? tp_value_convert_char_to_timestampltz_strict : tp_value_convert_char_to_timestampltz;
+	  return strict ? tp_value_convert_char_to_timestampltz_strict : tp_value_convert_text_to_date<DB_TYPE_TIMESTAMPLTZ>;
 	case DB_TYPE_DATE:
-	  return strict ? tp_value_convert_date_to_timestampltz_strict : tp_value_convert_date_to_timestampltz;
+	  return strict ? tp_value_convert_date_to_timestampltz_strict :
+		 tp_value_convert_date<DB_TYPE_DATE, DB_TYPE_TIMESTAMPLTZ>;
 	case DB_TYPE_TIMESTAMP:
-	  return strict ? tp_value_convert_timestamp_to_timestampltz_strict : tp_value_convert_timestamp_to_timestampltz;
+	  return strict ? tp_value_convert_timestamp_to_timestampltz_strict :
+		 tp_value_convert_date<DB_TYPE_TIMESTAMP, DB_TYPE_TIMESTAMPLTZ>;
 	case DB_TYPE_TIMESTAMPTZ:
-	  return strict ? tp_value_convert_timestamptz_to_timestampltz_strict : tp_value_convert_timestamptz_to_timestampltz;
+	  return strict ? tp_value_convert_timestamptz_to_timestampltz_strict :
+		 tp_value_convert_date<DB_TYPE_TIMESTAMPTZ, DB_TYPE_TIMESTAMPLTZ>;
 	case DB_TYPE_DATETIME:
-	  return strict ? tp_value_convert_datetime_to_timestampltz_strict : tp_value_convert_datetime_to_timestampltz;
+	  return strict ? tp_value_convert_datetime_to_timestampltz_strict :
+		 tp_value_convert_date<DB_TYPE_DATETIME, DB_TYPE_TIMESTAMPLTZ>;
 	case DB_TYPE_DATETIMELTZ:
-	  return strict ? tp_value_convert_datetimeltz_to_timestampltz_strict : tp_value_convert_datetimeltz_to_timestampltz;
+	  return strict ? tp_value_convert_datetimeltz_to_timestampltz_strict :
+		 tp_value_convert_date<DB_TYPE_DATETIMELTZ, DB_TYPE_TIMESTAMPLTZ>;
 	case DB_TYPE_DATETIMETZ:
-	  return strict ? tp_value_convert_datetimetz_to_timestampltz_strict : tp_value_convert_datetimetz_to_timestampltz;
+	  return strict ? tp_value_convert_datetimetz_to_timestampltz_strict :
+		 tp_value_convert_date<DB_TYPE_DATETIMETZ, DB_TYPE_TIMESTAMPLTZ>;
 	case DB_TYPE_ENUMERATION:
-	  return strict ? tp_value_convert_incompatible : tp_value_convert_enumeration_to_timestampltz;
+	  return strict ? tp_value_convert_incompatible : tp_value_convert_enumeration_to_date<DB_TYPE_TIMESTAMPLTZ>;
 	case DB_TYPE_JSON:
 	  return tp_value_convert_json_scalar_to_timestampltz;
 	default:
@@ -8115,20 +6322,24 @@ tp_value_find_converter (DB_TYPE src, DB_TYPE dst)
 		 tp_value_convert_number_to_timestamp<DB_TYPE_NUMERIC, DB_TYPE_TIMESTAMPTZ>;
 	case DB_TYPE_CHAR:
 	case DB_TYPE_VARCHAR:
-	  return strict ? tp_value_convert_char_to_timestamptz_strict : tp_value_convert_char_to_timestamptz;
+	  return strict ? tp_value_convert_char_to_timestamptz_strict : tp_value_convert_text_to_date<DB_TYPE_TIMESTAMPTZ>;
 	case DB_TYPE_DATE:
-	  return strict ? tp_value_convert_date_to_timestamptz_strict : tp_value_convert_date_to_timestamptz;
+	  return strict ? tp_value_convert_date_to_timestamptz_strict : tp_value_convert_date<DB_TYPE_DATE, DB_TYPE_TIMESTAMPTZ>;
 	case DB_TYPE_TIMESTAMP:
 	case DB_TYPE_TIMESTAMPLTZ:
-	  return strict ? tp_value_convert_timestamp_to_timestamptz_strict : tp_value_convert_timestamp_to_timestamptz;
+	  return strict ? tp_value_convert_timestamp_to_timestamptz_strict :
+		 tp_value_convert_date<DB_TYPE_TIMESTAMP, DB_TYPE_TIMESTAMPTZ>;
 	case DB_TYPE_DATETIME:
-	  return strict ? tp_value_convert_datetime_to_timestamptz_strict : tp_value_convert_datetime_to_timestamptz;
+	  return strict ? tp_value_convert_datetime_to_timestamptz_strict :
+		 tp_value_convert_date<DB_TYPE_DATETIME, DB_TYPE_TIMESTAMPTZ>;
 	case DB_TYPE_DATETIMELTZ:
-	  return strict ? tp_value_convert_datetimeltz_to_timestamptz_strict : tp_value_convert_datetimeltz_to_timestamptz;
+	  return strict ? tp_value_convert_datetimeltz_to_timestamptz_strict :
+		 tp_value_convert_date<DB_TYPE_DATETIMELTZ, DB_TYPE_TIMESTAMPTZ>;
 	case DB_TYPE_DATETIMETZ:
-	  return strict ? tp_value_convert_datetimetz_to_timestamptz_strict : tp_value_convert_datetimetz_to_timestamptz;
+	  return strict ? tp_value_convert_datetimetz_to_timestamptz_strict :
+		 tp_value_convert_date<DB_TYPE_DATETIMETZ, DB_TYPE_TIMESTAMPTZ>;
 	case DB_TYPE_ENUMERATION:
-	  return strict ? tp_value_convert_incompatible : tp_value_convert_enumeration_to_timestamptz;
+	  return strict ? tp_value_convert_incompatible : tp_value_convert_enumeration_to_date<DB_TYPE_TIMESTAMPTZ>;
 	case DB_TYPE_JSON:
 	  return tp_value_convert_json_scalar_to_timestamptz;
 	default:
@@ -8140,20 +6351,24 @@ tp_value_find_converter (DB_TYPE src, DB_TYPE dst)
 	{
 	case DB_TYPE_CHAR:
 	case DB_TYPE_VARCHAR:
-	  return strict ? tp_value_convert_char_to_datetime_strict : tp_value_convert_char_to_datetime;
+	  return strict ? tp_value_convert_char_to_datetime_strict : tp_value_convert_text_to_date<DB_TYPE_DATETIME>;
 	case DB_TYPE_DATE:
-	  return strict ? tp_value_convert_date_to_datetime_strict : tp_value_convert_date_to_datetime;
+	  return strict ? tp_value_convert_date_to_datetime_strict : tp_value_convert_date<DB_TYPE_DATE, DB_TYPE_DATETIME>;
 	case DB_TYPE_TIMESTAMP:
 	case DB_TYPE_TIMESTAMPLTZ:
-	  return strict ? tp_value_convert_timestamp_to_datetime_strict : tp_value_convert_timestamp_to_datetime;
+	  return strict ? tp_value_convert_timestamp_to_datetime_strict :
+		 tp_value_convert_date<DB_TYPE_TIMESTAMP, DB_TYPE_DATETIME>;
 	case DB_TYPE_TIMESTAMPTZ:
-	  return strict ? tp_value_convert_timestamptz_to_datetime_strict : tp_value_convert_timestamptz_to_datetime;
+	  return strict ? tp_value_convert_timestamptz_to_datetime_strict :
+		 tp_value_convert_date<DB_TYPE_TIMESTAMPTZ, DB_TYPE_DATETIME>;
 	case DB_TYPE_DATETIMELTZ:
-	  return strict ? tp_value_convert_datetimeltz_to_datetime_strict : tp_value_convert_datetimeltz_to_datetime;
+	  return strict ? tp_value_convert_datetimeltz_to_datetime_strict :
+		 tp_value_convert_date<DB_TYPE_DATETIMELTZ, DB_TYPE_DATETIME>;
 	case DB_TYPE_DATETIMETZ:
-	  return strict ? tp_value_convert_datetimetz_to_datetime_strict : tp_value_convert_datetimetz_to_datetime;
+	  return strict ? tp_value_convert_datetimetz_to_datetime_strict :
+		 tp_value_convert_date<DB_TYPE_DATETIMETZ, DB_TYPE_DATETIME>;
 	case DB_TYPE_ENUMERATION:
-	  return strict ? tp_value_convert_incompatible : tp_value_convert_enumeration_to_datetime;
+	  return strict ? tp_value_convert_incompatible : tp_value_convert_enumeration_to_date<DB_TYPE_DATETIME>;
 	case DB_TYPE_JSON:
 	  return tp_value_convert_json_scalar_to_datetime;
 	default:
@@ -8165,20 +6380,24 @@ tp_value_find_converter (DB_TYPE src, DB_TYPE dst)
 	{
 	case DB_TYPE_CHAR:
 	case DB_TYPE_VARCHAR:
-	  return strict ? tp_value_convert_char_to_datetimeltz_strict : tp_value_convert_char_to_datetimeltz;
+	  return strict ? tp_value_convert_char_to_datetimeltz_strict : tp_value_convert_text_to_date<DB_TYPE_DATETIMELTZ>;
 	case DB_TYPE_DATE:
-	  return strict ? tp_value_convert_date_to_datetimeltz_strict : tp_value_convert_date_to_datetimeltz;
+	  return strict ? tp_value_convert_date_to_datetimeltz_strict : tp_value_convert_date<DB_TYPE_DATE, DB_TYPE_DATETIMELTZ>;
 	case DB_TYPE_TIMESTAMP:
 	case DB_TYPE_TIMESTAMPLTZ:
-	  return strict ? tp_value_convert_timestamp_to_datetimeltz_strict : tp_value_convert_timestamp_to_datetimeltz;
+	  return strict ? tp_value_convert_timestamp_to_datetimeltz_strict :
+		 tp_value_convert_date<DB_TYPE_TIMESTAMP, DB_TYPE_DATETIMELTZ>;
 	case DB_TYPE_TIMESTAMPTZ:
-	  return strict ? tp_value_convert_timestamptz_to_datetimeltz_strict : tp_value_convert_timestamptz_to_datetimeltz;
+	  return strict ? tp_value_convert_timestamptz_to_datetimeltz_strict :
+		 tp_value_convert_date<DB_TYPE_TIMESTAMPTZ, DB_TYPE_DATETIMELTZ>;
 	case DB_TYPE_DATETIME:
-	  return strict ? tp_value_convert_datetime_to_datetimeltz_strict : tp_value_convert_datetime_to_datetimeltz;
+	  return strict ? tp_value_convert_datetime_to_datetimeltz_strict :
+		 tp_value_convert_date<DB_TYPE_DATETIME, DB_TYPE_DATETIMELTZ>;
 	case DB_TYPE_DATETIMETZ:
-	  return strict ? tp_value_convert_datetimetz_to_datetimeltz_strict : tp_value_convert_datetimetz_to_datetimeltz;
+	  return strict ? tp_value_convert_datetimetz_to_datetimeltz_strict :
+		 tp_value_convert_date<DB_TYPE_DATETIMETZ, DB_TYPE_DATETIMELTZ>;
 	case DB_TYPE_ENUMERATION:
-	  return strict ? tp_value_convert_incompatible : tp_value_convert_enumeration_to_datetimeltz;
+	  return strict ? tp_value_convert_incompatible : tp_value_convert_enumeration_to_date<DB_TYPE_DATETIMELTZ>;
 	case DB_TYPE_JSON:
 	  return tp_value_convert_json_scalar_to_datetimeltz;
 	default:
@@ -8190,20 +6409,24 @@ tp_value_find_converter (DB_TYPE src, DB_TYPE dst)
 	{
 	case DB_TYPE_CHAR:
 	case DB_TYPE_VARCHAR:
-	  return strict ? tp_value_convert_char_to_datetimetz_strict : tp_value_convert_char_to_datetimetz;
+	  return strict ? tp_value_convert_char_to_datetimetz_strict : tp_value_convert_text_to_date<DB_TYPE_DATETIMETZ>;
 	case DB_TYPE_DATE:
-	  return strict ? tp_value_convert_date_to_datetimetz_strict : tp_value_convert_date_to_datetimetz;
+	  return strict ? tp_value_convert_date_to_datetimetz_strict : tp_value_convert_date<DB_TYPE_DATE, DB_TYPE_DATETIMETZ>;
 	case DB_TYPE_TIMESTAMP:
 	case DB_TYPE_TIMESTAMPLTZ:
-	  return strict ? tp_value_convert_timestamp_to_datetimetz_strict : tp_value_convert_timestamp_to_datetimetz;
+	  return strict ? tp_value_convert_timestamp_to_datetimetz_strict :
+		 tp_value_convert_date<DB_TYPE_TIMESTAMP, DB_TYPE_DATETIMETZ>;
 	case DB_TYPE_TIMESTAMPTZ:
-	  return strict ? tp_value_convert_timestamptz_to_datetimetz_strict : tp_value_convert_timestamptz_to_datetimetz;
+	  return strict ? tp_value_convert_timestamptz_to_datetimetz_strict :
+		 tp_value_convert_date<DB_TYPE_TIMESTAMPTZ, DB_TYPE_DATETIMETZ>;
 	case DB_TYPE_DATETIME:
-	  return strict ? tp_value_convert_datetime_to_datetimetz_strict : tp_value_convert_datetime_to_datetimetz;
+	  return strict ? tp_value_convert_datetime_to_datetimetz_strict :
+		 tp_value_convert_date<DB_TYPE_DATETIME, DB_TYPE_DATETIMETZ>;
 	case DB_TYPE_DATETIMELTZ:
-	  return strict ? tp_value_convert_datetimeltz_to_datetimetz_strict : tp_value_convert_datetimeltz_to_datetimetz;
+	  return strict ? tp_value_convert_datetimeltz_to_datetimetz_strict :
+		 tp_value_convert_date<DB_TYPE_DATETIMELTZ, DB_TYPE_DATETIMETZ>;
 	case DB_TYPE_ENUMERATION:
-	  return strict ? tp_value_convert_incompatible : tp_value_convert_enumeration_to_datetimetz;
+	  return strict ? tp_value_convert_incompatible : tp_value_convert_enumeration_to_date<DB_TYPE_DATETIMETZ>;
 	case DB_TYPE_JSON:
 	  return tp_value_convert_json_scalar_to_datetimetz;
 	default:

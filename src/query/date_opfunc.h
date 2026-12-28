@@ -19,7 +19,7 @@
  * date_opfunc.h - the cores of the date and time functions
  *
  * The cores of the date and time functions, for a DB_VALUE (string_opfunc.c, query_opfunc.c, fetch_arith_ops.c) and for a batch
- * (rowset_fn_date.c). They take raw values and return NO_ERROR or the error, which the caller sets. They are inline because
+ * (rowset_fn_date.c, rowset_fn_date_cast.c). They take raw values and return NO_ERROR or the error, which the caller sets. They are inline because
  * a batch calls them for each row.
  *
  * A DB_DATETIME local is a date and a time of the day as the session sees them; both are 0 for the zero date.
@@ -769,6 +769,8 @@ extern int db_date_format_locale (int flag, INTL_CODESET codeset, DB_DATE_FORMAT
 extern int db_date_format_part_cnt (const char *text, int size);
 extern void db_date_format_prepare (const char *text, int size, bool is_date, DB_FORMAT_PART * parts,
 				    DB_DATE_FORMAT * format);
+extern int db_text_as_local (const char *text, int size, bool is_date, bool needs_zone, DB_DATETIME * local,
+			     DB_ZONE_TEXT * zone);
 extern int db_date_format_put (const DB_DATE_FORMAT * format, const DB_DATETIME & local, const DB_ZONE_TEXT * zone,
 			       char *to);
 
@@ -996,5 +998,361 @@ db_local_round (TIMESTAMP_FORMAT unit, const DB_DATETIME & local, DB_DATE * date
 }
 
 extern int db_date_unit_of_text (const char *text, int size, INTL_CODESET codeset, TIMESTAMP_FORMAT * unit);
+
+/* *INDENT-OFF* */
+/******************************************************************************
+ * a date or a time as another type, as a cast or an assignment makes it: for a DB_VALUE (object_domain_convert.cpp) and for a
+ * batch (rowset_fn_date_cast.c). SRC and DST are types of dates and times, session is the time zone of the session. They return
+ * NO_ERROR or the error, which is in date_error.
+ ******************************************************************************/
+
+/* what the session sees of a value; a time zone of its own comes first */
+template <DB_TYPE SRC, typename FROM>
+static inline int
+db_date_as_local (const FROM &from, const TZ_REGION *session, DB_DATETIME *local, date_conversion_error *date_error)
+{
+  DB_TIME time = 0;
+  int error;
+
+  if constexpr (SRC == DB_TYPE_DATE)
+    {
+      local->date = from;
+      local->time = 0;
+      return NO_ERROR;
+    }
+  else if constexpr (SRC == DB_TYPE_DATETIME)
+    {
+      *local = from;
+      return NO_ERROR;
+    }
+  else if constexpr (SRC == DB_TYPE_DATETIMELTZ)
+    {
+      return tz_datetimeltz_to_local_core (&from, local, date_error);
+    }
+  else if constexpr (SRC == DB_TYPE_DATETIMETZ)
+    {
+      return tz_utc_datetimetz_to_local_core (&from.datetime, &from.tz_id, local, date_error);
+    }
+  else
+    {
+      local->date = 0;
+      if constexpr (SRC == DB_TYPE_TIMESTAMPTZ)
+	{
+	  error = db_timestamp_decode_w_tz_id_core (&from.timestamp, &from.tz_id, &local->date, &time, date_error);
+	}
+      else
+	{
+	  static_assert (SRC == DB_TYPE_TIMESTAMP || SRC == DB_TYPE_TIMESTAMPLTZ, "no date");
+	  error = db_timestamp_decode_w_reg_core (&from, session, &local->date, &time, date_error);
+	}
+      local->time = time * 1000;
+      return error;
+    }
+}
+
+template <DB_TYPE SRC, DB_TYPE DST, typename FROM, typename TO>
+static inline int
+db_date_assign (const FROM &from, const TZ_REGION *session, TO *to, date_conversion_error *date_error)
+{
+  constexpr bool is_of_seconds = SRC == DB_TYPE_TIMESTAMP || SRC == DB_TYPE_TIMESTAMPLTZ || SRC == DB_TYPE_TIMESTAMPTZ;
+  constexpr bool has_zone = SRC == DB_TYPE_TIMESTAMPTZ || SRC == DB_TYPE_DATETIMETZ;
+  constexpr bool to_seconds = DST == DB_TYPE_TIMESTAMP || DST == DB_TYPE_TIMESTAMPLTZ || DST == DB_TYPE_TIMESTAMPTZ;
+  int error = NO_ERROR;
+
+  if constexpr (DST == DB_TYPE_DATE || DST == DB_TYPE_TIME || DST == DB_TYPE_DATETIME)
+    {
+      DB_DATETIME local;
+
+      error = db_date_as_local<SRC> (from, session, &local, date_error);
+      if (__builtin_expect (error != NO_ERROR, 0))
+	{
+	  return error;
+	}
+      if constexpr (DST == DB_TYPE_DATE)
+	{
+	  *to = local.date;
+	}
+      else if constexpr (DST == DB_TYPE_TIME)
+	{
+	  *to = local.time / 1000;
+	}
+      else
+	{
+	  *to = local;
+	}
+      return NO_ERROR;
+    }
+  else if constexpr (SRC == DB_TYPE_DATE || SRC == DB_TYPE_DATETIME)
+    {
+      DB_DATETIME local;
+
+      (void) db_date_as_local<SRC> (from, session, &local, date_error);
+      if constexpr (to_seconds)
+	{
+	  const DB_TIME time = local.time / 1000;
+
+	  if constexpr (DST == DB_TYPE_TIMESTAMPTZ)
+	    {
+	      return db_timestamp_encode_w_reg_core (&local.date, &time, session, &to->timestamp, &to->tz_id, date_error);
+	    }
+	  else
+	    {
+	      return db_timestamp_encode_w_reg_core (&local.date, &time, session, to, NULL, date_error);
+	    }
+	}
+      else
+	{
+	  DB_DATETIMETZ zoned;
+
+	  error = tz_create_datetimetz_from_ses_core (&local, &zoned, date_error);
+	  if (__builtin_expect (error != NO_ERROR, 0))
+	    {
+	      return error;
+	    }
+	  if constexpr (DST == DB_TYPE_DATETIMETZ)
+	    {
+	      *to = zoned;
+	    }
+	  else
+	    {
+	      *to = zoned.datetime;
+	    }
+	  return NO_ERROR;
+	}
+    }
+  else
+    {
+      /* the time in UTC, in the unit of the source and in that of the target */
+      DB_UTIME utime = 0;
+      DB_DATETIME utc = { 0, 0 };
+      TZ_ID tz_id = 0;
+
+      if constexpr (is_of_seconds)
+	{
+	  if constexpr (has_zone)
+	    {
+	      utime = from.timestamp;
+	    }
+	  else
+	    {
+	      utime = from;
+	    }
+	  if constexpr (!to_seconds)
+	    {
+	      db_timestamp_as_utc (utime, &utc);
+	    }
+	}
+      else
+	{
+	  if constexpr (has_zone)
+	    {
+	      utc = from.datetime;
+	    }
+	  else
+	    {
+	      utc = from;
+	    }
+	  if constexpr (to_seconds)
+	    {
+	      const DB_TIME time = utc.time / 1000;
+
+	      error = db_timestamp_encode_utc_core (&utc.date, &time, &utime, date_error);
+	      if (__builtin_expect (error != NO_ERROR, 0))
+		{
+		  return error;
+		}
+	    }
+	}
+      if constexpr (has_zone)
+	{
+	  tz_id = from.tz_id;
+	}
+      else if constexpr (DST == DB_TYPE_TIMESTAMPTZ || DST == DB_TYPE_DATETIMETZ)
+	{
+	  if constexpr (is_of_seconds)
+	    {
+	      error = tz_create_session_tzid_for_timestamp_core (&utime, &tz_id, date_error);
+	    }
+	  else
+	    {
+	      error = tz_create_session_tzid_for_datetime_core (&utc, true, &tz_id, date_error);
+	    }
+	}
+
+      if constexpr (DST == DB_TYPE_TIMESTAMPTZ)
+	{
+	  to->timestamp = utime;
+	  to->tz_id = tz_id;
+	}
+      else if constexpr (DST == DB_TYPE_DATETIMETZ)
+	{
+	  to->datetime = utc;
+	  to->tz_id = tz_id;
+	}
+      else if constexpr (to_seconds)
+	{
+	  *to = utime;
+	}
+      else
+	{
+	  *to = utc;
+	}
+      return error;
+    }
+}
+
+/* a string as a date or a time, for a cast */
+template <DB_TYPE DST, typename TO>
+static inline int
+db_date_of_text (const char *text, int size, TO *to, date_conversion_error *date_error)
+{
+  if constexpr (DST == DB_TYPE_DATE)
+    {
+      return db_date_parse_date_core (text, size, to, date_error);
+    }
+  else if constexpr (DST == DB_TYPE_TIME)
+    {
+      int millisecond;
+
+      return db_date_parse_time_core (text, size, to, &millisecond, date_error);
+    }
+  else if constexpr (DST == DB_TYPE_DATETIME)
+    {
+      return db_date_parse_datetime_core (text, size, to, date_error);
+    }
+  else if constexpr (DST == DB_TYPE_TIMESTAMP)
+    {
+      return db_date_parse_timestamp_core (text, size, to, date_error);
+    }
+  else if constexpr (DST == DB_TYPE_TIMESTAMPTZ || DST == DB_TYPE_TIMESTAMPLTZ)
+    {
+      DB_TIMESTAMPTZ zoned;
+      bool has_zone;
+      const int error = db_string_to_timestamptz_ex_core (text, size, &zoned, &has_zone, true, date_error);
+
+      if (error == NO_ERROR)
+	{
+	  if constexpr (DST == DB_TYPE_TIMESTAMPTZ)
+	    {
+	      *to = zoned;
+	    }
+	  else
+	    {
+	      *to = zoned.timestamp;
+	    }
+	}
+      return error;
+    }
+  else
+    {
+      static_assert (DST == DB_TYPE_DATETIMETZ || DST == DB_TYPE_DATETIMELTZ, "no date");
+      DB_DATETIMETZ zoned;
+      bool has_zone;
+      const int error = db_string_to_datetimetz_ex_core (text, size, &zoned, &has_zone, date_error);
+
+      if (error == NO_ERROR)
+	{
+	  if constexpr (DST == DB_TYPE_DATETIMETZ)
+	    {
+	      *to = zoned;
+	    }
+	  else
+	    {
+	      *to = zoned.datetime;
+	    }
+	}
+      return error;
+    }
+}
+
+/* a date or a time as a string, for a cast. text has DB_DEFAULT_TEXT bytes. Returns its length; 0: it has none, with the error */
+template <DB_TYPE SRC, typename FROM>
+static inline int
+db_date_as_text (const FROM &from, const TZ_REGION *session, char *text, date_conversion_error *date_error)
+{
+  if constexpr (SRC == DB_TYPE_DATE)
+    {
+      const DB_DATETIME local = { from, 0 };
+
+      return db_local_date_text (local, text);
+    }
+  else if constexpr (SRC == DB_TYPE_TIME)
+    {
+      DB_TIME time = from;
+
+      return db_time_to_string (text, DB_DEFAULT_TEXT, &time);
+    }
+  else if constexpr (SRC == DB_TYPE_DATETIME)
+    {
+      DB_DATETIME datetime = from;
+
+      return db_datetime_to_string (text, DB_DEFAULT_TEXT, &datetime);
+    }
+  else if constexpr (SRC == DB_TYPE_TIMESTAMP)
+    {
+      DB_DATETIME local;
+      DB_TIME time;
+      int length;
+
+      (void) db_date_as_local<SRC> (from, session, &local, date_error);
+      time = local.time / 1000;
+      length = db_time_to_string (text, DB_DEFAULT_TEXT, &time);
+      text[length++] = ' ';
+      return length + db_local_date_text (local, text + length);
+    }
+  else
+    {
+      TZ_ID tz_id;
+
+      if constexpr (SRC == DB_TYPE_TIMESTAMPTZ || SRC == DB_TYPE_DATETIMETZ)
+	{
+	  tz_id = from.tz_id;
+	}
+      else if constexpr (SRC == DB_TYPE_TIMESTAMPLTZ)
+	{
+	  if (tz_create_session_tzid_for_timestamp_core (&from, &tz_id, date_error) != NO_ERROR)
+	    {
+	      return 0;
+	    }
+	}
+      else
+	{
+	  if (tz_create_session_tzid_for_datetime_core (&from, true, &tz_id, date_error) != NO_ERROR)
+	    {
+	      return 0;
+	    }
+	}
+
+      if constexpr (SRC == DB_TYPE_TIMESTAMPTZ || SRC == DB_TYPE_TIMESTAMPLTZ)
+	{
+	  DB_UTIME utime;
+
+	  if constexpr (SRC == DB_TYPE_TIMESTAMPTZ)
+	    {
+	      utime = from.timestamp;
+	    }
+	  else
+	    {
+	      utime = from;
+	    }
+	  return db_timestamptz_to_string_core (text, DB_DEFAULT_TEXT, &utime, &tz_id, date_error);
+	}
+      else
+	{
+	  DB_DATETIME utc;
+
+	  if constexpr (SRC == DB_TYPE_DATETIMETZ)
+	    {
+	      utc = from.datetime;
+	    }
+	  else
+	    {
+	      utc = from;
+	    }
+	  return db_datetimetz_to_string_core (text, DB_DEFAULT_TEXT, &utc, &tz_id, date_error);
+	}
+    }
+}
+/* *INDENT-ON* */
 
 #endif /* _DATE_OPFUNC_H_ */

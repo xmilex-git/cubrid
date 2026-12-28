@@ -279,6 +279,7 @@ exec_item(test_exec_rowset_functions_date_borders_null test_exec_rowset_function
 exec_item(test_exec_rowset_functions_intervals test_exec_rowset_functions 60 "Functions.IntervalsAtTheBorders")
 exec_item(test_exec_rowset_functions_intervals_null test_exec_rowset_functions 60
   "Functions.IntervalsAtTheBordersWithNullForAnError")
+exec_item(test_exec_rowset_functions_date_casts test_exec_rowset_functions 60 "Functions.CastsOfDates*")
 exec_item(test_exec_rowset_functions_formats test_exec_rowset_functions 60 "Functions.Formats*")
 exec_item(test_exec_rowset_functions_date_zone test_exec_rowset_functions 60 "Functions.DatesInAZone*")
 exec_item(test_exec_rowset_functions_others test_exec_rowset_functions 60 "Functions.Others")

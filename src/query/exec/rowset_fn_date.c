@@ -821,21 +821,6 @@ struct rfn_to_char
   }
 };
 
-/* the text of a row: in the buffer first, for its size is known only at its end */
-static int
-rfn_put_text (ROWSET_FN_CALL *call, uint32_t row, const char *text, int length)
-{
-  char *const copy = (char *) rowset_arena_alloc (call->arena, length);
-
-  if (copy == NULL)
-    {
-      return ER_OUT_OF_VIRTUAL_MEMORY;
-    }
-  memcpy (copy, text, length);
-  rowset_fn_put_bytes (call->dst, row, copy, (uint32_t) length, false);
-  return NO_ERROR;
-}
-
 /* without a format. A NULL type for the format says so, or that the format is NULL */
 template <int TYPE>
 static int
@@ -960,7 +945,7 @@ rfn_date_format (ROWSET_FN_CALL *call)
     DB_DATE_FORMAT format;
   };
   const rfn_local<TYPE> from (call->args[0]);
-  const rfn_cells<TYPE> cells (call->args[0]);
+  const typename std::conditional<TYPE == RFN_STRING, const ROWSET_COL *, rfn_cells<TYPE>>::type cells (call->args[0]);
   const ROWSET_COL *const texts = call->args[1];
   const TP_DOMAIN *const domain = call->dst->domain;
   const INTL_CODESET codeset = TP_DOMAIN_CODESET (domain->collation_flag != TP_DOMAIN_COLL_LEAVE ? domain : texts->domain);
@@ -1012,7 +997,7 @@ rfn_date_format (ROWSET_FN_CALL *call)
       DB_ZONE_TEXT zone;
       int error;
 
-      if (IS_UNIX)
+      if constexpr (IS_UNIX)
 	{
 	  if (__builtin_expect ((int) *(const DB_UTIME *) &cells[row] < 0, 0))
 	    {
@@ -1052,7 +1037,16 @@ rfn_date_format (ROWSET_FN_CALL *call)
 	}
       else
 	{
-	  error = db_to_char_value ((DB_TYPE) TYPE, &cells[row], work->format.needs_zone, &local, &zone);
+	  if constexpr (TYPE == RFN_STRING)
+	    {
+	      const ROWSET_SLICE *const s = rowset_slice (cells, row);
+
+	      error = db_text_as_local (s->ptr, (int) s->len, IS_DATE, work->format.needs_zone, &local, &zone);
+	    }
+	  else
+	    {
+	      error = db_to_char_value ((DB_TYPE) TYPE, &cells[row], work->format.needs_zone, &local, &zone);
+	    }
 	  if (error != NO_ERROR)
 	    {
 	      if (is_null)
@@ -1515,7 +1509,6 @@ RFN_ARITH_CORE (rfn_datetime_date_difference, const DB_DATETIME &, DB_DATE, DB_B
   { T_TO_CHAR, RFN_STRING, { type, RFN_STRING, DB_TYPE_INTEGER }, rfn_to_char_format<type> }, \
   { T_TO_CHAR, RFN_STRING, { type, DB_TYPE_NULL, DB_TYPE_INTEGER }, rfn_to_char_default<type> }
 
-/* a string as the value has no row: its cast makes a DB_VALUE */
 #define RFN_DATE_FORMAT_ROW(type) \
   { T_DATE_FORMAT, RFN_STRING, { type, RFN_STRING, DB_TYPE_INTEGER }, rfn_date_format<type, true, false> }
 #define RFN_TIME_FORMAT_ROW(type) \
@@ -1640,6 +1633,8 @@ const ROWSET_FN_ENTRY rowset_fn_Dates[] =
   RFN_DATE_FORMAT_ROW (DB_TYPE_DATETIMETZ),
   RFN_DATE_FORMAT_ROW (DB_TYPE_TIMESTAMPLTZ),
   RFN_DATE_FORMAT_ROW (DB_TYPE_TIMESTAMPTZ),
+  RFN_DATE_FORMAT_ROW (RFN_STRING),
+  RFN_TIME_FORMAT_ROW (RFN_STRING),
   RFN_TIME_FORMAT_ROW (DB_TYPE_TIME),
   RFN_TIME_FORMAT_ROW (DB_TYPE_DATETIME),
   RFN_TIME_FORMAT_ROW (DB_TYPE_TIMESTAMP),

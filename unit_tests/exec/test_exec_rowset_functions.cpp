@@ -214,7 +214,8 @@ namespace
     // formats of DATE_FORMAT: each kind of an end, a letter without a meaning, a zone, one of more than 32 bytes
     {
       "bg", "VARCHAR (200)", { "", "%", "%%", "%%%", "a%", "%Y", "%T", "%TZ", "%TZR", "%TZx%TZH:%TZM", "%q%z", "%Y%m%d %", "\xEA\xB0\x80%M", "%\xEA\xB0\x80",
-	"%Y-%m-%d %H:%i:%s.%f %p %W %M %j %a %b", "no part of a date is in this text of a format"
+	"%Y-%m-%d %H:%i:%s.%f %p %W %M %j %a %b", "no part of a date is in this text of a format",
+	"%d-%m-%y-%H-%i-%s-%d-%m-%y-%H-%i-%s-%d-%m-%y-%H-%i-%s-%d-%m-%y-%H-%i-%s-%d-%m-%y-%H-%i-%s"
       }
     },
     // formats of TO_CHAR: right for all types, for some, and for none; one of 64 bytes and more with blanks at its front
@@ -795,6 +796,51 @@ namespace
     return all;
   }
 
+  // casts between dates and times, from strings and to strings, each type to each other. The compiler refuses a date as a time and a time as a date
+  std::vector<std::string> cast_texts ()
+  {
+    std::vector<std::string> all;
+    for (const char *from :
+	 { "bd", "zd", "bu", "bm", "zm", "bs", "zs", "bt", "bz", "bx", "bw", "tl", "bv", "bq", "bj", "sd",
+	   "CAST (bv AS CHAR (40))"
+	 })
+      {
+	for (const char *to :
+	     { "DATE", "TIME", "DATETIME", "TIMESTAMP", "DATETIMETZ", "DATETIMELTZ", "TIMESTAMPTZ", "TIMESTAMPLTZ"
+	     })
+	  {
+	    if (std::strcmp (from, "bt") == 0 ? std::strcmp (to, "TIME") == 0 : from[1] != 'd' || std::strcmp (to, "TIME") != 0
+		|| from[0] == 's')
+	      {
+		all.push_back (std::string ("CAST (") + from + " AS " + to + ")");
+	      }
+	  }
+	if (from[0] == 'b' || from[0] == 'z' || from[0] == 't')
+	  {
+	    all.push_back (std::string ("CAST (") + from + " AS VARCHAR)");
+	    all.push_back (std::string ("CAST (") + from + " AS VARCHAR (10))");
+	    all.push_back (std::string ("CAST (") + from + " AS VARCHAR (22))");
+	    all.push_back (std::string ("CAST (") + from + " AS CHAR (30))");
+	  }
+      }
+    // the zone of a value, which the text of another type does not show
+    all.push_back ("CAST (CAST (zd AS TIMESTAMPTZ) AS VARCHAR)");
+    all.push_back ("CAST (CAST (zm AS TIMESTAMPTZ) AS VARCHAR)");
+    all.push_back ("CAST (CAST (zm AS DATETIMETZ) AS VARCHAR)");
+    all.push_back ("CAST (CAST (zs AS TIMESTAMPTZ) AS VARCHAR)");
+    // those that a function puts before its operand
+    for (const char *text :
+	 { "HOUR (bm)", "HOUR (bw)", "DATE (bm)", "DATE (bz)", "DATEDIFF (bd, zm)", "DATEDIFF (bs, zd)", "LAST_DAY (bm)",
+	   "WEEK (bm, 1)",
+	   "ADD_MONTHS (bm, 1)", "TO_CHAR (bv, 'YYYY')", "bd || bm", "CASE WHEN bd = bm THEN 1 ELSE 2 END",
+	   "CASE WHEN bs > bw THEN 1 ELSE 2 END"
+	 })
+      {
+	all.push_back (text);
+      }
+    return all;
+  }
+
   // the two columns are where their names stand in the text
   std::vector<border> interval_borders (const std::vector<std::string> &texts)
   {
@@ -804,9 +850,19 @@ namespace
 	border one = { text.c_str (), nullptr, nullptr };
 	for (const column &c : columns)
 	  {
-	    one.a = text.compare (text.find ('(') + 1, std::strlen (c.name) + 1, std::string (c.name) + ",") == 0
-		    || text.compare (text.find ('(') + 1, std::string::npos, std::string (c.name) + ")") == 0 ? c.name : one.a;
-	    one.b = text.find (std::string (" ") + c.name + " ") != std::string::npos ? c.name : one.b;
+	    for (const char *end :
+		 { ",", ")", " AS "
+		 })
+	      {
+		one.a = text.find (std::string ("(") + c.name + end) != std::string::npos ? c.name : one.a;
+	      }
+	    one.b = text.find (std::string (" ") + c.name + " ") != std::string::npos
+		    || (text.find (std::string (", ") + c.name + ")") != std::string::npos) ? c.name : one.b;
+	  }
+	if (one.a == nullptr)
+	  {
+	    one.a = text.compare (0, 2, "bd") == 0 || text.find ("bd =") != std::string::npos ? "bd" : "bs";
+	    one.b = one.a[1] == 'd' ? "bm" : "bw";
 	  }
 	all.push_back (one);
       }
@@ -951,6 +1007,38 @@ TEST_F (Functions, FormatsAtTheBorders)
 	}
     }
   EXPECT_EQ (run_sql ("SET SYSTEM PARAMETERS 'intl_date_lang=en_US'").error, NO_ERROR);
+}
+
+TEST_F (Functions, CastsOfDates)
+{
+  const std::vector<std::string> texts = cast_texts ();
+  for (const bool is_null :
+       {
+	       false, true
+       })
+    {
+      const with_parameter null (PRM_ID_RETURN_NULL_ON_FUNCTION_ERRORS, is_null);
+      for (const border &one : interval_borders (texts))
+	{
+	  all_pairs (one);
+	}
+    }
+}
+
+TEST_F (Functions, CastsOfDatesInAZoneWithSummerTime)
+{
+  const std::vector<std::string> texts = cast_texts ();
+  for (const char *zone :
+       { "America/New_York", "-03:30", "UTC"
+       })
+    {
+      ASSERT_EQ (run_sql ((std::string ("SET TIME ZONE '") + zone + "'").c_str ()).error, NO_ERROR) << er_msg ();
+      for (const border &one : interval_borders (texts))
+	{
+	  all_pairs (one);
+	}
+    }
+  EXPECT_EQ (run_sql ("SET TIME ZONE 'Asia/Seoul'").error, NO_ERROR) << er_msg ();
 }
 
 TEST_F (Functions, FormatsThatAreRead)
@@ -1135,6 +1223,24 @@ TEST_F (Functions, TheLoopsMakeNoDbValue)
     "TRUNC (dt, 'month')", "TRUNC (dm, 'yyyy')", "ROUND (dt, 'mm')", "ROUND (dm)", "TRUNC (ts, 'q')", "ROUND (tz, 'day')", "ROUND (tl, 'dd')", "TRUNC (sz, 'dy')", "TRUNC (bw)",
     "TO_DATE (sd)", "TO_DATE (sd, 'MM/DD/YYYY')", "STR_TO_DATE (sd, '%m/%d/%Y')", "STR_TO_DATE (sd, '%H:%i')", "STR_TO_DATE (sd, '%m/%d/%Y %T')", "STR_TO_DATE (sd, '%m/%d/%Y %TZR')", "TO_TIME (sd, 'HH24:MI:SS')", "TO_TIMESTAMP (sd, 'YYYY-MM-DD HH24:MI:SS')", "TO_DATETIME (sd)",
     "TO_DATETIME_TZ (sd, 'MM/DD/YYYY')", "TO_TIMESTAMP_TZ (sd)",
+    "CAST (dt AS VARCHAR (10))", "UPPER (dt)", "CAST (CAST (dm AS VARCHAR (40)) AS TIMESTAMPTZ)", "HOUR (dm)", "DATE (dm)", "DATEDIFF (dt, dm)", "LAST_DAY (dm)", "WEEK (dm, 1)", "DATE_FORMAT (sd, '%Y-%m-%d')", "TIME_FORMAT (sd, '%H:%i')",
+    "CAST (dt AS DATETIME)", "CAST (CAST (ts AS DATE) AS TIMESTAMP)", "CAST (dt AS DATETIMETZ)", "CAST (dt AS DATETIMELTZ)",
+    "CAST (CAST (ts AS DATE) AS TIMESTAMPTZ)", "CAST (CAST (ts AS DATE) AS TIMESTAMPLTZ)", "CAST (dt AS VARCHAR (60))",
+    "CAST (CAST (dt AS VARCHAR (60)) AS DATE)", "CAST (tm AS VARCHAR (60))", "CAST (CAST (tm AS VARCHAR (60)) AS TIME)", "CAST (dm AS DATE)",
+    "CAST (dm AS TIME)", "CAST (CAST (ts AS DATETIME) AS TIMESTAMP)", "CAST (dm AS DATETIMETZ)", "CAST (dm AS DATETIMELTZ)",
+    "CAST (CAST (ts AS DATETIME) AS TIMESTAMPTZ)", "CAST (CAST (ts AS DATETIME) AS TIMESTAMPLTZ)", "CAST (dm AS VARCHAR (60))",
+    "CAST (CAST (dm AS VARCHAR (60)) AS DATETIME)", "CAST (ts AS DATE)", "CAST (ts AS TIME)", "CAST (ts AS DATETIME)", "CAST (ts AS DATETIMETZ)",
+    "CAST (ts AS DATETIMELTZ)", "CAST (ts AS TIMESTAMPTZ)", "CAST (ts AS TIMESTAMPLTZ)", "CAST (ts AS VARCHAR (60))",
+    "CAST (CAST (ts AS VARCHAR (60)) AS TIMESTAMP)", "CAST (tz AS DATE)", "CAST (tz AS TIME)", "CAST (tz AS DATETIME)", "CAST (tz AS TIMESTAMP)",
+    "CAST (tz AS DATETIMELTZ)", "CAST (tz AS TIMESTAMPTZ)", "CAST (tz AS TIMESTAMPLTZ)", "CAST (tz AS VARCHAR (60))",
+    "CAST (CAST (tz AS VARCHAR (60)) AS DATETIMETZ)", "CAST (CAST (dm AS DATETIMELTZ) AS DATE)", "CAST (CAST (dm AS DATETIMELTZ) AS TIME)",
+    "CAST (CAST (dm AS DATETIMELTZ) AS DATETIME)", "CAST (CAST (ts AS DATETIMELTZ) AS TIMESTAMP)", "CAST (CAST (dm AS DATETIMELTZ) AS DATETIMETZ)",
+    "CAST (CAST (ts AS DATETIMELTZ) AS TIMESTAMPTZ)", "CAST (CAST (ts AS DATETIMELTZ) AS TIMESTAMPLTZ)",
+    "CAST (CAST (dm AS DATETIMELTZ) AS VARCHAR (60))", "CAST (CAST (CAST (dm AS DATETIMELTZ) AS VARCHAR (60)) AS DATETIMELTZ)", "CAST (sz AS DATE)",
+    "CAST (sz AS TIME)", "CAST (sz AS DATETIME)", "CAST (sz AS TIMESTAMP)", "CAST (sz AS DATETIMETZ)", "CAST (sz AS DATETIMELTZ)",
+    "CAST (sz AS TIMESTAMPLTZ)", "CAST (sz AS VARCHAR (60))", "CAST (CAST (sz AS VARCHAR (60)) AS TIMESTAMPTZ)", "CAST (tl AS DATE)", "CAST (tl AS TIME)",
+    "CAST (tl AS DATETIME)", "CAST (tl AS TIMESTAMP)", "CAST (tl AS DATETIMETZ)", "CAST (tl AS DATETIMELTZ)", "CAST (tl AS TIMESTAMPTZ)",
+    "CAST (tl AS VARCHAR (60))", "CAST (CAST (tl AS VARCHAR (60)) AS TIMESTAMPLTZ)",
   };
   for (const char *expression : raw)
     {
@@ -1153,6 +1259,20 @@ TEST_F (Functions, TheLoopsMakeNoDbValue)
 	  EXPECT_EQ (exec_test_get_count (EXEC_TEST_COUNTER_STEP_DBVAL), 0u) << expression << ", " << cap;
 	}
     }
+  // a CHAR as a date adds nothing to what its own cast makes
+  uint64_t made[2];
+  const std::vector<value_row> rows = random_rows (1024);
+  for (int i = 0; i < 2; i++)
+    {
+      row_path path ("rf_t", i == 0 ? "SELECT CAST (CAST (dt AS VARCHAR (20)) AS CHAR (20)) FROM rf_t"
+		     : "SELECT CAST (CAST (CAST (dt AS VARCHAR (20)) AS CHAR (20)) AS DATE) FROM rf_t");
+      expr_rows program (path, "rf_t", 1024);
+      ASSERT_TRUE (program.native () && program.ok ());
+      exec_test_reset_counts ();
+      (void) program.run (rows);
+      made[i] = exec_test_get_count (EXEC_TEST_COUNTER_STEP_DBVAL);
+    }
+  EXPECT_EQ (made[0], made[1]);
 }
 
 // The row path takes the number of the row before for a NULL one, when an operator computed it
