@@ -10052,10 +10052,12 @@ update_objs_for_list_file (PARSER_CONTEXT * parser, QFILE_LIST_ID * list_id, PT_
       goto done;
     }
 
-  /* An error undoes the whole statement. For a trigger action of one row, the statement that fires the trigger does
-   * that: the flush of a savepoint can fail on rows which that statement keeps back to check them together. */
-  undoes_itself = (statement->node_type != PT_UPDATE || !statement->info.update.is_trigger_action
-		   || list_id->tuple_cnt > 1 || check_where || TM_TRAN_ISOLATION () >= TRAN_REP_READ);
+  /* An error undoes the whole statement. But an outer statement can keep rows back to check their unique keys together,
+   * and the flush of a savepoint can fail on such rows. Under it, an UPDATE of one row has a savepoint only when it was
+   * prepared and its table has a trigger or a unique key. */
+  undoes_itself = (do_Unique_check_deferred == 0 || statement->node_type != PT_UPDATE || list_id->tuple_cnt > 1
+		   || check_where || statement->info.update.has_unique || statement->info.update.has_trigger
+		   || TM_TRAN_ISOLATION () >= TRAN_REP_READ);
   if (undoes_itself)
     {
       if (savepoint_started == false)
@@ -10987,9 +10989,10 @@ do_update (PARSER_CONTEXT * parser, PT_NODE * statement)
    * function. Break out of the loop if necessary. */
   AU_SAVE_AND_DISABLE (au_save);
 
-  /* savepoint for statement atomicity; in a trigger, the statement that fires it undoes an UPDATE OBJECT */
+  /* savepoint for statement atomicity; an UPDATE OBJECT has none while an outer statement keeps rows back, because the
+   * flush of the savepoint can fail on them */
   if ((statement != NULL && statement->next != NULL)
-      || (statement->info.update.object != NULL && sp_In_trigger_depth == 0)
+      || (statement->info.update.object != NULL && do_Unique_check_deferred == 0)
       || (TM_TRAN_ISOLATION () >= TRAN_REP_READ
 	  && (statement->info.update.object != NULL || !statement->info.update.server_update)))
     {
@@ -11184,6 +11187,8 @@ do_prepare_update (PARSER_CONTEXT * parser, PT_NODE * statement)
 	  PT_INTERNAL_ERROR (parser, "update");
 	  break;		/* stop while loop if error */
 	}
+      /* sm_class_has_triggers() checked if the class has active triggers */
+      statement->info.update.has_trigger = (bool) has_trigger;
 
       if (statement->info.update.spec->info.spec.remote_server_name)
 	{
@@ -11199,6 +11204,8 @@ do_prepare_update (PARSER_CONTEXT * parser, PT_NODE * statement)
 	      break;		/* stop while loop if error */
 	    }
 	}
+
+      statement->info.update.has_unique = (bool) has_unique;
 
       /* determine whether it can be server-side or OID list update */
       server_update = (!has_trigger && !has_virt
@@ -12013,9 +12020,10 @@ do_execute_update (PARSER_CONTEXT * parser, PT_NODE * statement)
 
   CHECK_MODIFICATION_ERROR ();
 
-  /* savepoint for statement atomicity; in a trigger, the statement that fires it undoes an UPDATE OBJECT */
+  /* savepoint for statement atomicity; an UPDATE OBJECT has none while an outer statement keeps rows back, because the
+   * flush of the savepoint can fail on them */
   if ((statement != NULL && statement->next != NULL)
-      || (statement->info.update.object != NULL && sp_In_trigger_depth == 0)
+      || (statement->info.update.object != NULL && do_Unique_check_deferred == 0)
       || (TM_TRAN_ISOLATION () >= TRAN_REP_READ
 	  && (statement->info.update.object != NULL || !statement->info.update.server_update)))
     {
@@ -20069,10 +20077,6 @@ do_scope (PARSER_CONTEXT * parser, PT_NODE * statement)
 					statement, in_trigger);
 	    sp_trigger_call_guard call_guard (in_trigger && PT_IS_SP (stmt->info.trigger_action.expression));
 
-	    if (stmt->info.trigger_action.expression->node_type == PT_UPDATE)
-	      {
-		stmt->info.trigger_action.expression->info.update.is_trigger_action = 1;
-	      }
 	    error = do_statement (parser, stmt->info.trigger_action.expression);
 	  }
 #endif
